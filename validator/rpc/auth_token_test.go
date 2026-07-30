@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/api"
-	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	logTest "github.com/sirupsen/logrus/hooks/test"
@@ -84,7 +83,7 @@ func TestServer_RefreshAuthTokenOnFileChange(t *testing.T) {
 	time.Sleep(time.Millisecond * 250)
 
 	// Update the auth token file with a new secret.
-	require.NoError(t, CreateAuthToken(srv.authTokenPath, "localhost:7500"))
+	require.NoError(t, CreateAuthToken(srv.authTokenPath))
 
 	// The service should have picked up the file change and set the jwt secret to the new one.
 	time.Sleep(time.Millisecond * 500)
@@ -215,18 +214,12 @@ func Test_initializeAuthToken(t *testing.T) {
 	require.NotEqual(t, srv.authToken, srv3.authToken)
 }
 
-// The web UI login URL carries the bearer token. It must not go through logrus, whose output
-// also reaches the log files and the unauthenticated log stream endpoint of the web API.
-func TestLogValidatorWebAuth_DoesNotLogToken(t *testing.T) {
-	resetCfg := features.InitWithReset(&features.Flags{
-		EnableWeb: true,
-	})
-	defer resetCfg()
+func TestCreateAuthToken_DoesNotLogToken(t *testing.T) {
 	hook := logTest.NewGlobal()
 	walletDir := setupWalletDir(t)
 	authTokenPath := filepath.Join(walletDir, api.AuthTokenFileName)
 
-	require.NoError(t, CreateAuthToken(authTokenPath, "127.0.0.1:7500"))
+	require.NoError(t, CreateAuthToken(authTokenPath))
 
 	f, err := os.Open(filepath.Clean(authTokenPath))
 	require.NoError(t, err)
@@ -237,7 +230,6 @@ func TestLogValidatorWebAuth_DoesNotLogToken(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, api.ValidateAuthToken(token))
 
-	require.LogsContain(t, hook, "Validator Client auth token for gRPC and REST authentication set at "+authTokenPath)
+	require.LogsContain(t, hook, "Generating auth token and saving it to "+authTokenPath)
 	require.LogsDoNotContain(t, hook, token)
-	require.LogsDoNotContain(t, hook, "initialize?token=")
 }

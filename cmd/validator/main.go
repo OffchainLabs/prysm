@@ -56,6 +56,7 @@ var appFlags = []cli.Flag{
 	flags.GraffitiFlag,
 	flags.DisablePenaltyRewardLogFlag,
 	flags.EnableRPCFlag,
+	flags.WebFlag,
 	flags.RPCHost,
 	flags.RPCPort,
 	flags.HTTPServerPort,
