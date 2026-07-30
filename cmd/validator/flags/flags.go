@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	"github.com/urfave/cli/v2"
@@ -477,4 +478,13 @@ func DefaultValidatorDir() string {
 	}
 	// As we cannot guess a stable location, return empty and handle later
 	return ""
+}
+
+// AuthTokenPath returns the path set with --keymanager-token-file, or auth-token in the wallet directory.
+func AuthTokenPath(cliCtx *cli.Context) string {
+	if p := cliCtx.String(AuthTokenPathFlag.Name); p != "" {
+		return p
+	}
+
+	return filepath.Join(cliCtx.String(WalletDirFlag.Name), api.AuthTokenFileName)
 }
