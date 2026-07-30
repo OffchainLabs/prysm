@@ -48,7 +48,6 @@ type Flags struct {
 	EnableExperimentalAttestationPool   bool // EnableExperimentalAttestationPool enables an experimental attestation pool design.
 	EnableFastConfirmation              bool // EnableFastConfirmation enables the fast confirmation rule (FCR) for rapid block confirmation.
 	DisableDutiesV2                     bool // DisableDutiesV2 sets validator client to use the get Duties endpoint
-	EnableWeb                           bool // EnableWeb enables the webui on the validator client
 	EnableStateDiff                     bool // EnableStateDiff enables the experimental state diff feature for the beacon node.
 	EnableArchive                       bool // EnableArchive backfills blocks to the archive origin and regenerates all historical states into the state-diff tree.
 	ReorgLatePayloads                   bool // ReorgLatePayloads enables reorging late payloads in the beacon node.
@@ -388,10 +387,6 @@ func ConfigureValidator(ctx *cli.Context) error {
 	if ctx.Bool(DisableDutiesV2.Name) {
 		logEnabled(DisableDutiesV2)
 		cfg.DisableDutiesV2 = true
-	}
-	if ctx.Bool(EnableWebFlag.Name) {
-		logEnabled(EnableWebFlag)
-		cfg.EnableWeb = true
 	}
 
 	cfg.KeystoreImportDebounceInterval = ctx.Duration(dynamicKeyReloadDebounceInterval.Name)
