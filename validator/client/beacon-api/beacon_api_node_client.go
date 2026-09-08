@@ -22,7 +22,6 @@ var (
 )
 
 type beaconApiNodeClient struct {
-	fallbackClient  iface.NodeClient
 	handler         rest.Handler
 	genesisProvider GenesisProvider
 }
@@ -81,30 +80,6 @@ func (c *beaconApiNodeClient) Genesis(ctx context.Context, _ *empty.Empty) (*eth
 		DepositContractAddress: depositContactAddress,
 		GenesisValidatorsRoot:  genesisValidatorRoot,
 	}, nil
-}
-
-func (c *beaconApiNodeClient) Version(ctx context.Context, _ *empty.Empty) (*ethpb.Version, error) {
-	var versionResponse structs.GetVersionResponse
-	if err := c.handler.Get(ctx, "/eth/v1/node/version", &versionResponse); err != nil {
-		return nil, err
-	}
-
-	if versionResponse.Data == nil || versionResponse.Data.Version == "" {
-		return nil, errors.New("empty version response")
-	}
-
-	return &ethpb.Version{
-		Version: versionResponse.Data.Version,
-	}, nil
-}
-
-func (c *beaconApiNodeClient) Peers(ctx context.Context, in *empty.Empty) (*ethpb.Peers, error) {
-	if c.fallbackClient != nil {
-		return c.fallbackClient.Peers(ctx, in)
-	}
-
-	// TODO: Implement me
-	return nil, errors.New("beaconApiNodeClient.Peers is not implemented. To use a fallback client, pass a fallback client as the last argument of NewBeaconApiNodeClientWithFallback.")
 }
 
 // ReadyStatus reports whether a beacon node can serve validator duties.
@@ -197,12 +172,10 @@ func syncingStatus(ctx context.Context, h rest.Handler) fallback.NodeStatus {
 	return fallback.NodeNotReady
 }
 
-func NewNodeClientWithFallback(provider rest.RestConnectionProvider, fallbackClient iface.NodeClient) iface.NodeClient {
+func NewNodeClient(provider rest.RestConnectionProvider) iface.NodeClient {
 	handler := provider.Handler()
-	b := &beaconApiNodeClient{
+	return &beaconApiNodeClient{
 		handler:         handler,
-		fallbackClient:  fallbackClient,
 		genesisProvider: &beaconApiGenesisProvider{handler: handler},
 	}
-	return b
 }
