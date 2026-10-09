@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/genesis"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -33,43 +34,104 @@ func linkOriginBlock(t *testing.T, st state.BeaconState, b *ethpb.SignedBeaconBl
 }
 
 func TestSaveOrigin(t *testing.T) {
-	params.SetupTestConfigCleanup(t)
-	// Embedded Genesis works with Mainnet config
-	params.OverrideBeaconConfig(params.MainnetConfig())
+	t.Run("genesis checkpoint", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		// Embedded Genesis works with Mainnet config
+		params.OverrideBeaconConfig(params.MainnetConfig())
 
-	ctx := t.Context()
-	db := setupDB(t)
+		ctx := t.Context()
+		db := setupDB(t)
 
-	// Initialize genesis with mainnet config - this will load the embedded mainnet state
-	require.NoError(t, genesis.Initialize(ctx, t.TempDir()))
+		// Initialize genesis with mainnet config - this will load the embedded mainnet state
+		require.NoError(t, genesis.Initialize(ctx, t.TempDir()))
 
-	// Get the initialized genesis state
-	st, err := genesis.State()
-	require.NoError(t, err)
+		// Get the initialized genesis state
+		st, err := genesis.State()
+		require.NoError(t, err)
 
-	sb, err := st.MarshalSSZ()
-	require.NoError(t, err)
-	require.NoError(t, db.LoadGenesis(ctx, sb))
+		sb, err := st.MarshalSSZ()
+		require.NoError(t, err)
+		require.NoError(t, db.LoadGenesis(ctx, sb))
 
-	// this is necessary for mainnet, because LoadGenesis is short-circuited by the embedded state,
-	// so the genesis root key is never written to the db.
-	require.NoError(t, db.EnsureEmbeddedGenesis(ctx))
+		// this is necessary for mainnet, because LoadGenesis is short-circuited by the embedded state,
+		// so the genesis root key is never written to the db.
+		require.NoError(t, db.EnsureEmbeddedGenesis(ctx))
 
-	cst, err := util.NewBeaconState()
-	require.NoError(t, err)
-	cb := util.NewBeaconBlock()
-	linkOriginBlock(t, cst, cb)
-	csb, err := cst.MarshalSSZ()
-	require.NoError(t, err)
-	scb, err := blocks.NewSignedBeaconBlock(cb)
-	require.NoError(t, err)
-	cbb, err := scb.MarshalSSZ()
-	require.NoError(t, err)
-	require.NoError(t, db.SaveOrigin(ctx, csb, cbb))
+		cst, err := util.NewBeaconState()
+		require.NoError(t, err)
+		cb := util.NewBeaconBlock()
+		linkOriginBlock(t, cst, cb)
+		csb, err := cst.MarshalSSZ()
+		require.NoError(t, err)
+		scb, err := blocks.NewSignedBeaconBlock(cb)
+		require.NoError(t, err)
+		cbb, err := scb.MarshalSSZ()
+		require.NoError(t, err)
+		require.NoError(t, db.SaveOrigin(ctx, csb, cbb))
 
-	broot, err := scb.Block().HashTreeRoot()
-	require.NoError(t, err)
-	require.Equal(t, true, db.IsFinalizedBlock(ctx, broot))
+		broot, err := scb.Block().HashTreeRoot()
+		require.NoError(t, err)
+		require.Equal(t, true, db.IsFinalizedBlock(ctx, broot))
+	})
+
+	t.Run("fork boundary", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.AltairForkEpoch = 0
+		cfg.BellatrixForkEpoch = 0
+		cfg.CapellaForkEpoch = 0
+		cfg.DenebForkEpoch = 0
+		cfg.ElectraForkEpoch = 0
+		cfg.FuluForkEpoch = 1
+		cfg.GloasForkEpoch = 2
+		cfg.InitializeForkSchedule()
+		params.OverrideBeaconConfig(cfg)
+		boundarySlot, err := slots.EpochStart(cfg.GloasForkEpoch)
+		require.NoError(t, err)
+
+		fuluBlock := func(t *testing.T, st state.BeaconState, slot primitives.Slot) ([32]byte, []byte) {
+			cb := util.NewBeaconBlockFulu()
+			cb.Block.Slot = slot
+			cb.Block.StateRoot = bytesutil.PadTo([]byte("origin-state-root"), 32)
+			scb, err := blocks.NewSignedBeaconBlock(cb)
+			require.NoError(t, err)
+			hdr, err := scb.Header()
+			require.NoError(t, err)
+			require.NoError(t, st.SetLatestBlockHeader(hdr.Header))
+			cbb, err := scb.MarshalSSZ()
+			require.NoError(t, err)
+			root, err := scb.Block().HashTreeRoot()
+			require.NoError(t, err)
+			return root, cbb
+		}
+
+		t.Run("upgraded state with pre-fork block", func(t *testing.T) {
+			ctx := t.Context()
+			db := setupDB(t)
+
+			cst, err := util.NewBeaconStateGloas()
+			require.NoError(t, err)
+			require.NoError(t, cst.SetSlot(boundarySlot))
+			require.NoError(t, cst.SetFork(&ethpb.Fork{
+				PreviousVersion: cfg.FuluForkVersion,
+				CurrentVersion:  cfg.GloasForkVersion,
+				Epoch:           cfg.GloasForkEpoch,
+			}))
+			broot, cbb := fuluBlock(t, cst, boundarySlot-1)
+			csb, err := cst.MarshalSSZ()
+			require.NoError(t, err)
+
+			require.NoError(t, db.SaveOrigin(ctx, csb, cbb))
+
+			fcp, err := db.FinalizedCheckpoint(ctx)
+			require.NoError(t, err)
+			require.Equal(t, cfg.GloasForkEpoch, fcp.Epoch)
+			require.DeepEqual(t, broot[:], fcp.Root)
+			blk, err := db.Block(ctx, broot)
+			require.NoError(t, err)
+			require.Equal(t, version.Fulu, blk.Version())
+		})
+	})
 }
 
 func TestSaveOrigin_BoundaryBlockCheckpointEpoch(t *testing.T) {
