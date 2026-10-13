@@ -61,6 +61,7 @@ func TestGossipTopicMappings_CorrectType(t *testing.T) {
 	electraForkEpoch := primitives.Epoch(500)
 	fuluForkEpoch := primitives.Epoch(550)
 	gloasForkEpoch := primitives.Epoch(600)
+	hezeForkEpoch := primitives.Epoch(700)
 
 	bCfg.AltairForkEpoch = altairForkEpoch
 	bCfg.BellatrixForkEpoch = bellatrixForkEpoch
@@ -68,6 +69,7 @@ func TestGossipTopicMappings_CorrectType(t *testing.T) {
 	bCfg.DenebForkEpoch = denebForkEpoch
 	bCfg.ElectraForkEpoch = electraForkEpoch
 	bCfg.GloasForkEpoch = gloasForkEpoch
+	bCfg.HezeForkEpoch = hezeForkEpoch
 	bCfg.FuluForkEpoch = fuluForkEpoch
 	bCfg.ForkVersionSchedule[bytesutil.ToBytes4(bCfg.AltairForkVersion)] = primitives.Epoch(100)
 	bCfg.ForkVersionSchedule[bytesutil.ToBytes4(bCfg.BellatrixForkVersion)] = primitives.Epoch(200)
@@ -76,6 +78,7 @@ func TestGossipTopicMappings_CorrectType(t *testing.T) {
 	bCfg.ForkVersionSchedule[bytesutil.ToBytes4(bCfg.ElectraForkVersion)] = primitives.Epoch(500)
 	bCfg.ForkVersionSchedule[bytesutil.ToBytes4(bCfg.FuluForkVersion)] = primitives.Epoch(550)
 	bCfg.ForkVersionSchedule[bytesutil.ToBytes4(bCfg.GloasForkVersion)] = primitives.Epoch(600)
+	bCfg.ForkVersionSchedule[bytesutil.ToBytes4(bCfg.HezeForkVersion)] = primitives.Epoch(700)
 	params.OverrideBeaconConfig(bCfg)
 
 	// Phase 0
@@ -213,4 +216,14 @@ func TestGossipTopicMappings_CorrectType(t *testing.T) {
 	_, ok = pMessage.(*ethpb.SignedProposerPreferences)
 	assert.Equal(t, true, ok)
 	assert.Equal(t, SignedProposerPreferencesTopicFormat, GossipTypeMapping[reflect.TypeFor[*ethpb.SignedProposerPreferences]()])
+
+	// Heze Fork
+	pMessage = GossipTopicMappings(ExecutionPayloadBidTopicFormat, hezeForkEpoch)
+	_, ok = pMessage.(*ethpb.SignedExecutionPayloadBidHeze)
+	assert.Equal(t, true, ok)
+	assert.Equal(t, ExecutionPayloadBidTopicFormat, GossipTypeMapping[reflect.TypeFor[*ethpb.SignedExecutionPayloadBidHeze]()])
+	pMessage = GossipTopicMappings(InclusionListTopicFormat, hezeForkEpoch)
+	_, ok = pMessage.(*ethpb.SignedInclusionList)
+	assert.Equal(t, true, ok)
+	assert.Equal(t, InclusionListTopicFormat, GossipTypeMapping[reflect.TypeFor[*ethpb.SignedInclusionList]()])
 }
