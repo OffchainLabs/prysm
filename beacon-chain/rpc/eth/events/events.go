@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OffchainLabs/go-bitfield"
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
@@ -95,6 +96,8 @@ const (
 	PayloadAttestationMessageTopic = "payload_attestation_message"
 	// ProposerPreferencesTopic represents a new signed proposer preferences event topic.
 	ProposerPreferencesTopic = "proposer_preferences"
+	// InclusionListTopic represents a signed inclusion list that passes the inclusion list gossip rules.
+	InclusionListTopic = "inclusion_list"
 )
 
 var (
@@ -133,6 +136,7 @@ var opsFeedEventTopics = map[feed.EventType]string{
 	operation.ProposerPreferencesReceived:       ProposerPreferencesTopic,
 	operation.ExecutionPayloadGossipReceived:    ExecutionPayloadGossipTopic,
 	operation.ExecutionPayloadBidReceived:       ExecutionPayloadBidTopic,
+	operation.InclusionListReceived:             InclusionListTopic,
 }
 
 var stateFeedEventTopics = map[feed.EventType]string{
@@ -517,6 +521,8 @@ func topicForEvent(event *feed.Event) string {
 		return FastConfirmationTopic
 	case *operation.ExecutionPayloadGossipReceivedData:
 		return ExecutionPayloadGossipTopic
+	case *operation.InclusionListReceivedData:
+		return InclusionListTopic
 	default:
 		return InvalidTopic
 	}
@@ -778,6 +784,17 @@ func (s *Server) lazyReaderForEvent(ctx context.Context, event *feed.Event, topi
 				BlockRoot:    hexutil.Encode(v.BlockRoot[:]),
 			})
 		}, nil
+	case *operation.InclusionListReceivedData:
+		if v.SignedInclusionList == nil || v.SignedInclusionList.Message == nil {
+			return nil, errors.New("inclusion list is nil")
+		}
+		return func() io.Reader {
+			epoch := slots.ToEpoch(v.SignedInclusionList.Message.Slot)
+			return jsonMarshalReader(eventName, &structs.InclusionListEvent{
+				Version: version.String(params.GetNetworkScheduleEntry(epoch).VersionEnum),
+				Data:    structs.SignedInclusionListFromConsensus(v.SignedInclusionList),
+			})
+		}, nil
 	default:
 		return nil, errors.Wrapf(errUnhandledEventData, "event data type %T unsupported", v)
 	}
@@ -954,6 +971,13 @@ func (s *Server) fillEventData(ctx context.Context, ev payloadattribute.EventDat
 		h := s.ChainInfoFetcher.FinalizedBlockHash()
 		ev.FinalizedBlockHash = h[:]
 	}
+	if pse >= params.BeaconConfig().HezeForkEpoch && ev.InclusionListBits == nil {
+		bits, err := s.inclusionListBits(ctx, rost, ev.HeadRoot, ev.ProposalSlot)
+		if err != nil {
+			return ev, errors.Wrap(err, "could not compute inclusion list bits")
+		}
+		ev.InclusionListBits = bits
+	}
 
 	if ev.Attributer != nil && !ev.Attributer.IsEmpty() {
 		return ev, nil
@@ -1018,6 +1042,9 @@ func (s *Server) payloadAttributesReader(ctx context.Context, ev payloadattribut
 			attrData.SafeBlockHash = hexutil.Encode(ev.SafeBlockHash)
 			attrData.FinalizedBlockHash = hexutil.Encode(ev.FinalizedBlockHash)
 		}
+		if pv >= version.Heze {
+			attrData.InclusionListBits = hexutil.Encode(ev.InclusionListBits)
+		}
 		d.data, d.err = json.Marshal(attrData)
 		if d.err != nil {
 			d.err = errors.Wrap(d.err, "errors marshaling payload attributes event data to json")
@@ -1040,6 +1067,29 @@ func (s *Server) payloadAttributesReader(ctx context.Context, ev payloadattribut
 			})
 		}
 	}, nil
+}
+
+// inclusionListBits returns the timely inclusion list bits for proposalSlot - 1, as a builder sets them on its bid.
+func (s *Server) inclusionListBits(ctx context.Context, st state.ReadOnlyBeaconState, parentRoot [32]byte, proposalSlot primitives.Slot) (bitfield.Bitvector16, error) {
+	bits := bitfield.NewBitvector16()
+	if proposalSlot == 0 {
+		return bits, nil
+	}
+	ilSlot := proposalSlot - 1
+	ilEpoch := slots.ToEpoch(ilSlot)
+	if ilEpoch < params.BeaconConfig().HezeForkEpoch {
+		return bits, nil
+	}
+	committee, err := helpers.InclusionListCommittee(ctx, st, ilSlot)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get inclusion list committee")
+	}
+	// The dependent root is get_shuffling_dependent_root for the inclusion list epoch.
+	dependentRoot, err := s.ChainInfoFetcher.DependentRootForEpoch(parentRoot, slots.ShufflingLookaheadEpoch(ilEpoch))
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get dependent root")
+	}
+	return s.ChainInfoFetcher.InclusionListStore().Bits(committee, ilSlot, dependentRoot, true), nil
 }
 
 func marshalAttributes(attr payloadattribute.Attributer) ([]byte, error) {
