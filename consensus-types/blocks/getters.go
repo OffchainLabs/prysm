@@ -1359,6 +1359,9 @@ func (b *BeaconBlockBody) AttesterSlashings() []eth.AttSlashing {
 // Attestations returns the stored attestations in the block.
 func (b *BeaconBlockBody) Attestations() []eth.Att {
 	var atts []eth.Att
+	if b.version >= version.Decoupled {
+		return nil
+	}
 	if b.version == version.PQ {
 		if b.attestationsPQ == nil {
 			return nil

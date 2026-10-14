@@ -112,6 +112,9 @@ type SignedBeaconBlock interface {
 	SetAttestationProof([]byte)
 	SetParentExecutionRequestsPQ(*enginev1.ExecutionRequestsPQ)
 	SetSignedExecutionPayloadBidPQ(*ethpb.SignedExecutionPayloadBidPQ)
+	SetAttestationsDecoupled([]*ethpb.IndexedAttestationDecoupled) error
+	SetAvailableAttestations([]*ethpb.AvailableAttestation) error
+	SetSupportVotes(bitfield.Bitlist) error
 	Unblind(e ExecutionData) error
 }
 

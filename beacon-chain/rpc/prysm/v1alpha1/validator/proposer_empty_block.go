@@ -21,6 +21,11 @@ func getEmptyBlock(slot primitives.Slot) (interfaces.SignedBeaconBlock, error) {
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "Could not initialize block for proposal: %v", err)
 		}
+	case epoch >= params.BeaconConfig().DecoupledForkEpoch:
+		sBlk, err = blocks.NewSignedBeaconBlock(&ethpb.SignedBeaconBlockDecoupled{Block: &ethpb.BeaconBlockDecoupled{Body: &ethpb.BeaconBlockBodyDecoupled{}}})
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "Could not initialize block for proposal: %v", err)
+		}
 	case epoch >= params.BeaconConfig().PQForkEpoch:
 		sBlk, err = blocks.NewSignedBeaconBlock(&ethpb.SignedBeaconBlockPQ{Block: &ethpb.BeaconBlockPQ{Body: &ethpb.BeaconBlockBodyPQ{}}})
 		if err != nil {

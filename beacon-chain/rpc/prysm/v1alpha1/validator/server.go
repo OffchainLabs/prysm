@@ -22,6 +22,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/pqpool"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/blstoexec"
+	decoupledpool "github.com/OffchainLabs/prysm/v7/beacon-chain/operations/decoupled"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/payloadattestation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/synccommittee"
@@ -76,6 +77,8 @@ type Server struct {
 	pqAggregates                     pqAggregateCache
 	pqBuilder                        atomic.Pointer[pqpool.Builder]
 	PayloadAttestationPool           payloadattestation.PoolManager
+	DecoupledFGPool                  *decoupledpool.FGPool
+	DecoupledVotePool                *decoupledpool.VotePool
 	SlashingsPool                    slashings.PoolManager
 	ExitPool                         voluntaryexits.PoolManager
 	SyncCommitteePool                synccommittee.Pool

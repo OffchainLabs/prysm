@@ -40,6 +40,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/pqpool"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/blstoexec"
+	decoupledpool "github.com/OffchainLabs/prysm/v7/beacon-chain/operations/decoupled"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/payloadattestation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/synccommittee"
@@ -101,6 +102,8 @@ type BeaconNode struct {
 	attestationPool           attestations.Pool
 	payloadAttestationPool    payloadattestation.PoolManager
 	pqAttestationPool         *pqpool.Pool
+	decoupledFGPool           *decoupledpool.FGPool
+	decoupledVotePool         *decoupledpool.VotePool
 	exitPool                  voluntaryexits.PoolManager
 	slashingsPool             slashings.PoolManager
 	syncCommitteePool         synccommittee.Pool
@@ -174,6 +177,8 @@ func New(cliCtx *cli.Context, cancel context.CancelFunc, optFuncs []func(*cli.Co
 		attestationPool:           attestations.NewPool(),
 		payloadAttestationPool:    payloadattestation.NewPool(),
 		pqAttestationPool:         pqpool.New(),
+		decoupledFGPool:           decoupledpool.NewFGPool(),
+		decoupledVotePool:         decoupledpool.NewVotePool(),
 		exitPool:                  voluntaryexits.NewPool(),
 		slashingsPool:             slashings.NewPool(),
 		syncCommitteePool:         synccommittee.NewPool(),
@@ -827,6 +832,7 @@ func (b *BeaconNode) registerBlockchainService(fc forkchoice.ForkChoicer, gs *st
 		blockchain.WithAttestationCache(b.attestationCache),
 		blockchain.WithAttestationPool(b.attestationPool),
 		blockchain.WithPQAttestationPool(b.pqAttestationPool),
+		blockchain.WithDecoupledPools(b.decoupledFGPool, b.decoupledVotePool),
 		blockchain.WithExitPool(b.exitPool),
 		blockchain.WithSlashingPool(b.slashingsPool),
 		blockchain.WithBLSToExecPool(b.blsToExecPool),
@@ -1084,6 +1090,8 @@ func (b *BeaconNode) registerRPCService(router *http.ServeMux) error {
 		AttestationsPool:                 b.attestationPool,
 		PQAttestationPool:                b.pqAttestationPool,
 		PayloadAttestationPool:           b.payloadAttestationPool,
+		DecoupledFGPool:                  b.decoupledFGPool,
+		DecoupledVotePool:                b.decoupledVotePool,
 		ExitPool:                         b.exitPool,
 		SlashingsPool:                    b.slashingsPool,
 		BLSChangesPool:                   b.blsToExecPool,

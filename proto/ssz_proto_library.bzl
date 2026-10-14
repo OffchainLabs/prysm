@@ -43,7 +43,6 @@ mainnet = {
     "inclusion_list_bits.size": "2",  # Heze: INCLUSION_LIST_COMMITTEE_SIZE = 16
     "inclusion_list_bits.type": "github.com/OffchainLabs/go-bitfield.Bitvector16",
     "payload_attestation.size": "4",  # Gloas: MAX_PAYLOAD_ATTESTATIONS defined in block body
-    "available_attestation.size": "8",  # Decoupled: MAX_AVAILABLE_ATTESTATIONS
 }
 
 minimal = {
@@ -83,7 +82,6 @@ minimal = {
     "inclusion_list_bits.size": "2",  # Heze: INCLUSION_LIST_COMMITTEE_SIZE = 16
     "inclusion_list_bits.type": "github.com/OffchainLabs/go-bitfield.Bitvector16",
     "payload_attestation.size": "4",  # Gloas: MAX_PAYLOAD_ATTESTATIONS defined in block body
-    "available_attestation.size": "8",  # Decoupled: MAX_AVAILABLE_ATTESTATIONS
 }
 
 ###### Rules definitions #######

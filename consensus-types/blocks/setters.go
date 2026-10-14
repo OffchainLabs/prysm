@@ -3,6 +3,7 @@ package blocks
 import (
 	"fmt"
 
+	"github.com/OffchainLabs/go-bitfield"
 	consensus_types "github.com/OffchainLabs/prysm/v7/consensus-types"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -137,6 +138,9 @@ func (b *SignedBeaconBlock) SetAttestations(atts []eth.Att) error {
 		}
 		b.block.body.attestationsPQ = blockAtts
 		return nil
+	}
+	if b.version >= version.Decoupled {
+		return consensus_types.ErrNotSupported("SetAttestations", b.version)
 	}
 	if b.version >= version.Gloas {
 		blockAtts := make([]*eth.AttestationGloas, 0, len(atts))
@@ -276,5 +280,32 @@ func (b *SignedBeaconBlock) SetSignedExecutionPayloadBid(bid interfaces.ROSigned
 	default:
 		return fmt.Errorf("unsupported signed execution payload bid type %T", bid)
 	}
+	return nil
+}
+
+// SetAttestationsDecoupled sets the FG rows.
+func (b *SignedBeaconBlock) SetAttestationsDecoupled(atts []*eth.IndexedAttestationDecoupled) error {
+	if b.version < version.Decoupled {
+		return consensus_types.ErrNotSupported("SetAttestationsDecoupled", b.version)
+	}
+	b.block.body.attestationsDecoupled = atts
+	return nil
+}
+
+// SetAvailableAttestations sets the AC aggregates.
+func (b *SignedBeaconBlock) SetAvailableAttestations(atts []*eth.AvailableAttestation) error {
+	if b.version < version.Decoupled {
+		return consensus_types.ErrNotSupported("SetAvailableAttestations", b.version)
+	}
+	b.block.body.availableAttestations = atts
+	return nil
+}
+
+// SetSupportVotes sets the support bits.
+func (b *SignedBeaconBlock) SetSupportVotes(votes bitfield.Bitlist) error {
+	if b.version < version.Decoupled {
+		return consensus_types.ErrNotSupported("SetSupportVotes", b.version)
+	}
+	b.block.body.supportVotes = votes
 	return nil
 }

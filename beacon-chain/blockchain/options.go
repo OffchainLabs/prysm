@@ -14,6 +14,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/pqpool"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/blstoexec"
+	decoupledpool "github.com/OffchainLabs/prysm/v7/beacon-chain/operations/decoupled"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/voluntaryexits"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
@@ -126,6 +127,14 @@ func WithAttestationPool(p attestations.Pool) Option {
 func WithPQAttestationPool(p *pqpool.Pool) Option {
 	return func(s *Service) error {
 		s.cfg.PQAttPool = p
+		return nil
+	}
+}
+
+// WithDecoupledPools sets the FG and AC vote pools.
+func WithDecoupledPools(fg *decoupledpool.FGPool, votes *decoupledpool.VotePool) Option {
+	return func(s *Service) error {
+		s.cfg.DecoupledFGPool, s.cfg.DecoupledVotePool = fg, votes
 		return nil
 	}
 }

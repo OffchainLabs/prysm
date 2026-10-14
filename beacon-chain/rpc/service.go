@@ -23,6 +23,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/pqpool"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/blstoexec"
+	decoupledpool "github.com/OffchainLabs/prysm/v7/beacon-chain/operations/decoupled"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/payloadattestation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/synccommittee"
@@ -106,6 +107,8 @@ type Config struct {
 	AttestationsPool                 attestations.Pool
 	PQAttestationPool                *pqpool.Pool
 	PayloadAttestationPool           payloadattestation.PoolManager
+	DecoupledFGPool                  *decoupledpool.FGPool
+	DecoupledVotePool                *decoupledpool.VotePool
 	ExitPool                         voluntaryexits.PoolManager
 	SlashingsPool                    slashings.PoolManager
 	SyncCommitteeObjectPool          synccommittee.Pool
@@ -255,6 +258,8 @@ func NewService(ctx context.Context, cfg *Config) *Service {
 		P2P:                              s.cfg.Broadcaster,
 		BlockReceiver:                    s.cfg.BlockReceiver,
 		PayloadAttestationPool:           s.cfg.PayloadAttestationPool,
+		DecoupledFGPool:                  s.cfg.DecoupledFGPool,
+		DecoupledVotePool:                s.cfg.DecoupledVotePool,
 		PayloadAttestationReceiver:       s.cfg.PayloadAttestationReceiver,
 		ExecutionPayloadEnvelopeReceiver: s.cfg.ExecutionPayloadEnvelopeReceiver,
 		BlobReceiver:                     s.cfg.BlobReceiver,
