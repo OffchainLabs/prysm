@@ -1285,7 +1285,7 @@ func (b *BeaconBlock) AsSignRequestObject() (validatorpb.SignRequestObject, erro
 	case version.PQ:
 		return &validatorpb.SignRequest_BlockPq{BlockPq: pb.(*eth.BeaconBlockPQ)}, nil
 	case version.Decoupled:
-		return nil, consensus_types.ErrNotSupported("AsSignRequestObject", b.version)
+		return &validatorpb.SignRequest_BlockDecoupled{BlockDecoupled: pb.(*eth.BeaconBlockDecoupled)}, nil
 	default:
 		return nil, errIncorrectBlockVersion
 	}

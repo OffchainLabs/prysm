@@ -103,6 +103,11 @@ func InitializeDataMaps() {
 				&ethpb.SignedBeaconBlockHeze{Block: &ethpb.BeaconBlockHeze{Body: &ethpb.BeaconBlockBodyHeze{}}},
 			)
 		},
+		bytesutil.ToBytes4(params.BeaconConfig().DecoupledForkVersion): func() (interfaces.ReadOnlySignedBeaconBlock, error) {
+			return blocks.NewSignedBeaconBlock(
+				&ethpb.SignedBeaconBlockDecoupled{Block: &ethpb.BeaconBlockDecoupled{Body: &ethpb.BeaconBlockBodyDecoupled{}}},
+			)
+		},
 	}
 
 	// Reset our metadata map.
@@ -135,6 +140,9 @@ func InitializeDataMaps() {
 			return wrapper.WrappedMetadataV2(&ethpb.MetaDataV2{}), nil
 		},
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (metadata.Metadata, error) {
+			return wrapper.WrappedMetadataV2(&ethpb.MetaDataV2{}), nil
+		},
+		bytesutil.ToBytes4(params.BeaconConfig().DecoupledForkVersion): func() (metadata.Metadata, error) {
 			return wrapper.WrappedMetadataV2(&ethpb.MetaDataV2{}), nil
 		},
 	}
@@ -171,6 +179,9 @@ func InitializeDataMaps() {
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (ethpb.Att, error) {
 			return &ethpb.SingleAttestation{}, nil
 		},
+		bytesutil.ToBytes4(params.BeaconConfig().DecoupledForkVersion): func() (ethpb.Att, error) {
+			return &ethpb.SingleAttestation{}, nil
+		},
 	}
 
 	// Reset our aggregate attestation map.
@@ -203,6 +214,9 @@ func InitializeDataMaps() {
 			return &ethpb.SignedAggregateAttestationAndProofPQ{}, nil
 		},
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (ethpb.SignedAggregateAttAndProof, error) {
+			return &ethpb.SignedAggregateAttestationAndProofGloas{}, nil
+		},
+		bytesutil.ToBytes4(params.BeaconConfig().DecoupledForkVersion): func() (ethpb.SignedAggregateAttAndProof, error) {
 			return &ethpb.SignedAggregateAttestationAndProofGloas{}, nil
 		},
 	}
@@ -239,6 +253,9 @@ func InitializeDataMaps() {
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (ethpb.AttSlashing, error) {
 			return &ethpb.AttesterSlashingElectra{}, nil
 		},
+		bytesutil.ToBytes4(params.BeaconConfig().DecoupledForkVersion): func() (ethpb.AttSlashing, error) {
+			return &ethpb.AttesterSlashingElectra{}, nil
+		},
 	}
 
 	// Reset our light client optimistic update map.
@@ -268,6 +285,9 @@ func InitializeDataMaps() {
 			return lightclientConsensusTypes.NewEmptyOptimisticUpdateGloas(), nil
 		},
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (interfaces.LightClientOptimisticUpdate, error) {
+			return lightclientConsensusTypes.NewEmptyOptimisticUpdateGloas(), nil
+		},
+		bytesutil.ToBytes4(params.BeaconConfig().DecoupledForkVersion): func() (interfaces.LightClientOptimisticUpdate, error) {
 			return lightclientConsensusTypes.NewEmptyOptimisticUpdateGloas(), nil
 		},
 	}
@@ -301,6 +321,9 @@ func InitializeDataMaps() {
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (interfaces.LightClientFinalityUpdate, error) {
 			return lightclientConsensusTypes.NewEmptyFinalityUpdateGloas(), nil
 		},
+		bytesutil.ToBytes4(params.BeaconConfig().DecoupledForkVersion): func() (interfaces.LightClientFinalityUpdate, error) {
+			return lightclientConsensusTypes.NewEmptyFinalityUpdateGloas(), nil
+		},
 	}
 
 	DataColumnSidecarMap = map[[4]byte]func() (ssz.Unmarshaler, error){
@@ -314,6 +337,9 @@ func InitializeDataMaps() {
 			return &ethpb.DataColumnSidecarGloas{}, nil
 		},
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (ssz.Unmarshaler, error) {
+			return &ethpb.DataColumnSidecarGloas{}, nil
+		},
+		bytesutil.ToBytes4(params.BeaconConfig().DecoupledForkVersion): func() (ssz.Unmarshaler, error) {
 			return &ethpb.DataColumnSidecarGloas{}, nil
 		},
 	}
