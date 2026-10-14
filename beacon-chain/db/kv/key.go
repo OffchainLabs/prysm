@@ -108,3 +108,10 @@ func hasHezeKey(enc []byte) bool {
 	}
 	return bytes.Equal(enc[:len(hezeKey)], hezeKey)
 }
+
+func hasDecoupledKey(enc []byte) bool {
+	if len(decoupledKey) >= len(enc) {
+		return false
+	}
+	return bytes.Equal(enc[:len(decoupledKey)], decoupledKey)
+}

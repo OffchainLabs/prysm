@@ -36,6 +36,8 @@ const (
 	mainnetGloasForkEpoch = math.MaxUint64
 	// Heze Fork Epoch for mainnet config
 	mainnetHezeForkEpoch = math.MaxUint64
+	// Decoupled Fork Epoch for mainnet config
+	mainnetDecoupledForkEpoch = math.MaxUint64
 )
 
 var mainnetNetworkConfig = &NetworkConfig{
@@ -232,6 +234,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	BeaconStateGloasFieldCount:     46,
 	BeaconStatePQFieldCount:        47,
 	BeaconStateHezeFieldCount:      46,
+	BeaconStateDecoupledFieldCount: 55,
 
 	// Slasher related values.
 	WeakSubjectivityPeriod:          54000,
@@ -242,26 +245,29 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	SafetyDecay: 10,
 
 	// Fork related values.
-	GenesisEpoch:         genesisForkEpoch,
-	GenesisForkVersion:   []byte{0, 0, 0, 0},
-	AltairForkVersion:    []byte{1, 0, 0, 0},
-	AltairForkEpoch:      mainnetAltairForkEpoch,
-	BellatrixForkVersion: []byte{2, 0, 0, 0},
-	BellatrixForkEpoch:   mainnetBellatrixForkEpoch,
-	CapellaForkVersion:   []byte{3, 0, 0, 0},
-	CapellaForkEpoch:     mainnetCapellaForkEpoch,
-	DenebForkVersion:     []byte{4, 0, 0, 0},
-	DenebForkEpoch:       mainnetDenebForkEpoch,
-	ElectraForkVersion:   []byte{5, 0, 0, 0},
-	ElectraForkEpoch:     mainnetElectraForkEpoch,
-	FuluForkVersion:      []byte{6, 0, 0, 0},
-	FuluForkEpoch:        mainnetFuluForkEpoch,
-	GloasForkVersion:     []byte{7, 0, 0, 0},
-	GloasForkEpoch:       mainnetGloasForkEpoch,
-	PQForkVersion:        []byte{0xe0, 0, 0, 0},
-	PQForkEpoch:          math.MaxUint64,
-	HezeForkVersion:      []byte{8, 0, 0, 0},
-	HezeForkEpoch:        mainnetHezeForkEpoch,
+	GenesisEpoch:          genesisForkEpoch,
+	GenesisForkVersion:    []byte{0, 0, 0, 0},
+	AltairForkVersion:     []byte{1, 0, 0, 0},
+	AltairForkEpoch:       mainnetAltairForkEpoch,
+	BellatrixForkVersion:  []byte{2, 0, 0, 0},
+	BellatrixForkEpoch:    mainnetBellatrixForkEpoch,
+	CapellaForkVersion:    []byte{3, 0, 0, 0},
+	CapellaForkEpoch:      mainnetCapellaForkEpoch,
+	DenebForkVersion:      []byte{4, 0, 0, 0},
+	DenebForkEpoch:        mainnetDenebForkEpoch,
+	ElectraForkVersion:    []byte{5, 0, 0, 0},
+	ElectraForkEpoch:      mainnetElectraForkEpoch,
+	FuluForkVersion:       []byte{6, 0, 0, 0},
+	FuluForkEpoch:         mainnetFuluForkEpoch,
+	GloasForkVersion:      []byte{7, 0, 0, 0},
+	GloasForkEpoch:        mainnetGloasForkEpoch,
+	PQForkVersion:         []byte{0xe0, 0, 0, 0},
+	PQForkEpoch:           math.MaxUint64,
+	HezeForkVersion:       []byte{8, 0, 0, 0},
+	HezeForkEpoch:         mainnetHezeForkEpoch,
+	DecoupledForkVersion:  []byte{16, 0, 0, 0},
+	DecoupledForkEpoch:    mainnetDecoupledForkEpoch,
+	DecoupledTimeoutDelay: 4,
 
 	// New values introduced in Altair hard fork 1.
 	// Participation flag indices.
@@ -468,6 +474,7 @@ func FillTestVersions(c *BeaconChainConfig, b byte) {
 	c.GloasForkVersion = make([]byte, fieldparams.VersionLength)
 	c.PQForkVersion = make([]byte, fieldparams.VersionLength)
 	c.HezeForkVersion = make([]byte, fieldparams.VersionLength)
+	c.DecoupledForkVersion = make([]byte, fieldparams.VersionLength)
 
 	c.GenesisForkVersion[fieldparams.VersionLength-1] = b
 	c.AltairForkVersion[fieldparams.VersionLength-1] = b
@@ -479,6 +486,7 @@ func FillTestVersions(c *BeaconChainConfig, b byte) {
 	c.GloasForkVersion[fieldparams.VersionLength-1] = b
 	c.PQForkVersion[fieldparams.VersionLength-1] = b
 	c.HezeForkVersion[fieldparams.VersionLength-1] = b
+	c.DecoupledForkVersion[fieldparams.VersionLength-1] = b
 
 	c.GenesisForkVersion[0] = 0
 	c.AltairForkVersion[0] = 1
@@ -490,4 +498,5 @@ func FillTestVersions(c *BeaconChainConfig, b byte) {
 	c.GloasForkVersion[0] = 7
 	c.PQForkVersion[0] = 0xe0
 	c.HezeForkVersion[0] = 8
+	c.DecoupledForkVersion[0] = 16
 }

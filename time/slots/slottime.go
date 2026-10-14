@@ -76,6 +76,8 @@ func ToForkVersion(slot primitives.Slot) int {
 	switch {
 	case epoch >= params.BeaconConfig().HezeForkEpoch:
 		return version.Heze
+	case epoch >= params.BeaconConfig().DecoupledForkEpoch:
+		return version.Decoupled
 	case epoch >= params.BeaconConfig().PQForkEpoch:
 		return version.PQ
 	case epoch >= params.BeaconConfig().GloasForkEpoch:

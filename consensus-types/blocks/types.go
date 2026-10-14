@@ -1,6 +1,7 @@
 package blocks
 
 import (
+	"github.com/OffchainLabs/go-bitfield"
 	field_params "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -70,6 +71,9 @@ type BeaconBlockBody struct {
 	signedExecutionPayloadBidPQ   *eth.SignedExecutionPayloadBidPQ
 	parentExecutionRequestsPQ     *enginev1.ExecutionRequestsPQ
 	attestationProof              []byte
+	attestationsDecoupled         []*eth.IndexedAttestationDecoupled
+	availableAttestations         []*eth.AvailableAttestation
+	supportVotes                  bitfield.Bitlist
 }
 
 var _ interfaces.ReadOnlyBeaconBlockBody = &BeaconBlockBody{}

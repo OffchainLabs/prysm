@@ -291,6 +291,10 @@ func (s *Store) saveStatesEfficientInternal(ctx context.Context, tx *bolt.Tx, bl
 			if err := s.processHeze(ctx, rawType, rt[:], bucket, valIdxBkt, validatorKeys[i]); err != nil {
 				return fmt.Errorf("save Heze state: %w", err)
 			}
+		case *ethpb.BeaconStateDecoupled:
+			if err := s.processDecoupled(ctx, rawType, rt[:], bucket, valIdxBkt, validatorKeys[i]); err != nil {
+				return err
+			}
 		default:
 			return errors.New("invalid state type")
 		}
@@ -452,6 +456,23 @@ func (s *Store) processHeze(ctx context.Context, pbState *ethpb.BeaconStateHeze,
 	pbState.Validators = valEntries
 	if err := valIdxBkt.Put(rootHash, validatorKey); err != nil {
 		return fmt.Errorf("put validator index key: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) processDecoupled(ctx context.Context, pbState *ethpb.BeaconStateDecoupled, rootHash []byte, bucket, valIdxBkt *bolt.Bucket, validatorKey []byte) error {
+	valEntries := pbState.Validators
+	pbState.Validators = make([]*ethpb.Validator, 0)
+	encodedState, err := encodeContainerWithKey(version.Decoupled, pbState)
+	if err != nil {
+		return err
+	}
+	if err := bucket.Put(rootHash, encodedState); err != nil {
+		return err
+	}
+	pbState.Validators = valEntries
+	if err := valIdxBkt.Put(rootHash, validatorKey); err != nil {
+		return err
 	}
 	return nil
 }
@@ -642,6 +663,19 @@ func (s *Store) unmarshalState(_ context.Context, enc []byte, validatorEntries [
 			return nil, errors.Wrap(err, "failed to unmarshal encoding for PQ")
 		}
 		return statenative.NewUnsafe(container)
+	case hasDecoupledKey(enc):
+		protoState := &ethpb.BeaconStateDecoupled{}
+		if err := protoState.UnmarshalSSZ(enc[len(decoupledKey):]); err != nil {
+			return nil, errors.Wrap(err, "failed to unmarshal encoding for Decoupled")
+		}
+		ok, err := s.isStateValidatorMigrationOver()
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			protoState.Validators = validatorEntries
+		}
+		return statenative.NewUnsafe(protoState)
 	case hasGloasKey(enc):
 		container := &ethpb.BeaconStateGloas{}
 		if err := container.UnmarshalSSZ(enc[len(gloasKey):]); err != nil {

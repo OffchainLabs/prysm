@@ -3,6 +3,7 @@
 package mock
 
 import (
+	"github.com/OffchainLabs/go-bitfield"
 	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"google.golang.org/protobuf/proto"
 
@@ -290,6 +291,18 @@ func (b *BeaconBlockBody) ExecutionPayloadBid() (interfaces.ROExecutionPayloadBi
 }
 
 func (b *BeaconBlockBody) ParentExecutionRequests() (*enginev1.ExecutionRequestsGloas, error) {
+	panic("implement me")
+}
+
+func (b *BeaconBlockBody) AttestationsDecoupled() ([]*eth.IndexedAttestationDecoupled, error) {
+	panic("implement me")
+}
+
+func (b *BeaconBlockBody) AvailableAttestations() ([]*eth.AvailableAttestation, error) {
+	panic("implement me")
+}
+
+func (b *BeaconBlockBody) SupportVotes() (bitfield.Bitlist, error) {
 	panic("implement me")
 }
 

@@ -72,6 +72,7 @@ func E2EMainnetTestConfig() *BeaconChainConfig {
 	e2eConfig.FuluForkVersion = []byte{6, 0, 0, 254}
 	e2eConfig.GloasForkVersion = []byte{7, 0, 0, 254}
 	e2eConfig.PQForkVersion = []byte{0xe0, 0, 0, 254}
+	e2eConfig.DecoupledForkVersion = []byte{16, 0, 0, 254}
 	e2eConfig.HezeForkVersion = []byte{8, 0, 0, 254}
 
 	// Deneb changes.

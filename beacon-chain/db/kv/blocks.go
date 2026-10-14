@@ -1218,6 +1218,11 @@ func unmarshalBlock(_ context.Context, enc []byte) (interfaces.ReadOnlySignedBea
 		if err := rawBlock.UnmarshalSSZ(enc[len(hezeKey):]); err != nil {
 			return nil, errors.Wrap(err, "could not unmarshal Heze block")
 		}
+	case hasDecoupledKey(enc):
+		rawBlock = &ethpb.SignedBeaconBlockDecoupled{}
+		if err := rawBlock.UnmarshalSSZ(enc[len(decoupledKey):]); err != nil {
+			return nil, errors.Wrap(err, "could not unmarshal Decoupled block")
+		}
 	default:
 		// Marshal block bytes to phase 0 beacon block.
 		rawBlock = &ethpb.SignedBeaconBlock{}
@@ -1254,6 +1259,10 @@ func keyForBlock(blk interfaces.ReadOnlySignedBeaconBlock) ([]byte, error) {
 
 	if v == version.PQ {
 		return pqKey, nil
+	}
+
+	if v >= version.Decoupled {
+		return decoupledKey, nil
 	}
 
 	if v >= version.Gloas {

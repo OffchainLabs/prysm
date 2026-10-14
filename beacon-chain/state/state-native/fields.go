@@ -115,6 +115,18 @@ var (
 		types.PTCWindow,
 	}
 
+	decoupledAdditionalFields = []types.FieldIndex{
+		types.Height,
+		types.Entry,
+		types.TargetParticipation,
+		types.Progress,
+		types.JustifiedHeight,
+		types.Justified,
+		types.FinalizedHeight,
+		types.Finalized,
+		types.PendingFinality,
+	}
+
 	gloasProgressiveSchema *ProgressiveStateSchema
 	gloasFields            []types.FieldIndex
 
@@ -123,6 +135,9 @@ var (
 
 	hezeProgressiveSchema *ProgressiveStateSchema
 	hezeFields            []types.FieldIndex
+
+	decoupledProgressiveSchema *ProgressiveStateSchema
+	decoupledFields            []types.FieldIndex
 )
 
 func init() {
@@ -177,6 +192,16 @@ func init() {
 		panic(err)
 	}
 	hezeFields = hezeProgressiveSchema.fields
+
+	decoupledProgressiveSchema, err = newProgressiveStateFieldsSchema(
+		slices.Concat(gloasFields, decoupledAdditionalFields),
+		nil,
+		params.BeaconConfig().BeaconStateDecoupledFieldCount,
+	)
+	if err != nil {
+		panic(err)
+	}
+	decoupledFields = decoupledProgressiveSchema.fields
 }
 
 func ProgressiveStateSchemaForVersion(v int) (*ProgressiveStateSchema, bool) {
@@ -187,6 +212,8 @@ func ProgressiveStateSchemaForVersion(v int) (*ProgressiveStateSchema, bool) {
 		return pqProgressiveSchema, true
 	case version.Heze:
 		return hezeProgressiveSchema, true
+	case version.Decoupled:
+		return decoupledProgressiveSchema, true
 	default:
 		return nil, false
 	}

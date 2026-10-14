@@ -120,6 +120,8 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.MaxAttesterSlashingSizePQ = 2228504
 	minimalConfig.HezeForkVersion = []byte{8, 0, 0, 1}
 	minimalConfig.HezeForkEpoch = minimalConfig.FarFutureEpoch
+	minimalConfig.DecoupledForkVersion = []byte{16, 0, 0, 1}
+	minimalConfig.DecoupledForkEpoch = minimalConfig.FarFutureEpoch
 
 	minimalConfig.SyncCommitteeSize = 32
 	minimalConfig.InactivityScoreBias = 4

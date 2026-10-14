@@ -94,6 +94,10 @@ func NewSignedBeaconBlock(i any) (interfaces.SignedBeaconBlock, error) {
 		return initSignedBlockFromProtoHeze(b.Heze)
 	case *eth.SignedBeaconBlockHeze:
 		return initSignedBlockFromProtoHeze(b)
+	case *eth.GenericSignedBeaconBlock_Decoupled:
+		return initSignedBlockFromProtoDecoupled(b.Decoupled)
+	case *eth.SignedBeaconBlockDecoupled:
+		return initSignedBlockFromProtoDecoupled(b)
 	default:
 		return nil, errors.Wrapf(ErrUnsupportedSignedBeaconBlock, "unable to create block from type %T", i)
 	}
@@ -162,6 +166,10 @@ func NewBeaconBlock(i any) (interfaces.ReadOnlyBeaconBlock, error) {
 		return initBlockFromProtoHeze(b.Heze)
 	case *eth.BeaconBlockHeze:
 		return initBlockFromProtoHeze(b)
+	case *eth.GenericBeaconBlock_Decoupled:
+		return initBlockFromProtoDecoupled(b.Decoupled)
+	case *eth.BeaconBlockDecoupled:
+		return initBlockFromProtoDecoupled(b)
 	default:
 		return nil, errors.Wrapf(errUnsupportedBeaconBlock, "unable to create block from type %T", i)
 	}
@@ -198,6 +206,8 @@ func NewBeaconBlockBody(i any) (interfaces.ReadOnlyBeaconBlockBody, error) {
 		return initBlockBodyFromProtoGloas(b)
 	case *eth.BeaconBlockBodyHeze:
 		return initBlockBodyFromProtoHeze(b)
+	case *eth.BeaconBlockBodyDecoupled:
+		return initBlockBodyFromProtoDecoupled(b)
 	default:
 		return nil, errors.Wrapf(errUnsupportedBeaconBlockBody, "unable to create block body from type %T", i)
 	}
@@ -308,6 +318,12 @@ func BuildSignedBeaconBlock(blk interfaces.ReadOnlyBeaconBlock, signature []byte
 			return nil, errIncorrectBlockVersion
 		}
 		return NewSignedBeaconBlock(&eth.SignedBeaconBlockHeze{Block: pb, Signature: signature})
+	case version.Decoupled:
+		pb, ok := pb.(*eth.BeaconBlockDecoupled)
+		if !ok {
+			return nil, errIncorrectBlockVersion
+		}
+		return NewSignedBeaconBlock(&eth.SignedBeaconBlockDecoupled{Block: pb, Signature: signature})
 	default:
 		return nil, errUnsupportedBeaconBlock
 	}
@@ -677,7 +693,7 @@ func BuildSignedBeaconBlockFromExecutionPayload(blk interfaces.ReadOnlySignedBea
 			},
 			Signature: sig[:],
 		}
-	case version.Gloas, version.PQ, version.Heze:
+	case version.Gloas, version.PQ, version.Decoupled, version.Heze:
 		return nil, errors.Wrap(errUnsupportedBeaconBlock, "post-gloas blocks are not supported in this function")
 	default:
 		return nil, errors.New("Block not of known type")

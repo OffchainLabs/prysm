@@ -43,6 +43,7 @@ func HoleskyConfig() *BeaconChainConfig {
 	cfg.FuluForkVersion = []byte{0x07, 0x1, 0x70, 0x0}
 	cfg.GloasForkVersion = []byte{0x08, 0x1, 0x70, 0x0}
 	cfg.PQForkVersion = []byte{0xe0, 0x1, 0x70, 0x0}
+	cfg.DecoupledForkVersion = []byte{0xd0, 0x1, 0x70, 0x0}
 	cfg.HezeForkVersion = []byte{0x09, 0x1, 0x70, 0x0}
 	cfg.TerminalTotalDifficulty = "0"
 	cfg.DepositContractAddress = "0x4242424242424242424242424242424242424242"

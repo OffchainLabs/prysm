@@ -16,6 +16,7 @@ const (
 	Fulu
 	Gloas
 	PQ
+	Decoupled
 	Heze
 )
 
@@ -29,6 +30,7 @@ var versionToString = map[int]string{
 	Fulu:      "fulu",
 	Gloas:     "gloas",
 	PQ:        "pq",
+	Decoupled: "decoupled",
 	Heze:      "heze",
 }
 
@@ -40,7 +42,8 @@ var supportedVersions []int
 // unsupportedVersions contains fork versions that exist in the enums but are not yet
 // enabled on any supported network. These versions are removed from All().
 var unsupportedVersions = map[int]struct{}{
-	Heze: {},
+	Decoupled: {},
+	Heze:      {},
 }
 
 // ErrUnrecognizedVersionName means a string does not match the list of canonical version names.
