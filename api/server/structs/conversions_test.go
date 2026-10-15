@@ -658,6 +658,35 @@ func TestBeaconStateHezeFromConsensus(t *testing.T) {
 	got, err := BeaconStateHezeFromConsensus(st)
 	require.NoError(t, err)
 	require.Equal(t, "0x0180", got.LatestExecutionPayloadBid.InclusionListBits)
+
+	// EIP-8015 removes the eth1 fields from the Heze state.
+	encoded, err := json.Marshal(got)
+	require.NoError(t, err)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(encoded, &fields))
+	for _, field := range []string{"eth1_data", "eth1_data_votes", "eth1_deposit_index", "deposit_requests_start_index"} {
+		_, present := fields[field]
+		require.Equal(t, false, present, field)
+	}
+}
+
+func TestBeaconStateGloasFromConsensus_PreservesEth1Fields(t *testing.T) {
+	state, err := util.NewBeaconStateGloas()
+	require.NoError(t, err)
+	converted, err := BeaconStateGloasFromConsensus(state)
+	require.NoError(t, err)
+	encoded, err := json.Marshal(converted)
+	require.NoError(t, err)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(encoded, &fields))
+	for _, field := range []string{"eth1_data", "eth1_data_votes", "eth1_deposit_index", "deposit_requests_start_index"} {
+		_, present := fields[field]
+		require.Equal(t, true, present, field)
+	}
+	var bid map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(fields["latest_execution_payload_bid"], &bid))
+	_, present := bid["inclusion_list_bits"]
+	require.Equal(t, false, present)
 }
 
 func TestBeaconBlock_ToConsensus_NilListElements(t *testing.T) {
