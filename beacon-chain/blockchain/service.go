@@ -73,8 +73,6 @@ type Service struct {
 	dataColumnStorage              *filesystem.DataColumnStorage
 	slasherEnabled                 bool
 	decoupledSynced                bool
-	decoupledJoined                bool
-	decoupledSourceOK              bool
 	lcStore                        *lightClient.Store
 	startWaitingDataColumnSidecars chan bool // for testing purposes only
 	syncCommitteeHeadState         *cache.SyncCommitteeHeadStateCache

@@ -121,7 +121,7 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.HezeForkVersion = []byte{8, 0, 0, 1}
 	minimalConfig.HezeForkEpoch = minimalConfig.FarFutureEpoch
 	minimalConfig.DecoupledForkVersion = []byte{16, 0, 0, 1}
-	minimalConfig.DecoupledForkEpoch = minimalConfig.FarFutureEpoch
+	minimalConfig.DecoupledForkEpoch = 3 // DEVNET ONLY, do not commit
 
 	minimalConfig.SyncCommitteeSize = 32
 	minimalConfig.InactivityScoreBias = 4
