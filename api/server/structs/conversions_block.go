@@ -274,6 +274,8 @@ func SignedBeaconBlockMessageJsoner(block interfaces.ReadOnlySignedBeaconBlock) 
 		return SignedBeaconBlockPQFromConsensus(pbStruct), nil
 	case *eth.SignedBeaconBlockHeze:
 		return SignedBeaconBlockHezeFromConsensus(pbStruct)
+	case *eth.SignedBeaconBlockDecoupled:
+		return SignedBeaconBlockDecoupledFromConsensus(pbStruct)
 	default:
 		return nil, ErrUnsupportedConversion
 	}
