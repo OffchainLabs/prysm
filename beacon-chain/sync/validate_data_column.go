@@ -321,6 +321,8 @@ func (s *Service) processDataColumnLogs() {
 
 	for {
 		select {
+		case <-s.ctx.Done():
+			return
 		case col := <-s.dataColumnLogCh:
 			cols := slotStats[col.root]
 			cols = append(cols, col)
