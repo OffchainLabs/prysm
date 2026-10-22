@@ -186,6 +186,10 @@ var (
 		Name:  "enable-fast-confirmation",
 		Usage: "Enables the fast confirmation rule (FCR) for rapid block confirmation under synchrony assumptions.",
 	}
+	enableDataColumnCacheSnapshot = &cli.BoolFlag{
+		Name:  "enable-data-column-cache-snapshot",
+		Usage: "Writes the data column filesystem cache to disk at graceful shutdown, and loads it at the next startup instead of walking the whole data column storage.",
+	}
 	EnableStateDiff = &cli.BoolFlag{
 		Name:  "enable-state-diff",
 		Usage: "Enables the state diff feature.",
@@ -313,6 +317,7 @@ var BeaconChainFlags = combinedFlags([]cli.Flag{
 	EnableDiscoveryReboot,
 	enableExperimentalAttestationPool,
 	enableFastConfirmation,
+	enableDataColumnCacheSnapshot,
 	EnableStateDiff,
 	EnableArchive,
 	reorgLatePayloads,
