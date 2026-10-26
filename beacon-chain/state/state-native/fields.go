@@ -142,15 +142,8 @@ func init() {
 	gloasFields = gloasProgressiveSchema.fields
 
 	hezeProgressiveSchema, err = newProgressiveStateFieldsSchema(
-		slices.Concat(
-			altairFields,
-			[]types.FieldIndex{types.LatestBlockHash},
-			withdrawalAndHistoricalSummaryFields,
-			electraAdditionalFields,
-			[]types.FieldIndex{types.ProposerLookahead},
-			gloasAdditionalFields,
-		),
-		nil,
+		gloasFields,
+		[]types.FieldIndex{types.Eth1Data, types.Eth1DataVotes, types.Eth1DepositIndex, types.DepositRequestsStartIndex},
 		params.BeaconConfig().BeaconStateHezeFieldCount,
 	)
 	if err != nil {
