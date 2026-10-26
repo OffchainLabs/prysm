@@ -262,7 +262,6 @@ func hezeGenesisBlock(root [fieldparams.RootLength]byte, latestBid *ethpb.Execut
 		StateRoot:  g.StateRoot,
 		Body: &ethpb.BeaconBlockBodyHeze{
 			RandaoReveal:              g.Body.RandaoReveal,
-			Eth1Data:                  g.Body.Eth1Data,
 			Graffiti:                  g.Body.Graffiti,
 			SyncAggregate:             g.Body.SyncAggregate,
 			SignedExecutionPayloadBid: g.Body.SignedExecutionPayloadBid,
