@@ -163,9 +163,21 @@ func (d *dutyStoreData) setFromContainer(container *ethpb.ValidatorDutiesContain
 		if duty == nil {
 			continue
 		}
-		d.nextDuties[bytesutil.ToBytes48(duty.PublicKey)] = duty
-		if duty.IsSyncCommittee {
-			d.syncNextMap[duty.ValidatorIndex] = true
+		pk := bytesutil.ToBytes48(duty.PublicKey)
+		d.nextDuties[pk] = duty
+		if !duty.IsSyncCommittee {
+			continue
+		}
+		d.syncNextMap[duty.ValidatorIndex] = true
+		// Roles are read off current-epoch rows, and the last slot's sync message
+		// belongs to the next epoch's committee. An exited validator whose committee
+		// starts at the boundary has no duty this epoch, hence no row: give it one.
+		if _, ok := d.currentDuties[pk]; !ok && duty.Status == ethpb.ValidatorStatus_EXITED {
+			d.currentDuties[pk] = &ethpb.ValidatorDuty{
+				PublicKey:      duty.PublicKey,
+				ValidatorIndex: duty.ValidatorIndex,
+				Status:         duty.Status,
+			}
 		}
 	}
 

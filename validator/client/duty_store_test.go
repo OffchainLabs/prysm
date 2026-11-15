@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
+	"github.com/OffchainLabs/prysm/v7/testing/require"
 )
 
 func testDutyStore(current ...*ethpb.ValidatorDuty) *dutyStore {
@@ -205,6 +206,53 @@ func TestDutyStore_WriteSkipsNilDuties(t *testing.T) {
 	snap := ds.snapshot()
 	assert.Equal(t, 1, snap.currentDutyCount())
 	assert.Equal(t, 0, snap.nextDutyCount())
+}
+
+// Roles are read off current-epoch rows, and the last slot of an epoch signs for
+// the next epoch's sync committee: an exited validator joining it needs a row.
+func TestDutyStore_ExitedNextSyncCommitteeMemberGetsCurrentRow(t *testing.T) {
+	pkBoth := bytesutil.PadTo([]byte{1}, 48)
+	pkJoining := bytesutil.PadTo([]byte{2}, 48)
+	pkExitedNoSeat := bytesutil.PadTo([]byte{3}, 48)
+	pkActiveNextOnly := bytesutil.PadTo([]byte{4}, 48)
+
+	ds := &dutyStore{}
+	{
+		var data dutyStoreData
+		data.setFromContainer(&ethpb.ValidatorDutiesContainer{
+			CurrentEpochDuties: []*ethpb.ValidatorDuty{
+				{PublicKey: pkBoth, ValidatorIndex: 1, AttesterSlot: 5, CommitteeLength: 64, Status: ethpb.ValidatorStatus_ACTIVE},
+			},
+			NextEpochDuties: []*ethpb.ValidatorDuty{
+				{PublicKey: pkBoth, ValidatorIndex: 1, AttesterSlot: 40, CommitteeLength: 64, IsSyncCommittee: true, Status: ethpb.ValidatorStatus_ACTIVE},
+				{PublicKey: pkJoining, ValidatorIndex: 2, IsSyncCommittee: true, Status: ethpb.ValidatorStatus_EXITED},
+				{PublicKey: pkExitedNoSeat, ValidatorIndex: 3, Status: ethpb.ValidatorStatus_EXITED},
+				{PublicKey: pkActiveNextOnly, ValidatorIndex: 4, AttesterSlot: 41, CommitteeLength: 64, IsSyncCommittee: true, Status: ethpb.ValidatorStatus_ACTIVE},
+			},
+		})
+		ds.write(data)
+	}
+
+	// The joining member gets a row holding no duty for the current epoch.
+	d, ok := ds.currentDuty(bytesutil.ToBytes48(pkJoining))
+	require.Equal(t, true, ok)
+	assert.Equal(t, primitives.ValidatorIndex(2), d.ValidatorIndex)
+	assert.Equal(t, ethpb.ValidatorStatus_EXITED, d.Status)
+	assert.Equal(t, false, d.IsSyncCommittee)
+	assert.Equal(t, false, ds.isSyncCommittee(2))
+	assert.Equal(t, true, ds.isNextSyncCommittee(2))
+
+	// An existing row is left alone. No seat means no row, and neither does a
+	// next-epoch duty of a validator that has not exited.
+	d, ok = ds.currentDuty(bytesutil.ToBytes48(pkBoth))
+	require.Equal(t, true, ok)
+	assert.Equal(t, primitives.Slot(5), d.AttesterSlot)
+	_, ok = ds.currentDuty(bytesutil.ToBytes48(pkExitedNoSeat))
+	assert.Equal(t, false, ok)
+	_, ok = ds.currentDuty(bytesutil.ToBytes48(pkActiveNextOnly))
+	assert.Equal(t, false, ok)
+	assert.Equal(t, 2, ds.snapshot().currentDutyCount())
+	assert.Equal(t, 4, ds.snapshot().nextDutyCount())
 }
 
 func TestDutyStoreData_CanPromote(t *testing.T) {

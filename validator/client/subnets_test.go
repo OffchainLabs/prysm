@@ -47,6 +47,40 @@ func (s *stubAggregatorSelector) SyncCommitteeSelectionProofs(context.Context, p
 	return nil, nil
 }
 
+// refreshCountingSelector counts the selection proof refreshes.
+type refreshCountingSelector struct {
+	*stubAggregatorSelector
+	refreshes int
+}
+
+func (s *refreshCountingSelector) RefreshSelectionProofs(context.Context) error {
+	s.refreshes++
+	return nil
+}
+
+// With no attester among the duties there is nothing to subscribe to: no selection
+// proof is prepared and no request is sent, as the beacon node rejects an empty one.
+func TestSubscribeToSubnets_NoAttesterDuty(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	// No expectation: gomock fails the test on a SubscribeCommitteeSubnets call.
+	client := validatormock.NewMockValidatorClient(ctrl)
+	selector := &refreshCountingSelector{stubAggregatorSelector: &stubAggregatorSelector{}}
+	v := &validator{validatorClient: client, aggSelector: selector}
+
+	// An exited validator serving out its sync committee seat.
+	exited := &ethpb.ValidatorDuty{
+		PublicKey:       make([]byte, fieldparams.BLSPubkeyLength),
+		ValidatorIndex:  7,
+		IsSyncCommittee: true,
+		Status:          ethpb.ValidatorStatus_EXITED,
+	}
+	require.NoError(t, v.subscribeToSubnets(t.Context(), &ethpb.ValidatorDutiesContainer{
+		CurrentEpochDuties: []*ethpb.ValidatorDuty{exited},
+		NextEpochDuties:    []*ethpb.ValidatorDuty{exited},
+	}))
+	require.Equal(t, 0, selector.refreshes)
+}
+
 // Regression test for the bug where subscribeToSubnets cached isAggregator
 // per (slot, committee). Two validators sharing the same (slot, committee)
 // have independent aggregator outcomes because the selection proof is a BLS
