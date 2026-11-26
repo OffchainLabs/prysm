@@ -3,12 +3,14 @@ package sync
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	p2ptypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
@@ -17,12 +19,14 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/crypto/rand"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/libp2p/go-libp2p/core/network"
 )
 
@@ -219,4 +223,133 @@ func TestFetchAndQueuePayloadEnvelopesForRoots_SkipsRootAlreadyInDB(t *testing.T
 	r.fetchAndQueuePayloadEnvelopesForRoots(t.Context(), p2.PeerID(), p2ptypes.BeaconBlockByRootsReq{root})
 
 	assert.Equal(t, 0, len(r.pendingPayloadEnvelopes))
+}
+
+// setupGloasEnvelopeFetch sets Fulu and Gloas at genesis and returns a service on p1, connected to p2.
+func setupGloasEnvelopeFetch(t *testing.T) (*Service, *p2ptest.TestP2P) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig()
+	cfg.FuluForkEpoch = 0
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+	params.BeaconConfig().InitializeForkSchedule()
+
+	p1, p2 := p2ptest.NewTestP2P(t), p2ptest.NewTestP2P(t)
+	p1.Connect(p2)
+	return newEnvelopeFetchService(t, p1), p2
+}
+
+// serveEnvelopesByRoot answers p2's envelope requests by root with an envelope for every requested
+// root, and returns the requests p2 received.
+func serveEnvelopesByRoot(t *testing.T, p2 *p2ptest.TestP2P) func() []p2ptypes.ExecutionPayloadEnvelopesByRootReq {
+	var mu sync.Mutex
+	var reqs []p2ptypes.ExecutionPayloadEnvelopesByRootReq
+	protocolID := fmt.Sprintf("%s/ssz_snappy", p2p.RPCExecutionPayloadEnvelopesByRootTopicV1)
+	p2.SetStreamHandler(protocolID, func(stream network.Stream) {
+		req := new(p2ptypes.ExecutionPayloadEnvelopesByRootReq)
+		assert.NoError(t, p2.Encoding().DecodeWithMaxLength(stream, req))
+		mu.Lock()
+		reqs = append(reqs, *req)
+		mu.Unlock()
+		for _, root := range *req {
+			assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), makeSignedEnvelope(root, 1)))
+		}
+		assert.NoError(t, stream.CloseWrite())
+	})
+	return func() []p2ptypes.ExecutionPayloadEnvelopesByRootReq {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]p2ptypes.ExecutionPayloadEnvelopesByRootReq(nil), reqs...)
+	}
+}
+
+// Post-Gloas: a root whose envelope is pending with its signature checked (it came by gossip, or
+// from segments, before its block) is filtered out too. A request by root would bring at best the
+// same builder's envelope again, which the pending queue drops.
+func TestFetchAndQueuePayloadEnvelopesForRoots_SkipsRootWithCheckedPendingEnvelope(t *testing.T) {
+	r, p2 := setupGloasEnvelopeFetch(t)
+	requests := serveEnvelopesByRoot(t, p2)
+
+	pendingRoot, otherRoot := [32]byte{0xCD}, [32]byte{0xCE}
+	pending, err := blocks.WrappedROSignedExecutionPayloadEnvelope(makeSignedEnvelope(pendingRoot, 1))
+	require.NoError(t, err)
+	r.pendingPayloadEnvelopes[pendingRoot] = map[uint64]interfaces.ROSignedExecutionPayloadEnvelope{0: pending}
+
+	before := counterValue(t, envelopesFetchedByRootCounter)
+	r.fetchAndQueuePayloadEnvelopesForRoots(t.Context(), p2.PeerID(), p2ptypes.BeaconBlockByRootsReq{pendingRoot, otherRoot})
+
+	require.Equal(t, fmt.Sprintf("%x", []p2ptypes.ExecutionPayloadEnvelopesByRootReq{{otherRoot}}), fmt.Sprintf("%x", requests()))
+	require.Equal(t, before+1, counterValue(t, envelopesFetchedByRootCounter), "only the other root's envelope is fetched")
+	r.pendingEnvelopeLock.RLock()
+	defer r.pendingEnvelopeLock.RUnlock()
+	assert.Equal(t, pending, r.pendingPayloadEnvelopes[pendingRoot][0], "the checked envelope stays")
+}
+
+// Post-Gloas: a pending entry that a request by root queued unverified, or a malformed one, holds
+// no checked envelope, so its root is still requested.
+func TestFetchAndQueuePayloadEnvelopesForRoots_RequestsRootWithoutCheckedPendingEnvelope(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		entry func(r *Service, root [32]byte)
+	}{
+		{"fetched unverified", func(r *Service, root [32]byte) {
+			env, err := blocks.WrappedROSignedExecutionPayloadEnvelope(makeSignedEnvelope(root, 1))
+			require.NoError(t, err)
+			r.pendingEnvelopeLock.Lock()
+			defer r.pendingEnvelopeLock.Unlock()
+			r.pendingPayloadEnvelopes[root] = map[uint64]interfaces.ROSignedExecutionPayloadEnvelope{0: env}
+			r.markFetchedEnvelope(root, 0, env)
+		}},
+		{"malformed", func(r *Service, root [32]byte) {
+			r.pendingPayloadEnvelopes[root] = map[uint64]interfaces.ROSignedExecutionPayloadEnvelope{0: nil}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, p2 := setupGloasEnvelopeFetch(t)
+			requests := serveEnvelopesByRoot(t, p2)
+			root := [32]byte{0xCF}
+			tc.entry(r, root)
+
+			r.fetchAndQueuePayloadEnvelopesForRoots(t.Context(), p2.PeerID(), p2ptypes.BeaconBlockByRootsReq{root})
+
+			require.Equal(t, fmt.Sprintf("%x", []p2ptypes.ExecutionPayloadEnvelopesByRootReq{{root}}), fmt.Sprintf("%x", requests()))
+		})
+	}
+}
+
+// The path of an envelope that arrives before its block: the pending envelope asks for its block by
+// root (sendBatchRootRequest), and each try of that request runs the optimistic envelope request
+// beside it. A peer that doesn't have the block yet makes every try repeat. None of those tries may
+// ask for the envelope the node holds.
+func TestSendBatchRootRequest_NoEnvelopeRequestForCheckedPendingEnvelope(t *testing.T) {
+	r, p2 := setupGloasEnvelopeFetch(t)
+	requests := serveEnvelopesByRoot(t, p2)
+	chain, ok := r.cfg.chain.(*mock.ChainService)
+	require.Equal(t, true, ok)
+	chain.FinalizedCheckPoint = &ethpb.Checkpoint{}
+	r.cfg.p2p.Peers().SetConnectionState(p2.PeerID(), peers.Connected)
+	r.cfg.p2p.Peers().SetChainState(p2.PeerID(), &ethpb.StatusV2{})
+
+	root := [32]byte{0xEE}
+	pending, err := blocks.WrappedROSignedExecutionPayloadEnvelope(makeSignedEnvelope(root, 1))
+	require.NoError(t, err)
+	r.pendingPayloadEnvelopes[root] = map[uint64]interfaces.ROSignedExecutionPayloadEnvelope{0: pending}
+
+	// The peer answers the block request with no block: it doesn't have it yet.
+	topic, err := p2p.TopicFromMessage(p2p.BeaconBlocksByRootsMessageName, slots.ToEpoch(r.cfg.clock.CurrentSlot()))
+	require.NoError(t, err)
+	var blockRequests atomic.Int32
+	p2.SetStreamHandler(topic+p2.Encoding().ProtocolSuffix(), func(stream network.Stream) {
+		blockRequests.Add(1)
+		req := new(p2ptypes.BeaconBlockByRootsReq)
+		assert.NoError(t, p2.Encoding().DecodeWithMaxLength(stream, req))
+		assert.NoError(t, stream.Close())
+	})
+
+	before := counterValue(t, envelopesFetchedByRootCounter)
+	require.NoError(t, r.sendBatchRootRequest(t.Context(), [][32]byte{root}, rand.NewGenerator()))
+
+	require.Equal(t, int32(numOfTries), blockRequests.Load(), "every try asks for the block")
+	require.Equal(t, 0, len(requests()), "no try asks for the pending envelope")
+	require.Equal(t, before, counterValue(t, envelopesFetchedByRootCounter))
 }

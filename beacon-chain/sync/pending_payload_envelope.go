@@ -147,6 +147,21 @@ func (s *Service) isFetchedEnvelope(root [32]byte, builder uint64, env interface
 	return ok && marked.Proto() == env.Proto()
 }
 
+// hasCheckedPendingEnvelope reports whether root's pending entries hold a well-formed envelope whose
+// signature was checked: one that came by gossip or from segments before its block, not one that a
+// request by root queued unverified. A request by root would bring at best the same builder's
+// envelope again, which the queue drops. It takes pendingEnvelopeLock.
+func (s *Service) hasCheckedPendingEnvelope(root [32]byte) bool {
+	s.pendingEnvelopeLock.RLock()
+	defer s.pendingEnvelopeLock.RUnlock()
+	for builder, entry := range s.pendingPayloadEnvelopes[root] {
+		if _, wellFormed := pendingEnvelopeOf(entry); wellFormed && !s.isFetchedEnvelope(root, builder, entry) {
+			return true
+		}
+	}
+	return false
+}
+
 // forgetFetchedEnvelope drops the mark of root and builder's pending entry, which has left the
 // queue or been replaced. The caller holds pendingEnvelopeLock.
 func (s *Service) forgetFetchedEnvelope(root [32]byte, builder uint64) {

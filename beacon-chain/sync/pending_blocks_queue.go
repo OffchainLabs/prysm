@@ -497,9 +497,12 @@ func (s *Service) fetchAndQueuePayloadEnvelopesForRoots(
 		return
 	}
 
+	// An envelope the node already holds is not asked for again: one in the database, or one that
+	// came before its block and waits with its signature checked (that envelope is why its block is
+	// being requested).
 	var envelopeRoots p2ptypes.ExecutionPayloadEnvelopesByRootReq
 	for _, root := range roots {
-		if s.cfg.beaconDB.HasExecutionPayloadEnvelope(ctx, root) {
+		if s.cfg.beaconDB.HasExecutionPayloadEnvelope(ctx, root) || s.hasCheckedPendingEnvelope(root) {
 			continue
 		}
 		envelopeRoots = append(envelopeRoots, root)
