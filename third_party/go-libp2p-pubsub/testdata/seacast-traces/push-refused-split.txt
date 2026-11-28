@@ -1,0 +1,21 @@
+# Recovery from a full queue for a push (seacast_trace_test.go, TestSeacastTracePushRecovery/push-refused-split).
+# Roles: messages by their first sight in the trace (a, b, ...). The case's lines are S's sends to P.
+# the case: the same push, the router's steps split at the refusal, nothing between; the writer held
+admit ihave:1
+admit ihave:1
+admit ihave:1
+admit ihave:1
+occupancy 4 of 4
+the queue's push: rpc queue full
+drop msg:a
+owed answers [], offers [0]; occupancy 4 of 4
+unpushed 1, offers owed 1
+# the held write ends, and the writer runs
+written ihave:1
+written ihave:1 ihave:1
+written ihave:1
+written ihave:1
+written ihave:1
+admit msg:a
+written msg:a
+P holds 1 chunks; offers sent 1

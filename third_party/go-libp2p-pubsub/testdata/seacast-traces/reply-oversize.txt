@@ -1,0 +1,29 @@
+# A reply admitted in part (seacast_trace_test.go, TestSeacastTraceReplyInPart/reply-oversize).
+# Roles: a is the answer the answer map gave first, b its sibling. An owed answer goes back
+# into the queue inside the queue (requeueOwedAnswersLocked), which the tracer doesn't see: it
+# has no admit line before it is written.
+# the case: one free place, the writer held; a size limit below one answer (1500 bytes)
+admit ihave:1
+admit ihave:1
+admit ihave:1
+admit ihave:1
+admit ihave:1
+admit ihave:1
+admit ihave:1
+occupancy 7 of 8
+admit empty
+drop msg:a
+drop msg:b
+drop iwant:1
+owed answers []; occupancy 8 of 8
+answers owed (counter) 0
+# the held write ends, and the writer runs
+written ihave:1
+written ihave:1
+written ihave:1
+written ihave:1
+written ihave:1
+written ihave:1
+written ihave:1
+written ihave:1
+written empty

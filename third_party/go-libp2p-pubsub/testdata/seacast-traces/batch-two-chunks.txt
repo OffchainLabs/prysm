@@ -1,0 +1,18 @@
+# Recovery from a full queue for a push (seacast_trace_test.go, TestSeacastTracePushRecovery/batch-two-chunks).
+# Roles: messages by their first sight in the trace (a, b, ...). The case's lines are S's sends to P.
+# the case: two chunks in one RPC to P, a place for the lead holding and one data place; the writer held
+admit ihave:1
+admit ihave:1
+occupancy 2 of 4
+admit idontwant:1
+admit msg:a msg:b
+batch admitted whole to 1 peers
+owed answers [], offers []; occupancy 4 of 4
+unpushed 0, offers owed 0
+# the held write ends, and the writer runs
+written ihave:1
+written idontwant:1
+written ihave:1
+written ihave:1
+written msg:a msg:b
+P holds 2 chunks; offers sent 0
