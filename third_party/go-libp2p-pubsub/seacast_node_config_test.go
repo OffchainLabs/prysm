@@ -2,10 +2,13 @@ package pubsub
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	core "github.com/cskiraly/seacast-go"
 	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 // seacastNodeRouters are routers on hosts with the SEACAST node, one path topic, seg/col/0.
@@ -23,8 +26,45 @@ func seacastNodeRouters(ctx context.Context, hosts []host.Host) []*PubSub {
 	})
 }
 
+var _ core.GossipTargets[peer.ID] = (*nodeBinding)(nil)
+
+// TestSeacastNodeGossipTo: the heartbeat's gossip may offer a group to a peer eligible on the
+// group's topic: B, joined to it, while outside A's mesh there; not B in A's mesh, and not C, which
+// is not joined to the topic.
+func TestSeacastNodeGossipTo(t *testing.T) {
+	synctestTest(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		hosts := getDefaultHosts(t, 3)
+		psubs := seacastNodeRouters(ctx, hosts)
+		topic := "seg/col/0"
+		for _, ps := range psubs[:2] {
+			if _, err := ps.Subscribe(topic); err != nil {
+				t.Fatal(err)
+			}
+		}
+		connect(t, hosts[0], hosts[1])
+		connect(t, hosts[0], hosts[2])
+		time.Sleep(2 * time.Second)
+		B, C := hosts[1].ID(), hosts[2].ID()
+		g := seacastGID(strings.Repeat("g", haveRootLen))
+		var outside, inMesh, notJoined bool
+		joinPushRun(psubs[0], func(gs *GossipSubRouter) {
+			delete(gs.mesh[topic], B)
+			outside = gs.node.GossipTo(B, g)
+			gs.mesh[topic][B] = struct{}{}
+			inMesh = gs.node.GossipTo(B, g)
+			notJoined = gs.node.GossipTo(C, g)
+		})
+		if !outside || inMesh || notJoined {
+			t.Fatalf("B outside the mesh %v, B in it %v, C not joined %v; want true, false, false", outside, inMesh, notJoined)
+		}
+	})
+}
+
 // TestSeacastNodeConfigRules: the node's config takes the router's own rules where the core's
-// default differs: a dropped group's queued holdings leave the queues with it.
+// default differs: a dropped group's queued holdings leave the queues with it, and a peer's gossip
+// offers go as one entry, as the router sent a peer's IHAVEs in one RPC.
 func TestSeacastNodeConfigRules(t *testing.T) {
 	synctestTest(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -36,8 +76,8 @@ func TestSeacastNodeConfigRules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !cfg.DiscardHoldings {
-			t.Errorf("DiscardHoldings %v, want true", cfg.DiscardHoldings)
+		if !cfg.DiscardHoldings || !cfg.GossipOneEntry {
+			t.Errorf("DiscardHoldings %v, GossipOneEntry %v; want both", cfg.DiscardHoldings, cfg.GossipOneEntry)
 		}
 	})
 }

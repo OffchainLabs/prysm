@@ -120,6 +120,7 @@ func (b *nodeBinding) config(T ObjectType) (core.Config, error) {
 		GossipFactor:   gs.params.GossipFactor,
 		GossipWindows:  gs.params.HistoryGossip,
 		PacedGossip:    gs.paced != nil,
+		GossipOneEntry: true,
 		PaceSkipHeld:   gs.paced != nil && gs.paced.skipHeld,
 		PendingPerPeer: gs.seacast.limits.PendingPerPeer,
 		LiveWindow:     gs.seacast.limits.LiveWindow,
@@ -582,24 +583,39 @@ func (b *nodeBinding) Eligible(t core.TypeID) []peer.ID {
 	}
 	out := map[peer.ID]struct{}{}
 	for _, topic := range T.Topics() {
-		mesh, fanout := gs.mesh[topic], gs.fanout[topic]
 		for p := range gs.p.topics[topic] {
-			if _, in := mesh[p]; in {
-				continue
+			if b.gossipEligibleOn(p, topic) {
+				out[p] = struct{}{}
 			}
-			if _, in := fanout[p]; in {
-				continue
-			}
-			if _, direct := gs.direct[p]; direct {
-				continue
-			}
-			if !gs.feature(GossipSubFeatureMesh, gs.peers[p]) || gs.score.Score(p) < gs.gossipThreshold {
-				continue
-			}
-			out[p] = struct{}{}
 		}
 	}
 	return nodeSortedPeers(out)
+}
+
+// gossipEligibleOn says whether p may get the heartbeat's gossip of topic: joined to it, outside its
+// mesh and fanout, not direct, mesh-capable and above the gossip threshold.
+func (b *nodeBinding) gossipEligibleOn(p peer.ID, topic string) bool {
+	gs := b.gs
+	if _, joined := gs.p.topics[topic][p]; !joined {
+		return false
+	}
+	if _, in := gs.mesh[topic][p]; in {
+		return false
+	}
+	if _, in := gs.fanout[topic][p]; in {
+		return false
+	}
+	if _, direct := gs.direct[p]; direct {
+		return false
+	}
+	return gs.feature(GossipSubFeatureMesh, gs.peers[p]) && gs.score.Score(p) >= gs.gossipThreshold
+}
+
+// GossipTo says whether the heartbeat's gossip may offer p group g: p is eligible on g's topic, as
+// the router built a peer's IHAVEs from the topics it was eligible on.
+func (b *nodeBinding) GossipTo(p peer.ID, g core.GroupID) bool {
+	topic, ok := b.nodeTopic(g)
+	return ok && b.gossipEligibleOn(p, topic)
 }
 
 // --- Draws ---
