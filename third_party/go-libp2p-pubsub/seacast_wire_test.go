@@ -102,11 +102,11 @@ func TestWantIndexLittleEndian(t *testing.T) {
 	}
 }
 
-// TestSeacastWireCore is the codec to the core's messages, both ways against today's strings: a payload group's root is
-// GroupId(0, root, 0); a holding of either version, an offer, a v4 WANT with each flag and a v1
-// WANT read as the core's messages and, written back, give the strings today's encoders write; what
-// the binding ignores reads as malformed; an ordinary id is no message; a chunk's message comes
-// back as its Ref.
+// TestSeacastWireCore is the codec between today's strings and the core's messages: a payload
+// group's root is GroupId(0, root, 0); a holding of either version and an offer read as the core's
+// messages and, written back, give the strings today's encoders write; a v4 WANT with each flag and
+// with hops, and a v1 WANT, read as the core's WANT with their fields; what the binding ignores reads
+// as malformed; an ordinary id is no message.
 func TestSeacastWireCore(t *testing.T) {
 	root := strings.Repeat("k", haveRootLen)
 	g, ok := seacastGroupID(root)
@@ -180,19 +180,21 @@ func TestSeacastWireCore(t *testing.T) {
 	}
 
 	// WANTs, version 4: each flag, and hops.
-	for _, mid := range []string{
-		encodeWantV2(root, 9, false, 0),
-		encodeWantV2(root, 9, true, 0),
-		encodeWantV2(root, 9, true, 2),
-		encodeWantV2Probe(root, 9),
+	for _, c := range []struct {
+		mid             string
+		standing, probe bool
+		hops            uint8
+	}{
+		{encodeWantV2(root, 9, false, 0), false, false, 0},
+		{encodeWantV2(root, 9, true, 0), true, false, 0},
+		{encodeWantV2(root, 9, true, 2), true, false, 2},
+		{encodeWantV2Probe(root, 9), false, true, 0},
 	} {
-		w, ok, mal := seacastWantOf(mid)
-		if !ok || mal || w.Group != g || !slices.Equal(w.Bits.Indices(), []uint32{9}) {
-			t.Fatalf("v4 WANT read as %+v", w)
+		w, ok, mal := seacastWantOf(c.mid)
+		if !ok || mal || w.Group != g || !slices.Equal(w.Bits.Indices(), []uint32{9}) ||
+			w.Standing != c.standing || w.Probe != c.probe || w.Hops != c.hops {
+			t.Fatalf("v4 WANT (standing %v, probe %v, hops %d) read as %+v", c.standing, c.probe, c.hops, w)
 		}
-	}
-	if w, _, _ := seacastWantOf(encodeWantV2Probe(root, 9)); !w.Probe || w.Standing || w.Hops != 0 {
-		t.Fatalf("the probe's WANT read as %+v", w)
 	}
 	// Version 1, the plain ask by index, reads as a WANT without fields.
 	if w, ok, mal := seacastWantOf(encodeWant(root, 7)); !ok || mal || w.Standing || w.Probe || w.Hops != 0 ||

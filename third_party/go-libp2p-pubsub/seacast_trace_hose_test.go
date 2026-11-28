@@ -60,10 +60,8 @@ var hoseCases = []hoseCase{
 
 // TestSeacastTraceHoseWait: S's hose has one slot, which the test takes, as another peer's frame in
 // flight would. A chunk queued to B then waits for the hose: its writer registers a wait. The cases:
-// an urgent entry interrupts the wait and goes, and the wait is registered again; the group's
-// entries are discarded while the wait stays registered, and the slot, once released, is granted
-// and given back unused; B's queue is closed while waiting, and the grant that comes later goes
-// back.
+// an urgent entry interrupts the wait and goes, and the wait is registered again; B's queue is
+// closed while waiting, and the grant that comes later goes back.
 func TestSeacastTraceHoseWait(t *testing.T) {
 	for _, c := range hoseCases {
 		t.Run(c.name, func(t *testing.T) {
