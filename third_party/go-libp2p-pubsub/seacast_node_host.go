@@ -227,6 +227,11 @@ var nodeCounterFields = map[string]func(*SeacastCounters) *atomic.Int64{
 	"Offer":            func(c *SeacastCounters) *atomic.Int64 { return &c.Offered },
 	"PeerHas":          func(c *SeacastCounters) *atomic.Int64 { return &c.HoldingsV4 },
 	"Gossip":           func(c *SeacastCounters) *atomic.Int64 { return &c.GossipJobs },
+
+	"AskOutstanding":         func(c *SeacastCounters) *atomic.Int64 { return &c.AskOutstanding },
+	"RetryDeferred":          func(c *SeacastCounters) *atomic.Int64 { return &c.RetryDeferred },
+	"PromiseClosedWithOffer": func(c *SeacastCounters) *atomic.Int64 { return &c.F13Closed },
+	"AskDroppedWithOffer":    func(c *SeacastCounters) *atomic.Int64 { return &c.F13AskDropped },
 }
 
 // nodeRouterCounters is the router's counter each of the node's counters of the pull and the writer

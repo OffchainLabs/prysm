@@ -3,6 +3,7 @@ package pubsub
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,6 +61,30 @@ func TestSeacastNodeGossipTo(t *testing.T) {
 			t.Fatalf("B outside the mesh %v, B in it %v, C not joined %v; want true, false, false", outside, inMesh, notJoined)
 		}
 	})
+}
+
+// TestSeacastNodeCounterFields: the node's counters of an offer passed over for an outstanding ask,
+// a deferred retry and drop_offer's two effects feed the router's fields of the same events.
+func TestSeacastNodeCounterFields(t *testing.T) {
+	var ctr SeacastCounters
+	out := nodeCounters(&ctr, nil)
+	want := map[string]*atomic.Int64{
+		"AskOutstanding": &ctr.AskOutstanding, "RetryDeferred": &ctr.RetryDeferred,
+		"PromiseClosedWithOffer": &ctr.F13Closed, "AskDroppedWithOffer": &ctr.F13AskDropped,
+	}
+	found := 0
+	for c := range core.Counters {
+		name := core.CounterName(core.Counter(c))
+		if w, ok := want[name]; ok {
+			found++
+			if out[c] != w {
+				t.Errorf("the node's %s feeds %p, want %p", name, out[c], w)
+			}
+		}
+	}
+	if found != len(want) {
+		t.Errorf("%d of the %d counters are the node's", found, len(want))
+	}
 }
 
 // TestSeacastNodeConfigRules: the node's config takes the router's own rules where the core's

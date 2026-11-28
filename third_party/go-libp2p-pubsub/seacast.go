@@ -146,11 +146,11 @@ type SeacastCounters struct {
 	// TiedPassedOver counts the offers passed over for a tied sender; TiesToOffers the ties turned
 	// into offers at the gate's opening (not counted under the node).
 	TiedPassedOver, TiesToOffers atomic.Int64
-	// No second ask of a peer at once (seacast_ask.go): offers passed over because an ask of the
-	// chunk to the offering peer is outstanding; retries deferred because every announcer was.
+	// No second ask of a peer at once: offers passed over because an ask of the chunk to the
+	// offering peer is outstanding; retries deferred because every announcer was.
 	AskOutstanding, RetryDeferred atomic.Int64
-	// An ask goes with its announcer's offers (seacast_f13.go): promises closed with the offer
-	// that drew them; queued asks dropped at the writer with it.
+	// An ask goes with its announcer's offers (drop_offer): promises closed with the offer that drew
+	// them; queued asks dropped at the writer with it.
 	F13Closed, F13AskDropped atomic.Int64
 	// The IHAVE limits as written (seacast_ihave.go): asks held back to the next heartbeat because
 	// a limit was reached; held-back asks retried at the heartbeat.
