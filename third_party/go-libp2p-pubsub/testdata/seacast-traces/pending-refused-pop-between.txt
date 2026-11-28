@@ -1,0 +1,22 @@
+# The pending gossip against a scheduled RPC (seacast_trace_local_test.go, TestSeacastTracePendingRefused/pending-refused-pop-between).
+# the case: pending-refused-pop-between
+a bitmap IHAVE of chunks 1 and 2 pending for B
+owed answers [], offers []; occupancy 8 of 8
+drop ihave:[have:G1{1 2}]
+the pending RPC admitted false
+owed answers [], offers [1 2]; occupancy 8 of 8
+written ihave:["filler"]
+the writer popped
+owed answers [], offers []; occupancy 7 of 8
+admit ihave:["scheduled"]
+the scheduled RPC admitted true
+owed answers [], offers []; occupancy 8 of 8
+written ihave:["filler"] ihave:[have:G1{1 2}]
+written ihave:["filler"]
+written ihave:["filler"]
+written ihave:["filler"]
+written ihave:["filler"]
+written ihave:["filler"]
+written ihave:["filler"]
+written ihave:["filler"]
+written ihave:["scheduled"]

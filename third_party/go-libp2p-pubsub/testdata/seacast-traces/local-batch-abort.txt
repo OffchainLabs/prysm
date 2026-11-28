@@ -1,0 +1,11 @@
+# A local batch aborted after one chunk's preprocessing (seacast_trace_local_test.go, TestSeacastTraceLocalBatchAbort).
+# the case: a local batch of chunks 0 and 1 on seg/col/1, chunk 1 rejected by S's validator
+before: placed on "", registered at slot 0 (false), known_at unset; own root false, own 0; chunk 0 held false, seen false, delivered false
+chunk 0 added to the batch: error false
+chunk 1 added to the batch: error true
+after the abort: placed on "seg/col/1", registered at slot 7 (true), known_at 30ms after the case's start; own root true, own 2; chunk 0 held false, seen true, delivered false
+# B's copy of chunk 0 on seg/col/1
+chunk 0 from B handed to S
+duplicate msg:a on seg/col/1
+after B's copy: placed on "seg/col/1", registered at slot 7 (true), known_at 30ms after the case's start; own root true, own 2; chunk 0 held false, seen true, delivered false
+after B's copy: accepted 0, dup-unacked 1, dup-acked 0
