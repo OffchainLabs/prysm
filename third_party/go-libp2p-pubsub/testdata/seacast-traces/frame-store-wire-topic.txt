@@ -1,0 +1,8 @@
+# A cache miss answered from the store under another topic (seacast_trace_frame_test.go, TestSeacastTraceFrameStoreWireTopic).
+# the case: an ask for chunk 0, in S's store under seg/col/1, the group placed on seg/col/0
+in S's message cache false; the group's placement seg/col/0
+recv iwant:[G1/0]
+peer filter asked about seg/col/1
+admit msg:a@seg/col/1
+served from the store (counter) 1
+written msg:a@seg/col/1

@@ -1,0 +1,8 @@
+# Stock and protocol offers in one frame, one ask left (seacast_trace_frame_test.go, TestSeacastTraceFrameMixedOffers/frame-mixed-stock-refused).
+# the case: one frame offering a stock message and chunk 0 of a group, one ask left
+before: frames 0, asks 0
+the stock message asked of another peer just now
+admit iwant:[want:G1/0]
+held back: chunk 0 false, the stock message false
+after: frames 1, asks 1
+written iwant:[want:G1/0]

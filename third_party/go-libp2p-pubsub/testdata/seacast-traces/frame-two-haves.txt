@@ -1,0 +1,7 @@
+# Two offers in one frame, one ask left (seacast_trace_frame_test.go, TestSeacastTraceFrameTwoHaves).
+# Roles: a is the chunk asked, b the one held back; which index each is, the router draws.
+# the case: one frame offering chunks 0 and 1, one ask left
+admit iwant:[want:G1/a]
+after: frames 1, asks 1
+held back [b]
+written iwant:[want:G1/a]

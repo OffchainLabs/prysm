@@ -1,0 +1,10 @@
+# A subscription, a chunk, a GRAFT and a holding in one RPC (seacast_trace_frame_test.go, TestSeacastTraceFrameSubGraftHolding).
+# Lines: recv is the RPC S takes from B; admit, drop and written are S's sends to B; validate, deliver and mesh are S's events.
+# the case: B's subscription, chunk 1, GRAFT and holding {0 1} of the group on seg/col/1, in one RPC
+before: B in S's mesh on seg/col/1 false
+recv sub:+seg/col/1 msg:a graft:1 idontwant:[have:G1{0 1}]
+deliver msg:a on seg/col/1
+mesh: graft on seg/col/1
+admit idontwant:[have4:G1{0}]
+after the RPC: B subscribed true, in S's mesh true; S's record of B's holding: 0 true, 1 true
+written idontwant:[have4:G1{0}]

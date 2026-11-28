@@ -1,0 +1,9 @@
+# A plain ask, then a probe of the same index (seacast_trace_frame_test.go, TestSeacastTraceFramePlainThenProbe).
+# the case: a plain ask for chunk 0, then a probe of index 0
+recv iwant:[G1/0]
+admit msg:a
+written msg:a
+recv iwant:[probe:G1/0]
+admit msg:a
+written msg:a
+S's record of B's holding of chunk 0: false; served from the store (counter) 0

@@ -29,12 +29,18 @@ var updateTraces = flag.Bool("update-traces", false, "rewrite testdata/seacast-t
 // dropped, and each write completed.
 type traceRec struct {
 	mockRawTracer
-	mu    sync.Mutex
-	to    peer.ID
-	id    func(*pb.Message) string // a message's id; the v05 tests' by default
-	recv  bool                     // also record what the router receives from the peer
-	role  map[string]string        // message id -> its role in the trace
-	lines []string
+	mu   sync.Mutex
+	to   peer.ID
+	id   func(*pb.Message) string // a message's id; the v05 tests' by default
+	recv bool                     // also record what the router receives from the peer
+	// detail renders holdings, offers and asks by content: groups as G1, G2, … in order of first
+	// sight, indices as given, or by role when roles is set (where the router draws the order).
+	detail, roles bool
+	events        bool              // also record validation, delivery and mesh events
+	topics        bool              // also name each message's wire topic (msg:a@topic)
+	groups        map[string]string // root -> its name in the trace
+	role          map[string]string // message id -> its role in the trace
+	lines         []string
 }
 
 func newTraceRec() *traceRec {
@@ -71,13 +77,25 @@ func (r *traceRec) describe(rpc *RPC) string {
 		parts = append(parts, "sub:"+sign+sub.GetTopicid())
 	}
 	for _, m := range rpc.GetPublish() {
-		parts = append(parts, "msg:"+r.name(m))
+		part := "msg:" + r.name(m)
+		if r.topics {
+			part += "@" + m.GetTopic()
+		}
+		parts = append(parts, part)
 	}
 	if c := rpc.GetControl(); c != nil {
 		for _, iw := range c.GetIwant() {
+			if r.detail {
+				parts = append(parts, "iwant:["+r.ids(iw.GetMessageIDs())+"]")
+				continue
+			}
 			parts = append(parts, fmt.Sprintf("iwant:%d", len(iw.GetMessageIDs())))
 		}
 		for _, ih := range c.GetIhave() {
+			if r.detail {
+				parts = append(parts, "ihave:["+r.ids(ih.GetMessageIDs())+"]")
+				continue
+			}
 			parts = append(parts, fmt.Sprintf("ihave:%d", len(ih.GetMessageIDs())))
 		}
 		if n := len(c.GetGraft()); n > 0 {
@@ -86,8 +104,13 @@ func (r *traceRec) describe(rpc *RPC) string {
 		if n := len(c.GetPrune()); n > 0 {
 			parts = append(parts, fmt.Sprintf("prune:%d", n))
 		}
-		if n := len(c.GetIdontwant()); n > 0 {
+		if n := len(c.GetIdontwant()); n > 0 && !r.detail {
 			parts = append(parts, fmt.Sprintf("idontwant:%d", n))
+		}
+		for _, w := range c.GetIdontwant() {
+			if r.detail {
+				parts = append(parts, "idontwant:["+r.ids(w.GetMessageIDs())+"]")
+			}
 		}
 	}
 	if len(parts) == 0 {
@@ -96,20 +119,140 @@ func (r *traceRec) describe(rpc *RPC) string {
 	return strings.Join(parts, " ")
 }
 
+// group is root's name in the trace. Under r.mu.
+func (r *traceRec) group(root string) string {
+	if r.groups == nil {
+		r.groups = map[string]string{}
+	}
+	if g, ok := r.groups[root]; ok {
+		return g
+	}
+	g := fmt.Sprintf("G%d", len(r.groups)+1)
+	r.groups[root] = g
+	return g
+}
+
+// index is a chunk's index in a detailed line: as given, or its role. Under r.mu.
+func (r *traceRec) index(root string, i uint32) string {
+	if !r.roles {
+		return fmt.Sprint(i)
+	}
+	id := root + string([]byte{byte(i)})
+	if n, ok := r.role[id]; ok {
+		return n
+	}
+	n := string(rune('a' + len(r.role)))
+	r.role[id] = n
+	return n
+}
+
+// bitmap is a holding's or offer's group and indices, as G{indices}. Under r.mu.
+func (r *traceRec) bitmap(root string, enc []byte) string {
+	var b haveBits
+	var is []string
+	for _, i := range b.Or(enc) {
+		is = append(is, r.index(root, i))
+	}
+	return r.group(root) + "{" + strings.Join(is, " ") + "}"
+}
+
+// ids renders ids of a control field by content: a holding or offer bitmap as have:G{indices}, an
+// ask by index as want:G/index, a probe as probe:G/index, a chunk id as G/index, anything else as
+// given. Under r.mu.
+func (r *traceRec) ids(mids []string) string {
+	var out []string
+	for _, mid := range mids {
+		if root, enc, ok := decodeHave(mid); ok {
+			out = append(out, "have:"+r.bitmap(root, enc))
+			continue
+		}
+		if root, claimAll, complete, enc, ok, _ := decodeHaveV2(mid); ok {
+			flags := ""
+			if claimAll {
+				flags += " claim-all"
+			}
+			if complete {
+				flags += " complete"
+			}
+			out = append(out, "have4:"+r.bitmap(root, enc)+flags)
+			continue
+		}
+		if root, i, _, _, ok, _ := decodeWantV2(mid); ok {
+			kind := "want"
+			if mid == encodeWantV2Probe(root, i) {
+				kind = "probe"
+			}
+			out = append(out, kind+":"+r.group(root)+"/"+r.index(root, i))
+			continue
+		}
+		if root, i, ok := decodeWant(mid); ok {
+			out = append(out, "want:"+r.group(root)+"/"+r.index(root, i))
+			continue
+		}
+		if len(mid) == haveRootLen+1 {
+			root := mid[:haveRootLen]
+			out = append(out, r.group(root)+"/"+r.index(root, uint32(mid[haveRootLen])))
+			continue
+		}
+		out = append(out, fmt.Sprintf("%q", mid))
+	}
+	return strings.Join(out, " ")
+}
+
+func (r *traceRec) event(line string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.events {
+		r.lines = append(r.lines, line)
+	}
+}
+
+func (r *traceRec) msgEvent(kind string, m *Message) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.events {
+		r.lines = append(r.lines, kind+" msg:"+r.name(m.Message)+" on "+m.GetTopic())
+	}
+}
+
+func (r *traceRec) ValidateMessage(m *Message)  { r.msgEvent("validate", m) }
+func (r *traceRec) DeliverMessage(m *Message)   { r.msgEvent("deliver", m) }
+func (r *traceRec) DuplicateMessage(m *Message) { r.msgEvent("duplicate", m) }
+func (r *traceRec) RejectMessage(m *Message, reason string) {
+	r.msgEvent("reject ("+reason+")", m)
+}
+func (r *traceRec) Graft(p peer.ID, topic string) {
+	if p == r.to {
+		r.event("mesh: graft on " + topic)
+	}
+}
+func (r *traceRec) Prune(p peer.ID, topic string) {
+	if p == r.to {
+		r.event("mesh: prune on " + topic)
+	}
+}
+
 func (r *traceRec) add(kind string, rpc *RPC, p peer.ID) {
 	if p != r.to {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if kind == "recv" && !r.recv {
+		return
+	}
 	r.lines = append(r.lines, kind+" "+r.describe(rpc))
 }
 
 func (r *traceRec) SendRPC(rpc *RPC, p peer.ID) { r.add("admit", rpc, p) }
-func (r *traceRec) RecvRPC(rpc *RPC) {
-	if r.recv {
-		r.add("recv", rpc, rpc.from)
-	}
+func (r *traceRec) RecvRPC(rpc *RPC)            { r.add("recv", rpc, rpc.from) }
+
+// set changes the recorder's switches (recv, detail, roles, events, topics) under its lock: the
+// router's goroutines read them.
+func (r *traceRec) set(f func(r *traceRec)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	f(r)
 }
 func (r *traceRec) DropRPC(rpc *RPC, p peer.ID) { r.add("drop", rpc, p) }
 func (r *traceRec) SendRPCCompleted(rpc *RPC, p peer.ID, _ time.Duration) {

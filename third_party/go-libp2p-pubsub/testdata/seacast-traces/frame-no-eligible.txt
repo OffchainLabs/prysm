@@ -1,0 +1,4 @@
+# An offer with no eligible candidate (seacast_trace_frame_test.go, TestSeacastTraceFrameNoEligible).
+# the case: a frame offering only chunk 0, which S holds
+before: frames 0, asks 0
+after: frames 1, asks 0

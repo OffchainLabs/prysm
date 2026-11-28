@@ -1,0 +1,5 @@
+# A refused GRAFT (seacast_trace_frame_test.go, TestSeacastTraceFrameGraftRefused).
+# the case: B's GRAFT on seg/col/1 during a backoff
+admit prune:1
+after: B in S's mesh false
+written prune:1
