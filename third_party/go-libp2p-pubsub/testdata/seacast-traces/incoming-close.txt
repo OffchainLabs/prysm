@@ -1,0 +1,8 @@
+# An incoming stream closed alone (seacast_trace_peer_test.go, TestSeacastTraceIncomingClose).
+# the case: S's incoming stream from B closes alone
+before: B subscribed to t true, in the mesh true, queue true
+after: B subscribed to t false, in the mesh true, queue true
+# S publishes chunk 0 of the group
+admit idontwant:1
+written idontwant:1
+at the end: B subscribed to t false, in the mesh true, queue true

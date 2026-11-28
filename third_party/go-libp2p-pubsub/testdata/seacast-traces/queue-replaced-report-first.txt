@@ -1,0 +1,9 @@
+# A queue replaced and an old report (seacast_trace_peer_test.go, TestSeacastTraceQueueReplaced/queue-replaced-report-first).
+# the case: B offers a chunk, S asks
+admit iwant:1
+written iwant:1
+the ask's write report held: 1 asks
+the report delivered: promises opened at write (counters): score 0, park 1
+# S's outgoing stream to B is reset
+written sub:+t
+the queue to B replaced, and the new stream's hello written

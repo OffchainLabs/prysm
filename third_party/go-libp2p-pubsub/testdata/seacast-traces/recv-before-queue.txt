@@ -1,0 +1,6 @@
+# A subscription and an ask before the outgoing queue exists (seacast_trace_peer_test.go, TestSeacastTraceRecvBeforeQueue).
+# the case: B's subscription to t2 and ask for chunk 0, with no queue to B
+drop msg:a
+B subscribed to t2 at S: true
+owed answers [], offers []; occupancy 0 of 8
+answers owed (counter) 0

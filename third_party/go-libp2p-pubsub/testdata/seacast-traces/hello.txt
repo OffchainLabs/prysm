@@ -1,0 +1,16 @@
+# The hello and a full queue (seacast_trace_peer_test.go, TestSeacastTraceHello).
+# The hello is the first written line; it has no admit line.
+# the case: the queue to B full before its stream opens
+queue made and filled directly (no admit lines): occupancy 8 of 8
+written sub:+t
+written ihave:1
+written ihave:1
+written ihave:1
+written ihave:1
+written ihave:1
+written ihave:1
+written ihave:1
+written ihave:1
+admit graft:1
+written graft:1
+fillers pushed 8; B has S subscribed to t: true

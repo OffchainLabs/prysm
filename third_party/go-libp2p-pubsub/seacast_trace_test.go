@@ -32,6 +32,7 @@ type traceRec struct {
 	mu    sync.Mutex
 	to    peer.ID
 	id    func(*pb.Message) string // a message's id; the v05 tests' by default
+	recv  bool                     // also record what the router receives from the peer
 	role  map[string]string        // message id -> its role in the trace
 	lines []string
 }
@@ -62,6 +63,13 @@ func (r *traceRec) name(m *pb.Message) string {
 // count, and the other control by kind.
 func (r *traceRec) describe(rpc *RPC) string {
 	var parts []string
+	for _, sub := range rpc.GetSubscriptions() {
+		sign := "-"
+		if sub.GetSubscribe() {
+			sign = "+"
+		}
+		parts = append(parts, "sub:"+sign+sub.GetTopicid())
+	}
 	for _, m := range rpc.GetPublish() {
 		parts = append(parts, "msg:"+r.name(m))
 	}
@@ -98,6 +106,11 @@ func (r *traceRec) add(kind string, rpc *RPC, p peer.ID) {
 }
 
 func (r *traceRec) SendRPC(rpc *RPC, p peer.ID) { r.add("admit", rpc, p) }
+func (r *traceRec) RecvRPC(rpc *RPC) {
+	if r.recv {
+		r.add("recv", rpc, rpc.from)
+	}
+}
 func (r *traceRec) DropRPC(rpc *RPC, p peer.ID) { r.add("drop", rpc, p) }
 func (r *traceRec) SendRPCCompleted(rpc *RPC, p peer.ID, _ time.Duration) {
 	r.add("written", rpc, p)
