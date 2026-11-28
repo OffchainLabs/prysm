@@ -8,7 +8,6 @@ import (
 
 	pb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/host"
-	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 // newSeacastIHaveCell is the ask cell (seacast_ask_test.go) with B's gossipsub parameters changed
@@ -57,35 +56,6 @@ func (c *seacastAskCell) read(i int, f func(*GossipSubRouter)) {
 	done := make(chan struct{})
 	gs.p.eval <- func() { f(gs); close(done) }
 	<-done
-}
-
-// TestSeacastIHaveCountsGoWithConnection: a peer's IHAVE counts are its connection's
-// (seacast-lite.md §8.1): when it goes, they go, and a peer reconnecting within the heartbeat starts
-// from none. Another peer's stay. The connection closes for real, and its stream's teardown reaches
-// the router.
-func TestSeacastIHaveCountsGoWithConnection(t *testing.T) {
-	synctestTest(t, func(t *testing.T) {
-		c := newSeacastIHaveCell(t, func(*GossipSubParams) {}, WithSpecV05(SpecV05{}, nil))
-		A, P := c.hosts[0].ID(), peer.ID("another")
-		var af, aa, pf, pa int
-		c.read(1, func(gs *GossipSubRouter) {
-			for _, q := range []peer.ID{A, P} {
-				gs.seacast.ihave.Frame(q)
-				gs.seacast.ihave.Ask(q)
-			}
-		})
-		if err := c.hosts[1].Network().ClosePeer(A); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(time.Second) // within B's 5 s heartbeat, which would clear the counts anyway
-		c.read(1, func(gs *GossipSubRouter) {
-			af, aa = gs.seacast.ihave.Counts(A)
-			pf, pa = gs.seacast.ihave.Counts(P)
-		})
-		if af != 0 || aa != 0 || pf != 1 || pa != 1 {
-			t.Fatalf("after A's connection went: A's frames %d and asks %d, the other's %d and %d; want 0 0 1 1", af, aa, pf, pa)
-		}
-	})
 }
 
 // TestSeacastIHaveStockKeepsAllowanceCut: on a router with the path, ids outside any group keep the

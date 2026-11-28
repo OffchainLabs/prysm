@@ -10,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	core "github.com/cskiraly/seacast-go"
 	pb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p-pubsub/timecache"
 	"github.com/libp2p/go-libp2p/core/host"
@@ -1023,104 +1022,4 @@ func TestSpecV05CloseWithConn(t *testing.T) {
 	if parks != 0 || ctr.ClosedPromises.Load() == 0 {
 		t.Fatalf("the promises close with the connection: %d parks, %d closed", parks, ctr.ClosedPromises.Load())
 	}
-}
-
-// TestPromiseAtWriteAfterClose: a write reported after the ask closed opens no promise. The writer's
-// report reaches the router later, on its event loop, and by then the node may hold the index (a
-// decode rebuilds an index without marking its content id seen), the group may have completed (its
-// promises closed then, while a written ask stays queued until its report), or the ask may have
-// closed otherwise (a delivery, a tie, a decline, its offer dropped), and a newer ask of the same
-// chunk to the same peer may be queued, which the late report must not take for its own. Before, the
-// report opened a promise against a peer that owed nothing, and promiseDue broke it (no recheck on
-// this path). Each case beside a control that still opens one.
-func TestPromiseAtWriteAfterClose(t *testing.T) {
-	seen := timecache.NewTimeCache(time.Minute)
-	defer seen.Done()
-	p, root, done := peer.ID("server"), strings.Repeat("r", 32), strings.Repeat("d", 32)
-	router := func(ctx context.Context, path bool) *GossipSubRouter {
-		gs := newParkRouter(true)
-		gs.p = &PubSub{eval: make(chan func(), 16), ctx: ctx, seenMessages: seen}
-		gs.iwantAsked = make(map[string]time.Time)
-		gs.offerTable = make(map[string]map[peer.ID]time.Time) // with the park per group: the core pulls chunks
-		gs.parkPromise = 400 * time.Millisecond
-		gs.v05 = &specV05{SpecV05: SpecV05{PromiseAtWrite: true}, ctr: &SpecV05Counters{}}
-		gs.have = newHaveState(testIndex)
-		gs.have.mine[seacastGID(root)] = &core.Holding{}
-		gs.have.mine[seacastGID(root)].Bits.Set(1) // rebuilt by the decode: held, its content id not in the seen cache
-		if path {
-			gs.seacast = &seacast{ctr: &SeacastCounters{}, machine: true, gm: core.NewMachine[*seacastProbe]()}
-			gs.seacast.gm.Put(seacastGID(done), &seacastGroup{State: seacastComplete, StopPull: true})
-		}
-		return gs
-	}
-	opened := func(gs *GossipSubRouter, mid string) bool { return gs.pullPromised(p, mid) } // the core's (seacast_pull.go)
-	t.Run("the index is held", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			gs := router(ctx, false)
-			held, open := testMid(root, 1), testMid(root, 2) // asks by content id
-			gs.promisesFromWrite(p, []string{held, open}, nextAskSeq(), time.Now())
-			if opened(gs, held) || !opened(gs, open) || gs.v05.ctr.PromisesAtWrite.Load() != 1 {
-				t.Fatalf("held %v open %v at the write %d, want no promise for the held index and one for the other",
-					opened(gs, held), opened(gs, open), gs.v05.ctr.PromisesAtWrite.Load())
-			}
-			time.Sleep(405 * time.Millisecond) // the open promise is due
-			synctest.Wait()
-			for len(gs.p.eval) > 0 {
-				(<-gs.p.eval)()
-			}
-			if gs.parkBreaksCtr.Load() != 1 {
-				t.Fatalf("breaks %d at 405 ms, want only the unheld index's", gs.parkBreaksCtr.Load())
-			}
-		})
-	})
-	t.Run("on the path, the ask closed or its group completed before the report", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			gs := router(ctx, true)
-			closed, completed, open := testMid(root, 3), testMid(done, 0), testMid(root, 2)
-			gs.seacastAskQueued(p, []string{closed, completed, open})
-			gs.seacastAsksClosed(closed) // delivered by another peer, say, before the report
-			gs.promisesFromWrite(p, []string{closed, completed, open}, nextAskSeq(), time.Now())
-			if opened(gs, closed) || opened(gs, completed) || !opened(gs, open) || gs.v05.ctr.PromisesAtWrite.Load() != 1 {
-				t.Fatalf("closed %v completed %v open %v at the write %d, want only the open ask's promise",
-					opened(gs, closed), opened(gs, completed), opened(gs, open), gs.v05.ctr.PromisesAtWrite.Load())
-			}
-			if gs.seacastAskIsQueued(p, completed) || gs.seacastAskIsQueued(p, open) {
-				t.Fatal("a reported ask is still queued")
-			}
-		})
-	})
-	t.Run("on the path, a late report of a closed ask beside a newer ask of the same chunk", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			gs := router(ctx, true)
-			mid := testMid(root, 4)
-			gs.seacastAskQueued(p, []string{mid}) // ask A
-			time.Sleep(time.Millisecond)
-			poppedA, wroteA := nextAskSeq(), time.Now() // A is written; its report waits on the router's loop
-			gs.seacastAskClosed(p, mid)                 // A's offer is dropped (F13) before the report lands
-			time.Sleep(time.Millisecond)
-			gs.seacastAskQueued(p, []string{mid}) // ask B, of a fresh offer, still queued
-			gs.promisesFromWrite(p, []string{mid}, poppedA, wroteA)
-			if opened(gs, mid) || !gs.seacastAskIsQueued(p, mid) {
-				t.Fatalf("A's late report: promise %v, B queued %v; want no promise and B still queued",
-					opened(gs, mid), gs.seacastAskIsQueued(p, mid))
-			}
-			time.Sleep(time.Millisecond)
-			poppedB, wroteB := nextAskSeq(), time.Now()
-			gs.promisesFromWrite(p, []string{mid}, poppedB, wroteB)
-			if !opened(gs, mid) || gs.seacastAskIsQueued(p, mid) {
-				t.Fatalf("B's report: promise %v, B queued %v; want true false", opened(gs, mid), gs.seacastAskIsQueued(p, mid))
-			}
-			// The promise open is B's: due as one opened at A's write it does nothing, at B's it parks.
-			g := seacastGID(root)
-			if gs.pull.promises.Due(g, 4, p, wroteA, time.Now(), time.Minute) || !gs.pull.promises.Due(g, 4, p, wroteB, time.Now(), time.Minute) {
-				t.Fatal("B's report: the promise open is not the one opened at B's write")
-			}
-		})
-	})
 }

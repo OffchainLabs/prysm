@@ -251,9 +251,6 @@ func (p *PubSub) handleSendingMessages(ctx context.Context, s network.Stream, ou
 				return ctx.Err()
 			}
 		}
-		if rpc = outgoing.dropSettledProbes(rpc); rpc == nil {
-			return nil // only a probe settled while queued was left: not written (probe_settled)
-		}
 		if rpc.lostOnly {
 			outgoing.noteAsksWritten(rpc) // its asks were lost on the wire: reported as written
 			return nil                    // and nothing to write

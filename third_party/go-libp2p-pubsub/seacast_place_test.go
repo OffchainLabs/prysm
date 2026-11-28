@@ -6,8 +6,8 @@ import (
 )
 
 // TestSeacastRootTypePlacesOneClaimant: a root no message has placed is placed by the types'
-// TopicOf when one type places it, as before; when two do, it stays unplaced and unregistered, and
-// the repair lookup finds no type either. Each case runs several roots, so that the map order of
+// TopicOf when one type places it, as before; when two do, it stays unplaced and unregistered.
+// Each case runs several roots, so that the map order of
 // the types cannot hide a placement by whichever type comes first.
 func TestSeacastRootTypePlacesOneClaimant(t *testing.T) {
 	newRouter := func(types ...ObjectType) *GossipSubRouter {
@@ -31,8 +31,8 @@ func TestSeacastRootTypePlacesOneClaimant(t *testing.T) {
 
 	gs := newRouter(pay)
 	for i := 0; i < 8; i++ {
-		if T := gs.seacastRootType(root(i)); T != pay || gs.seacast.rootTopic[root(i)] != "seg/pay/0" {
-			t.Fatalf("one type: root %d placed under %v on %q, want pay on seg/pay/0", i, T, gs.seacast.rootTopic[root(i)])
+		if T := gs.seacastRootType(root(i)); T != pay {
+			t.Fatalf("one type: root %d placed under %v, want pay", i, T)
 		}
 	}
 
@@ -43,9 +43,6 @@ func TestSeacastRootTypePlacesOneClaimant(t *testing.T) {
 		}
 		if _, registered := gs.seacast.roots[root(i)]; registered {
 			t.Fatalf("two claimants: root %d registered", i)
-		}
-		if T := gs.seacastRepairType(root(i)); T != nil {
-			t.Fatalf("two claimants: root %d repaired as %s", i, T.Name())
 		}
 	}
 

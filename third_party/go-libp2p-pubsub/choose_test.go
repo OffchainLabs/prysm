@@ -133,7 +133,7 @@ func TestChooseKnownAnswer11(t *testing.T) {
 func TestOwnChunksFirstReported(t *testing.T) {
 	p := peer.ID("p")
 	gs := testHaveRouter()
-	gs.seacast = &seacast{ctr: &SeacastCounters{}, expired: map[string]struct{}{}}
+	gs.have.cancel = true // a writer with the HAVE rules: the queue haveQueue sets up
 	q := newRpcQueue(8)
 	ps := &PubSub{rt: gs, peers: map[peer.ID]*rpcQueue{p: q}}
 	gs.p = ps

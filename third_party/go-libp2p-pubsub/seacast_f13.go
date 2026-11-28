@@ -2,7 +2,7 @@ package pubsub
 
 // An ask goes with its announcer's offers (seacast.md §4.2's bullet, seacast-lite.md §6.1's
 // drop_offer, v0.8 of 2026-10-28). Where a peer's offer of a chunk is
-// dropped, with its tie (seacast_tie.go's drop) or by the offer table's sweep thirty seconds after
+// dropped, with its tie or by the offer table's sweep thirty seconds after
 // it was made, an ask of the chunk still queued to the peer is removed from the peer's queue and the
 // peer's promise for the chunk closes without a charge, so the retry asks another announcer. Kept,
 // the ask would leave the peer outstanding: its next offer passed over, a parked announcer's offer

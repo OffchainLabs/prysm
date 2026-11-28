@@ -64,12 +64,6 @@ func (q *priorityQueue) Pop() *RPC {
 }
 
 type rpcQueue struct {
-	// onHoseExpire, when set, hears a frame's first window timeout (hoseExpire): v0.9's source takes it as
-	// the chunk's acknowledgement when no HAVE came first (seacast_origin.go). Called under queueMu.
-	onHoseExpire func(root string, idx uint32)
-	// onProbeWritten, when set, hears our waiting probes of the peer as they are written (probe_sent,
-	// seacast_probe.go). Called from the writer, off queueMu.
-	onProbeWritten func(mids []string)
 	dataAvailable  sync.Cond
 	spaceAvailable sync.Cond
 	// Mutex used to access queue
@@ -175,17 +169,7 @@ func (q *rpcQueue) dispatch(rpc *RPC) *RPC {
 	}
 	if q.have.ownHeld != nil && kept.Control != nil && len(kept.Control.Iwant) > 0 {
 		// Asks for frames we hold by now leave no more (the spec's §7.2).
-		held := q.have.ownHeld
-		if len(q.have.probeWaits) > 0 {
-			waits := q.have.probeWaits
-			held = func(mid string) bool {
-				if _, wait := waits[mid]; wait {
-					return false // (R5) our waiting probe of the peer is written though we hold the cell
-				}
-				return q.have.ownHeld(mid)
-			}
-		}
-		out, dropped := dropHeldAsks(kept, held)
+		out, dropped := dropHeldAsks(kept, q.have.ownHeld)
 		if dropped > 0 {
 			StaleAsksDropped.Add(int64(dropped))
 			if out == nil {
@@ -424,57 +408,6 @@ func (q *rpcQueue) noteAsksWritten(rpc *RPC) {
 	if q.onAsks != nil && len(rpc.asks) > 0 {
 		q.onAsks(rpc.asks, rpc.popped, time.Now())
 	}
-	if rpc.Control == nil || len(rpc.Control.Iwant) == 0 {
-		return
-	}
-	// The router installs the HAVE state and the hook under the lock, at its first send to the peer, while
-	// this writer may already run: both are read under it.
-	var hit []string
-	q.queueMu.Lock()
-	written := q.onProbeWritten
-	if written != nil && q.have != nil {
-		for _, w := range rpc.Control.Iwant {
-			for _, id := range w.MessageIDs {
-				if _, waits := q.have.probeWaits[id]; waits {
-					hit = append(hit, id)
-				}
-			}
-		}
-	}
-	q.queueMu.Unlock()
-	if len(hit) > 0 {
-		written(hit) // (R5) our probe, written now: its promise starts (seacastProbeWritten)
-	}
-}
-
-// dropSettledProbes takes our settled probes out of rpc's asks at the write (probe_settled): judged or given
-// no verdict while queued, a probe is not written later. nil when nothing else is left to write.
-func (q *rpcQueue) dropSettledProbes(rpc *RPC) *RPC {
-	if rpc.Control == nil || len(rpc.Control.Iwant) == 0 {
-		return rpc
-	}
-	q.queueMu.Lock() // the router installs q.have under it (enableHave), maybe after this writer started
-	if q.have == nil {
-		q.queueMu.Unlock()
-		return rpc
-	}
-	settled := q.have.probeSettled
-	var ids []string
-	dropped := 0
-	for _, w := range rpc.Control.Iwant {
-		for _, id := range w.MessageIDs {
-			if _, s := settled[id]; s {
-				dropped++
-				continue
-			}
-			ids = append(ids, id)
-		}
-	}
-	q.queueMu.Unlock()
-	if dropped == 0 {
-		return rpc
-	}
-	return withAsks(rpc, ids)
 }
 
 // withAsks returns rpc with its asks replaced by ids (none when ids is empty); nil when nothing
@@ -629,75 +562,6 @@ func payloadFrame(rpc *RPC, index func(*pb.Message) (string, uint32, bool)) bool
 	return true
 }
 
-// discardGroup drops a group past its lifetime from the queue (v0.5's D′): what is owed of it, and
-// its frames, offers and asks in every queued RPC; its HAVEs stay. ofMsg and ofID tell a frame and
-// an id of the group. Returns how many frames and ids it dropped. Queued RPCs are shared across
-// peers, so a changed one is replaced by a copy. Router goroutine.
-// discardAsks drops the queued IWANT ids drop accepts, in both lanes, and returns them: a group's
-// ordinary asks at its completion (stop_pull; seacast_complete.go), or a tied peer's asks of a chunk
-// (seacast_tie.go), the rest of the queue untouched. Router goroutine, under the queue's lock.
-func (q *rpcQueue) discardAsks(drop func(string) bool) []string {
-	q.queueMu.Lock()
-	defer q.queueMu.Unlock()
-	var dropped []string
-	filter := func(rpc *RPC) *RPC {
-		ctl := rpc.GetControl()
-		if ctl == nil || len(ctl.GetIwant()) == 0 {
-			return rpc
-		}
-		n := 0
-		var iwant []*pb.ControlIWant
-		for _, iw := range ctl.GetIwant() {
-			var ids []string
-			for _, id := range iw.GetMessageIDs() {
-				if drop(id) {
-					dropped = append(dropped, id)
-					n++
-					continue
-				}
-				ids = append(ids, id)
-			}
-			if len(ids) > 0 {
-				iwant = append(iwant, &pb.ControlIWant{MessageIDs: ids})
-			}
-		}
-		if n == 0 {
-			return rpc
-		}
-		out := shallowRPCCopy(rpc)
-		out.Control = &pb.ControlMessage{Ihave: ctl.Ihave, Iwant: iwant, Graft: ctl.Graft, Prune: ctl.Prune, Idontwant: ctl.Idontwant, Extensions: ctl.Extensions}
-		if len(out.Publish) == 0 && rpcOtherwiseEmpty(out) {
-			return nil
-		}
-		out.size = proto.Size(&out.RPC)
-		return out
-	}
-	priority := q.queue.priority[:0]
-	for _, rpc := range q.queue.priority {
-		out := filter(rpc)
-		q.queuedBytes -= int64(rpc.size)
-		if out != nil {
-			q.queuedBytes += int64(out.size)
-			priority = append(priority, out)
-		}
-	}
-	q.queue.priority = priority
-	normal := q.queue.normal[:0]
-	for _, e := range q.queue.normal {
-		out := filter(e)
-		q.queuedBytes -= int64(e.size)
-		if out != nil {
-			q.queuedBytes += int64(out.size)
-			normal = append(normal, out)
-		}
-	}
-	q.queue.normal = normal
-	if len(dropped) > 0 {
-		q.spaceAvailable.Signal()
-	}
-	return dropped
-}
-
 // stripAsk removes the asks of mid from the IWANTs still queued, and an RPC left with nothing to send,
 // and returns how many it removed. An ask the writer has popped already is beyond it. Router goroutine.
 func (q *rpcQueue) stripAsk(mid string) int {
@@ -757,106 +621,6 @@ func (q *rpcQueue) stripAsk(mid string) int {
 		q.spaceAvailable.Signal()
 	}
 	return n
-}
-
-func (q *rpcQueue) discardGroup(root string, ofMsg func(*pb.Message) bool, ofID func(string) bool) int {
-	q.queueMu.Lock()
-	defer q.queueMu.Unlock()
-	dropped := 0
-	delete(q.owed, root)
-	if q.have != nil {
-		// What was popped of the group goes with it: its frames leave the queue here, so no later
-		// pop records it again, unless the group is taken up again and new frames of it are queued.
-		// Otherwise only the peer's HAVE aging out or the connection's close drops it, and a peer
-		// that sends no HAVE for the group never does.
-		delete(q.have.popped, root)
-	}
-	answers := q.owedAnswers[:0]
-	for _, m := range q.owedAnswers {
-		if ofMsg(m) {
-			dropped++
-			continue
-		}
-		answers = append(answers, m)
-	}
-	clear(q.owedAnswers[len(answers):]) // the dropped answers' messages go with them, not kept by the array
-	q.owedAnswers = answers
-	filter := func(rpc *RPC) *RPC {
-		n := 0
-		var publish []*pb.Message
-		for _, m := range rpc.Publish {
-			if ofMsg(m) {
-				n++
-				continue
-			}
-			publish = append(publish, m)
-		}
-		ctl := rpc.GetControl()
-		var ihave []*pb.ControlIHave
-		var iwant []*pb.ControlIWant
-		for _, ih := range ctl.GetIhave() {
-			var ids []string
-			for _, id := range ih.GetMessageIDs() {
-				if ofID(id) {
-					n++
-					continue
-				}
-				ids = append(ids, id)
-			}
-			if len(ids) > 0 {
-				ihave = append(ihave, &pb.ControlIHave{TopicID: ih.TopicID, MessageIDs: ids})
-			}
-		}
-		for _, iw := range ctl.GetIwant() {
-			var ids []string
-			for _, id := range iw.GetMessageIDs() {
-				if ofID(id) {
-					n++
-					continue
-				}
-				ids = append(ids, id)
-			}
-			if len(ids) > 0 {
-				iwant = append(iwant, &pb.ControlIWant{MessageIDs: ids})
-			}
-		}
-		if n == 0 {
-			return rpc
-		}
-		dropped += n
-		out := shallowRPCCopy(rpc)
-		out.Publish = publish
-		if ctl != nil {
-			out.Control = &pb.ControlMessage{Ihave: ihave, Iwant: iwant, Graft: ctl.Graft, Prune: ctl.Prune, Idontwant: ctl.Idontwant, Extensions: ctl.Extensions}
-		}
-		if len(out.Publish) == 0 && rpcOtherwiseEmpty(out) {
-			return nil
-		}
-		out.size = proto.Size(&out.RPC)
-		return out
-	}
-	priority := q.queue.priority[:0]
-	for _, rpc := range q.queue.priority {
-		out := filter(rpc)
-		q.queuedBytes -= int64(rpc.size)
-		if out != nil {
-			q.queuedBytes += int64(out.size)
-			priority = append(priority, out)
-		}
-	}
-	q.queue.priority = priority
-	normal := q.queue.normal[:0]
-	for _, e := range q.queue.normal {
-		out := filter(e)
-		q.queuedBytes -= int64(e.size)
-		if out != nil {
-			q.queuedBytes += int64(out.size)
-			normal = append(normal, out)
-		}
-	}
-	q.queue.normal = normal
-	q.spaceAvailable.Signal()
-	return dropped
 }
 
 // withOwedLocked returns out carrying what is owed, one IHAVE bitmap per group, less what the peer

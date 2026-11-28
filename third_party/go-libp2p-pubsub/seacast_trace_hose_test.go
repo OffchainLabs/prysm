@@ -43,16 +43,6 @@ var hoseCases = []hoseCase{
 		time.Sleep(5 * time.Millisecond)
 		s.rec.hoseNote("after the release", h)
 	}},
-	{"hose-discard-waiting", "the waiting group's entries discarded, then the slot released", func(t *testing.T, s *v05Scene, h *hoseWindow, q *rpcQueue, root string) {
-		n := q.discardGroup(root, func(*pb.Message) bool { return true }, func(string) bool { return true })
-		s.rec.note("discarded %d entries of the group", n)
-		time.Sleep(5 * time.Millisecond)
-		s.rec.hoseNote("after the discard", h)
-		h.release(0, false, false)
-		s.rec.note("the test's slot released")
-		time.Sleep(5 * time.Millisecond)
-		s.rec.hoseNote("after the release", h)
-	}},
 	{"hose-close-waiting", "B's queue closed while it waits behind the test's frame, then the slot released", func(t *testing.T, s *v05Scene, h *hoseWindow, q *rpcQueue, root string) {
 		traceOn(s.gs, func() {
 			q.Close()

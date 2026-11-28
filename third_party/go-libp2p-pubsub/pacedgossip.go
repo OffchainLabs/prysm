@@ -95,20 +95,6 @@ func (gs *GossipSubRouter) gossipTo(p peer.ID, topic string, mids []string) {
 	gs.startPacer()
 }
 
-// gossipToTyped hands one peer's typed heartbeat job, several topics' ids at once, to the pacer, or
-// queues one IHAVE per topic for the heartbeat's flush. Router goroutine.
-func (gs *GossipSubRouter) gossipToTyped(p peer.ID, topics []pacedTopicIDs) {
-	if gs.paced == nil {
-		for _, t := range topics {
-			topic := t.topic
-			gs.enqueueGossip(p, &pb.ControlIHave{TopicID: &topic, MessageIDs: gs.haveIHaveIDs(p, t.mids)})
-		}
-		return
-	}
-	gs.paced.queue = append(gs.paced.queue, pacedJob{p: p, topics: topics, at: time.Now()})
-	gs.startPacer()
-}
-
 // pacedBorn stamps an id entering the message cache. Router goroutine.
 func (gs *GossipSubRouter) pacedBorn(mid string) {
 	if gs.paced != nil {

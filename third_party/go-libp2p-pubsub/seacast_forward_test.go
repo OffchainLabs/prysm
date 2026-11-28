@@ -10,10 +10,8 @@ import (
 
 	core "github.com/cskiraly/seacast-go"
 	pb "github.com/libp2p/go-libp2p-pubsub/pb"
-	"github.com/libp2p/go-libp2p-pubsub/timecache"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/libp2p/go-libp2p/core/protocol"
 )
 
 // seacastForwardRouter is a hand-built router for SEACAST's forward of chunk index of root: a's
@@ -125,57 +123,6 @@ func TestSeacastForwardAtSource(t *testing.T) {
 			t.Fatalf("pushed %v (to send %v), offered %v; want none, none, %v", push, sortedPeers(tosend), offer, want)
 		}
 	})
-}
-
-// TestSeacastSourceHoldingComplete: the holding of a group the node publishes (in origin) claims
-// complete beside claim_all once it names every chunk, and neither before (holding_of at the
-// source, seacast.md §1.5, core.OriginClaims), whatever the group's machine state says. A single
-// Publish accepts the source's own chunk, so the source can have that state: a group whose asks
-// stopped claims nothing more while its holding names one chunk, and a group still collecting
-// claims both once every chunk is named. A chunk the node publishes rebuilt is its own but not in
-// origin: its holding claims what the machine says, claim_all alone here.
-func TestSeacastSourceHoldingComplete(t *testing.T) {
-	root := strings.Repeat("o", haveRootLen)
-	T := &testObjectType{name: "col", topics: []string{"seg/col/0"}, indexCount: 4}
-	router := func(origin bool) *GossipSubRouter {
-		gs := testHaveRouter()
-		gs.seacast = &seacast{types: map[string]ObjectType{"seg/col/0": T}, ctr: &SeacastCounters{}, machine: true,
-			roots: map[string]ObjectType{root: T}, rootTopic: map[string]string{root: "seg/col/0"},
-			ownRoots: map[string]struct{}{root: {}}, gm: core.NewMachine[*seacastProbe]()}
-		gs.have.originAcks = &originAcks{roots: map[string]*core.Origin[peer.ID]{strings.Repeat("p", haveRootLen): {}}}
-		if origin {
-			gs.have.originAcks.roots[root] = &core.Origin[peer.ID]{}
-		}
-		return gs
-	}
-	bitsOf := func(idx ...uint32) *haveBits {
-		var b haveBits
-		for _, i := range idx {
-			b.Set(i)
-		}
-		return &b
-	}
-	const both = seacastFlagClaimAll | seacastFlagComplete
-	gs := router(true)
-	if _, flags := gs.seacastHaveFlags(root, bitsOf(0, 1, 2), false); flags != 0 {
-		t.Fatalf("three of four chunks: flags %b, want none", flags)
-	}
-	if v4, flags := gs.seacastHaveFlags(root, bitsOf(0, 1, 2, 3), false); !v4 || flags != both {
-		t.Fatalf("every chunk: v4 %v, flags %b; want true, claim_all and complete", v4, flags)
-	}
-
-	gs.seacast.gm.Put(seacastGID(root), &seacastGroup{State: seacastCollecting, StopPull: true})
-	if _, flags := gs.seacastHaveFlags(root, bitsOf(0), false); flags != 0 {
-		t.Errorf("machine state whose asks stopped, one chunk named: flags %b, want none", flags)
-	}
-	gs.seacast.gm.Put(seacastGID(root), &seacastGroup{State: seacastCollecting})
-	if _, flags := gs.seacastHaveFlags(root, bitsOf(0, 1, 2, 3), false); flags != both {
-		t.Errorf("machine state collecting, every chunk named: flags %b, want claim_all and complete", flags)
-	}
-
-	if _, flags := router(false).seacastHaveFlags(root, bitsOf(0, 1, 2, 3), false); flags != seacastFlagClaimAll {
-		t.Errorf("own but not in origin (rebuilt), every chunk held: flags %b, want claim_all alone", flags)
-	}
 }
 
 // TestSeacastSenderInForwardOption: the option needs the phase path, and sets the forward's switch.
@@ -331,148 +278,6 @@ func TestSeacastSourcePushOrder(t *testing.T) {
 			}
 		}
 	})
-}
-
-// sourceHoldingScene is a hand-built router that publishes root and only holds other, both whole at
-// four chunks, with one mesh peer m on the topic: sent pops the holdings the router queued to m since
-// the last call, each as its indices and claims.
-func sourceHoldingScene(t *testing.T) (gs *GossipSubRouter, T *testObjectType, root, other string, sent func() []sentHolding) {
-	t.Helper()
-	root, other = strings.Repeat("o", haveRootLen), strings.Repeat("q", haveRootLen)
-	const topic = "seg/col/0"
-	T = &testObjectType{name: "col", topics: []string{topic}, indexCount: 4}
-	gs = testHaveRouter()
-	gs.seacast = &seacast{types: map[string]ObjectType{topic: T}, ctr: &SeacastCounters{}, machine: true,
-		roots: map[string]ObjectType{root: T, other: T}, rootTopic: map[string]string{root: topic, other: topic},
-		gm:     core.NewMachine[*seacastProbe](),
-		origin: map[string]*seacastOrigin{root: {topic: topic, ids: map[uint32]string{}}}}
-	for i := range byte(10) {
-		gs.seacast.origin[root].ids[uint32(i)] = testMid(root, i) // testHaveRouter's index reads these
-	}
-	gs.have.originAcks = &originAcks{roots: map[string]*core.Origin[peer.ID]{root: {}}}
-	for _, r := range []string{root, other} {
-		e := &core.Holding{}
-		gs.have.mine[seacastGID(r)] = e
-		for i := range uint32(4) {
-			e.Bits.Set(i)
-		}
-	}
-	m := peer.ID("m")
-	q := newRpcQueue(16)
-	gs.peers = map[peer.ID]protocol.ID{m: GossipSubID_v12}
-	gs.feature = GossipSubDefaultFeatures
-	gs.mesh = map[string]map[peer.ID]struct{}{topic: {m: {}}}
-	gs.p = &PubSub{seenMessages: timecache.NewTimeCache(time.Minute), idGen: newMsgIdGenerator(),
-		peers: map[peer.ID]*rpcQueue{m: q}, maxMessageSize: DefaultMaxMessageSize, maxControlMessageSize: DefaultMaxControlMessageSize}
-	sent = func() []sentHolding {
-		var out []sentHolding
-		for {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-			rpc, err := q.Pop(ctx)
-			cancel()
-			if err != nil {
-				return out
-			}
-			for _, idw := range rpc.GetControl().GetIdontwant() {
-				for _, id := range idw.GetMessageIDs() {
-					if r, ca, co, enc, ok, _ := decodeHaveV2(id); ok {
-						var b haveBits
-						b.Or(enc)
-						out = append(out, sentHolding{root: r, bits: b.Indices(), claimAll: ca, complete: co})
-					}
-				}
-			}
-		}
-	}
-	return gs, T, root, other, sent
-}
-
-type sentHolding struct {
-	root               string
-	bits               []uint32
-	claimAll, complete bool
-}
-
-// TestSeacastSourceCompletionHolding: the holding a completion sends (seacastSendHolding, the
-// machine's SendHolding) for a group the node publishes names the chunks acknowledged, not those it
-// holds (have_bits, seacast.md §4.7): with all four held and none acknowledged, nothing goes; with
-// one acknowledged, a holding of that one, without claims; with all four, both claims. A group the
-// node doesn't publish sends what it holds. Once the count is known, drop_beyond takes an index
-// acknowledged at or beyond it (seacastDropBeyond), so the holding names no bit its receivers refuse.
-func TestSeacastSourceCompletionHolding(t *testing.T) {
-	gs, T, root, other, sent := sourceHoldingScene(t)
-	send := func(r string) []sentHolding {
-		gs.seacastSendHolding(T, r)
-		return sent()
-	}
-	if got := send(root); len(got) != 0 {
-		t.Fatalf("published, every chunk held, none acknowledged: holdings %+v sent, want none", got)
-	}
-	gs.have.originAcks.ack(root, 0, nil)
-	if got := send(root); len(got) != 1 || !slices.Equal(got[0].bits, []uint32{0}) || got[0].claimAll || got[0].complete {
-		t.Fatalf("published, chunk 0 acknowledged: holdings %+v; want one of [0], without claims", got)
-	}
-	for i := range uint32(4) {
-		gs.have.originAcks.ack(root, i, nil)
-	}
-	if got := send(root); len(got) != 1 || len(got[0].bits) != 4 || !got[0].claimAll || !got[0].complete {
-		t.Fatalf("published, every chunk acknowledged: holdings %+v; want one of four, both claims", got)
-	}
-	if got := send(other); len(got) != 1 || len(got[0].bits) != 4 || !got[0].claimAll || got[0].complete {
-		t.Fatalf("not published, every chunk held: holdings %+v; want one of four, claim_all alone", got)
-	}
-
-	gs.have.originAcks.ack(root, 9, nil) // acknowledged while the count was unknown
-	gs.seacastDropBeyond([]string{root})
-	if b, _ := gs.have.originAcks.bits(root); !slices.Equal(b.Indices(), []uint32{0, 1, 2, 3}) {
-		t.Fatalf("after drop_beyond at 4: acknowledged %v, want [0 1 2 3]", b.Indices())
-	}
-	if got := send(root); len(got) != 1 || !slices.Equal(got[0].bits, []uint32{0, 1, 2, 3}) {
-		t.Fatalf("after drop_beyond at 4: holdings %+v, want one of [0 1 2 3]", got)
-	}
-}
-
-// TestSeacastSourceHoldingBelowCount: a group the node publishes, with an index acknowledged while
-// its count was unknown, never has a holding naming that index once the type knows the count, even
-// before drop_beyond reaches the router (the header's validation): the acknowledgement's holding, the
-// completion's and the lead's name only indices below the count. And a window timeout of a copy sent
-// while the count was unknown, after drop_beyond, acknowledges nothing (seacastOriginAck).
-func TestSeacastSourceHoldingBelowCount(t *testing.T) {
-	gs, T, root, _, sent := sourceHoldingScene(t)
-	T.indexCount = -1 // not known yet
-	gs.seacastOriginAck(root, 9)
-	if got := sent(); len(got) != 1 || !slices.Equal(got[0].bits, []uint32{9}) {
-		t.Fatalf("count unknown, 9 acknowledged: holdings %+v, want one of [9]", got)
-	}
-
-	T.indexCount = 4 // the type knows the count; the router hasn't run drop_beyond yet
-	gs.seacastOriginAck(root, 0)
-	if got := sent(); len(got) != 1 || !slices.Equal(got[0].bits, []uint32{0}) {
-		t.Fatalf("count 4 known to the type, 0 acknowledged: holdings %+v, want one of [0]", got)
-	}
-	gs.seacastSendHolding(T, root)
-	if got := sent(); len(got) != 1 || !slices.Equal(got[0].bits, []uint32{0}) {
-		t.Fatalf("count 4 known to the type, completion: holdings %+v, want one of [0]", got)
-	}
-	bits, first := gs.have.originAcks.lead(root, "m", 2)
-	if !first {
-		t.Fatal("the lead to m: already sent")
-	}
-	_, _, _, enc, _, _ := decodeHaveV2(gs.seacastEncodeHave(root, &bits, false)) // the lead's encoding
-	var lead haveBits
-	lead.Or(enc)
-	if !slices.Equal(lead.Indices(), []uint32{0, 2}) {
-		t.Fatalf("count 4 known to the type, the lead naming 2: %v, want [0 2]", lead.Indices())
-	}
-
-	gs.seacastDropBeyond([]string{root})
-	gs.seacastOriginAck(root, 9) // a copy of 9's window slot timing out (onHoseExpire)
-	if b, _ := gs.have.originAcks.bits(root); !slices.Equal(b.Indices(), []uint32{0}) {
-		t.Fatalf("after drop_beyond, 9's window timeout: acknowledged %v, want [0]", b.Indices())
-	}
-	if got := sent(); len(got) != 0 {
-		t.Fatalf("after drop_beyond, 9's window timeout: holdings %+v sent, want none", got)
-	}
 }
 
 // TestSeacastSourceLeadNamesFirstSent: a source's lead holding to a peer names the chunk the peer is

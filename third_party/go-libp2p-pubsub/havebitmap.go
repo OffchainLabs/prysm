@@ -80,13 +80,7 @@ type haveIDs struct {
 // index we know of, and what each peer has told us it holds.
 type haveState struct {
 	index func(mid string) (root string, index uint32, ok bool)
-	// originAcks is the acknowledged indices of the groups the node publishes on the path
-	// (seacast_origin.go): their holding names those only.
-	originAcks *originAcks
-	mine       core.Holdings // by seacastGID(root)
-	// tomb is the groups past their active lifetime under v0.5's D′, by heartbeats left: their
-	// mine aged out GROUP_TTL after the last chunk, and only the id is kept, for another holdTTL.
-	tomb map[string]int
+	mine  core.Holdings // by seacastGID(root)
 	// own mirrors mine for the writers (ownView).
 	own   ownView
 	mids  map[string]*haveIDs
@@ -125,7 +119,6 @@ func newHaveState(index func(mid string) (string, uint32, bool)) *haveState {
 	return &haveState{
 		index: index,
 		mine:  core.Holdings{},
-		tomb:  make(map[string]int),
 		mids:  make(map[string]*haveIDs),
 		peers: core.PeerHoldings[peer.ID]{},
 
@@ -218,9 +211,6 @@ func (gs *GossipSubRouter) haveNoteArrival(mid string) (claim bool) {
 	if !ok || len(root) != haveRootLen {
 		return false
 	}
-	if h.tomb[root] > 0 {
-		return false // past its active lifetime: only the tombstone is left (v0.5's D′)
-	}
 	e := h.mine[seacastGID(root)]
 	if e == nil {
 		e = &core.Holding{}
@@ -273,9 +263,6 @@ func (gs *GossipSubRouter) haveIDontWantIDs(mids []string) []string {
 // haveAbsorb reads a HAVE pseudo id from p: it records the bitmap and expands the indices whose
 // message we already know into p's unwanted set. Reports whether mid was a HAVE at all.
 func (gs *GossipSubRouter) haveAbsorb(p peer.ID, mid string) bool {
-	if gs.seacast != nil && len(mid) > len(haveMagic) && mid[:len(haveMagic)] == haveMagic && mid[len(haveMagic)] == seacastVersion {
-		return gs.seacastAbsorbV2(p, mid) // the length test first: an id shorter than the magic is an ordinary one
-	}
 	if seacastPseudoUnknown(mid) {
 		gs.seacastCounters().Malformed.Add(1)
 		return true // an unknown version of the pseudo id: ignored, never an ordinary id
@@ -287,10 +274,6 @@ func (gs *GossipSubRouter) haveAbsorb(p peer.ID, mid string) bool {
 	root, enc, ok := decodeHave(mid)
 	if !ok {
 		return false
-	}
-	if gs.seacastBitsBeyond(root, enc) {
-		gs.seacastCounters().Malformed.Add(1)
-		return true // a bit at or beyond the type's IndexCount on a path root: malformed, ignored, counted
 	}
 	if gs.expired(root) {
 		return true // a HAVE for a group past its lifetime is ignored, without penalty (v0.5's D′)
@@ -308,17 +291,15 @@ func (gs *GossipSubRouter) haveTake(p peer.ID, root string, enc []byte, claimAll
 	enc = core.Bits(enc).Trim()
 	h := gs.have
 	newly := h.peers.Absorb(p, seacastGID(root), enc, claimAll, complete, gs.params.IDontWantMessageTTL)
-	gs.seacastOriginAckIndices(root, newly) // v0.9: a chunk we publish is acknowledged (seacast_origin.go)
 	if h.holders != nil {
 		h.holders.add(root, newly)
 	}
 	if h.ledger != nil {
 		h.ledger.have(p, root, newly, time.Now())
 	}
-	if h.cancel || h.projectNeed > 0 || gs.seacast != nil {
+	if h.cancel || h.projectNeed > 0 {
 		// The writer's copy, for frames already queued to this peer: the cancel reads it, and so
-		// does a projection, router-wide or per type (seacast_project.go), which counts what the
-		// peer announced against the threshold.
+		// does a router-wide projection, which counts what the peer announced against the threshold.
 		if q := gs.haveQueue(p); q != nil {
 			q.haveTheirs(root, enc)
 		}
@@ -346,22 +327,11 @@ func (gs *GossipSubRouter) haveHeartbeat() {
 		gs.node.beat(core.BeatAge) // the node's holdings, the peers' and the push records
 		return
 	}
-	for root, n := range h.tomb {
-		if n--; n <= 0 {
-			delete(h.tomb, root)
-			h.own.revive(root)
-		} else {
-			h.tomb[root] = n
-		}
-	}
 	for gid, e := range h.mine {
 		root := seacastGIDRoot(gid)
 		if e.TTL--; e.TTL <= 0 {
 			delete(h.mine, gid)
 			h.own.forget(root)
-			if gs.seacastRootOwner(root) != nil {
-				gs.expireGroup(root) // D′ on the path: a tombstone until the window passes it
-			}
 			// The holder counts stay: they are the peers' live holdings, which go at their own TTL.
 		}
 	}
@@ -404,16 +374,12 @@ func (gs *GossipSubRouter) haveForget(p peer.ID) {
 // control RPC, or the data frame about to be written, so it is fresh at the instant it leaves
 // rather than stale by the depth of the queue (behind data it is late).
 
-// queueHave is one peer's HAVE state as the writer sees it. Every field is under queueMu.
-// pendHave is a holding waiting to ride the next RPC out: the bitmap and its encoding, v4 with
-// the flags on SEACAST's roots and v1 otherwise, decided on the router goroutine at the pend
-// (seacastHaveFlags), since the queue's goroutine may not read the router's registry.
+// pendHave is a holding waiting to ride the next RPC out: its bitmap, written as v1.
 type pendHave struct {
-	bits  *haveBits
-	v4    bool
-	flags byte
+	bits *haveBits
 }
 
+// queueHave is one peer's HAVE state as the writer sees it. Every field is under queueMu.
 type queueHave struct {
 	// index maps a queued message to its group root and index; ok is false for other ids.
 	index func(msg *pb.Message) (root string, index uint32, ok bool)
@@ -423,26 +389,12 @@ type queueHave struct {
 	pending  map[string]*pendHave
 	cancelOn bool
 	attachOn bool
-	// probeAnswers is our answers to the peer's probes (seacast.md §4.6, R5) not yet written, per
-	// the chunk's own group: card 8 lets each through once, whatever the peer's holding says, and the
-	// answer's write spends it. probeWaits is our own waiting probes of the peer, by their WANT id:
-	// the writer keeps them though we hold the cell by now (probe_waits). Both under queueMu, set by
-	// the router.
-	probeAnswers map[string]*haveBits
-	probeWaits   map[string]struct{}
-	// probeSettled is our probes of the peer judged or given no verdict: one still queued is not written
-	// (probe_settled). Under queueMu, set by the router.
-	probeSettled map[string]struct{}
 	// Projection at dispatch (WithHaveDispatchProjection): popped is what
 	// the writer has sent the peer per root; a frame is dropped at pop when what the peer said it
 	// holds plus projectFanIn times what we sent it since would already complete it.
 	projectNeed  uint32
 	projectFanIn int
 	popped       map[string]*haveBits
-	// projectOf, when set, is the projection per object type (seacast_project.go, §4.9): for a
-	// queued message of the path it gives the type's threshold and fan-in (0: nothing projected,
-	// the type having no code) and ok; off the path, ok false and the router-wide values apply.
-	projectOf func(m *pb.Message) (need uint32, fanIn int, ok bool)
 	// holders, when set, ranks queued data at Pop: fewest announced holders first.
 	holders func(m *pb.Message) (int, bool)
 	// ownFirst is §4.12's choose (choose.go); ownPickCtr the router's counter of its picks.
@@ -475,10 +427,11 @@ func WithHaveDispatch(cancel, attach bool) Option {
 }
 
 // haveQueue returns p's queue with HAVE dispatch enabled on it, or nil when p has no queue or
-// dispatch is off. Router goroutine.
+// dispatch is off. Under SEACAST's node it is nil: the node's writer keeps its own queue, and the
+// router's queue only hands what it is given to it. Router goroutine.
 func (gs *GossipSubRouter) haveQueue(p peer.ID) *rpcQueue {
 	h := gs.have
-	if h == nil || (!h.cancel && !h.attach && h.projectNeed == 0 && gs.seacast == nil) || gs.p == nil {
+	if h == nil || gs.node != nil || (!h.cancel && !h.attach && h.projectNeed == 0) || gs.p == nil {
 		return nil
 	}
 	q, ok := gs.p.peers[p]
@@ -486,30 +439,6 @@ func (gs *GossipSubRouter) haveQueue(p peer.ID) *rpcQueue {
 		return nil
 	}
 	q.enableHave(h.msgIndex, h.cancel, h.attach)
-	if gs.seacast != nil {
-		q.queueMu.Lock()
-		if q.onProbeWritten == nil && gs.seacast.machine {
-			q.onProbeWritten = func(mids []string) { // off the writer, to the router
-				go func() {
-					select {
-					case gs.p.eval <- func() { gs.seacastProbeWritten(p, mids) }:
-					case <-gs.p.ctx.Done():
-					}
-				}()
-			}
-		}
-		if q.onHoseExpire == nil {
-			q.onHoseExpire = func(root string, idx uint32) { // off the queue's lock, to the router
-				go func() {
-					select {
-					case gs.p.eval <- func() { gs.seacastOriginAck(root, idx) }:
-					case <-gs.p.ctx.Done():
-					}
-				}()
-			}
-		}
-		q.queueMu.Unlock()
-	}
 	// Asks for frames held by now leave no more (§7.2).
 	q.enableStaleAsks(h.ownHeldID)
 	if h.rarest {
@@ -520,9 +449,6 @@ func (gs *GossipSubRouter) haveQueue(p peer.ID) *rpcQueue {
 	}
 	if h.projectNeed > 0 {
 		q.enableProjection(h.projectNeed, h.projectFanIn)
-	}
-	if fn := gs.seacastProjection(); fn != nil {
-		q.enableTypeProjection(fn) // the projection per object type on the path's roots (§4.9)
 	}
 	if h.ledger != nil {
 		led, index := h.ledger, h.msgIndex
@@ -540,8 +466,10 @@ func (gs *GossipSubRouter) haveQueue(p peer.ID) *rpcQueue {
 // queue is empty, dispatch is off, or an id is an ordinary one.
 func (gs *GossipSubRouter) havePendAll(p peer.ID, ids []string) bool {
 	h := gs.have
-	if h == nil || !h.attach || gs.controlMute {
-		return false // a mute node's HAVE goes to sendRPC, where the mute strips it
+	if h == nil || !h.attach || gs.controlMute || gs.node != nil {
+		// A mute node's HAVE goes to sendRPC, where the mute strips it; under SEACAST's node, sendRPC
+		// hands it to the node's writer.
+		return false
 	}
 	roots := make([]string, 0, len(ids))
 	pends := make([]*pendHave, 0, len(ids))
@@ -555,23 +483,13 @@ func (gs *GossipSubRouter) havePendAll(p peer.ID, ids []string) bool {
 			return false
 		}
 		roots = append(roots, root)
-		// The encoding is decided here, on the router goroutine: v4 with the flags on the path's
-		// roots (a claim the id carried is kept), v1 otherwise; the queue only writes it out.
-		claimAll := false
-		if _, ca, _, _, isV4, _ := decodeHaveV2(id); isV4 {
-			claimAll = ca
-		}
-		v4, flags := gs.seacastHaveFlags(root, b, claimAll)
-		pends = append(pends, &pendHave{bits: newHaveBits(append([]byte(nil), b.Bytes()...)), v4: v4, flags: flags})
+		// The encoding is decided here, on the router goroutine: v1 off SEACAST's path; the queue
+		// only writes it out.
+		pends = append(pends, &pendHave{bits: newHaveBits(append([]byte(nil), b.Bytes()...))})
 	}
 	q := gs.haveQueue(p)
 	if q == nil || !q.havePend(roots, pends) {
 		return false
-	}
-	if gs.seacast != nil { // the parked holdings' ordering checks (seacast_order.go)
-		for i, root := range roots {
-			gs.seacastOrderHolding(root, pends[i].v4 && pends[i].flags&seacastFlagClaimAll != 0)
-		}
 	}
 	return true
 }
@@ -602,15 +520,6 @@ func (q *rpcQueue) enableProjection(need uint32, fanIn int) {
 	defer q.queueMu.Unlock()
 	if q.have != nil && q.have.projectNeed == 0 {
 		q.have.projectNeed, q.have.projectFanIn = need, fanIn
-	}
-}
-
-// enableTypeProjection installs the projection per object type once (seacast_project.go).
-func (q *rpcQueue) enableTypeProjection(projectOf func(m *pb.Message) (uint32, int, bool)) {
-	q.queueMu.Lock()
-	defer q.queueMu.Unlock()
-	if q.have != nil && q.have.projectOf == nil {
-		q.have.projectOf = projectOf
 	}
 }
 
@@ -716,26 +625,6 @@ func (gs *GossipSubRouter) havePeerHolds(p peer.ID, root string, index uint32) b
 type ownView struct {
 	mu   sync.RWMutex
 	bits map[string]*haveBits
-	// dead is the groups past their active lifetime (v0.5's D′): every index reads as held, so a
-	// writer drops the asks for them.
-	dead map[string]bool
-}
-
-// kill marks root past its lifetime; revive forgets its tombstone.
-func (o *ownView) kill(root string) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	delete(o.bits, root)
-	if o.dead == nil {
-		o.dead = make(map[string]bool)
-	}
-	o.dead[root] = true
-}
-
-func (o *ownView) revive(root string) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	delete(o.dead, root)
 }
 
 func (o *ownView) set(root string, index uint32) {
@@ -758,9 +647,6 @@ func (o *ownView) forget(root string) {
 func (o *ownView) has(root string, index uint32) bool {
 	o.mu.RLock()
 	defer o.mu.RUnlock()
-	if o.dead[root] {
-		return true
-	}
 	b := o.bits[root]
 	return b != nil && b.Has(index)
 }
@@ -781,34 +667,6 @@ func (h *haveState) ownHeldID(mid string) bool {
 		}
 	}
 	return h.own.has(root, index)
-}
-
-// probeAnswer reports whether m is an unwritten answer to the peer's probe (seacast.md §4.6, R5).
-// Under queueMu.
-func (h *queueHave) probeAnswer(m *pb.Message) bool {
-	if h.index == nil {
-		return false
-	}
-	root, index, ok := h.index(m)
-	if !ok {
-		return false
-	}
-	b := h.probeAnswers[root]
-	return b != nil && b.Has(index)
-}
-
-// probeAnswerSpent clears m's probe-answer exemption once m is written. Under queueMu.
-func (h *queueHave) probeAnswerSpent(m *pb.Message) {
-	root, index, ok := h.index(m)
-	if !ok {
-		return
-	}
-	if b := h.probeAnswers[root]; b != nil {
-		b.Clear(index)
-		if b.Count() == 0 {
-			delete(h.probeAnswers, root)
-		}
-	}
 }
 
 // dropHeldAsks returns rpc without the ask ids held reports, and how many it dropped; nil when
@@ -886,24 +744,16 @@ func (q *rpcQueue) havePend(roots []string, pends []*pendHave) bool {
 // dropped; nil when nothing worth writing is left. Never mutates rpc: a data RPC is one shared
 // object across every recipient.
 func (h *queueHave) filter(rpc *RPC) (out *RPC, cancelled, projected int) {
-	if len(rpc.Publish) == 0 || (!h.cancelOn && h.projectNeed == 0 && h.projectOf == nil) {
+	if len(rpc.Publish) == 0 || (!h.cancelOn && h.projectNeed == 0) {
 		return rpc, 0, 0
 	}
 	// A solicited frame (an IWANT answer) is cancelled like any other when the peer has since
 	// announced it — the answer is stale — but never projected away: the ask is the peer's own
 	// word that it lacks the frame, whatever the projection computes. Projecting answers made a
 	// peer re-ask for what it had asked for and never got.
-	// (R5) an answer to the peer's probe passes the cancel once (probeAnswer); a push of the same
-	// chunk does not.
-	exempt := make([]bool, len(rpc.Publish))
-	if rpc.solicited && len(h.probeAnswers) > 0 {
-		for k, m := range rpc.Publish {
-			exempt[k] = h.probeAnswer(m)
-		}
-	}
-	cancel := func(k int, m *pb.Message) bool { return h.cancelOn && !exempt[k] && h.held(m) }
-	drop := func(k int, m *pb.Message) bool {
-		if cancel(k, m) {
+	cancel := func(m *pb.Message) bool { return h.cancelOn && h.held(m) }
+	drop := func(m *pb.Message) bool {
+		if cancel(m) {
 			return true
 		}
 		if rpc.solicited {
@@ -911,24 +761,19 @@ func (h *queueHave) filter(rpc *RPC) (out *RPC, cancelled, projected int) {
 		}
 		return h.projectedComplete(m)
 	}
-	for k, m := range rpc.Publish {
-		if cancel(k, m) {
+	for _, m := range rpc.Publish {
+		if cancel(m) {
 			cancelled++
-		} else if drop(k, m) {
+		} else if drop(m) {
 			projected++
-		}
-	}
-	for k, m := range rpc.Publish {
-		if exempt[k] {
-			h.probeAnswerSpent(m) // written: the exemption is spent, once
 		}
 	}
 	if cancelled+projected == 0 {
 		return rpc, 0, 0
 	}
 	kept := make([]*pb.Message, 0, len(rpc.Publish)-cancelled-projected)
-	for k, m := range rpc.Publish {
-		if drop(k, m) {
+	for _, m := range rpc.Publish {
+		if drop(m) {
 			continue
 		}
 		kept = append(kept, m)
@@ -955,7 +800,7 @@ func (h *queueHave) held(m *pb.Message) bool {
 // (core.Projected): what it said it holds plus fan-in times what we have sent it beyond that
 // reaches need.
 func (h *queueHave) projectedComplete(m *pb.Message) bool {
-	need, fanIn := h.projection(m)
+	need, fanIn := h.projectNeed, h.projectFanIn
 	if need == 0 {
 		return false
 	}
@@ -973,20 +818,9 @@ func (h *queueHave) projectedComplete(m *pb.Message) bool {
 	return core.Projected(theirs, ours, int(need), fanIn)
 }
 
-// projection is the threshold and fan-in that apply to m: its type's where the path projects per
-// type (projectOf), the router-wide values otherwise.
-func (h *queueHave) projection(m *pb.Message) (need uint32, fanIn int) {
-	if h.projectOf != nil {
-		if n, f, ok := h.projectOf(m); ok {
-			return n, f
-		}
-	}
-	return h.projectNeed, h.projectFanIn
-}
-
 // notePopped records that the writer sent m to the peer, for the projection.
 func (h *queueHave) notePopped(m *pb.Message) {
-	if need, _ := h.projection(m); need == 0 {
+	if h.projectNeed == 0 {
 		return
 	}
 	root, index, ok := h.index(m)
@@ -1022,12 +856,7 @@ func (h *queueHave) attach(rpc *RPC) *RPC {
 	sort.Strings(roots)
 	ids := make([]string, 0, len(roots))
 	for _, root := range roots {
-		e := h.pending[root]
-		if e.v4 {
-			ids = append(ids, encodeHaveV2(root, e.bits, e.flags&seacastFlagClaimAll != 0, e.flags&seacastFlagComplete != 0))
-		} else {
-			ids = append(ids, encodeHave(root, e.bits))
-		}
+		ids = append(ids, encodeHave(root, h.pending[root].bits))
 	}
 	clear(h.pending)
 	return mergedControl(rpc, &RPC{RPC: pb.RPC{Control: &pb.ControlMessage{Idontwant: []*pb.ControlIDontWant{{MessageIDs: ids}}}}})
@@ -1086,12 +915,8 @@ func WithHaveAnnounceBitmaps() Option {
 	}
 }
 
-// haveBitsFor is the bitmap our HAVE carries for root: for a group we publish on the path the
-// chunks acknowledged so far, else what we hold; nil when there is nothing.
+// haveBitsFor is the bitmap our HAVE carries for root: what we hold; nil when there is nothing.
 func (h *haveState) haveBitsFor(root string) *haveBits {
-	if b, ok := h.originAcks.bits(root); ok {
-		return b // a group we publish on the path: the chunks acknowledged so far (v0.9)
-	}
 	if e := h.mine[seacastGID(root)]; e != nil {
 		return &e.Bits
 	}
@@ -1586,8 +1411,7 @@ func fullHaveBits(count uint32) *haveBits {
 // haveOrigin sends our HAVE for each group in a publish, once, to the topic's mesh: the HAVE a
 // source sends before its data, so no relay pushes its frames back. Preprocess no longer sends one
 // per message as each is added to a batch, N growing HAVEs before the data. A group we publish on
-// the path is left out: its holding grows at each acknowledgement (seacast_origin.go). Router
-// goroutine.
+// the path is left out: its holding grows at each acknowledgement. Router goroutine.
 func (gs *GossipSubRouter) haveOrigin(msgs []*Message) {
 	h := gs.have
 	if h == nil {
@@ -1601,9 +1425,6 @@ func (gs *GossipSubRouter) haveOrigin(msgs []*Message) {
 		root, _, ok := h.index(gs.p.idGen.ID(msg))
 		if !ok || len(root) != haveRootLen || sent[root] || h.mine[seacastGID(root)] == nil {
 			continue
-		}
-		if _, own := h.originAcks.bits(root); own {
-			continue // the source's holding grows at each acknowledgement instead (seacast_origin.go)
 		}
 		sent[root] = true
 		mid := gs.seacastEncodeHave(root, &h.mine[seacastGID(root)].Bits, false) // v4 on the path's roots, v1 otherwise

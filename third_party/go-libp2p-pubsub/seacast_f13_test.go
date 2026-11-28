@@ -242,41 +242,6 @@ func TestSeacastQueuedAskFoundAfterIDAged(t *testing.T) {
 	})
 }
 
-// TestSeacastLastResortForgottenTimer: a last resort armed for a chunk leaves its timer pending when the
-// window forgets the chunk's group (pullForgetGroup). The group is taken up again and the chunk armed
-// anew, with a later timer. The old timer, firing, does nothing: the new arm stays armed for its own.
-// The control, a chunk of another group armed alike and not forgotten: its timer runs and clears it.
-func TestSeacastLastResortForgottenTimer(t *testing.T) {
-	synctestTest(t, func(t *testing.T) {
-		root := strings.Repeat("d", haveRootLen)
-		c := newSeacastF13Cell(t)
-		A := c.hosts[0].ID()
-		g := seacastGID(root)
-		h := seacastGID(strings.Repeat("h", haveRootLen)) // the control: armed alike, not forgotten
-		var old, renewed, after, control, controlAfter uint64
-		c.read(1, func(gs *GossipSubRouter) {
-			gs.pull.lr.Arm(lrTakesEnv{A}, g, 2, time.Second) // the core's mark; this env arms no timer
-			old = gs.pull.lr.Armed(g, 2)
-			gs.pullEnvOf(g, true).AskParkedAfter(g, 2, time.Second) // the binding's timer for that arm
-			gs.pull.lr.Arm(lrTakesEnv{A}, h, 2, time.Second)
-			control = gs.pull.lr.Armed(h, 2)
-			gs.pullEnvOf(h, true).AskParkedAfter(h, 2, time.Second)
-			gs.pullForgetGroup(g)
-			gs.pull.lr.Arm(lrTakesEnv{A}, g, 2, 10*time.Second)
-			renewed = gs.pull.lr.Armed(g, 2)
-		})
-		time.Sleep(1100 * time.Millisecond) // past the old timer
-		c.read(1, func(gs *GossipSubRouter) { after, controlAfter = gs.pull.lr.Armed(g, 2), gs.pull.lr.Armed(h, 2) })
-		if old == 0 || renewed == 0 || renewed == old || after != renewed {
-			t.Fatalf("tokens: the first arm %d, the new %d, the chunk's after the old timer %d; want two distinct, the new kept",
-				old, renewed, after)
-		}
-		if control == 0 || controlAfter != 0 {
-			t.Fatalf("the control's token %d, after its timer %d; want one, then none: the timer ran", control, controlAfter)
-		}
-	})
-}
-
 // TestSeacastLostAskClosesRecord: without v0.5's E, an IWANT the injected loss removes at the dispatch is
 // reported as written: the chunk's queued record closes and its promise opens, so the retry does not
 // pass its announcer over as outstanding for ever.
@@ -302,37 +267,6 @@ func TestSeacastLostAskClosesRecord(t *testing.T) {
 		}
 	})
 }
-
-// TestSeacastRetryForgottenGroup: a retry armed for a chunk whose group the window then forgets
-// (pullForgetGroup) does nothing when it fires, though the group is taken up again and A offers the
-// chunk meanwhile: the new offer is asked when its own path says so, not by the old timer. The control,
-// a chunk of another group armed and offered alike and not forgotten: its retry asks A.
-func TestSeacastRetryForgottenGroup(t *testing.T) {
-	synctestTest(t, func(t *testing.T) {
-		c := newSeacastF13Cell(t)
-		A := c.hosts[0].ID()
-		g, h := seacastGID(strings.Repeat("d", haveRootLen)), seacastGID(strings.Repeat("h", haveRootLen))
-		var asked, controlAsked bool
-		c.read(1, func(gs *GossipSubRouter) {
-			gs.pullArmRetry(g, 2)
-			gs.pullArmRetry(h, 2)
-			gs.pullForgetGroup(g)
-			gs.pullAddOffer(A, g, 2) // taken up again: A's offer, not asked (held back, as over a limit)
-			gs.pullAddOffer(A, h, 2)
-		})
-		time.Sleep(gs1Window(c) + 2*retrySlack)
-		c.read(1, func(gs *GossipSubRouter) {
-			_, asked = gs.pull.asks.Tried(g, 2, A)
-			_, controlAsked = gs.pull.asks.Tried(h, 2, A)
-		})
-		if asked || !controlAsked {
-			t.Fatalf("after the retries fell due: the forgotten group's chunk asked %v, the control's %v; want false, true", asked, controlAsked)
-		}
-	})
-}
-
-// gs1Window is the asker's IWANT window.
-func gs1Window(c *seacastF13Cell) time.Duration { return c.gs(1).iwantWindow }
 
 // TestSeacastAskFormsGoWithRecords: an id a chunk was asked under is kept while an ask under it is queued,
 // and goes when the ask's record closes: at its last peer's report, at the chunk's delivery, and when its
@@ -564,97 +498,6 @@ func TestSeacastWriteReportThroughTheHooks(t *testing.T) {
 		if queued || !park || !score || pending != 0 {
 			t.Fatalf("after the newer write: queued %v, park promise %v, score promise %v, pending %d; want false true true 0",
 				queued, park, score, pending)
-		}
-	})
-}
-
-// TestSeacastDropBeyondQueuedAskWithoutOffer: a router whose chunk pull is off (no group-scoped
-// parks) has an ask of index 40 queued to A, whose offer its offer table did not keep. When the
-// group's count, 32, becomes known, drop_beyond finds the ask by its queued record and takes it out
-// of A's queue.
-func TestSeacastDropBeyondQueuedAskWithoutOffer(t *testing.T) {
-	synctestTest(t, func(t *testing.T) {
-		root := strings.Repeat("q", haveRootLen)
-		c := newSeacastTieCell(t, 2)
-		A := c.hosts[0].ID()
-		mid40 := root + string(byte(40))
-		var pullOff, offered, before, recorded bool
-		var left []string
-		c.read(1, func(gs *GossipSubRouter) {
-			parks := gs.parkGroups
-			gs.parkGroups = nil // the chunk pull off
-			defer func() { gs.parkGroups = parks }()
-			pullOff = !gs.pullOn()
-			q := newRpcQueue(16)
-			real := gs.p.peers[A]
-			gs.p.peers[A] = q
-			defer func() { gs.p.peers[A] = real }()
-			gs.seacastPlaceRoot("seg/col/0", root)
-			if err := q.Push(rpcWithControl(nil, nil, []*pb.ControlIWant{{MessageIDs: []string{mid40}}}, nil, nil, nil), false); err != nil {
-				t.Errorf("push: %v", err)
-				return
-			}
-			gs.iwantAsked[mid40] = time.Now()
-			gs.seacastAskQueued(A, []string{mid40})
-			_, offered = gs.offerTable[mid40]
-			before = gs.seacastAskIsQueued(A, mid40)
-			c.types[1].gateClosed = false // the count is known now
-			gs.seacastDropBeyond([]string{root})
-			recorded = gs.seacastAskIsQueued(A, mid40)
-			q.queueMu.Lock()
-			for _, rpc := range q.queue.priority {
-				for _, w := range rpc.GetControl().GetIwant() {
-					left = append(left, w.GetMessageIDs()...)
-				}
-			}
-			for _, e := range q.queue.normal {
-				for _, w := range e.GetControl().GetIwant() {
-					left = append(left, w.GetMessageIDs()...)
-				}
-			}
-			q.queueMu.Unlock()
-		})
-		if !pullOff || offered || !before {
-			t.Fatalf("fixture: pull off %v, offer kept %v, ask recorded %v; want true false true", pullOff, offered, before)
-		}
-		if recorded || len(left) != 0 {
-			t.Fatalf("after drop_beyond: the ask recorded %v, still queued %q; want false, none", recorded, left)
-		}
-	})
-}
-
-// TestSeacastOfferGuardReadsAsThePull: a client's parser that reads an ask by index of group G's
-// index 7 as group H's index 40 makes it H's for the pull (groupIndex), and the offer guard reads
-// it the same way: H's count is 32, so the offer is ignored. Without that parser the guard reads
-// G's index 7, within its count, and keeps it.
-func TestSeacastOfferGuardReadsAsThePull(t *testing.T) {
-	synctestTest(t, func(t *testing.T) {
-		G, H := strings.Repeat("G", haveRootLen), strings.Repeat("H", haveRootLen)
-		w := encodeWant(G, 7)
-		c := newSeacastF13Cell(t)
-		var plain, claimed bool
-		var root string
-		var index uint32
-		c.read(1, func(gs *GossipSubRouter) {
-			gs.seacastPlaceRoot("seg/col/0", G)
-			gs.seacastPlaceRoot("seg/col/0", H)
-			plain = gs.seacastOfferIgnored(w)
-			parse := gs.have.index
-			gs.have.index = func(mid string) (string, uint32, bool) {
-				if mid == w {
-					return H, 40, true
-				}
-				return parse(mid)
-			}
-			defer func() { gs.have.index = parse }()
-			root, index, _ = gs.groupIndex(w)
-			claimed = gs.seacastOfferIgnored(w)
-		})
-		if root != H || index != 40 {
-			t.Fatalf("fixture: the pull reads the ask as %q/%d; want H/40", root[:1], index)
-		}
-		if plain || !claimed {
-			t.Fatalf("the guard: ignored as G/7 %v, as H/40 %v; want false true", plain, claimed)
 		}
 	})
 }

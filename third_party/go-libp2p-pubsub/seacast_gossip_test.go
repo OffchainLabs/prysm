@@ -2,12 +2,10 @@ package pubsub
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
-	core "github.com/cskiraly/seacast-go"
 	pb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -104,10 +102,7 @@ func TestSeacastJoinPushNothing(t *testing.T) {
 				bid := b.host.ID()
 				joinPushRun(a, func(gs *GossipSubRouter) {
 					if tc.expired {
-						if gs.seacast.expired == nil {
-							gs.seacast.expired = map[string]struct{}{}
-						}
-						gs.seacast.expired[root] = struct{}{}
+						gs.seacastExpire([]string{root}) // the application's expiry, which the node takes
 					}
 					gs.outbound[bid] = true
 					gs.handleGraft(bid, &pb.ControlMessage{Graft: []*pb.ControlGraft{{TopicID: &topic}}})
@@ -133,103 +128,5 @@ func TestSeacastSourceOverlapCounts(t *testing.T) {
 	}
 	if n := seacastSourceOverlap([]peer.ID{p1}, tosend); n != 0 {
 		t.Fatalf("single offer counted %d; want 0", n)
-	}
-}
-
-// TestSeacastGossipCap: a typed job's ids of a topic are cut to MaxIHaveLength, drawn. With HAVE
-// bitmaps announced, a group's ids go out as one bitmap and none is cut, while the ids outside any
-// group are; without them, every id counts. The ids handed in are left as they were.
-func TestSeacastGossipCap(t *testing.T) {
-	gs := &GossipSubRouter{params: DefaultGossipSubParams(), have: newHaveState(seacastTestIndex)}
-	gs.params.MaxIHaveLength = 4
-	root := strings.Repeat("g", haveRootLen)
-	var mids []string
-	for i := range 10 {
-		mids = append(mids, root+string(byte(i))) // chunk ids of one group
-	}
-	for i := range 6 {
-		mids = append(mids, fmt.Sprintf("plain-%d", i)) // ids outside any group
-	}
-	in := append([]string(nil), mids...)
-	handed := map[string]bool{}
-	for _, mid := range in {
-		handed[mid] = true
-	}
-	// kept counts out's grouped and plain ids, each handed in and none repeated.
-	kept := func(out []string) (grouped, plain int) {
-		t.Helper()
-		seen := map[string]bool{}
-		for _, mid := range out {
-			if seen[mid] || !handed[mid] {
-				t.Fatalf("id %q repeated or not handed in: %q", mid, out)
-			}
-			seen[mid] = true
-			if strings.HasPrefix(mid, "plain-") {
-				plain++
-			} else {
-				grouped++
-			}
-		}
-		return grouped, plain
-	}
-	gs.have.ihaveOn = true
-	if g, p := kept(gs.seacastGossipCap(mids)); g != 10 || p != 4 {
-		t.Fatalf("with bitmaps, kept %d grouped and %d plain ids; want 10 and 4", g, p)
-	}
-	// The plain ids kept are drawn: over 32 cuts, each of the six is kept at least once (a fixed cut
-	// keeps the same four; a draw leaves one out of all 32 with odds of 6·(1/3)^32).
-	drawn := map[string]bool{}
-	for range 32 {
-		for _, mid := range gs.seacastGossipCap(mids) {
-			if strings.HasPrefix(mid, "plain-") {
-				drawn[mid] = true
-			}
-		}
-	}
-	if len(drawn) != 6 {
-		t.Fatalf("over 32 cuts, %d of the 6 plain ids were ever kept; want all 6, drawn", len(drawn))
-	}
-	gs.have.ihaveOn = false
-	for range 32 {
-		if g, p := kept(gs.seacastGossipCap(mids)); g+p != 4 {
-			t.Fatalf("without bitmaps, kept %d grouped and %d plain ids; want 4 in all", g, p)
-		}
-	}
-	for i := range mids {
-		if mids[i] != in[i] {
-			t.Fatalf("the ids handed in were changed at %d: %q", i, mids)
-		}
-	}
-}
-
-// TestSeacastGossipCapBeyondBitmap: with HAVE bitmaps announced, an id whose index is MAX_PLAIN_CHUNKS
-// or more is not offered: no bitmap carries it, and a receiver's offer guard drops it as an id. Its
-// group's ids below the bound are kept, and so is the id at the bound's last index.
-func TestSeacastGossipCapBeyondBitmap(t *testing.T) {
-	root := strings.Repeat("b", haveRootLen)
-	byIndex := map[string]uint32{}
-	id := func(i uint32) string {
-		mid := fmt.Sprintf("%s/%d", root, i)
-		byIndex[mid] = i
-		return mid
-	}
-	index := func(mid string) (string, uint32, bool) {
-		i, ok := byIndex[mid]
-		return root, i, ok
-	}
-	gs := &GossipSubRouter{params: DefaultGossipSubParams(), have: newHaveState(index)}
-	gs.have.ihaveOn = true
-	last, at, past := id(core.MaxPlainChunks-1), id(core.MaxPlainChunks), id(core.MaxPlainChunks+808)
-	out := gs.seacastGossipCap([]string{id(0), last, at, past, id(1)})
-	if want := []string{id(0), last, id(1)}; fmt.Sprint(out) != fmt.Sprint(want) {
-		t.Fatalf("kept %q; want %q", out, want)
-	}
-	var b haveBits
-	for _, mid := range out {
-		_, i, _ := index(mid)
-		b.Set(i)
-	}
-	if b.Count() != len(out) {
-		t.Fatalf("a bitmap of the kept ids holds %d indices; want %d, every kept id", b.Count(), len(out))
 	}
 }

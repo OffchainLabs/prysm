@@ -17,9 +17,7 @@ package pubsub
 import (
 	"fmt"
 	"reflect"
-	"sort"
 	"sync/atomic"
-	"time"
 
 	core "github.com/cskiraly/seacast-go"
 
@@ -31,9 +29,9 @@ import (
 type TypeParams = core.TypeParams
 
 // ChunkSlotter is an ObjectType that reads, from a chunk's id, the slot its copy names (seacast-lite.md §4.2's
-// f.slot; spec f6c19db). What waits for a root the application cannot place yet (SlotOf unknown) goes
-// when that slot leaves the live window (drop_stale_waits, seacast_window.go). Optional: without it a
-// wait goes with its group's slot only, as before.
+// f.slot; spec f6c19db), for drop_stale_waits: what waits for a root the application cannot place yet
+// (SlotOf unknown) goes when that slot leaves the live window. Optional. Nothing reads it under the
+// node.
 type ChunkSlotter interface {
 	ChunkSlot(mid string) (slot uint64, ok bool)
 }
@@ -87,7 +85,9 @@ type ObjectType interface {
 // GroupIndex names one (group, index) pair (§1.1's project and cross): the core's.
 type GroupIndex = core.GroupIndex
 
-// SeacastCounters counts what the path did, for the harness's lines and its positive controls.
+// SeacastCounters counts what the path did, for the harness's lines and its positive controls. Under
+// the node, the node's own counters feed many of them (nodeCounterFields and Event,
+// seacast_node_host.go); a counter nothing feeds any more is kept, and its doc says so.
 type SeacastCounters struct {
 	// Forwarded is the messages dispatched on the path's topics; Pushed and Offered the peers
 	// pushed and offered per message, summed; Refused the Joins refused for an overlap.
@@ -95,17 +95,17 @@ type SeacastCounters struct {
 	// The wire (seacast_wire.go): v4 holdings absorbed and v4 WANTs received; entries ignored
 	// as codec-malformed or as unknown pseudo ids; v4 entries refused for a root of the phase path.
 	HoldingsV4, WantsV4, Malformed, OffPath atomic.Int64
-	// The accepted-chunk path (seacast_accept.go): arrivals from a peer on the path's topics, and
-	// apart the node's own publications passing Preprocess (Own: stored and seen without
-	// reception, §4.7); accepted (the fill), rejected, deferred (the copy pending at its verdict),
-	// ignored otherwise; copies put in the pending store, duplicates of a pending id dropped,
-	// copies refused at the per-peer bound, released at the header, expired.
+	// The accepted-chunk path (seacast_accept.go, and the node's admission): arrivals from a peer on
+	// the path's topics, and apart the node's own publications passing Preprocess (Own: stored and
+	// seen without reception, §4.7); accepted (the fill), rejected, ignored; copies the node kept at
+	// a closed gate, duplicates of a kept id, copies refused at the per-peer bound, released at the
+	// gate's opening, kept copies dropped.
 	Arrived, Own, Accepted, Rejected, Ignored              atomic.Int64
 	Pending, PendingDup, PendingRefused, Released, Expired atomic.Int64
-	UnknownRefused                                         atomic.Int64 // copies of a group beyond the sender's MAX_PENDING_GROUPS: neither kept nor tied
-	SeenAtGate                                             atomic.Int64 // copies of a seen id meeting a closed gate: duplicates, not kept
-	StaleWaits                                             atomic.Int64 // kept copies and ties dropped as their copy's slot left the live window
-	DroppedBeyond                                          atomic.Int64 // ids beyond a group's count dropped once it is known (drop_beyond)
+	UnknownRefused                                         atomic.Int64 // copies of a group beyond the sender's MAX_PENDING_GROUPS: neither kept nor tied (not counted under the node)
+	SeenAtGate                                             atomic.Int64 // copies of a seen id meeting a closed gate: duplicates, not kept (not counted under the node)
+	StaleWaits                                             atomic.Int64 // kept copies and ties dropped as their copy's slot left the live window (not counted under the node)
+	DroppedBeyond                                          atomic.Int64 // ids beyond a group's count dropped once it is known (drop_beyond) (not counted under the node)
 	OriginAcked                                            atomic.Int64 // own chunks acknowledged at the source (origin_acked): a peer's HAVE, or the first copy's window timeout
 	ProbesNoVerdict                                        atomic.Int64 // probes given no verdict: refused by a full queue, or not written by the reconsider (§4.6)
 	ProbesRefused                                          atomic.Int64 // probes a full queue refused at the decision
@@ -115,10 +115,12 @@ type SeacastCounters struct {
 	// that follows validation, as v0.5's D′ drops them).
 	ExpiredDropped atomic.Int64
 	// HoldingsSent counts the fills whose holding was attempted (the send to the scope and the
-	// sender's acknowledgement are not counted apart); DupUnacked the later copies of a pending,
-	// rejected or unaccepted id refused an acknowledgement; DupAcked the later copies of an
-	// accepted id acknowledged, counted at the send ([c14], draft §4.2).
-	HoldingsSent, DupUnacked, DupAcked atomic.Int64
+	// sender's acknowledgement are not counted apart) (not counted under the node).
+	HoldingsSent atomic.Int64
+	// DupUnacked counts the later copies of a pending, rejected or unaccepted id refused an
+	// acknowledgement; DupAcked the later copies of an accepted id acknowledged, counted at the send
+	// ([c14], draft §4.2).
+	DupUnacked, DupAcked atomic.Int64
 	// The store (seacast_store.go): chunks filed in the types' stores; asks answered from them.
 	Stored, ServedFromStore atomic.Int64
 	// Admission by WANT (seacast_want.go): WANTs the path sent; chunks admitted on an unsubscribed
@@ -128,14 +130,22 @@ type SeacastCounters struct {
 	// write, apart from the arrival and the acceptance), and the standing v4 WANTs received apart
 	// from the plain indexed ones counted in WantsV4.
 	WriteBytes, WantsStanding atomic.Int64
-	// The live window (seacast_window.go): chunks of a later slot ignored; groups expired because
-	// their slot left the window; tombstones dropped once the window passed their slot; advances to
-	// a lower slot ignored. Roots placed again on their type's topic at an accepted chunk
-	// (seacastPlaceAccepted).
-	Future, WindowExpired, TombstonesDropped, SlotRegress, RootsReplaced atomic.Int64
-	// Ties (seacast_tie.go): senders tied for an index by a copy that waits; offers passed over
-	// for a tied sender; ties turned into offers at the gate's opening.
-	Tied, TiedPassedOver, TiesToOffers atomic.Int64
+	// The live window (the node's, seacast_window.go): chunks of a later slot ignored; groups
+	// expired because their slot left the window.
+	Future, WindowExpired atomic.Int64
+	// TombstonesDropped counts the tombstones dropped once the window passed their slot (not counted
+	// under the node).
+	TombstonesDropped atomic.Int64
+	// SlotRegress counts the advances to a lower slot ignored.
+	SlotRegress atomic.Int64
+	// RootsReplaced counts the roots placed again on their type's topic at an accepted chunk (not
+	// counted under the node).
+	RootsReplaced atomic.Int64
+	// Tied counts the senders tied for an index by a copy that waits.
+	Tied atomic.Int64
+	// TiedPassedOver counts the offers passed over for a tied sender; TiesToOffers the ties turned
+	// into offers at the gate's opening (not counted under the node).
+	TiedPassedOver, TiesToOffers atomic.Int64
 	// No second ask of a peer at once (seacast_ask.go): offers passed over because an ask of the
 	// chunk to the offering peer is outstanding; retries deferred because every announcer was.
 	AskOutstanding, RetryDeferred atomic.Int64
@@ -145,67 +155,91 @@ type SeacastCounters struct {
 	// The IHAVE limits as written (seacast_ihave.go): asks held back to the next heartbeat because
 	// a limit was reached; held-back asks retried at the heartbeat.
 	HeldBack, HeldBackRetried atomic.Int64
-	// The standing table and the serving limit (seacast_standing.go, §4.5): asks refused at the
+	// The standing table and the serving limit (§4.5): asks refused at the
 	// limit; standing requests kept for a chunk not held; served when the chunk arrived or was
 	// published; refused by a full queue (owed under v0.5); skipped at the limit when the chunk
-	// came; dropped with their group's expiry.
+	// came; dropped with their group's expiry (not counted under the node).
 	ServeLimited, StandingKept, StandingServed, StandingRefused, StandingLimited, StandingExpired atomic.Int64
 	// AskOutside counts asks outside may_be_asked (§4.5, P7; seacast_route.go): refused at the
 	// sender on the path's own asks, counted on the ordinary ones.
 	AskOutside atomic.Int64
-	// Typed gossip (seacast_gossip.go, §4.8): per-peer heartbeat jobs queued over the path's types,
-	// and the ids offered in them.
-	GossipJobs, GossipIdsOffered atomic.Int64
-	// The group machine's (seacast_complete.go, part 4): groups completed, later duties armed and
-	// cancelled (the group whole by then), late decodes, decodes started, promises closed at a
-	// completion, and asks declined by stop_pull.
+	// GossipJobs counts the typed gossip's per-peer heartbeat jobs (§4.8), counted by the node.
+	GossipJobs atomic.Int64
+	// GossipIdsOffered counts the ids offered in the typed gossip's jobs (not counted under the
+	// node).
+	GossipIdsOffered atomic.Int64
+	// The node's group events (Event): groups completed, later duties armed and cancelled (the group
+	// whole by then), late decodes, decodes started.
 	GroupsCompleted, DutiesArmed, DutiesCancelled, LateDecodes, DecodesStarted atomic.Int64
-	PromisesClosed, StopPullDeclined                                           atomic.Int64
-	// The claims and the probe (seacast_claims.go): claims noted, probes asked, answered, broken,
-	// none possible (no claimant with allowance left), the penalties, and verified claims ending a
+	// PromisesClosed counts the promises closed at a completion (not counted under the node).
+	PromisesClosed atomic.Int64
+	// StopPullDeclined counts the asks declined by stop_pull.
+	StopPullDeclined atomic.Int64
+	// The claims and the probe: claims noted, probes asked.
+	ClaimsNoted, ProbesAsked atomic.Int64
+	// ProbesAnswered counts the probes answered; ProbesBroken the probes broken (not counted under
+	// the node).
+	ProbesAnswered, ProbesBroken atomic.Int64
+	// ProbesNone counts the probes none possible (no claimant with allowance left).
+	ProbesNone atomic.Int64
+	// Probes whose claimant's connection closed while their promise ran: cancelled, not charged
+	// (not counted under the node).
+	ProbesCancelled atomic.Int64
+	// Penalties counts the probes the claimant failed; ClaimsVerified the verified claims ending a
 	// duty.
-	ClaimsNoted, ProbesAsked, ProbesAnswered, ProbesBroken, ProbesNone atomic.Int64
-	// Probes whose claimant's connection closed while their promise ran: cancelled, not charged.
-	ProbesCancelled           atomic.Int64
 	Penalties, ClaimsVerified atomic.Int64
 	// The probe's verdict on the claimant (seacast.md §4.6, R5): only its own copy passes it.
-	// ProbesOwnCopy counts the claimant's copies that passed a probe (first or a duplicate);
-	// VerdictsPassed the verdicts taken at reconsider that passed (those that failed are Penalties);
-	// ProbesServed our answers, as a claimant, to a peer's marked probe, counted when decided.
-	ProbesOwnCopy, VerdictsPassed, ProbesServed atomic.Int64
-	// decode_group and push_rebuilt (seacast_decode.go): decodes done, failed and stale, cells
-	// rebuilt, repair pushes and offers.
-	DecodesDone, DecodesFailed, DecodesStale, CellsRebuilt, RepairPushes, RepairOffers atomic.Int64
-	// push_rebuilt's filters: groups reached, groups whose type no lookup placed, candidates with
-	// no interest in the group, candidates not short of K.
-	RepairGroups, RepairNoType, RepairNoInterest, RepairNotShort atomic.Int64
-	// The faults (seacast_fault.go): a hoarder's refused and served asks for rebuilt chunks.
+	// ProbesOwnCopy counts the claimant's copies that passed a probe (first or a duplicate) (not
+	// counted under the node).
+	ProbesOwnCopy atomic.Int64
+	// VerdictsPassed counts the verdicts taken at reconsider that passed (those that failed are
+	// Penalties); ProbesServed our answers, as a claimant, to a peer's marked probe, counted when
+	// decided.
+	VerdictsPassed, ProbesServed atomic.Int64
+	// decode_group and push_rebuilt (the node's): decodes done, failed and stale, cells rebuilt,
+	// repair pushes.
+	DecodesDone, DecodesFailed, DecodesStale, CellsRebuilt, RepairPushes atomic.Int64
+	// RepairOffers counts push_rebuilt's offers (not counted under the node).
+	RepairOffers atomic.Int64
+	// RepairGroups counts the groups push_rebuilt reached.
+	RepairGroups atomic.Int64
+	// RepairNoType counts the groups whose type no lookup placed (not counted under the node).
+	RepairNoType atomic.Int64
+	// push_rebuilt's other filters: candidates with no interest in the group, candidates not short
+	// of K.
+	RepairNoInterest, RepairNotShort atomic.Int64
+	// The faults (seacast_fault.go): a hoarder's refused and served asks for rebuilt chunks (not
+	// counted under the node).
 	HoardRefused, HoardServed atomic.Int64
 	// The queued control entries of the v4 forms (holdings, WANTs) a group's expiry discarded from
-	// the peers' queues (specv05.go's expireGroup, D′; the review of part 4's build, finding 2).
+	// the peers' queues (v0.5's D′; the review of part 4's build, finding 2) (not counted under the
+	// node).
 	ExpiredV4Discards atomic.Int64
 	// The group's asks still queued at its completion, dropped from the writers' queues (stop_pull at
-	// the writers; the review of part 4's gate, finding 1).
+	// the writers; the review of part 4's gate, finding 1) (not counted under the node).
 	StopPullDiscards atomic.Int64
 	// Offers and gossip that named a group past its lifetime or dropped INVALID, left out at the
 	// encoding (the review of part 4's gate, finding 5).
 	ExpiredOffersSkipped atomic.Int64
 	// join_push (seacast.md §4.1, part 6; WithSeacastJoinPush): the peers that entered the mesh of
 	// an EAGER type's topic, by the entry (a GRAFT accepted, our own GRAFT at the heartbeat or at a
-	// Join), and what was offered them: the groups and the ids. The entries that added nothing
-	// (the peer already in the mesh) run nothing and are not counted.
-	JoinPushAccepted, JoinPushOwn, JoinPushGroups, JoinPushIDs atomic.Int64
+	// Join), and the groups offered them. The entries that added nothing (the peer already in the
+	// mesh) run nothing and are not counted.
+	JoinPushAccepted, JoinPushOwn, JoinPushGroups atomic.Int64
+	// JoinPushIDs counts the ids join_push offered (not counted under the node).
+	JoinPushIDs atomic.Int64
 	// The source's offers to a peer it pushes the same chunk (v0.7's single offer, §4.7 publish):
 	// want 0, counted at the dispatch whether or not join_push is on.
 	SourceOfferOverlap atomic.Int64
-	// The ordering checks (seacast_order.go), each counted at the act's site against the node's own
+	// The ordering checks, each counted at the act's site against the node's own
 	// state at that instant; every one is want 0 on an honest node. (i) a cell filed, sent or
 	// acknowledged before its group's header validated; (ii) a holding for a group the node holds
 	// nothing of, and a claim_all with fewer than K held and no successful decode; (iii) a rebuilt
 	// cell sent whose decode had not succeeded from K held; (iv) a probe asked of a peer whose claim
 	// for the group was not noted first. The rebuilders' per-event conditions: a decode started short
 	// of K, a decode started on a group already whole, a rebuilt cell sent after its group expired.
-	// A faulty node's own acts (seacast_fault.go) count in the OrdF twins, never in the honest ones.
+	// A faulty node's own acts (seacast_fault.go) count in the OrdF twins, never in the honest ones
+	// (not counted under the node).
 	OrdBeforeHeader, OrdHoldingUnheld, OrdClaimShort, OrdRebuiltEarly, OrdProbeBeforeClaim      atomic.Int64
 	OrdDecodeShort, OrdDecodeWhole, OrdRebuiltExpired                                           atomic.Int64
 	OrdFBeforeHeader, OrdFHoldingUnheld, OrdFClaimShort, OrdFRebuiltEarly, OrdFProbeBeforeClaim atomic.Int64
@@ -231,102 +265,29 @@ type seacast struct {
 	// the roots seen on unowned topics (seacast_wire.go: a control resolves to its root's path).
 	roots    map[string]ObjectType
 	offRoots map[string]bool
-	// regSlot is the node's slot when each root was registered (the first advance's, for one
-	// registered before it): the window's fallback for a root its type cannot place, so that the
-	// registry holds no root beyond the window (seacast_window.go).
-	regSlot map[string]uint64
 	// The accepted-chunk path's state (seacast_accept.go).
-	limits   SeacastLimits
-	rejected map[string]struct{}
-	// waits is the deferred store, the core's (seacast_tie.go): the copies kept while their gate is
-	// closed, by root; waitMsg is each kept copy's message, by id, which the gate's opening resumes.
-	waits   core.Pending[peer.ID]
-	waitMsg map[string]*Message
-	// gateMet is the roots whose closed gate something met: a copy kept or refused, a tie, an offer
-	// recorded and not asked. Only their gate opens (seacastOpenGate); a type whose gate never closes
-	// has none.
-	gateMet map[string]struct{}
-	// serveTx is the one count of the answers to a peer per (root, index), whichever of the message
-	// cache and the type's store answered (seacast_store.go; the draft's serve_count, §4.5).
-	serveTx map[string]map[uint32]map[peer.ID]int
-	// The role table (seacast_roles.go), each root's topic, and the DECLARED interests (part 2).
+	limits SeacastLimits
+	// The role table (seacast_roles.go) and each root's topic.
 	roles     RoleTable
 	rootTopic map[string]string
-	wantP     map[peer.ID]map[string]*haveBits
-	// asked is the admission registry (seacast_want.go): root, index, the peers asked; askedOf
-	// counts, per root and peer, the chunks asked of the peer (against the type's SERVE_LIMIT,
-	// which the peer applies: an ask past it is refused without a word, seacast_claims.go's probe).
-	asked   map[string]map[uint32]map[peer.ID]struct{}
-	askedOf map[string]map[peer.ID]int
-	// expired is the tombstones: the groups expired before their slot left the live window (the
-	// application's SeacastExpire, or the ledger's aging of a path root), kept out by name until the
-	// window has passed their slot (seacast_window.go). A chunk in validation at the expiry is
-	// dropped at the admission after it.
-	expired map[string]struct{}
+	// asked is the admission registry (seacast_want.go): root, index, the peers asked.
+	asked map[string]map[uint32]map[peer.ID]struct{}
 	// slot is the node's current slot, once the application set it (SeacastAdvanceSlot); it only
 	// moves forward. The window applies from the first advance.
 	slot      uint64
 	slotKnown bool
-	// ties is the ties, the core's (seacast_tie.go): per root and sender, the indices whose copy waits
-	// for the root, and the slot each sender's first copy under the root named (tie_slot).
-	ties core.Ties[peer.ID]
-	// origin is the source's state per group it publishes on the path (seacast_origin.go).
-	origin map[string]*seacastOrigin
 	// askQueued is the asks dispatched and not yet written or dropped (seacast_ask.go), per chunk
 	// the peers asked, with when each was dispatched: a write reported later matches only an ask
 	// dispatched before that write.
 	askQueued map[string]map[peer.ID]uint64
-	// ihave is ihave_frames and ihave_asked, the IHAVE limits' counts per peer this heartbeat
-	// (seacast_ihave.go).
-	ihave core.IHaveLimits[peer.ID]
 	// heldBack is the ids outside the core's pull whose ask a limit held back to the next heartbeat,
 	// with the peers that offered them (seacast_ihave.go): the retry asks one of them where the offer
 	// table, bounded per peer, kept no entry. A chunk's are the pull's (chunkPull.held).
 	heldBack map[string]map[peer.ID]struct{}
-	// standing is the standing table (seacast_standing.go, §4.5's standing[g][i]): per root and
-	// index, the peers whose request waits for the chunk; served is the core's served[p][g], keyed
-	// by group first, the chunks answered to each peer per group against the type's ServeLimit.
-	standing map[string]map[uint32]map[peer.ID]struct{}
-	served   core.Served[peer.ID]
-	// knownAt is known_at[g] (seacast_known.go): the earliest the node knew each root, by its
-	// first sight on the path or the application's word.
-	knownAt map[string]time.Time
-	// machine is WithSeacastMachine (seacast_complete.go): groups the state per root, probeAsks
-	// the probe's ask ids, exempt from stop_pull.
-	machine   bool
-	gm        *core.Machine[*seacastProbe]
-	probeAsks map[string]struct{}
-	// probeCells is the probe's ask exemption by cell (seacast.md §4.6's probe_asks, R5): per root,
-	// the probed indices, whatever id an ask of them carries; kept until the group expires, or the
-	// claimant's connection closes. probeServed is, as a claimant, a peer's marked probe of a group
-	// answered (the cap).
-	probeCells  map[string]*haveBits
-	probeServed map[peer.ID]map[string]bool
-	// probeWaiting is, as a claimant still decoding, a peer's first marked ask of a group, of a claimed index
-	// not yet stored, by root and peer: answered once when the cell is (probe_waiting, seacast_probe.go).
-	probeWaiting map[string]map[peer.ID]uint32
-	// rebuilt is each group's rebuilt indices (seacast_decode.go).
-	rebuilt map[string]*haveBits
 	// joinPush is WithSeacastJoinPush (seacast.go's seacastJoinPush, part 6).
 	joinPush bool
-	// fault is the toy's fault on this node (seacast_fault.go); hoardProbed the hoarder's answered
-	// probes, per peer and group.
-	fault       int
-	hoardProbed map[string]bool
-	// The ordering checks' state (seacast_order.go): per root, the rebuilt indices whose decode
-	// succeeded from K held (rebuiltOK, beside rebuilt); the roots of the node's own publications
-	// (ownRoots: their header is the node's own, validated by construction).
-	rebuiltOK map[string]*haveBits
-	ownRoots  map[string]struct{}
-	// rebuiltGone keeps the rebuilt indices of groups expired or dropped (bounded), for the expiry
-	// check; ordLast* is seacastOrderIndex's one-entry cache.
-	rebuiltGone  map[string]*haveBits
-	ordLast      *pb.Message
-	ordLastRoot  string
-	ordLastIndex uint32
-	ordLastOK    bool
-	// events is WithSeacastEvents's observer (seacast_order.go), nil without it.
-	events func(kind SeacastEvent, root string)
+	// fault is the toy's fault on this node (seacast_fault.go).
+	fault int
 }
 
 // WithSeacast installs the path for the types' topics. Two types on one topic, or a topic the
@@ -368,7 +329,7 @@ func WithSeacast(types []ObjectType, ctr *SeacastCounters) Option {
 			}
 		}
 		gs.seacast = sc
-		// The writers' index over a queued message, for the projection per type (seacast_project.go),
+		// The writers' index over a queued message, for the projection per type,
 		// as WithHaveDispatchProjection installs it.
 		if gs.have.msgIndex == nil {
 			gs.have.msgIndex = func(m *pb.Message) (string, uint32, bool) { return gs.have.index(ps.idGen.RawID(m)) }
@@ -445,48 +406,6 @@ func (gs *GossipSubRouter) seacastJoinPush(p peer.ID, topic string, own bool) {
 	}
 	if gs.node != nil {
 		gs.node.joinPush(p, topic, own) // the node's join_push
-		return
-	}
-	roots := make([]string, 0, len(gs.have.mine))
-	for gid := range gs.have.mine {
-		root := seacastGIDRoot(gid)
-		if sc.rootTopic[root] == topic && !gs.expired(root) {
-			roots = append(roots, root)
-		}
-	}
-	sort.Strings(roots) // the order offers leave in, deterministic under a seeded run
-	for _, root := range roots {
-		e, ids := gs.have.mine[seacastGID(root)], gs.have.mids[root]
-		if e == nil || ids == nil {
-			continue
-		}
-		interest := gs.seacastInterestOfPeer(p, root) // nil: no JOIN known, the mesh is the relation
-		theirs, pushed := gs.have.peers.Of(p, seacastGID(root)), gs.have.pushed.Of(p, seacastGID(root))
-		if theirs != nil && theirs.Complete {
-			continue // p's interest in the group is satisfied
-		}
-		var mids []string
-		for i := uint32(0); i < uint32(len(e.Bits))*8; i++ { // lint:ignore uintcast -- a bitmap's length in bits.
-			if !e.Bits.Has(i) || (interest != nil && !interest.Has(i)) {
-				continue
-			}
-			if (theirs != nil && theirs.Bits.Has(i)) || (pushed != nil && pushed.Bits.Has(i)) {
-				continue // wants_from_me: not what p holds or was pushed (§4.1), whichever side is a bitmap
-			}
-			if mid, ok := ids.ids[i]; ok && mid != "" {
-				mids = append(mids, mid)
-			}
-		}
-		if len(mids) == 0 {
-			continue
-		}
-		out := gs.haveIHaveIDs(p, mids)
-		if len(out) == 0 {
-			continue
-		}
-		sc.ctr.JoinPushGroups.Add(1)
-		sc.ctr.JoinPushIDs.Add(int64(seacastIDsNamed(out)))
-		gs.sendRPC(p, rpcWithControl(nil, []*pb.ControlIHave{{TopicID: &topic, MessageIDs: out}}, nil, nil, nil, nil), false)
 	}
 }
 
@@ -505,20 +424,6 @@ func (gs *GossipSubRouter) seacastJoinPushGrafted(tograft map[peer.ID][]string) 
 			}
 		}
 	}
-}
-
-// seacastIDsNamed is how many chunks an announce's ids name: a holding's indices, one for any
-// other id.
-func seacastIDsNamed(ids []string) int {
-	n := 0
-	for _, mid := range ids {
-		if _, bitmap, ok := decodeHave(mid); ok {
-			n += (newHaveBits(bitmap)).Count()
-		} else {
-			n++
-		}
-	}
-	return n
 }
 
 // seacastSourceOverlap is how many of the source's offers of a chunk go to a peer it pushes the same

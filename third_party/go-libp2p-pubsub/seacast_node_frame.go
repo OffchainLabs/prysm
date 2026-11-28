@@ -146,7 +146,7 @@ func (b *nodeBinding) frameOffers(fr *core.IncomingFrame[peer.ID], p peer.ID, ct
 			gs.seacastHoldBack(drawnStock[allowance:], p) // over the ask limit: held back, not dropped
 			drawnStock = drawnStock[:allowance]
 		}
-		for _, mid := range gs.selectIWants(drawnStock, iwant, p, allowance) {
+		for _, mid := range gs.selectIWants(drawnStock, p, allowance) {
 			selected = append(selected, core.OfferCandidate{WireID: mid, Topic: core.Topic(iwant[mid]), Stock: true})
 		}
 	}

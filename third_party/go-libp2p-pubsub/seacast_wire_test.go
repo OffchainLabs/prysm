@@ -6,9 +6,7 @@ import (
 	"testing"
 
 	core "github.com/cskiraly/seacast-go"
-	pb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/libp2p/go-libp2p/core/protocol"
 )
 
 // TestSeacastWireCodec is the v4 codec's contract: the holding's and the WANT's layouts round
@@ -104,146 +102,6 @@ func TestWantIndexLittleEndian(t *testing.T) {
 	}
 }
 
-// TestSeacastAbsorbMixed is the mixed-router contract at the absorb: on one router with a type
-// owning one group and the phase path another, an IDONTWANT list carrying a v1 holding, a v3
-// claim, a v4 holding for the path's group, a v4 holding for the phase path's group, and an
-// unknown version is absorbed entry by entry: the v1 and v3 as today, the v4 with its flags, the
-// v4 off the path refused, the unknown ignored, and the counters say so.
-func TestSeacastAbsorbMixed(t *testing.T) {
-	v2root := strings.Repeat("a", haveRootLen)
-	payroot := strings.Repeat("b", haveRootLen)
-	index := func(mid string) (string, uint32, bool) {
-		if len(mid) < haveRootLen+1 {
-			return "", 0, false
-		}
-		return mid[:haveRootLen], uint32(mid[haveRootLen]), true
-	}
-	ctr := &SeacastCounters{}
-	T := &testObjectType{name: "col", params: TypeParams{RNode: 2}, topics: []string{"seg/col/0"}}
-	gs := &GossipSubRouter{peers: map[peer.ID]protocol.ID{}, unwanted: map[peer.ID]map[checksum]int{}}
-	gs.have = newHaveState(index)
-	gs.seacast = &seacast{types: map[string]ObjectType{"seg/col/0": T}, ctr: ctr}
-	gs.seacastNoteRoot("seg/col/0", v2root+"\x00")
-	gs.seacastNoteOffRoot("seg/payload", payroot+"\x00")
-	p := peer.ID("p")
-
-	var b1, b4 haveBits
-	b1.Set(1)
-	b4.Set(2)
-	b4.Set(3)
-	entries := []string{
-		encodeHave(v2root, &b1),               // v1 on the path's root: absorbed as today
-		haveMagic + "\x03" + payroot + "\x02", // v3, the claim this binding never writes: an unknown version
-		encodeHaveV2(v2root, &b4, true, true), // v4 on the path's root: the flags
-		encodeHaveV2(payroot, &b4, false, false),
-		haveMagic + "\x09" + v2root + "\x01", // an unknown version
-	}
-	for _, mid := range entries {
-		if !gs.haveAbsorb(p, mid) {
-			t.Fatalf("an entry fell through as an ordinary id: %q", mid[:5])
-		}
-	}
-	e := gs.have.peers[p][seacastGID(v2root)]
-	if e == nil || !e.Bits.Has(1) || !e.Bits.Has(2) || !e.Bits.Has(3) || !e.ClaimAll || !e.Complete {
-		t.Fatalf("the path's root: bits or flags not absorbed: %+v", e)
-	}
-	pe := gs.have.peers[p][seacastGID(payroot)]
-	if pe != nil && (pe.Bits.Count() != 0 || pe.ClaimAll) {
-		t.Fatalf("the phase path's root: the v3 or the v4 absorbed: %+v", pe)
-	}
-	if ctr.HoldingsV4.Load() != 1 || ctr.OffPath.Load() != 1 || ctr.Malformed.Load() != 2 {
-		t.Fatalf("counters: v4 %d off-path %d malformed %d, want 1 1 2", ctr.HoldingsV4.Load(), ctr.OffPath.Load(), ctr.Malformed.Load())
-	}
-	// A v4 WANT resolves as the indexed ask; a malformed one and one off the path drop.
-	if got, standing, _, drop := gs.seacastWantIn(encodeWantV2(v2root, 3, true, 0)); drop || got != encodeWant(v2root, 3) || !standing {
-		t.Fatalf("a v4 WANT on the path not resolved to its indexed ask with its flag kept")
-	}
-	if _, _, _, drop := gs.seacastWantIn(encodeWantV2(payroot, 3, false, 0)); !drop {
-		t.Fatalf("a v4 WANT for the phase path's root not dropped")
-	}
-	if _, _, _, drop := gs.seacastWantIn(wantMagic + "\x07" + v2root); !drop {
-		t.Fatalf("an unknown WANT version not dropped")
-	}
-	if got, standing, _, drop := gs.seacastWantIn(encodeWant(v2root, 3)); drop || got != encodeWant(v2root, 3) || standing {
-		t.Fatalf("a v1 WANT changed")
-	}
-	if _, _, _, drop := gs.seacastWantIn(encodeWantV2(v2root, 3, false, 1)); !drop {
-		t.Fatalf("a v4 WANT with hops not dropped: the port's types take no routed request")
-	}
-	// The counters run on from the holdings: malformed 2 there (the v3 and the unknown version), 2 here.
-	if ctr.WantsV4.Load() != 1 || ctr.OffPath.Load() != 2 || ctr.Malformed.Load() != 4 {
-		t.Fatalf("WANT counters: v4 %d off-path %d malformed %d, want 1 2 4", ctr.WantsV4.Load(), ctr.OffPath.Load(), ctr.Malformed.Load())
-	}
-}
-
-// TestSeacastHoldingWriters is the flags' and the writers' contract on a hand-built router with a
-// type owning one group and the phase path another: a later holding without the flags never
-// retracts them ([c10], draft §4.3); the queue's attachment writes a pend on the path's root as a
-// v4 holding with its flags (the whole bitmap held: claim_all and complete) and a pend on the phase
-// path's root as v1; the origin holding's encoder (haveOrigin's) does the same by root.
-func TestSeacastHoldingWriters(t *testing.T) {
-	root := strings.Repeat("w", haveRootLen)
-	payroot := strings.Repeat("p", haveRootLen)
-	index := func(mid string) (string, uint32, bool) {
-		if len(mid) < haveRootLen+1 {
-			return "", 0, false
-		}
-		return mid[:haveRootLen], uint32(mid[haveRootLen]), true
-	}
-	T := &testObjectType{name: "col", params: TypeParams{RNode: 2}, topics: []string{"seg/col/0"}}
-	gs := &GossipSubRouter{peers: map[peer.ID]protocol.ID{}, unwanted: map[peer.ID]map[checksum]int{}}
-	gs.have = newHaveState(index)
-	gs.seacast = &seacast{types: map[string]ObjectType{"seg/col/0": T}, ctr: &SeacastCounters{}}
-	gs.seacastNoteRoot("seg/col/0", root+"\x00")
-	gs.seacastNoteOffRoot("seg/payload", payroot+"\x00")
-	p := peer.ID("p")
-
-	// The flags are never retracted.
-	var one haveBits
-	one.Set(1)
-	gs.haveAbsorb(p, encodeHaveV2(root, &one, true, true))
-	gs.haveAbsorb(p, encodeHaveV2(root, &one, false, false))
-	if e := gs.have.peers[p][seacastGID(root)]; e == nil || !e.ClaimAll || !e.Complete {
-		t.Fatalf("a later holding without the flags retracted them: %+v", e)
-	}
-
-	// The queue's attachment: the encoding is decided at the pend by root, written out by attach.
-	var all haveBits
-	for i := 0; i < 32; i++ {
-		all.Set(uint32(i))
-	}
-	q := &queueHave{attachOn: true, pending: map[string]*pendHave{}}
-	for _, c := range []struct {
-		root string
-		bits *haveBits
-	}{{root, &all}, {payroot, &one}} {
-		v4, flags := gs.seacastHaveFlags(c.root, c.bits, false)
-		q.pending[c.root] = &pendHave{bits: c.bits, v4: v4, flags: flags}
-	}
-	out := q.attach(&RPC{})
-	if out == nil || out.Control == nil || len(out.Control.Idontwant) != 1 || len(out.Control.Idontwant[0].MessageIDs) != 2 {
-		t.Fatalf("the attachment did not carry the two holdings: %+v", out)
-	}
-	ids := out.Control.Idontwant[0].MessageIDs // sorted by root: the phase path's first
-	if r, enc, ok := decodeHave(ids[0]); !ok || r != payroot || len(enc) != 1 {
-		t.Fatalf("the phase path's pend did not leave as v1: ok %v root eq %v", ok, r == payroot)
-	}
-	if r, ca, co, enc, ok, mal := decodeHaveV2(ids[1]); !ok || mal || r != root || !ca || !co || len(enc) != 4 {
-		t.Fatalf("the path's pend did not leave as v4 with the flags: ok %v mal %v claimAll %v complete %v enc %x", ok, mal, ca, co, enc)
-	}
-	if len(q.pending) != 0 {
-		t.Fatalf("the pends were not cleared by the attachment")
-	}
-
-	// The origin holding's encoder, by root.
-	if _, _, _, _, ok, _ := decodeHaveV2(gs.seacastEncodeHave(root, &one, false)); !ok {
-		t.Fatalf("the origin holding on the path's root is not v4")
-	}
-	if _, _, ok := decodeHave(gs.seacastEncodeHave(payroot, &one, false)); !ok {
-		t.Fatalf("the origin holding on the phase path's root is not v1")
-	}
-}
-
 // TestSeacastWireCore is the codec to the core's messages, both ways against today's strings: a payload group's root is
 // GroupId(0, root, 0); a holding of either version, an offer, a v4 WANT with each flag and a v1
 // WANT read as the core's messages and, written back, give the strings today's encoders write; what
@@ -321,7 +179,7 @@ func TestSeacastWireCore(t *testing.T) {
 		t.Fatalf("a WANT of an unknown version read as a HAVE")
 	}
 
-	// WANTs, version 4: each flag, and hops; read, then written back.
+	// WANTs, version 4: each flag, and hops.
 	for _, mid := range []string{
 		encodeWantV2(root, 9, false, 0),
 		encodeWantV2(root, 9, true, 0),
@@ -332,22 +190,9 @@ func TestSeacastWireCore(t *testing.T) {
 		if !ok || mal || w.Group != g || !slices.Equal(w.Bits.Indices(), []uint32{9}) {
 			t.Fatalf("v4 WANT read as %+v", w)
 		}
-		if back, ok := seacastWantIDs(w); !ok || len(back) != 1 || back[0] != mid {
-			t.Fatalf("v4 WANT %+v written back as %q, want %q", w, back, mid)
-		}
 	}
 	if w, _, _ := seacastWantOf(encodeWantV2Probe(root, 9)); !w.Probe || w.Standing || w.Hops != 0 {
 		t.Fatalf("the probe's WANT read as %+v", w)
-	}
-	// A WANT of several indices is one id per index, in order.
-	var many core.Want
-	many.Group, many.Standing = g, true
-	for _, i := range []uint32{12, 3, 40} {
-		many.Bits.Set(i)
-	}
-	ids, ok := seacastWantIDs(many)
-	if !ok || !slices.Equal(ids, []string{encodeWantV2(root, 3, true, 0), encodeWantV2(root, 12, true, 0), encodeWantV2(root, 40, true, 0)}) {
-		t.Fatalf("a WANT of three indices: %q", ids)
 	}
 	// Version 1, the plain ask by index, reads as a WANT without fields.
 	if w, ok, mal := seacastWantOf(encodeWant(root, 7)); !ok || mal || w.Standing || w.Probe || w.Hops != 0 ||
@@ -368,49 +213,25 @@ func TestSeacastWireCore(t *testing.T) {
 	if _, ok, _ := seacastWantOf(haveMagic + "\x09" + root); ok {
 		t.Fatalf("a HAVE of an unknown version read as a WANT")
 	}
-	if _, ok := seacastWantIDs(core.Want{Group: g}); ok {
-		t.Fatalf("a WANT of no index written")
-	}
-
-	// A chunk: its group and index from the structured id, its bytes, and its message as Ref.
-	gs := &GossipSubRouter{p: &PubSub{idGen: newMsgIdGenerator()}}
-	gs.p.idGen.Default = func(m *pb.Message) string { return string(m.Data[:haveRootLen+1]) }
-	gs.have = newHaveState(func(mid string) (string, uint32, bool) {
-		if len(mid) <= haveRootLen {
-			return "", 0, false
-		}
-		return mid[:haveRootLen], uint32(mid[haveRootLen]), true
-	})
-	msg := &Message{Message: &pb.Message{Data: []byte(root + "\x06payload bytes")}}
-	c, ok := gs.seacastChunkOf(msg)
-	if !ok || c.Group != g || c.Index != 6 || string(c.Data) != root+"\x06payload bytes" {
-		t.Fatalf("the chunk read as %+v", c)
-	}
-	if m, ok := seacastMessageOf(c); !ok || m != msg {
-		t.Fatalf("the chunk's message not its Ref")
-	}
-	if _, ok := seacastMessageOf(core.Chunk{Group: g, Index: 6}); ok {
-		t.Fatalf("a rebuilt chunk (no Ref) gave a message")
-	}
 }
 
-// TestSeacastHoldingPaddingTrimmed: a holding padded with trailing zero bytes, of either version,
-// is kept as its bits alone. The peer's entry and the writer's copy of it grow no further than its
+// TestSeacastHoldingPaddingTrimmed: a v1 holding padded with trailing zero bytes is kept as its
+// bits alone. The peer's entry and the writer's copy of it grow no further than its
 // highest index, as for the same holding unpadded.
 func TestSeacastHoldingPaddingTrimmed(t *testing.T) {
-	root1, root4 := strings.Repeat("a", haveRootLen), strings.Repeat("b", haveRootLen)
+	root1 := strings.Repeat("a", haveRootLen)
 	p := peer.ID("p")
 	gs := testHaveRouter()
-	gs.seacast = &seacast{ctr: &SeacastCounters{}, expired: map[string]struct{}{}}
+	gs.have.cancel = true // a writer with the HAVE rules: the queue haveQueue sets up
 	q := newRpcQueue(8)
 	gs.p = &PubSub{peers: map[peer.ID]*rpcQueue{p: q}}
 	var b3 haveBits
 	b3.Set(3)
 	pad := strings.Repeat("\x00", 1000)
-	if !gs.haveAbsorb(p, encodeHave(root1, &b3)+pad) || !gs.haveAbsorb(p, encodeHaveV2(root4, &b3, false, false)+pad) {
+	if !gs.haveAbsorb(p, encodeHave(root1, &b3)+pad) {
 		t.Fatal("a padded holding was not handled")
 	}
-	for _, root := range []string{root1, root4} {
+	for _, root := range []string{root1} {
 		e := gs.have.peers.Of(p, seacastGID(root))
 		if e == nil || len(e.Bits) != 1 || !slices.Equal(e.Bits.Indices(), []uint32{3}) {
 			if e == nil {
@@ -427,71 +248,5 @@ func TestSeacastHoldingPaddingTrimmed(t *testing.T) {
 			}
 			t.Fatalf("the writer's copy of %q: indices %v in %d bytes; want index 3 in one byte", root[:1], theirs.Indices(), len(*theirs))
 		}
-	}
-}
-
-// TestSeacastV4HoldingOfExpiredGroup is seacast-lite.md §4.3's on_have for a holding of either
-// version: one for an expired group is ignored. A v4 holding then makes no entry, sets no claim on
-// an entry the peer already has, leaves that entry's bits and lifetime, counts no holder, is not
-// counted as absorbed, and its claim is not noted. A live group's v4 holding, the control, is
-// absorbed with its two claims, its holder and its lifetime, and its claim is noted.
-func TestSeacastV4HoldingOfExpiredGroup(t *testing.T) {
-	dead, held, live := strings.Repeat("d", haveRootLen), strings.Repeat("h", haveRootLen), strings.Repeat("l", haveRootLen)
-	p := peer.ID("p")
-	gs := testHaveRouter()
-	gs.have.holders = &holderCounts{}
-	ctr := &SeacastCounters{}
-	gs.seacast = &seacast{ctr: ctr, machine: true, expired: map[string]struct{}{}}
-	var b3, b5 haveBits
-	b3.Set(3)
-	b5.Set(5)
-
-	// p's holding of held, made while its group was live.
-	gs.haveAbsorb(p, encodeHave(held, &b3))
-	gs.have.peers.Of(p, seacastGID(held)).TTL = 1
-	gs.seacast.expired[dead] = struct{}{}
-	gs.seacast.expired[held] = struct{}{}
-
-	if !gs.haveAbsorb(p, encodeHave(dead, &b5)) || gs.have.peers.Of(p, seacastGID(dead)) != nil {
-		t.Fatal("a v1 holding of an expired group made the peer's entry")
-	}
-	for _, root := range []string{dead, held, live} {
-		if !gs.haveAbsorb(p, encodeHaveV2(root, &b5, true, true)) {
-			t.Fatal("a v4 holding was not handled")
-		}
-	}
-	if gs.have.peers.Of(p, seacastGID(dead)) != nil {
-		t.Fatal("a v4 holding of an expired group made the peer's entry")
-	}
-	if e := gs.have.peers.Of(p, seacastGID(held)); e == nil || e.ClaimAll || e.Complete || e.TTL != 1 ||
-		!slices.Equal(e.Bits.Indices(), []uint32{3}) {
-		t.Fatalf("a v4 holding of an expired group changed the peer's entry: %+v", e)
-	}
-	for _, root := range []string{dead, held} {
-		if c := gs.have.peers.Claimants(seacastGID(root)); len(c) != 0 {
-			t.Fatalf("claimants of an expired group %v, want none", c)
-		}
-		if n := gs.have.holders.get(root, 5); n != 0 {
-			t.Fatalf("an expired group's index 5 has %d holders, want 0", n)
-		}
-	}
-
-	e := gs.have.peers.Of(p, seacastGID(live))
-	if e == nil || !e.ClaimAll || !e.Complete || e.TTL != gs.params.IDontWantMessageTTL ||
-		!slices.Equal(e.Bits.Indices(), []uint32{5}) {
-		t.Fatalf("a live group's v4 holding: entry %+v, want index 5 claimed whole and complete, TTL %d",
-			e, gs.params.IDontWantMessageTTL)
-	}
-	if c := gs.have.peers.Claimants(seacastGID(live)); !slices.Equal(c, []peer.ID{p}) {
-		t.Fatalf("claimants of the live group %v, want [p]", c)
-	}
-	if n := gs.have.holders.get(live, 5); n != 1 {
-		t.Fatalf("the live group's index 5 has %d holders, want 1", n)
-	}
-	if n := ctr.HoldingsV4.Load(); n != 1 {
-		t.Fatalf("v4 holdings absorbed %d, want 1 (the live group's)", n)
-	}
-	if n := ctr.ClaimsNoted.Load(); n != 1 {
-		t.Fatalf("claims noted %d, want 1 (the live group's)", n)
 	}
 }

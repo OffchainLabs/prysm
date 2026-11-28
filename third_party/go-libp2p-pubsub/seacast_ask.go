@@ -93,21 +93,6 @@ func (gs *GossipSubRouter) seacastAskIsQueued(p peer.ID, mid string) bool {
 	return queued
 }
 
-// seacastGroupStopped says whether mid's group stopped pulling at its completion, when its promises
-// closed (seacastClosePromises). Router goroutine.
-func (gs *GossipSubRouter) seacastGroupStopped(mid string) bool {
-	sc := gs.seacast
-	if sc == nil || !sc.machine {
-		return false
-	}
-	root := gs.seacastAskRoot(mid)
-	if root == "" {
-		return false
-	}
-	g := sc.group(root)
-	return g != nil && g.StopPull
-}
-
 // seacastAskOutstanding says whether an ask of mid to p is open: queued to p, or promised by p.
 func (gs *GossipSubRouter) seacastAskOutstanding(p peer.ID, mid string) bool {
 	if root, g, i, ok := gs.pullChunk(mid); ok {

@@ -10,8 +10,6 @@ package pubsub
 
 import (
 	"sync"
-
-	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 // CellStore is what the path asks of a type's store. Both methods run on the router goroutine.
@@ -78,100 +76,4 @@ func (s *MapCellStore) Len() int {
 		n += len(g)
 	}
 	return n
-}
-
-// seacastStorePut is the fill's store half: a chunk goes into its type's store under the index
-// its id carries. Router goroutine, from seacastAccepted and seacastStoreOwn.
-func (gs *GossipSubRouter) seacastStorePut(T ObjectType, root string, index uint32, msg *Message) {
-	st := T.Store()
-	if st == nil {
-		return
-	}
-	st.Put(root, index, msg)
-	gs.seacast.ctr.Stored.Add(1)
-}
-
-// seacastStoreOwn files the node's own batch-published chunks on the path's topics (§4.7). Router
-// goroutine, from PublishBatch; a single own publish reaches the fill through Publish.
-func (gs *GossipSubRouter) seacastStoreOwn(messages []*Message) {
-	if gs.seacast == nil || gs.have == nil {
-		return
-	}
-	for _, msg := range messages {
-		T := gs.seacastType(msg.GetTopic())
-		if T == nil {
-			continue
-		}
-		mid := gs.p.idGen.ID(msg)
-		gs.seacastNoteRoot(msg.GetTopic(), mid)
-		if root, index, ok := gs.have.index(mid); ok && len(root) == haveRootLen {
-			gs.seacastPlaceAccepted(T, root) // the group on its type's topic, as an accepted chunk places it
-			gs.seacastDropFilledWait(root, mid)
-			gs.seacastStorePut(T, root, index, msg)
-			gs.seacastServeStanding(T, root, index, msg) // §4.5: a standing request answered from the node's own publication
-		}
-	}
-}
-
-// seacastStoreGet answers an ask the message cache could not: the id's root names a type on the
-// path whose store holds the chunk. The count against the retransmission bound is
-// seacastServeCount's, and handleIWant counts the answer (ServedFromStore) once the bound let it
-// through. Router goroutine.
-func (gs *GossipSubRouter) seacastStoreGet(mid string) (*Message, bool) {
-	sc := gs.seacast
-	if sc == nil || gs.have == nil {
-		return nil, false
-	}
-	root, index, ok := gs.have.index(mid)
-	if !ok || len(root) != haveRootLen {
-		return nil, false
-	}
-	T := gs.seacastRootType(root)
-	if T == nil {
-		return nil, false
-	}
-	st := T.Store()
-	if st == nil {
-		return nil, false
-	}
-	return st.Get(root, index)
-}
-
-// seacastServeCount is the one count of the answers to p for an id of the path, whichever of the
-// message cache and the store answers (the draft's serve_count[p][mid], §4.5: three answers per id
-// per peer): incremented per ask resolved and returned for handleIWant's retransmission test.
-// onPath is false for an id of no path root, whose count stays the cache's. The cache keeps its
-// own count per message and drops it when the message ages out (mcache.Shift), so two counts
-// would let a peer pull the bound from each. Router goroutine.
-func (gs *GossipSubRouter) seacastServeCount(mid string, p peer.ID) (count int, onPath bool) {
-	sc := gs.seacast
-	if sc == nil || gs.have == nil {
-		return 0, false
-	}
-	root, index, ok := gs.have.index(mid)
-	if !ok || len(root) != haveRootLen || gs.seacastRootType(root) == nil {
-		return 0, false
-	}
-	if sc.serveTx == nil {
-		sc.serveTx = map[string]map[uint32]map[peer.ID]int{}
-	}
-	g := sc.serveTx[root]
-	if g == nil {
-		g = map[uint32]map[peer.ID]int{}
-		sc.serveTx[root] = g
-	}
-	tx := g[index]
-	if tx == nil {
-		tx = map[peer.ID]int{}
-		g[index] = tx
-	}
-	tx[p]++
-	return tx[p], true
-}
-
-// storeForget drops the served-copies counts of the groups named (expired).
-func (sc *seacast) storeForget(roots []string) {
-	for _, r := range roots {
-		delete(sc.serveTx, r)
-	}
 }

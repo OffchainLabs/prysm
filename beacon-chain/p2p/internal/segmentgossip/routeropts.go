@@ -65,7 +65,7 @@ func (payloadRoles) NodeIDOf(peer.ID) (pubsub.NodeID, bool) { return pubsub.Node
 // the path's own topics it puts its sub-settings (the fewest-held selection, its guard and the
 // tolerant draw, the source's connections) in force, while every other topic keeps stock
 // forwarding. The HAVE bitmaps read a segment's group and index from its structured id. No request
-// gate is installed: the group machine stops a completed group's asks itself.
+// gate is installed: the SEACAST node stops a completed group's asks itself.
 //
 // Some of these act on every topic, not only the payload's: the window holds every data frame
 // until a slot frees, and under SEACAST the IHAVE limit counts offer-bearing RPCs and holds asks
@@ -136,7 +136,6 @@ func RouterOptions(s Setting, t pubsub.ObjectType, heartbeat time.Duration, m *P
 		}),
 		pubsub.WithSeacast([]pubsub.ObjectType{t}, &m.Seacast),
 		pubsub.WithSeacastRoles(payloadRoles{}),
-		pubsub.WithSeacastMachine(),
 		pubsub.WithSeacastLimits(s.Limits),
 		// seacast.md §4.1's join_push: a peer that joins the payload topic's mesh is offered what the
 		// node holds of the live groups.

@@ -1081,7 +1081,6 @@ func WithOfferTable(retries *atomic.Int64) Option {
 		}
 		gs.offerTable = make(map[string]map[peer.ID]time.Time)
 		gs.offerTried = make(map[string]map[peer.ID]time.Time)
-		gs.offerTopic = make(map[string]string)
 		gs.offerByPeer = make(map[peer.ID]int)
 		gs.offerRetryCtr = retries
 		return nil
@@ -1101,7 +1100,7 @@ const (
 )
 
 // recordOffer notes that peer p announced mid; a fact, kept until delivery or expiry.
-func (gs *GossipSubRouter) recordOffer(mid, topic string, p peer.ID) {
+func (gs *GossipSubRouter) recordOffer(mid string, p peer.ID) {
 	if gs.offerTable == nil || gs.haveSeen(mid) {
 		return
 	}
@@ -1116,7 +1115,6 @@ func (gs *GossipSubRouter) recordOffer(mid, topic string, p peer.ID) {
 	if peers == nil {
 		peers = make(map[peer.ID]time.Time)
 		gs.offerTable[mid] = peers
-		gs.offerTopic[mid] = topic
 	} else if len(peers) >= offerPerID {
 		if _, known := peers[p]; !known {
 			return
@@ -1140,7 +1138,6 @@ func (gs *GossipSubRouter) clearOffers(mid string) {
 	}
 	delete(gs.offerTable, mid)
 	delete(gs.offerTried, mid)
-	delete(gs.offerTopic, mid)
 }
 
 // sweepOffers ages out stale offers; called from the heartbeat sweep.
@@ -1190,9 +1187,6 @@ func (gs *GossipSubRouter) retryOfferedPull(mid string) (pick peer.ID, sent bool
 	if gs.expiredID(mid) {
 		return "", false // the group passed its lifetime (v0.5's D′)
 	}
-	if gs.seacastStopPulled(mid) {
-		return "", false // retry_offer returns at stop_pull, the probed cell's included (seacast_complete.go)
-	}
 	if at, ok := gs.iwantAsked[mid]; ok && time.Since(at) < gs.iwantWindow {
 		return "", false // an ask is in flight; its own retry timer will fire
 	}
@@ -1203,10 +1197,7 @@ func (gs *GossipSubRouter) retryOfferedPull(mid string) (pick peer.ID, sent bool
 	cands := make([]peer.ID, 0, len(offers))
 	anyOutstanding := false
 	for p := range offers {
-		if gs.peerParkedFor(p, mid) || gs.seacastTiedTo(p, mid) {
-			continue
-		}
-		if !gs.requestAllowed(p, gs.offerTopic[mid], mid) {
+		if gs.peerParkedFor(p, mid) {
 			continue
 		}
 		if gs.seacastAskOutstanding(p, mid) {

@@ -131,27 +131,6 @@ func (gs *GossipSubRouter) seacastInterestOfPeer(p peer.ID, root string) *haveBi
 	return gs.seacastInterestFrom(p, j, T, root)
 }
 
-// seacastInterestOfPeerT is interest_of_peer(p, g) for a group whose type the caller resolved
-// though the node runs none of its topics (part 4's repair into a column outside the node's
-// custody, seacast_decode.go): p's Join for T, the subscription to topic checked as seacastJoinOf
-// checks it. Router goroutine.
-func (gs *GossipSubRouter) seacastInterestOfPeerT(p peer.ID, T ObjectType, root, topic string) *haveBits {
-	sc := gs.seacast
-	if sc == nil || sc.roles == nil {
-		return nil
-	}
-	j, ok := sc.roles.JoinOf(p, T)
-	if !ok {
-		return nil
-	}
-	if p != gs.p.host.ID() && j.Interest != InterestDeclared {
-		if _, subscribed := gs.p.topics[topic][p]; !subscribed {
-			return nil
-		}
-	}
-	return gs.seacastInterestFrom(p, j, T, root)
-}
-
 // seacastInterestFrom is p's interest in the group under its Join j for T. Router goroutine.
 func (gs *GossipSubRouter) seacastInterestFrom(p peer.ID, j Join, T ObjectType, root string) *haveBits {
 	out := &haveBits{}
@@ -177,31 +156,6 @@ func (gs *GossipSubRouter) seacastInterestFrom(p peer.ID, j Join, T ObjectType, 
 		}
 	case InterestDeclared:
 		// Only what p asked us for: the standing WANTs of part 2; none yet.
-		if w := gs.seacast.wantP[p][root]; w != nil {
-			return w
-		}
 	}
 	return out
-}
-
-// seacastWantsFromMe is wants_from_me(p, g) ([I3]): p's interest less what p holds and what we
-// pushed it; nil when p has no JOIN for the type, empty when its interest is satisfied.
-func (gs *GossipSubRouter) seacastWantsFromMe(p peer.ID, root string) *haveBits {
-	in := gs.seacastInterestOfPeer(p, root)
-	if in == nil {
-		return nil
-	}
-	if gs.have == nil {
-		return in
-	}
-	if e := gs.have.peers.Of(p, seacastGID(root)); e != nil {
-		if e.Complete {
-			return &haveBits{}
-		}
-		in = in.AndNot(&e.Bits)
-	}
-	if pe := gs.have.pushed.Of(p, seacastGID(root)); pe != nil {
-		in = in.AndNot(&pe.Bits)
-	}
-	return in
 }

@@ -387,9 +387,6 @@ func (q *rpcQueue) hoseExpire(root string, idx uint32, at time.Time) {
 	}
 	e.expired = true
 	q.hoseSent.at[root][idx] = e
-	if q.onHoseExpire != nil {
-		q.onHoseExpire(root, idx) // the first timeout only: a frame's later expiry below deletes it
-	}
 	q.hose.release(0, false, false)
 	time.AfterFunc(time.Duration(hoseLateHorizon-1)*q.hose.cfg.Timeout, func() { q.hoseExpire(root, idx, at) })
 }

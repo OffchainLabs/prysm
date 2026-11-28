@@ -4,15 +4,13 @@ import (
 	"strings"
 	"testing"
 
-	core "github.com/cskiraly/seacast-go"
 	pb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 // TestSeacastRoles is the role table's lookups on a hand-built router: a peer with interest ALL,
 // one with DERIVED (the type's rule from its node id and custody count), one with DECLARED (no
-// standing WANT yet), one the table does not know, and one known but not subscribed; wants_from_me
-// after the peer's holding and after our push; serves by interest kind.
+// standing WANT yet), one the table does not know, and one known but not subscribed.
 func TestSeacastRoles(t *testing.T) {
 	root := strings.Repeat("r", haveRootLen)
 	topic := "seg/col/0"
@@ -58,32 +56,5 @@ func TestSeacastRoles(t *testing.T) {
 		if got := count(gs.seacastInterestOfPeer(c.p, root)); got != c.want {
 			t.Errorf("interest of %s: %d indices, want %d", c.p, got, c.want)
 		}
-	}
-	// wants_from_me: the peer's holding and our push come off its interest.
-	if got := count(gs.seacastWantsFromMe(all, root)); got != 32 {
-		t.Fatalf("wants from me before anything: %d, want 32", got)
-	}
-	var held haveBits
-	held.Set(0)
-	held.Set(1)
-	gs.seacastAbsorbV2(all, encodeHaveV2(root, &held, false, false))
-	if got := count(gs.seacastWantsFromMe(all, root)); got != 30 {
-		t.Fatalf("wants from me after the peer's holding of two: %d, want 30", got)
-	}
-	if gs.have.pushed[all] == nil {
-		gs.have.pushed[all] = map[core.GroupID]*core.Push{}
-	}
-	pe := &core.Push{}
-	pe.Bits.Set(2)
-	gs.have.pushed[all][seacastGID(root)] = pe
-	if got := count(gs.seacastWantsFromMe(all, root)); got != 29 {
-		t.Fatalf("wants from me after our push of one more: %d, want 29", got)
-	}
-	gs.have.peers[all][seacastGID(root)].Complete = true
-	if got := count(gs.seacastWantsFromMe(all, root)); got != 0 {
-		t.Fatalf("wants from me with the peer's interest satisfied: %d, want 0", got)
-	}
-	if got := count(gs.seacastWantsFromMe(unknown, root)); got != -1 {
-		t.Fatalf("wants from me for a peer the table does not know: %d, want none", got)
 	}
 }

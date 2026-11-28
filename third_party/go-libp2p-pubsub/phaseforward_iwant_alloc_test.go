@@ -32,7 +32,7 @@ func TestSelectIWantsRecordsOnlyDispatched(t *testing.T) {
 		candidates[i] = string(rune('a' + i))
 	}
 
-	got := gs.selectIWants(candidates, nil, peer.ID("peer-1"), allowance)
+	got := gs.selectIWants(candidates, peer.ID("peer-1"), allowance)
 
 	if len(got) != allowance {
 		t.Fatalf("dispatched %d ids, want the full allowance %d", len(got), allowance)
@@ -58,7 +58,7 @@ func TestSelectIWantsZeroAllowance(t *testing.T) {
 		iwantAsked:  make(map[string]time.Time),
 		iwantWindow: time.Minute,
 	}
-	if got := gs.selectIWants([]string{"a", "b"}, nil, peer.ID("p"), 0); len(got) != 0 {
+	if got := gs.selectIWants([]string{"a", "b"}, peer.ID("p"), 0); len(got) != 0 {
 		t.Fatalf("dispatched %d ids at zero allowance", len(got))
 	}
 	if len(gs.iwantAsked) != 0 {

@@ -18,7 +18,7 @@ import (
 // seacastAsk sends p a v4 WANT for (root, index) and registers the answer's admission. Router
 // goroutine. A plain ask goes on the urgent lane as the phase path's asks do; a standing or
 // routed WANT (a sampler's, a forwarder's) goes on the ordinary lane, the draft's
-// send(..., urgent=False) (§4.10, §4.5), and starts no promise (seacast_standing.go).
+// send(..., urgent=False) (§4.10, §4.5), and starts no promise.
 func (gs *GossipSubRouter) seacastAsk(p peer.ID, root string, index uint32, standing bool, hops uint8) bool {
 	sc := gs.seacast
 	if sc == nil || len(root) != haveRootLen {
@@ -30,9 +30,6 @@ func (gs *GossipSubRouter) seacastAsk(p peer.ID, root string, index uint32, stan
 	if !gs.seacastMayBeAsked(p, root, index, hops > 0) {
 		sc.ctr.AskOutside.Add(1) // outside may_be_asked (§4.5, P7): refused at the sender
 		return false
-	}
-	if gs.seacastTiedIndex(p, root, index) {
-		return false // p's copy of it waits for its root: not asked meanwhile (seacast-lite.md §7.2's filter_entry, tied_to_root)
 	}
 	sc.registerAsk(root, index, p)
 	want := encodeWantV2(root, index, standing, hops)
@@ -61,13 +58,6 @@ func (sc *seacast) registerAsk(root string, index uint32, p peer.ID) {
 		return
 	}
 	peers[p] = struct{}{}
-	if sc.askedOf == nil {
-		sc.askedOf = map[string]map[peer.ID]int{}
-	}
-	if sc.askedOf[root] == nil {
-		sc.askedOf[root] = map[peer.ID]int{}
-	}
-	sc.askedOf[root][p]++
 }
 
 // seacastNoteAsked registers the pull discipline's asks of p for chunks of the path's groups, by
@@ -135,14 +125,6 @@ func (gs *GossipSubRouter) seacastExpects(m *pb.Message, from peer.ID) bool {
 	}
 	sc.ctr.AdmittedByWant.Add(1)
 	return true
-}
-
-// askedForget drops the registrations of the groups named (expired).
-func (sc *seacast) askedForget(roots []string) {
-	for _, r := range roots {
-		delete(sc.asked, r)
-		delete(sc.askedOf, r)
-	}
 }
 
 // SeacastAsk sends p a WANT for the chunk at index of the group root on the path, and registers

@@ -338,8 +338,8 @@ type nodeSend struct {
 }
 
 // PushParts is sendRPC and doSendRPC for one entry (pushParts). The source's lead holding, ahead of
-// a peer's first chunk in one entry, goes first in an urgent RPC of its own, as the router's
-// seacastOriginLead sends it; the entry's RPC is admitted when the chunk's is.
+// a peer's first chunk in one entry, goes first in an urgent RPC of its own, as the router sent it
+// before the node; the entry's RPC is admitted when the chunk's is.
 func (q *nodeQueue) PushParts(e core.Entry, put func(core.Entry) core.Admitted) core.Admitted {
 	lead, rest, ok := splitLead(e)
 	if !ok {

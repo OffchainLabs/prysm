@@ -243,7 +243,7 @@ func (gs *GossipSubRouter) pullArmRetry(g core.GroupID, i uint32) {
 		case gs.p.eval <- func() {
 			at := slices.IndexFunc(gs.pull.retryDue[k], func(d time.Time) bool { return d.Equal(due) })
 			if at < 0 {
-				return // its group was forgotten since (pullForgetGroup): a group taken up again arms its own
+				return // its group was forgotten since: a group taken up again arms its own
 			}
 			dues := slices.Delete(gs.pull.retryDue[k], at, at+1)
 			if len(dues) == 0 {
@@ -390,68 +390,6 @@ func (gs *GossipSubRouter) pullAbsolve(p peer.ID, root string, g core.GroupID, i
 	gs.pull.promises.CloseFrom(g, i, p)
 }
 
-// pullDropBeyond is drop_beyond's pull for g, whose count n is now known: what named an index of g at or
-// past n goes, its queued asks at every peer, its time asked and tries, its promises, its offers and its
-// last-resort count. Router goroutine.
-func (gs *GossipSubRouter) pullDropBeyond(root string, g core.GroupID, n uint32) int {
-	env := &pullBeyondEnv{gs: gs, root: root}
-	core.DropBeyond[peer.ID](env, &gs.pull.offers, &gs.pull.asks, &gs.seacast.ties, g, n)
-	return env.n
-}
-
-// pullBeyondEnv is DropBeyond's env over the router.
-type pullBeyondEnv struct {
-	gs   *GossipSubRouter
-	root string
-	n    int
-}
-
-// Unqueue marks every ask of chunk i still queued, under either id, for its writer to drop.
-func (e *pullBeyondEnv) Unqueue(_ core.GroupID, i uint32) {
-	e.n++
-	sc := e.gs.seacast
-	if sc == nil {
-		return
-	}
-	for _, mid := range e.gs.chunkForms(e.root, i) {
-		for p := range sc.askQueued[mid] {
-			e.gs.seacastDropQueuedAsk(p, mid)
-		}
-	}
-}
-
-// ClosePromises is close_promises(g, i) but for the asks, which DropBeyond forgets itself.
-func (e *pullBeyondEnv) ClosePromises(g core.GroupID, i uint32) {
-	e.gs.pull.promises.Close(g, i)
-	e.gs.pull.offers.Close(g, i)
-	e.gs.pull.lr.Forget(g, i)
-}
-
-// pullForgetGroup drops g's pull state: g expired or was dropped (seacast-lite.md §8.1). Router
-// goroutine.
-func (gs *GossipSubRouter) pullForgetGroup(g core.GroupID) {
-	gs.pull.offers.ForgetGroup(g)
-	gs.pull.asks.ForgetGroup(g)
-	gs.pull.promises.ForgetGroup(g)
-	gs.pull.lr.ForgetGroup(g)
-	for k := range gs.pull.askForms {
-		if k.g == g {
-			delete(gs.pull.askForms, k)
-		}
-	}
-	for k := range gs.pull.retryDue {
-		if k.g == g {
-			delete(gs.pull.retryDue, k) // their timers, firing, find no due of theirs and do nothing
-		}
-	}
-	for p, byGroup := range gs.pull.lastOffer {
-		delete(byGroup, g)
-		if len(byGroup) == 0 {
-			delete(gs.pull.lastOffer, p)
-		}
-	}
-}
-
 // pullPeerGone drops p's pull state: its connection closed (seacast-lite.md §8.1). Its offers and ordered
 // places, its tries and last-resort counts go, and its promises close; its parks stay. It returns the
 // promises closed. Router goroutine, from RemovePeer.
@@ -545,9 +483,10 @@ func (gs *GossipSubRouter) pullEnvOf(g core.GroupID, parkedAsk bool) *pullEnv {
 }
 
 func (e *pullEnv) Held(_ core.GroupID, i uint32) bool { return e.gs.chunkHeld(e.root, i) }
-func (e *pullEnv) StopPull(core.GroupID) bool {
-	return e.gs.seacastStopPulledRoot(e.root)
-}
+
+// StopPull is false: no group stops its pull on the router's side under the node.
+func (e *pullEnv) StopPull(core.GroupID) bool { return false }
+
 func (e *pullEnv) Expired(core.GroupID) bool { return e.gs.chunkExpired(e.root) }
 
 // Announcers is announcers(a): the chunk's ordered list, then every other connected peer that offered
@@ -582,9 +521,10 @@ func (e *pullEnv) Announcers(g core.GroupID, i uint32) []peer.ID {
 func (e *pullEnv) Parked(p peer.ID, g core.GroupID) bool {
 	return e.gs.pull.promises.Parked(p, g, time.Now())
 }
-func (e *pullEnv) Tied(p peer.ID, _ core.GroupID, i uint32) bool {
-	return e.gs.seacastTiedIndex(p, e.root, i)
-}
+
+// Tied is false: no copy waits for its root on the router's side under the node.
+func (e *pullEnv) Tied(peer.ID, core.GroupID, uint32) bool { return false }
+
 func (e *pullEnv) Outstanding(p peer.ID, g core.GroupID, i uint32) bool {
 	return e.gs.pullOutstanding(p, e.root, g, i)
 }
@@ -607,8 +547,7 @@ func (e *pullEnv) Ask(p peer.ID, g core.GroupID, i uint32) {
 }
 
 // AskParkedAfter arms ask_parked d from now. A timer whose arm was forgotten meanwhile, with its group
-// (pullForgetGroup: the window can take a forgotten root up again), does nothing: its token is no
-// longer the chunk's.
+// (the window can take a forgotten root up again), does nothing: its token is no longer the chunk's.
 func (e *pullEnv) AskParkedAfter(g core.GroupID, i uint32, d time.Duration) {
 	if e.parkedAsk {
 		e.gs.v05Ctr().LastResortsDeferred.Add(1)

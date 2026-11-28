@@ -637,7 +637,6 @@ type GossipSubRouter struct {
 	sendingOwn       bool                             // transient: the RPC being sent pushes our own chunks (choose.go)
 	offerTable       map[string]map[peer.ID]time.Time // offer table: unseen id -> announcers and when they offered
 	offerTried       map[string]map[peer.ID]time.Time // asks already spent per id (relap on exhaustion)
-	offerTopic       map[string]string                // id -> topic, for the request gate at retry time
 	offerByPeer      map[peer.ID]int                  // offers recorded per peer, for the per-peer cap
 	offerRetryCtr    *atomic.Int64                    // offer-table diagnostics: timer-driven retries sent
 	v05              *specV05                         // optional: the rules spec v0.5 added (specv05.go)
@@ -1057,31 +1056,20 @@ func (gs *GossipSubRouter) handleIHave(p peer.ID, ctl *pb.ControlMessage) []*pb.
 		return nil
 	}
 
-	// IHAVE flood protection. With SEACAST's path installed the two limits apply as seacast.md
-	// §4.3 writes them (seacast_ihave.go): MaxIHaveMessages counts the offer-bearing RPCs only, over
-	// either limit the offers are still recorded and what would be asked is held back to the next
-	// heartbeat, and only asks in reply to offers count against MaxIHaveLength, per candidate.
-	overLimit := false
-	if gs.seacast != nil {
-		if len(ctl.GetIhave()) == 0 {
-			return nil // not an offer-bearing RPC: nothing to count, nothing to ask
-		}
-		gs.seacast.ihave.Frame(p)
-		overLimit = gs.seacast.ihave.Over(p, gs.params.MaxIHaveMessages, gs.params.MaxIHaveLength)
-	} else {
-		gs.peerhave[p]++
-		if gs.peerhave[p] > gs.params.MaxIHaveMessages {
-			gs.logger.Debug("IHAVE: peer has advertised too many times within this heartbeat interval; ignoring", "peer", p, "count", gs.peerhave[p])
-			return nil
-		}
-		if gs.iasked[p] >= gs.params.MaxIHaveLength {
-			gs.logger.Debug("IHAVE: peer has already advertised too many messages; ignoring", "peer", p, "messageCount", gs.iasked[p])
-			return nil
-		}
+	// IHAVE flood protection. With SEACAST's path installed, the node's frame runs the IHAVE limits
+	// (seacast_node_frame.go) and this handler is not reached.
+	gs.peerhave[p]++
+	if gs.peerhave[p] > gs.params.MaxIHaveMessages {
+		gs.logger.Debug("IHAVE: peer has advertised too many times within this heartbeat interval; ignoring", "peer", p, "count", gs.peerhave[p])
+		return nil
+	}
+	if gs.iasked[p] >= gs.params.MaxIHaveLength {
+		gs.logger.Debug("IHAVE: peer has already advertised too many messages; ignoring", "peer", p, "messageCount", gs.iasked[p])
+		return nil
 	}
 
-	// iwant is the dedup set, and doubles as the id-to-topic map the request gate needs: an id
-	// announced under several topics keeps the first, which is the one that admitted it.
+	// iwant is the dedup set: an id announced under several topics is considered once, under the
+	// first, which is the one that admitted it.
 	iwant := make(map[string]string)
 	candidates := make([]string, 0, 32)
 	for _, ihave := range ctl.GetIhave() {
@@ -1095,34 +1083,16 @@ func (gs *GossipSubRouter) handleIHave(p peer.ID, ctl *pb.ControlMessage) []*pb.
 			continue
 		}
 
-		pathTopic := gs.seacastType(topic) != nil
 	checkIwantMsgsLoop:
 		for msgIdx, mid := range ihave.GetMessageIDs() {
-			// prevent remote peer from sending too many msg_ids on a single IHAVE message. A path
-			// topic's entry is not cut: each of its offers is recorded, and the limits hold back its
-			// asks (seacast-lite.md §4.4), within the RPC's size limit.
-			if !pathTopic && msgIdx >= gs.params.MaxIHaveLength {
+			// prevent remote peer from sending too many msg_ids on a single IHAVE message
+			if msgIdx >= gs.params.MaxIHaveLength {
 				gs.logger.Debug("IHAVE: peer has sent IHAVE on topic with too many messages; ignoring remaining msgs", "peer", p, "topic", topic, "messageCount", len(ihave.MessageIDs))
 				break checkIwantMsgsLoop
 			}
 
 			// An IHAVE bitmap names a group's servable indices: expand it into the ids we
 			// know, and asks by index for the rest; each is then an announce like any other.
-			// Like an offered id (considerAnnounced), a bitmap may be the path's first word of
-			// a group, and its topic places the group, before any check looks the root up: an ask
-			// by index has no id to place it by, and a lookup would place it by the types' TopicOf.
-			// An offered id places its group the same way. An accepted chunk places it again on its
-			// type's topic (seacastPlaceAccepted). An offered id places it only in a valid id's form:
-			// one the form checks below ignore (a pseudo id, an index at or beyond MAX_PLAIN_CHUNKS)
-			// places nothing.
-			if root, _, ok := decodeHave(mid); ok {
-				gs.seacastPlaceRoot(topic, root)
-			} else if root, ok := gs.seacastOfferedRoot(mid); ok {
-				gs.seacastPlaceRoot(topic, root)
-			}
-			if gs.seacastOfferIgnored(mid) {
-				continue // a v4 or unknown-version pseudo id in an offer: ignored, counted, never asked for
-			}
 			announced := []string{mid}
 			if root, enc, ok := decodeHave(mid); ok {
 				announced = gs.haveExpandIHave(root, enc)
@@ -1132,14 +1102,7 @@ func (gs *GossipSubRouter) handleIHave(p peer.ID, ctl *pb.ControlMessage) []*pb.
 			}
 		}
 	}
-	if overLimit {
-		// Recorded as offers, and asked at the next heartbeat in the order held: drawn first, as
-		// on_ihave's candidates are, so the sender's order doesn't choose which retry goes first.
-		shuffleStrings(candidates)
-		gs.seacastHoldBack(candidates, p)
-		return nil
-	}
-	return gs.askFrom(p, candidates, iwant)
+	return gs.askFrom(p, candidates)
 }
 
 // considerAnnounced records one announced id from p and makes it a candidate to ask for.
@@ -1152,7 +1115,7 @@ func (gs *GossipSubRouter) considerAnnounced(p peer.ID, topic, mid string, iwant
 		// record. A router with HAVE bitmaps and no path keeps its intake: the id is offered and asked.
 		return
 	}
-	gs.recordOffer(mid, topic, p)
+	gs.recordOffer(mid, p)
 	if _, g, i, ok := gs.pullChunk(mid); ok && !gs.pullOfferKept(p, g, i) {
 		return // a chunk offer the core did not keep: ignored, its id not learned (seacast_pull.go)
 	}
@@ -1164,14 +1127,10 @@ func (gs *GossipSubRouter) considerAnnounced(p peer.ID, topic, mid string, iwant
 	if gs.seacast == nil {
 		gs.haveLearnID(mid)
 	}
-	if gs.seacastGated(mid) || gs.seacastUnauthenticable(mid) {
-		// Its group stopped pulling, or its gate is closed (seacast-lite.md §4.4's gated and
-		// authenticable, before the limits): not a candidate. The gate's opening asks from the ledger.
+	if gs.seacastUnauthenticable(mid) {
+		// Its gate is closed (seacast-lite.md §4.4's authenticable, before the limits): not a
+		// candidate.
 		return
-	}
-	if gs.seacastTiedTo(p, mid) {
-		gs.seacast.ctr.TiedPassedOver.Add(1)
-		return // its copy waits for its root: not asked for the index meanwhile (seacast_tie.go)
 	}
 	if gs.seacastAskOutstanding(p, mid) {
 		if gs.seacast != nil { // a chunk's pull counts its promise without the path too
@@ -1196,12 +1155,9 @@ func (gs *GossipSubRouter) considerAnnounced(p peer.ID, topic, mid string, iwant
 
 // askFrom turns p's announced candidates into the IWANT to send it, through the allowance, the
 // rarity order and the request policies, recording what was asked.
-func (gs *GossipSubRouter) askFrom(p peer.ID, candidates []string, iwant map[string]string) []*pb.ControlIWant {
+func (gs *GossipSubRouter) askFrom(p peer.ID, candidates []string) []*pb.ControlIWant {
 	if len(candidates) == 0 {
 		return nil
-	}
-	if gs.seacast != nil {
-		return gs.askedIWant(p, gs.seacastAskFrom(p, candidates, iwant))
 	}
 
 	// Decide the per-peer allowance before consulting any request policy. The policies below
@@ -1216,7 +1172,7 @@ func (gs *GossipSubRouter) askFrom(p peer.ID, candidates []string, iwant map[str
 	}
 	shuffleStrings(candidates)
 
-	iwantlst := gs.selectIWants(candidates, iwant, p, allowance)
+	iwantlst := gs.selectIWants(candidates, p, allowance)
 	if len(iwantlst) == 0 {
 		return nil
 	}
@@ -1245,11 +1201,7 @@ func (gs *GossipSubRouter) askedIWant(p peer.ID, iwantlst []string) []*pb.Contro
 // truncated afterwards would leave phantom entries -- ids marked as requested that no IWANT
 // ever carried, suppressed until their window expired. Callers must therefore shuffle
 // candidates *before* calling this, not the result after.
-//
-// The request check (stop_pull) runs first, ahead of the policies that mutate their ledgers
-// when they allow an id, so a refusal there touches nothing. topicOf maps each candidate to the
-// topic it was announced under; it may be nil.
-func (gs *GossipSubRouter) selectIWants(candidates []string, topicOf map[string]string, p peer.ID, allowance int) []string {
+func (gs *GossipSubRouter) selectIWants(candidates []string, p peer.ID, allowance int) []string {
 	if allowance <= 0 {
 		return nil
 	}
@@ -1257,9 +1209,6 @@ func (gs *GossipSubRouter) selectIWants(candidates []string, topicOf map[string]
 	for _, mid := range candidates {
 		if len(out) >= allowance {
 			break
-		}
-		if !gs.requestAllowed(p, topicOf[mid], mid) {
-			continue
 		}
 		if !gs.iwantAllowed(mid, p) {
 			continue
@@ -1288,70 +1237,29 @@ func (gs *GossipSubRouter) handleIWant(p peer.ID, ctl *pb.ControlMessage) []*pb.
 		}
 		gs.p.upload.noteAsksIn(n, inMesh)
 	}
-	var hoardCount map[string]int // a hoarder's probe test needs the RPC's asks per group (seacast_fault.go)
-	if gs.seacastHoards() {
-		hoardCount = gs.seacastAsksPerGroup(ctl)
-	}
 	for _, iwant := range ctl.GetIwant() {
 		for _, mid := range iwant.GetMessageIDs() {
-			// A v4 WANT (seacast_wire.go) resolves as the indexed ask it carries, its flags kept; a
-			// malformed one, an unknown pseudo id, or one for a root of the phase path is dropped
-			// and counted.
-			resolved, standing, probe, drop := gs.seacastWantIn(mid)
+			// A v4 WANT (seacast_wire.go) resolves as the indexed ask it carries; a malformed one, an
+			// unknown pseudo id, or one for a root of the phase path is dropped and counted.
+			resolved, _, _, drop := gs.seacastWantIn(mid)
 			if drop {
 				continue
 			}
 			mid = resolved
 			// An ask by index resolves to the id we hold there, or to nothing.
 			askRoot, askIndex, byIndex := decodeWant(mid)
-			// (R5) p's probe of our claim: the first marked ask of the group from p, of an index we
-			// claim, is answered whatever p's holdings say (seacast_probe.go).
-			flagged := probe && byIndex && gs.seacastProbeOfClaim(p, askRoot, askIndex)
-			if hoardCount != nil {
-				r, i, known := askRoot, askIndex, byIndex
-				if !known && gs.have != nil {
-					r, i, known = gs.have.index(mid) // an ask by chunk id names its group too
-				}
-				if known && gs.seacastHoardRefuses(p, r, i, hoardCount) {
-					continue
-				}
-			}
 			if gs.expiredID(mid) {
 				continue // an ask for a group past its lifetime is ignored, without penalty (v0.5's D′)
 			}
-			// A DECLARED asker's WANT is its interest (draft §4.5, §1.2), recorded before anything
-			// refuses the ask, and standing whether or not the WANT says so.
-			if byIndex && gs.seacastDeclare(p, askRoot, askIndex) {
-				standing = true
-			}
-			if byIndex && !flagged && gs.havePeerHolds(p, askRoot, askIndex) {
+			if byIndex && gs.havePeerHolds(p, askRoot, askIndex) {
 				// The peer's own HAVE names the index: the ask is stale, overtaken by that HAVE on
 				// the urgent lane, and the HAVE wins (the spec's §4.5, which also penalises; an
 				// honest asker drops such asks before writing them).
 				AsksForHeldDropped.Add(1)
 				continue
 			}
-			// (R6) at the type's SERVE_LIMIT for this peer and group: refused without penalty. An
-			// ask by its id counts as one by index: the limit is the group's, however the chunk is
-			// named (an IHAVE without bitmaps names ids; the harness's cells ask by index).
-			limitRoot := askRoot
-			if !byIndex && gs.have != nil {
-				if r, _, ok := gs.have.index(mid); ok && len(r) == haveRootLen {
-					limitRoot = r
-				}
-			}
-			if limitRoot != "" && gs.seacastServeLimited(p, limitRoot) {
-				continue
-			}
 			mid, skip := gs.haveResolveWant(mid)
 			if skip {
-				switch {
-				case byIndex && flagged && gs.seacastKeepProbe(p, askRoot, askIndex):
-					// (R5) claimed, not stored: we are decoding; the first per asker and group is
-					// answered when it is, once, in place of p's standing WANT of the index.
-				case byIndex && standing && !gs.seacastProbeKept(p, askRoot, askIndex):
-					gs.seacastStand(p, askRoot, askIndex) // §4.10: answered when the chunk arrives
-				}
 				continue
 			}
 			// Check if that peer has sent IDONTWANT before, if so don't send them the message.
@@ -1362,18 +1270,8 @@ func (gs *GossipSubRouter) handleIWant(p peer.ID, ctl *pb.ControlMessage) []*pb.
 			}
 
 			msg, count, ok := gs.mcache.GetForPeer(mid, p)
-			fromStore := false
-			if !ok {
-				// The message cache let it go: the path's type may still hold it (seacast_store.go).
-				msg, ok = gs.seacastStoreGet(mid)
-				fromStore = ok
-			}
 			if !ok {
 				continue
-			}
-			n, onPath := gs.seacastServeCount(mid, p)
-			if onPath {
-				count = n // one count per (id, peer) whichever answered, the cache or the store (draft §4.5)
 			}
 
 			if !gs.p.peerFilter(p, msg.GetTopic()) {
@@ -1384,17 +1282,8 @@ func (gs *GossipSubRouter) handleIWant(p peer.ID, ctl *pb.ControlMessage) []*pb.
 				gs.logger.Debug("IWANT: Peer has asked for message too many times; ignoring request", "peer", p, "messageID", mid)
 				continue
 			}
-			if fromStore {
-				gs.seacast.ctr.ServedFromStore.Add(1) // an answer from the store, past the bound's test
-			}
 
 			gs.rebuiltServed(mid)
-			if onPath {
-				gs.seacastServed(p, mid) // served[p][g]++ against the type's SERVE_LIMIT (draft §4.5)
-			}
-			if flagged {
-				gs.seacastServeProbe(p, askRoot, mid) // (R5) the cap taken, the answer's exemption at the writer
-			}
 			ihave[mid] = msg.Message
 		}
 	}
@@ -1718,9 +1607,6 @@ func (gs *GossipSubRouter) PublishBatch(messages []*Message, opts *BatchPublishO
 		}
 	}
 	for _, msg := range messages {
-		gs.seacastOriginOpen(msg) // v0.9's source: its state before anything of the group is sent
-	}
-	for _, msg := range messages {
 		msgID := gs.p.idGen.ID(msg)
 		onPath := gs.seacastType(msg.GetTopic()) != nil
 		for p, rpc := range gs.rpcs(msg) {
@@ -1730,8 +1616,6 @@ func (gs *GossipSubRouter) PublishBatch(messages []*Message, opts *BatchPublishO
 			strategy.AddRPC(p, msgID, rpc)
 		}
 	}
-	gs.seacastStoreOwn(messages) // the path's own chunks into their types' stores (§4.7)
-
 	notOwn := gs.notOwnChunks(messages)
 	// Our HAVE leaves before the batch's data, so no relay pushes the frames back.
 	gs.haveOrigin(messages)
@@ -1760,10 +1644,6 @@ func (gs *GossipSubRouter) PublishBatch(messages []*Message, opts *BatchPublishO
 		if rpc = gs.withoutUnwanted(rpc, p); rpc == nil {
 			continue
 		}
-		// v0.9: a push target's first chunk follows a holding naming it. Here, in the order the
-		// scheduler sends, so the lead names the chunk p is sent first (seacast-lite.md §5.1's copy
-		// loop), not the first one planned to it.
-		gs.seacastOriginLead(p, rpc)
 		gs.sendingOwn = ownBatch(rpc, notOwn)
 		if gs.sendRPC(p, rpc, false) && enqueued != nil {
 			enqueued[p] = struct{}{}
@@ -1841,21 +1721,11 @@ func (gs *GossipSubRouter) Publish(msg *Message) {
 	if gs.node != nil && gs.node.delivered(msg) {
 		return // a chunk: the node's forward, or its source for our own
 	}
-	onPath := gs.node == nil && gs.seacastType(msg.GetTopic()) != nil
-	if onPath {
-		gs.seacastOriginOpen(msg) // v0.9's source: before the accept's holding, which then names nothing yet
-		gs.seacastAccepted(msg)   // the fill at ACCEPT, and the holding to the scope and the sender
-	} else {
-		gs.haveOrigin([]*Message{msg}) // our HAVE ahead of the data, as PublishBatch sends it
-	}
+	gs.haveOrigin([]*Message{msg}) // our HAVE ahead of the data, as PublishBatch sends it
 	// Our own chunk: published here, not rebuilt, on a topic that carries chunks (choose.go). A
 	// message we forward was received from a peer.
 	gs.sendingOwn = gs.ownChunk(msg)
 	for p, rpc := range gs.rpcs(msg) {
-		gs.seacastOriginLead(p, rpc) // v0.9: a push target's first chunk follows a holding naming it
-		if onPath {
-			gs.seacast.ctr.WriteBytes.Add(int64(proto.Size(&rpc.RPC))) // the path's write, apart (the reporting path)
-		}
 		gs.sendRPC(p, rpc, false)
 	}
 	gs.sendingOwn = false
@@ -1986,7 +1856,7 @@ func (gs *GossipSubRouter) rpcs(msg *Message) iter.Seq2[peer.ID, *RPC] {
 				if onSeacast && gs.seacastDutyNone(topic) {
 					// A node of duty NONE (a sampler, §1.2) receives only: it pushes nothing and
 					// offers nothing of the chunks it accepts; its holding reaches the sender
-					// alone (seacastAccepted). Without this a sampler's topic peers pull the cell
+					// alone. Without this a sampler's topic peers pull the cell
 					// from it and serve it back to the sampler's own standing requests.
 					for p := range tosend {
 						delete(tosend, p)
@@ -1997,9 +1867,6 @@ func (gs *GossipSubRouter) rpcs(msg *Message) iter.Seq2[peer.ID, *RPC] {
 					// v0.7's single offer at the source: no peer is offered a chunk it is pushed (part 6's
 					// instrument, want 0).
 					gs.seacast.ctr.SourceOfferOverlap.Add(int64(seacastSourceOverlap(announce, tosend)))
-				}
-				if onSeacast && fromSelf && gs.seacastOriginPlan(gs.p.idGen.ID(msg), tosend) {
-					announce = nil // v0.9: the source offers at each chunk's acknowledgement (seacast_origin.go)
 				}
 				if onSeacast {
 					gs.seacastNoteDispatch(len(tosend), len(announce))
@@ -2234,9 +2101,6 @@ func (gs *GossipSubRouter) sendRPC(p peer.ID, out *RPC, urgent bool) bool {
 	}
 	if gs.node != nil {
 		return gs.node.send(p, out, urgent)
-	}
-	if gs.seacast != nil {
-		gs.seacastOrderSend(p, out) // the ordering checks on what enters the writer (seacast_order.go)
 	}
 	if gs.have != nil && gs.have.ledger != nil {
 		// Every send path, IWANT answers to gossip peers included, must reach the ledger.
@@ -2698,7 +2562,6 @@ func (gs *GossipSubRouter) clearIHaveCounters() {
 		gs.iasked = make(map[peer.ID]int)
 	}
 	gs.seacastHeartbeatLimits() // the path's limits start again, and what they held back is retried (§4.8)
-	gs.seacastDropStaleWaits()  // the copies kept and the ties past their window (seacast-lite.md §6.4)
 }
 
 func (gs *GossipSubRouter) clearIDontWantCounters() {

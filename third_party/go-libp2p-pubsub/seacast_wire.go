@@ -22,7 +22,6 @@ import (
 	"strings"
 
 	core "github.com/cskiraly/seacast-go"
-	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 const (
@@ -151,79 +150,6 @@ func seacastIsV4Have(mid string) bool {
 	return len(mid) > len(haveMagic) && mid[:len(haveMagic)] == haveMagic && mid[len(haveMagic)] == seacastVersion
 }
 
-// seacastBitsBeyond says whether a holding's bitmap for root names an index at or beyond the
-// root's type's IndexCount: malformed. False when the root's type is
-// unknown or gives no count, and off the path. The bitmap is least-significant bit first.
-func (gs *GossipSubRouter) seacastBitsBeyond(root string, enc []byte) bool {
-	T := gs.seacastRootType(root)
-	if T == nil {
-		return false
-	}
-	return !core.BitsWithin(enc, T.IndexCount(root))
-}
-
-// seacastOfferIgnored classifies an IHAVE entry for handleIHave: offers keep version 1,
-// so a holding of version 4 or a pseudo id of a version no path recognises in an offer is
-// ignored and counted, never an announce to ask for. Off the path nothing changes.
-func (gs *GossipSubRouter) seacastOfferIgnored(mid string) bool {
-	if gs.seacast == nil {
-		return false
-	}
-	if seacastPseudoUnknown(mid) || seacastIsV4Have(mid) {
-		gs.seacast.ctr.Malformed.Add(1)
-		return true
-	}
-	// v0.10, carried by the draft (spec f6c19db): an offer's bitmap is held to a holding's limits
-	// (seacast-lite.md §4.4's on_ihave, seacast.md §4.3's on_offer): one naming an index at or beyond
-	// its group's known count is ignored and counted against its sender.
-	// The count is known once the group's header is (the type's HeaderKnown); before that an offer is
-	// recorded whatever it names, and what named an index beyond the count goes when it becomes known.
-	if root, enc, ok := decodeHave(mid); ok {
-		if gs.seacastCountKnown(root) && gs.seacastBitsBeyond(root, enc) {
-			gs.seacast.ctr.Malformed.Add(1)
-			return true
-		}
-		return false
-	}
-	// A chunk's id must be a valid one (seacast-lite.md §4.4's valid_id): an index at or beyond
-	// MAX_PLAIN_CHUNKS, or at or beyond its group's known count, is ignored, without penalty. The id is
-	// read as the pull reads it (groupIndex: the client's parser, then an ask by index's own form), so
-	// the guard and the pull name the same chunk.
-	root, index, ok := gs.groupIndex(mid)
-	if !ok {
-		return false
-	}
-	if index >= core.MaxPlainChunks {
-		return true
-	}
-	if gs.seacastCountKnown(root) {
-		if n := gs.seacastRootType(root).IndexCount(root); n > 0 && int64(index) >= int64(n) {
-			return true
-		}
-	}
-	return false
-}
-
-// seacastOfferedRoot is the root an offered id names, read as seacastNoteRoot reads it, when the id
-// passes seacastOfferIgnored's form checks (not a pseudo id, its index below MAX_PLAIN_CHUNKS): the
-// root handleIHave places before the checks that look it up. ok is false for any other id.
-func (gs *GossipSubRouter) seacastOfferedRoot(mid string) (string, bool) {
-	if gs.seacast == nil || gs.have == nil || seacastPseudoUnknown(mid) || seacastIsV4Have(mid) {
-		return "", false
-	}
-	root, index, ok := gs.have.index(mid)
-	if !ok || index >= core.MaxPlainChunks {
-		return "", false
-	}
-	return root, true
-}
-
-// seacastCountKnown says whether root's index count is known: a path root whose header is known.
-func (gs *GossipSubRouter) seacastCountKnown(root string) bool {
-	T := gs.seacastRootType(root)
-	return T != nil && T.HeaderKnown(root)
-}
-
 // seacastHaveRoot is the root of a holding or offer pseudo id of any version the paths know,
 // for the coalescer's keying; ok is false for an ordinary id.
 func seacastHaveRoot(mid string) (string, bool) {
@@ -251,25 +177,10 @@ func (gs *GossipSubRouter) seacastNoteRoot(topic, mid string) {
 	gs.seacastPlaceRoot(topic, root)
 }
 
-// seacastPlaceAccepted places root again on the topic its type answers for it (TopicOf), at an
-// accepted chunk of the group: an offer or a copy on another of the type's topics (a fork's topics
-// overlapping) may have placed it first, and the group's joins, ties and gossip follow its topic. A
-// topic the type does not own, or a root placed under another type, keeps its placement. Router
-// goroutine, from seacastAccepted.
-func (gs *GossipSubRouter) seacastPlaceAccepted(T ObjectType, root string) {
-	sc := gs.seacast
-	topic, ok := T.TopicOf(root)
-	if !ok || sc.types[topic] != T || sc.roots[root] != T || sc.rootTopic[root] == topic {
-		return
-	}
-	sc.rootTopic[root] = topic
-	sc.ctr.RootsReplaced.Add(1)
-}
-
 // seacastPlaceRoot records that root belongs to the type owning topic, where the router first meets
 // the group on the topic: a message of it, or an offer of it, before any check looks the root up (a
 // lookup would place it by the types' TopicOf instead, seacastRootType). A root already placed keeps
-// its type and topic, until an accepted chunk places it on its type's (seacastPlaceAccepted). Nothing
+// its type and topic, until an accepted chunk places it on its type's. Nothing
 // for an unowned topic.
 func (gs *GossipSubRouter) seacastPlaceRoot(topic, root string) {
 	if gs.seacast == nil || len(root) != haveRootLen {
@@ -286,21 +197,7 @@ func (gs *GossipSubRouter) seacastPlaceRoot(topic, root string) {
 	if _, known := gs.seacast.roots[root]; !known {
 		gs.seacast.roots[root] = T
 		gs.seacast.rootTopic[root] = topic
-		gs.seacast.noteRegSlot(root)
 	}
-	gs.seacast.noteKnown(root) // known_at: the first sight (seacast_known.go)
-}
-
-// noteRegSlot records the node's slot as a newly registered root's, once the node has one; the
-// first advance gives it to the roots registered before (seacastAdvanceSlot).
-func (sc *seacast) noteRegSlot(root string) {
-	if !sc.slotKnown {
-		return
-	}
-	if sc.regSlot == nil {
-		sc.regSlot = map[string]uint64{}
-	}
-	sc.regSlot[root] = sc.slot
 }
 
 // seacastRootOwner is the type owning root if the path has it registered, nil otherwise. Unlike
@@ -330,25 +227,8 @@ func (gs *GossipSubRouter) seacastRootType(root string) ObjectType {
 	if len(root) != haveRootLen || gs.seacastRootKnownOff(root) {
 		return nil
 	}
-	if gs.node != nil {
-		// The node keeps the groups: the type that places the root answers, and nothing registers.
-		if T, _ := gs.seacastTopicOfPlaces(root); T != nil {
-			return T
-		}
-		return nil
-	}
-	T, topic := gs.seacastTopicOfPlaces(root)
-	if T == nil {
-		return nil
-	}
-	if sc.roots == nil {
-		sc.roots = map[string]ObjectType{}
-		sc.rootTopic = map[string]string{}
-	}
-	sc.roots[root] = T
-	sc.rootTopic[root] = topic
-	sc.noteRegSlot(root)
-	sc.noteKnown(root) // known_at: a WANT or an offer naming it first (seacast_known.go)
+	// The node keeps the groups: the type that places the root answers, and nothing registers.
+	T, _ := gs.seacastTopicOfPlaces(root)
 	return T
 }
 
@@ -397,42 +277,18 @@ func (gs *GossipSubRouter) seacastNoteOffRoot(topic, mid string) {
 }
 
 // seacastHaveFlags says how a holding of root is encoded on the wire: v4 with its flags on the
-// path's roots, today's v1 otherwise (v4 false). claimAll says every index of the group is held
-// (the decode claim in this step: the whole bitmap); complete, in this step, says the same (the
-// interest's satisfaction per type comes with part 4's completion). Router goroutine: every writer
-// of a holding (the fill's, the sender's acknowledgement, the queue's attachment at the pend, the
-// source's batch holding) decides here, so a path root leaves as v4 from every one of them.
+// path's roots, today's v1 otherwise (v4 false). claim_all is set when the caller claims it or the
+// whole bitmap is held (§4.2's holding_of); complete is never set, since no group completes on the
+// router's side under the node. Router goroutine: every writer of a holding (the fill's, the
+// sender's acknowledgement, the queue's attachment at the pend, the source's batch holding) decides
+// here, so a path root leaves as v4 from every one of them.
 func (gs *GossipSubRouter) seacastHaveFlags(root string, bits *haveBits, claimAll bool) (v4 bool, flags byte) {
 	T := gs.seacastRootType(root)
 	if T == nil {
 		return false, 0
 	}
-	if sc := gs.seacast; sc != nil && sc.machine {
-		if gs.have != nil && gs.have.originAcks.has(root) {
-			// A group the node publishes claims only what has arrived (holding_of at the source,
-			// core.OriginClaims): both once bits names every chunk, neither before, whatever its
-			// machine state says (a single Publish accepts the source's own chunk).
-			if all, complete := core.OriginClaims(*bits, T.IndexCount(root)); all && complete {
-				flags = seacastFlagClaimAll | seacastFlagComplete
-			}
-			return true, flags
-		}
-		// The machine's two claims (seacast_complete.go, §4.2's holding_of): claim_all for a group
-		// being decoded or held whole, complete for a group whose asks stopped.
-		g := sc.group(root)
-		if claimAll || bits.Count() >= T.IndexCount(root) || (g != nil && g.State == seacastDecoding) {
-			flags |= seacastFlagClaimAll
-		}
-		if g != nil && g.StopPull {
-			flags |= seacastFlagComplete
-		}
-		return true, flags
-	}
-	if !claimAll && bits.Count() >= T.IndexCount(root) {
-		claimAll = true // the whole bitmap held: the decode claim of this step
-	}
-	if claimAll {
-		flags = seacastFlagClaimAll | seacastFlagComplete
+	if claimAll || bits.Count() >= T.IndexCount(root) {
+		flags |= seacastFlagClaimAll
 	}
 	return true, flags
 }
@@ -448,52 +304,11 @@ func (gs *GossipSubRouter) seacastEncodeHave(root string, bits *haveBits, claimA
 			}
 		}
 	}
-	bits = gs.seacastOriginBelowCount(root, bits)
 	v4, flags := gs.seacastHaveFlags(root, bits, claimAll)
 	if !v4 {
 		return encodeHave(root, bits)
 	}
 	return encodeHaveV2(root, bits, flags&seacastFlagClaimAll != 0, flags&seacastFlagComplete != 0)
-}
-
-// seacastAbsorbV2 absorbs a v4 holding from p into the ledger: the bits as a holding (as v1's),
-// the flags into the entry. Called for an id carrying the HAVE magic with version 4; such an id is
-// the path's whatever follows, so handled is true in every case (absorbed, refused, ignored for an
-// expired group, or malformed: too short for the header, a reserved bit, over the cap, a bit beyond
-// the type's IndexCount), and the caller is done with it: it is never stored as an ordinary id.
-func (gs *GossipSubRouter) seacastAbsorbV2(p peer.ID, mid string) (handled bool) {
-	ctr := gs.seacastCounters()
-	root, claimAll, complete, enc, ok, malformed := decodeHaveV2(mid)
-	if !ok || malformed {
-		ctr.Malformed.Add(1) // !ok here is a v4 id too short for its header
-		return true
-	}
-	if gs.seacastRootKnownOff(root) {
-		ctr.OffPath.Add(1) // a v4 holding for a group of the phase path: refused, counted
-		return true
-	}
-	if gs.seacastBitsBeyond(root, enc) {
-		ctr.Malformed.Add(1)
-		return true
-	}
-	if gs.have == nil {
-		return true
-	}
-	if gs.expired(root) {
-		return true // ignored as v1's (seacast-lite.md §4.3's on_have): neither its bits nor its claims kept
-	}
-	// The bits as a v1 holding's, with the claims: one absorption, so every consumer (the entry,
-	// holders, the ledger, the writer's copy, the known ids) sees it once. [c10] a later holding
-	// never retracts a claim (draft §4.3).
-	gs.haveTake(p, root, enc, claimAll, complete)
-	ctr.HoldingsV4.Add(1)
-	if claimAll {
-		// (R5) under the machine: a deferral on the claim. On every claiming holding, not only a peer's first
-		// claim of the group (seacast.md §4.3's on_holding, spec 43fe953): a claim that came before our duty
-		// was armed defers it when the next one comes.
-		gs.seacastNoteClaim(p, root)
-	}
-	return true
 }
 
 // seacastCounters is the path's counters, a shared zero value off the path.
@@ -507,8 +322,8 @@ func (gs *GossipSubRouter) seacastCounters() *SeacastCounters {
 var seacastNoCounters SeacastCounters
 
 // seacastWantIn classifies an ask's id for handleIWant: a v4 WANT is resolved as the indexed ask
-// it carries, with its standing flag kept for the handler (answered when the chunk arrives,
-// seacast_standing.go; counted), a malformed one or one for a root of the phase path is dropped
+// it carries, with its standing flag kept for the handler (answered when the chunk arrives;
+// counted), a malformed one or one for a root of the phase path is dropped
 // (counted), an unknown-version pseudo id is dropped (counted). resolved is the v1 WANT id the rest
 // of the handler resolves; drop says the entry is done with. A v1 ask carries no flag.
 func (gs *GossipSubRouter) seacastWantIn(mid string) (resolved string, standing bool, probe bool, drop bool) {
@@ -578,7 +393,7 @@ func seacastRootOf(g core.GroupID) (string, bool) {
 // version 1"). ok is false for an ordinary id, and for a version-1 entry over the cap, which the
 // binding reads as one (decodeHave; seacast-bindings.md §4: any other entry "is an opaque id"); malformed is
 // true, with ok, for what the binding ignores: a v4 holding the codec refuses, a version it
-// doesn't write, and anything but version 1 in an offer (seacastOfferIgnored).
+// doesn't write, and anything but version 1 in an offer.
 func seacastHaveOf(mid string, offer bool) (h core.Have, ok, malformed bool) {
 	if strings.HasPrefix(mid, haveMagic) && seacastPseudoUnknown(mid) {
 		return core.Have{}, true, true
@@ -652,53 +467,4 @@ func seacastWantOf(mid string) (w core.Want, ok, malformed bool) {
 	w = core.Want{Group: g}
 	w.Bits.Set(index)
 	return w, true, false
-}
-
-// seacastWantIDs writes the core's Want as the binding's strings: one version 4 id per index, in
-// order, with the flags and hops. ok is false for a group the codec doesn't map, hops over the
-// codec's bound, or no index.
-func seacastWantIDs(w core.Want) ([]string, bool) {
-	root, mapped := seacastRootOf(w.Group)
-	idx := w.Bits.Indices()
-	if !mapped || w.Hops > seacastMaxHops || len(idx) == 0 {
-		return nil, false
-	}
-	var flags byte
-	if w.Standing {
-		flags |= seacastFlagStanding
-	}
-	if w.Probe {
-		flags |= seacastFlagProbe
-	}
-	out := make([]string, len(idx))
-	for k, i := range idx {
-		out[k] = encodeWantV2Flags(root, i, flags, w.Hops)
-	}
-	return out, true
-}
-
-// seacastChunkOf is the core's Chunk for a message of the path: its group and index from the
-// structured id, its bytes as Data, and the message itself as Ref, so that forwarding sends the
-// same bytes under the same id. The binding doesn't split the bytes: the object type reads its
-// proof, header and context from them. ok is false for a message whose id names no payload group.
-// Router goroutine.
-func (gs *GossipSubRouter) seacastChunkOf(msg *Message) (core.Chunk, bool) {
-	if gs.have == nil || msg == nil {
-		return core.Chunk{}, false
-	}
-	root, index, ok := gs.have.index(gs.p.idGen.ID(msg))
-	if !ok {
-		return core.Chunk{}, false
-	}
-	g, mapped := seacastGroupID(root)
-	if !mapped {
-		return core.Chunk{}, false
-	}
-	return core.Chunk{Group: g, Index: index, Data: msg.GetData(), Ref: msg}, true
-}
-
-// seacastMessageOf is the message a Chunk came in (its Ref); ok is false for a rebuilt chunk.
-func seacastMessageOf(c core.Chunk) (*Message, bool) {
-	m, ok := c.Ref.(*Message)
-	return m, ok && m != nil
 }

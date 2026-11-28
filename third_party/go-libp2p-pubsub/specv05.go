@@ -33,10 +33,9 @@ import (
 // is parked (B′, §6.1); and a peer's promises, offers, tries and last-resort counts going with its
 // connection (§6.1, §8.1).
 //
-// D′'s expiry (§6.1, §7.2, §8.1) runs on SEACAST's path for the path's roots (expireGroup below,
-// seacast_window.go): a group whose holdings aged out leaves a tombstone, and its pull state and
-// its queued frames, offers and asks go at once. Its switch for every group, and C′'s ledger, are
-// not in this fork.
+// D′'s expiry (§6.1, §7.2, §8.1) runs in the node (Expire) for the path's roots: an expired group
+// leaves a tombstone, and its pull state and its queued frames, offers and asks go at once. Its
+// switch for every group, and C′'s ledger, are not in this fork.
 
 // SpecV05 selects the v0.5 rules; the zero value is the implementation as measured before them.
 type SpecV05 struct {
@@ -217,7 +216,7 @@ func (gs *GossipSubRouter) promisesFromWrite(p peer.ID, mids []string, popped ui
 		if _, _, _, _, v4, _ := decodeWantV2(mid); v4 {
 			// A v4 WANT is a direct ask (a sampler's, a forwarder's, the probe's, the repair
 			// sample's): it opens no offer promise (seacast.md §4.10, §3.4 item 10); the probe keeps
-			// its own of DEFER_WINDOW (seacast_claims.go).
+			// its own of DEFER_WINDOW.
 			continue
 		}
 		if gs.seacast != nil && !queued {
@@ -226,10 +225,9 @@ func (gs *GossipSubRouter) promisesFromWrite(p peer.ID, mids []string, popped ui
 			// for it; a newer ask of the chunk, dispatched after this write, has its own report.
 			continue
 		}
-		if gs.haveSeen(mid) || gs.haveHolds(mid) || gs.seacastGroupStopped(mid) || gs.expiredID(mid) {
-			// Arrived, rebuilt by a decode (held, its id not marked seen), its group completed (its
-			// promises closed then, and a written ask stays queued until its report), or its group
-			// died, between the write and this event: nothing is owed.
+		if gs.haveSeen(mid) || gs.haveHolds(mid) || gs.expiredID(mid) {
+			// Arrived, rebuilt by a decode (held, its id not marked seen), or its group died, between
+			// the write and this event: nothing is owed.
 			continue
 		}
 		if chunk {
@@ -262,10 +260,8 @@ func (gs *GossipSubRouter) promisesFromWrite(p peer.ID, mids []string, popped ui
 // --- A′: a push that does not happen is offered instead ---
 
 // unpush forgets a push to p of mid that will not be made, and owes p the offer when it is a
-// mesh peer of the topic or, at the source of mid's group, a peer of the pool the push was planned
-// from (seacast.md §4.7's unpush and source_pool, spec 43fe953: with no mesh peer, the topic's
-// links). Any other push outside the mesh (the source's wide first hop beside a mesh) is forgotten
-// but not offered. Router goroutine.
+// mesh peer of the topic. Any other push outside the mesh is forgotten but not offered (SEACAST's
+// source, which owes its source_pool, is the node's). Router goroutine.
 func (gs *GossipSubRouter) unpush(p peer.ID, topic, mid string) {
 	h := gs.have
 	root, index, ok := h.index(mid)
@@ -276,7 +272,7 @@ func (gs *GossipSubRouter) unpush(p peer.ID, topic, mid string) {
 		e.Bits.Clear(index)
 	}
 	gs.v05.ctr.Unpushed.Add(1)
-	if _, inMesh := gs.mesh[topic][p]; !inMesh && !gs.seacastSourceOwes(p, topic, root) {
+	if _, inMesh := gs.mesh[topic][p]; !inMesh {
 		return
 	}
 	var b haveBits
@@ -390,113 +386,6 @@ func (gs *GossipSubRouter) v05PeerGone(p peer.ID) {
 	}
 	if gs.pullOn() {
 		gs.v05Ctr().ClosedPromises.Add(int64(gs.pullPeerGone(p)))
-	}
-}
-
-// --- D′: expiry ---
-
-// expireGroup leaves root's tombstone and drops its pull state and its queued sends. Router
-// goroutine, from the heartbeat, as the group's holdings age out.
-func (gs *GossipSubRouter) expireGroup(root string) {
-	gs.markGroupExpired(root)
-	gs.seacastGroupAged(root)
-	gs.discardGroupPull(root)
-}
-
-// markGroupExpired leaves root's holdings tombstone, for holdTTL heartbeats, and marks it dead in
-// the writers' view. Router goroutine.
-func (gs *GossipSubRouter) markGroupExpired(root string) {
-	h := gs.have
-	h.tomb[root] = h.holdTTL
-	h.own.kill(root)
-	if gs.v05 != nil {
-		gs.v05.ctr.Expired.Add(1)
-	}
-}
-
-// discardGroupPull drops root's pull state (offers, tried asks, asks in flight, promises, the score's
-// promises) and its queued sends. Router goroutine.
-func (gs *GossipSubRouter) discardGroupPull(root string) {
-	inGroup := func(mid string) bool {
-		r, _, ok := gs.groupIndex(mid)
-		return ok && r == root
-	}
-	if gs.gossipTracer != nil {
-		// The score's promises of the group's asks close with it, as at completion: an ask still
-		// queued is discarded below and never sent, and after an expiry an answer that arrives
-		// is dropped at admission, so no peer asked could keep the promise. After the sweep of a
-		// root no type placed, which forgets the root rather than expiring it, a later answer can
-		// still be admitted; its promise closes all the same. A promise whose deadline passed but
-		// that the heartbeat hasn't charged yet closes too: a peer that left an ask of the group
-		// unanswered past its deadline goes uncharged when the group ends before the next heartbeat.
-		gs.gossipTracer.fulfillPromisesWhere(func(mid string) bool { return gs.seacastAskRoot(mid) == root })
-	}
-	for mid := range gs.offerTable {
-		if inGroup(mid) {
-			gs.clearOffers(mid)
-		}
-	}
-	for mid := range gs.offerTried {
-		if inGroup(mid) {
-			delete(gs.offerTried, mid)
-		}
-	}
-	for mid := range gs.iwantAsked {
-		if inGroup(mid) {
-			delete(gs.iwantAsked, mid)
-		}
-	}
-	for mid := range gs.iwantPromised {
-		if inGroup(mid) {
-			delete(gs.iwantPromised, mid) // nobody is parked for a group that died
-		}
-	}
-	if gs.seacast != nil {
-		for mid := range gs.seacast.askQueued {
-			if inGroup(mid) {
-				gs.seacastAsksClosed(mid)
-			}
-		}
-		gs.seacast.probeAsksForget(root)  // the probe's exemptions go with it
-		gs.seacastProbeQueuesForget(root) // and the probe's state at the writers (seacast_probe.go)
-	}
-	if gs.pullOn() {
-		gs.pullForgetGroup(seacastGID(root)) // a chunk's pull state (seacast_pull.go)
-	}
-	if gs.p == nil {
-		return
-	}
-	ofMsg := func(m *pb.Message) bool { return inGroup(gs.p.idGen.RawID(m)) }
-	// A control id of any form names its group: a v1 holding, a v4 holding (its flags), a v4 WANT
-	// (the probe's, or a standing one; seacast.md §4.5), and the
-	// ids groupIndex reads (a chunk's, a v1 WANT). The v4 forms counted apart.
-	v4 := 0
-	ofID := func(id string) bool {
-		if r, _, ok := decodeHave(id); ok {
-			return r == root
-		}
-		if r, ok := seacastHaveRoot(id); ok {
-			if r == root {
-				v4++
-			}
-			return r == root
-		}
-		if r, _, _, _, ok, malformed := decodeWantV2(id); ok && !malformed {
-			if r == root {
-				v4++
-			}
-			return r == root
-		}
-		return inGroup(id)
-	}
-	for _, q := range gs.p.peers {
-		n := q.discardGroup(root, ofMsg, ofID)
-		if gs.v05 != nil {
-			gs.v05.ctr.ExpiredDiscards.Add(int64(n))
-		}
-	}
-	if gs.seacast != nil {
-		gs.seacast.ctr.ExpiredV4Discards.Add(int64(v4))
 	}
 }
 
