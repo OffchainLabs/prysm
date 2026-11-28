@@ -112,6 +112,7 @@ func newPathScene(t *testing.T, ctx context.Context, early func(s *pathScene), e
 	}
 	connectAll(t, s.hosts)
 	time.Sleep(2 * time.Second)
+	s.psubs[0].sendDelay.Store(int64(traceWriteHold))
 	return s
 }
 

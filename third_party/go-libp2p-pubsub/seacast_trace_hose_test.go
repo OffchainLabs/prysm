@@ -243,7 +243,7 @@ func TestSeacastTraceAskReissued(t *testing.T) {
 		s.rec.mark("the old report delivered, the new ask still queued", false)
 		deliver(r.mids, r.popped, r.at)
 		promises("after the old report")
-		s.psubs[0].sendDelay.Store(0)
+		s.psubs[0].sendDelay.Store(int64(traceWriteHold))
 		s.rec.mark("the writer runs", false)
 		s.rec.waitForN(t, "written iwant:[want:G1/0]", 2, 3*time.Second) // the second ask's write
 		promises("after the new ask's write")

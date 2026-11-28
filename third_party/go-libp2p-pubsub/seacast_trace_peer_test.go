@@ -27,6 +27,11 @@ type v05Scene struct {
 	B      peer.ID
 }
 
+// traceWriteHold is the send delay the scenes keep on S's writer between the cases' own holds. The
+// router traces an admitted RPC after its push, so an idle writer could write it before the admit
+// line; held for a moment of virtual time, the writer writes only once the router's loop is idle.
+const traceWriteHold = time.Millisecond
+
 func newV05Scene(t *testing.T, ctx context.Context, rules SpecV05, root string, early int, before func(s *v05Scene), opts ...Option) *v05Scene {
 	s := &v05Scene{rec: newTraceRec(), ctr: &SpecV05Counters{}}
 	s.hosts = v05Hosts(t, 2, 20, 25*time.Millisecond)
@@ -59,6 +64,7 @@ func newV05Scene(t *testing.T, ctx context.Context, rules SpecV05, root string, 
 	}
 	connectAll(t, s.hosts)
 	time.Sleep(1500 * time.Millisecond)
+	s.psubs[0].sendDelay.Store(int64(traceWriteHold))
 	return s
 }
 

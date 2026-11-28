@@ -77,7 +77,7 @@ func TestSeacastTracePendingRefused(t *testing.T) {
 						s.rec.owedNote(q)
 					})
 				}
-				s.psubs[0].sendDelay.Store(0)
+				s.psubs[0].sendDelay.Store(int64(traceWriteHold))
 				traceIdle(s.gs, q)
 				s.rec.check(t, name, "# The pending gossip against a scheduled RPC (seacast_trace_local_test.go, TestSeacastTracePendingRefused/"+name+").\n")
 			})

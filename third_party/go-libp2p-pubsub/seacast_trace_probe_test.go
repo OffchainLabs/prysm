@@ -160,7 +160,7 @@ func TestSeacastTraceProbeSettled(t *testing.T) {
 					s.rec.note("S's outgoing stream to B reset during the send delay")
 				}
 				time.Sleep(150 * time.Millisecond)
-				s.psubs[0].sendDelay.Store(0)
+				s.psubs[0].sendDelay.Store(int64(traceWriteHold))
 				s.rec.note("the send delay is over")
 				s.rec.check(t, c.name, "# A probe at the writer (seacast_trace_probe_test.go, TestSeacastTraceProbeSettled/"+c.name+").\n")
 			})
