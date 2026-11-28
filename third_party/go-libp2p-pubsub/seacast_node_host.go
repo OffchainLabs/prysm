@@ -140,6 +140,7 @@ func (b *nodeBinding) config(T ObjectType) (core.Config, error) {
 		AckByHolding:            true,
 		OutstandingBeforeParked: true,
 		JoinedByLink:            true,
+		DiscardHoldings:         true,
 		OfferGroupsPerPeer:      offeredRootsPerPeer,
 		OfferTTL:                offerTTL,
 
