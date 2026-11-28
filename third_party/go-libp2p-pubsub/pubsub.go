@@ -1066,6 +1066,9 @@ func (p *PubSub) processLoop(ctx context.Context) {
 			s.FirstMessage <- helloPacket
 
 		case pid := <-p.newPeerError:
+			if q, ok := p.peers[pid]; ok {
+				q.Close() // its hooks take down what was made with the queue
+			}
 			delete(p.peers, pid)
 
 		case <-p.peerDead:
