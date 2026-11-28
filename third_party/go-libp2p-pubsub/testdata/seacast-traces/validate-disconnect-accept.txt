@@ -1,0 +1,11 @@
+# A validation held, then a late verdict (seacast_trace_validate_test.go, TestSeacastTraceValidateLate/validate-disconnect-accept).
+# Lines: admit, drop and written are S's sends to B; validate, deliver, duplicate and reject are S's events.
+# the case: validate-disconnect-accept
+chunk 0 from B handed to S
+validate msg:a on seg/col/0
+validation of msg:a held
+B disconnected: S has no queue to B
+verdict given: accept
+deliver msg:a on seg/col/0
+S holds chunk 0 true; its id marked rejected false
+after: accepted 1, rejected 0, ignored 0, expired-dropped 0

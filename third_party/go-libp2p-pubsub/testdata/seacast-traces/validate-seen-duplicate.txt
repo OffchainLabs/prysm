@@ -1,0 +1,17 @@
+# A seen duplicate while validating (seacast_trace_validate_test.go, TestSeacastTraceValidateDuplicate).
+# the case: a second copy while the first is validated, a third after
+chunk 0 from B handed to S
+validate msg:a on seg/col/0
+validation of msg:a held
+chunk 0 from B handed to S
+duplicate msg:a on seg/col/0
+after the second copy: dup-unacked 1, dup-acked 0
+verdict given: accept
+deliver msg:a on seg/col/0
+admit idontwant:[have4:G1{0}]
+written idontwant:[have4:G1{0}]
+chunk 0 from B handed to S
+duplicate msg:a on seg/col/0
+admit idontwant:[have4:G1{0}]
+written idontwant:[have4:G1{0}]
+after the third copy: accepted 1, dup-unacked 1, dup-acked 1

@@ -1,0 +1,14 @@
+# A kept copy resumed on a topic with no validator (seacast_trace_validate_test.go, TestSeacastTraceKeptResumed).
+# the case: the header not validated; B's chunk 0, then B's offer of chunk 1; then the header validated
+chunk 0 from B handed to S
+after chunk 0: pending 1, tied 1
+B's offer of chunk 1 handed to S
+before the header: pending 1, tied 1
+# the header validated
+deliver msg:a on seg/col/0
+admit idontwant:[have4:G1{0}]
+admit iwant:[want:G1/1]
+written idontwant:[have4:G1{0}]
+written iwant:[want:G1/1]
+S holds chunk 0 true
+after: pending 1, released 1, accepted 1

@@ -1,0 +1,17 @@
+# The source's window timeout and a close (seacast_trace_validate_test.go, TestSeacastTraceOriginTimeout/origin-timeout-post-then-close).
+# the case: origin-timeout-post-then-close
+before: hose 0 of 1 in flight, 0 waiting, 0 slots taken
+admit idontwant:[have4:G1{0}]
+admit msg:a
+written idontwant:[have4:G1{0}]
+written msg:a
+validation of msg:a held
+chunk 0 pushed to B: hose 1 of 1 in flight, 0 waiting, 1 slots taken
+after the push: origin-acked 0
+the window's timeout posts for chunk 0
+the post taken 500ms after the push
+after the timeout: hose 0 of 1 in flight, 0 waiting, 1 slots taken
+B disconnected: S has no queue to B
+after the close: hose 0 of 1 in flight, 0 waiting, 1 slots taken
+the post delivered to S's router
+at the end: origin-acked 1

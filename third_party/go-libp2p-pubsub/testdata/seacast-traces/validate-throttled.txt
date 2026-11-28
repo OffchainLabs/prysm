@@ -1,0 +1,16 @@
+# The per-topic throttle (seacast_trace_validate_test.go, TestSeacastTraceValidateThrottle).
+# the case: the topic's validator full (concurrency 1) when chunk 1 comes
+chunk 0 from B handed to S
+validate msg:a on seg/col/0
+validation of msg:a held
+chunk 1 from B handed to S
+validate msg:b on seg/col/0
+reject (validation throttled) msg:b on seg/col/0
+verdict given: accept
+deliver msg:a on seg/col/0
+admit idontwant:[have4:G1{0}]
+written idontwant:[have4:G1{0}]
+chunk 1 from B handed to S
+duplicate msg:b on seg/col/0
+S holds chunk 0 true, chunk 1 false
+after: accepted 1, ignored 0, dup-unacked 1, dup-acked 0

@@ -23,7 +23,7 @@ const (
 // object type over two topics, traceCol0 and traceCol1, beside a stock topic. Both routers have
 // subscribed to traceCol0 and the stock topic; S has also subscribed to traceCol1, B has only
 // joined it. The core pulls (the park per group and the offer table, as in v05Base). S's store is
-// st; filter, when set, is S's peer filter.
+// st and its object type T; filter, when set, is S's peer filter. extra adds options to router i.
 type pathScene struct {
 	rec    *traceRec
 	ctr    *SpecV05Counters
@@ -33,10 +33,11 @@ type pathScene struct {
 	gs     *GossipSubRouter
 	B      peer.ID
 	st     *MapCellStore
+	T      *testObjectType
 	filter func(p peer.ID, topic string) bool
 }
 
-func newPathScene(t *testing.T, ctx context.Context, early func(s *pathScene)) *pathScene {
+func newPathScene(t *testing.T, ctx context.Context, early func(s *pathScene), extra ...func(i int) []Option) *pathScene {
 	s := &pathScene{rec: newTraceRec(), ctr: &SpecV05Counters{}, tps: map[string][]*Topic{}}
 	s.rec.id = seacastTestID
 	s.rec.detail = true
@@ -54,6 +55,9 @@ func newPathScene(t *testing.T, ctx context.Context, early func(s *pathScene)) *
 			s.st = st
 		}
 		T := &testObjectType{name: "col", params: TypeParams{RNode: 2}, topics: []string{traceCol0, traceCol1}, store: st}
+		if i == 0 {
+			s.T = T
+		}
 		opts := []Option{
 			WithGossipSubParams(params), WithMessageSignaturePolicy(StrictNoSign), WithNoAuthor(),
 			WithMessageIdFn(seacastTestID), WithHaveBitmaps(seacastTestIndex), WithHaveAnnounceBitmaps(),
@@ -73,6 +77,9 @@ func newPathScene(t *testing.T, ctx context.Context, early func(s *pathScene)) *
 				}
 				return true
 			}))
+		}
+		for _, f := range extra {
+			opts = append(opts, f(i)...)
 		}
 		return opts
 	})
