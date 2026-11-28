@@ -22,8 +22,8 @@ import (
 	"github.com/OffchainLabs/prysm/v7/validator/keymanager"
 	"github.com/OffchainLabs/prysm/v7/validator/pqkeys"
 	"github.com/OffchainLabs/prysm/v7/validator/xmsssigner"
-	leanxmss "github.com/nalepae/go-leanxmss"
 	"github.com/sirupsen/logrus"
+	leanpq "leanvm.org/go"
 )
 
 // xmssBottomTreeHeight is the height of an XMSS bottom tree: it holds 2^xmssBottomTreeHeight consecutive leaves.
@@ -251,7 +251,7 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 // preparePQKey builds the bottom trees of `key` holding the leaves of the attestations of the current epoch and of the
 // messages of the current slot. Signing first at a leaf of a bottom tree builds the tree.
 // Building it ahead keeps the first duties of the key on time.
-func (v *validator) preparePQKey(key *leanxmss.PrivateKey) {
+func (v *validator) preparePQKey(key *leanpq.XmssSecretKey) {
 	slot := slots.CurrentSlot(v.GenesisTime())
 
 	attestationLeaf, err := xmsssigner.AttestationLeafIndex(slots.ToEpoch(slot))

@@ -199,7 +199,9 @@ func TestValidator_LoadPQKeys(t *testing.T) {
 
 		xmssKey, ok := v.pqKeys.XMSSPubkey(pair.pub)
 		require.Equal(t, true, ok)
-		require.DeepEqual(t, keys.XMSS.PublicKey().Bytes(), xmssKey[:])
+		xmssPubkey, err := keys.XMSS.PublicKey()
+		require.NoError(t, err)
+		require.Equal(t, xmssPubkey, xmssKey)
 
 		// The XMSS signer can sign with the key.
 		require.DeepEqual(t, [][fieldparams.XMSSPubkeyLength]byte{xmssKey}, v.pqSigner.PublicKeys())

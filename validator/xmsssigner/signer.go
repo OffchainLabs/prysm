@@ -13,7 +13,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
-	leanxmss "github.com/nalepae/go-leanxmss"
+	leanpq "leanvm.org/go"
 )
 
 // ErrUnknownPublicKey is returned when signing with a public key the signer has no private key for.
@@ -22,8 +22,8 @@ var ErrUnknownPublicKey = errors.New("unknown public key")
 type (
 	// PrivateKey signs at a given leaf.
 	PrivateKey interface {
-		PublicKey() leanxmss.PublicKey
-		Sign(leafIndex uint32, message [32]byte) (*leanxmss.Signature, error)
+		PublicKey() ([signingprotection.PubkeyLength]byte, error)
+		Sign(message [32]byte, leafIndex uint32) (leanpq.XmssSignature, error)
 	}
 
 	// Signer signs messages with XMSS keys, under the protection of a signing protection database.
@@ -57,7 +57,7 @@ func (s *Signer) AddKey(key PrivateKey) error {
 		return errors.New("nil private key")
 	}
 
-	pubkey, err := pubkeyArray(key.PublicKey())
+	pubkey, err := key.PublicKey()
 	if err != nil {
 		return fmt.Errorf("public key: %w", err)
 	}
@@ -91,24 +91,24 @@ func (s *Signer) SignAttestation(
 	pubkey [signingprotection.PubkeyLength]byte,
 	source, target primitives.Epoch,
 	signingRoot [32]byte,
-) (*leanxmss.Signature, error) {
+) (leanpq.XmssSignature, error) {
 	leafIndex, err := AttestationLeafIndex(target)
 	if err != nil {
-		return nil, fmt.Errorf("attestation leaf index: %w", err)
+		return leanpq.XmssSignature{}, fmt.Errorf("attestation leaf index: %w", err)
 	}
 
 	key, err := s.key(pubkey)
 	if err != nil {
-		return nil, fmt.Errorf("key: %w", err)
+		return leanpq.XmssSignature{}, fmt.Errorf("key: %w", err)
 	}
 
 	if err := s.protection.CheckAndSaveAttestation(pubkey, source, target); err != nil {
-		return nil, fmt.Errorf("check and save attestation: %w", err)
+		return leanpq.XmssSignature{}, fmt.Errorf("check and save attestation: %w", err)
 	}
 
-	signature, err := key.Sign(leafIndex, signingRoot)
+	signature, err := key.Sign(signingRoot, leafIndex)
 	if err != nil {
-		return nil, fmt.Errorf("sign at leaf %d: %w", leafIndex, err)
+		return leanpq.XmssSignature{}, fmt.Errorf("sign at leaf %d: %w", leafIndex, err)
 	}
 
 	return signature, nil
@@ -121,24 +121,24 @@ func (s *Signer) SignSlotMessage(
 	message signingprotection.SlotMessage,
 	slot primitives.Slot,
 	signingRoot [32]byte,
-) (*leanxmss.Signature, error) {
+) (leanpq.XmssSignature, error) {
 	leafIndex, err := SlotLeafIndex(slot, message)
 	if err != nil {
-		return nil, fmt.Errorf("slot leaf index: %w", err)
+		return leanpq.XmssSignature{}, fmt.Errorf("slot leaf index: %w", err)
 	}
 
 	key, err := s.key(pubkey)
 	if err != nil {
-		return nil, fmt.Errorf("key: %w", err)
+		return leanpq.XmssSignature{}, fmt.Errorf("key: %w", err)
 	}
 
 	if err := s.protection.CheckAndSaveSlotMessage(pubkey, message, slot); err != nil {
-		return nil, fmt.Errorf("check and save slot message: %w", err)
+		return leanpq.XmssSignature{}, fmt.Errorf("check and save slot message: %w", err)
 	}
 
-	signature, err := key.Sign(leafIndex, signingRoot)
+	signature, err := key.Sign(signingRoot, leafIndex)
 	if err != nil {
-		return nil, fmt.Errorf("sign at leaf %d: %w", leafIndex, err)
+		return leanpq.XmssSignature{}, fmt.Errorf("sign at leaf %d: %w", leafIndex, err)
 	}
 
 	return signature, nil
@@ -146,26 +146,26 @@ func (s *Signer) SignSlotMessage(
 
 // SignReserved signs `signingRoot`, the signing root of a message without a leaf of its own,
 // at the next unused reserved leaf.
-func (s *Signer) SignReserved(pubkey [signingprotection.PubkeyLength]byte, signingRoot [32]byte) (*leanxmss.Signature, error) {
+func (s *Signer) SignReserved(pubkey [signingprotection.PubkeyLength]byte, signingRoot [32]byte) (leanpq.XmssSignature, error) {
 	key, err := s.key(pubkey)
 	if err != nil {
-		return nil, fmt.Errorf("key: %w", err)
+		return leanpq.XmssSignature{}, fmt.Errorf("key: %w", err)
 	}
 
 	leaf, err := s.protection.NextReservedLeaf(pubkey)
 	if err != nil {
-		return nil, fmt.Errorf("next reserved leaf: %w", err)
+		return leanpq.XmssSignature{}, fmt.Errorf("next reserved leaf: %w", err)
 	}
 
 	if leaf > math.MaxUint32 {
-		return nil, fmt.Errorf("reserved leaf %d does not fit in a leaf index", leaf)
+		return leanpq.XmssSignature{}, fmt.Errorf("reserved leaf %d does not fit in a leaf index", leaf)
 	}
 
 	leafIndex := uint32(leaf) // #nosec G115 -- Checked above.
 
-	signature, err := key.Sign(leafIndex, signingRoot)
+	signature, err := key.Sign(signingRoot, leafIndex)
 	if err != nil {
-		return nil, fmt.Errorf("sign at leaf %d: %w", leafIndex, err)
+		return leanpq.XmssSignature{}, fmt.Errorf("sign at leaf %d: %w", leafIndex, err)
 	}
 
 	return signature, nil
@@ -179,14 +179,4 @@ func (s *Signer) key(pubkey [signingprotection.PubkeyLength]byte) (PrivateKey, e
 	}
 
 	return key.(PrivateKey), nil
-}
-
-// pubkeyArray returns the bytes of `pubkey` as an array.
-func pubkeyArray(pubkey leanxmss.PublicKey) ([signingprotection.PubkeyLength]byte, error) {
-	encoded := pubkey.Bytes()
-	if len(encoded) != signingprotection.PubkeyLength {
-		return [signingprotection.PubkeyLength]byte{}, fmt.Errorf("public key has %d bytes, expected %d", len(encoded), signingprotection.PubkeyLength)
-	}
-
-	return [signingprotection.PubkeyLength]byte(encoded), nil
 }

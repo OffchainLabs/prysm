@@ -155,7 +155,7 @@ func (v *validator) submitAttestationPQ(ctx context.Context, slot primitives.Slo
 		CommitteeId:   duty.CommitteeIndex,
 		AttesterIndex: duty.ValidatorIndex,
 		Data:          data,
-		Signature:     signature.Bytes(),
+		Signature:     signature[:],
 	}
 
 	if err := client.SubmitAttestationsPQ(ctx, []*ethpb.SingleAttestationPQ{attestation}); err != nil {
@@ -258,7 +258,7 @@ func (v *validator) submitAggregateAndProofPQ(ctx context.Context, slot primitiv
 		return fmt.Errorf("sign aggregate and proof: %w", err)
 	}
 
-	signed := &ethpb.SignedAggregateAttestationAndProofPQ{Message: message, Signature: signature.Bytes()}
+	signed := &ethpb.SignedAggregateAttestationAndProofPQ{Message: message, Signature: signature[:]}
 	if err := client.SubmitAggregatesPQ(ctx, []*ethpb.SignedAggregateAttestationAndProofPQ{signed}); err != nil {
 		return fmt.Errorf("submit aggregate and proof: %w", err)
 	}
@@ -351,7 +351,7 @@ func (v *validator) proposeBlockPQ(ctx context.Context, slot primitives.Slot, pu
 		return fmt.Errorf("sign block: %w", err)
 	}
 
-	if err := client.PublishBlockPQ(ctx, &ethpb.SignedBeaconBlockPQ{Block: block, Signature: signature.Bytes()}); err != nil {
+	if err := client.PublishBlockPQ(ctx, &ethpb.SignedBeaconBlockPQ{Block: block, Signature: signature[:]}); err != nil {
 		if v.emitAccountMetrics {
 			ValidatorProposeFailVec.WithLabelValues(fmt.Sprintf("%#x", pubKey)).Inc()
 		}
@@ -369,7 +369,7 @@ func (v *validator) proposeBlockPQ(ctx context.Context, slot primitives.Slot, pu
 		return fmt.Errorf("sign envelope: %w", err)
 	}
 
-	signedEnvelope := &ethpb.SignedExecutionPayloadEnvelopePQ{Message: envelope, Signature: signature.Bytes()}
+	signedEnvelope := &ethpb.SignedExecutionPayloadEnvelopePQ{Message: envelope, Signature: signature[:]}
 	if err := client.PublishEnvelopePQ(ctx, signedEnvelope, contents.KzgProofs, contents.Blobs); err != nil {
 		return fmt.Errorf("publish envelope: %w", err)
 	}
@@ -408,7 +408,7 @@ func (v *validator) signPayloadAttestationPQ(ctx context.Context, pubKey [fieldp
 		return nil, fmt.Errorf("sign payload attestation: %w", err)
 	}
 
-	return signature.Bytes(), nil
+	return signature[:], nil
 }
 
 // signProposerPreferencesPQ signs `preferences`, the proposer preferences of the validator whose BLS public key is
@@ -442,7 +442,7 @@ func (v *validator) signProposerPreferencesPQ(
 		return nil, fmt.Errorf("sign proposer preferences: %w", err)
 	}
 
-	signed := &ethpb.SignedProposerPreferences{Message: preferences, Signature: signature.Bytes()}
+	signed := &ethpb.SignedProposerPreferences{Message: preferences, Signature: signature[:]}
 	v.pqSignedPreferences.set(signed)
 
 	return signed, nil

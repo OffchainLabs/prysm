@@ -2419,12 +2419,6 @@ def prysm_deps():
         version = "v0.0.0-20140419014527-cca7078d478f",
     )
     go_repository(
-        name = "com_github_nalepae_go_leanxmss",
-        importpath = "github.com/nalepae/go-leanxmss",
-        sum = "h1:436JgNMR/qJ/uvVKecVMjMz71WVuOr6Xx6BsNKdxn1U=",
-        version = "v0.0.0-20261124221022-cb33291bc3b3",
-    )
-    go_repository(
         name = "com_github_naoina_go_stringutil",
         importpath = "github.com/naoina/go-stringutil",
         sum = "h1:rCUeRUHjBjGTSHl0VC00jUPLz8/F9dDzYI70Hzifhks=",

@@ -101,7 +101,6 @@ go_library(
         "@com_github_grpc_ecosystem_go_grpc_middleware//tracing/opentracing:go_default_library",
         "@com_github_grpc_ecosystem_go_grpc_prometheus//:go_default_library",
         "@com_github_hashicorp_golang_lru//:go_default_library",
-        "@com_github_nalepae_go_leanxmss//:go_default_library",
         "@com_github_offchainlabs_methodical_ssz//ssz:go_default_library",
         "@com_github_pkg_errors//:go_default_library",
         "@com_github_prometheus_client_golang//prometheus:go_default_library",
@@ -119,6 +118,7 @@ go_library(
         "@org_golang_google_protobuf//types/known/emptypb:go_default_library",
         "@org_golang_x_sync//errgroup:go_default_library",
         "@org_golang_x_sync//singleflight:go_default_library",
+        "@org_leanvm_go//:go_default_library",
     ],
 )
 
