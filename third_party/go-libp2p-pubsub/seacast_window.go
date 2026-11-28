@@ -87,6 +87,12 @@ func (gs *GossipSubRouter) seacastAdvanceSlot(slot uint64) {
 	if sc == nil {
 		return
 	}
+	if gs.node != nil {
+		if gs.node.advance(slot) {
+			sc.slot, sc.slotKnown = slot, true // SeacastSlot's reading
+		}
+		return
+	}
 	if sc.slotKnown && slot < sc.slot {
 		sc.ctr.SlotRegress.Add(1)
 		return

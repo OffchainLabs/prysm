@@ -239,6 +239,10 @@ func (p *PubSub) handlePeerDead(s network.Stream) {
 }
 
 func (p *PubSub) handleSendingMessages(ctx context.Context, s network.Stream, outgoing *rpcQueue, firstMessage chan *RPC) {
+	if outgoing.node != nil {
+		p.nodeSendLoop(ctx, s, outgoing, firstMessage, func(rpc *RPC) error { return p.nodeWriteRPC(s, outgoing, rpc) })
+		return
+	}
 	writeRpc := func(rpc *RPC) error {
 		if d := time.Duration(p.sendDelay.Load()); d > 0 {
 			select {

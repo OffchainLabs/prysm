@@ -1,16 +1,12 @@
 package pubsub
 
 import (
-	"context"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	core "github.com/cskiraly/seacast-go"
 	pb "github.com/libp2p/go-libp2p-pubsub/pb"
-	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 )
@@ -178,136 +174,6 @@ func TestSeacastAbsorbMixed(t *testing.T) {
 	if ctr.WantsV4.Load() != 1 || ctr.OffPath.Load() != 2 || ctr.Malformed.Load() != 4 {
 		t.Fatalf("WANT counters: v4 %d off-path %d malformed %d, want 1 2 4", ctr.WantsV4.Load(), ctr.OffPath.Load(), ctr.Malformed.Load())
 	}
-}
-
-// TestSeacastMalformedControls is the receiver's rule for the path's controls through the real
-// handlers on two routers (a codec-malformed entry is ignored, counted, and the
-// rest of its RPC is kept). A sends B an IDONTWANT carrying an id shorter than the magic and one
-// exactly the magic (ordinary ids, no panic), a v4 holding too short for its header, a v4 and a v1
-// holding naming a bit beyond the type's IndexCount, a valid v4 holding and an ordinary id; then an
-// IHAVE carrying a v4 holding, an unknown-version pseudo id and an ordinary id; then an IWANT
-// carrying a v4 WANT with hops (the port's types take no routed request) and a plain v4 WANT. B's ledger, unwanted
-// set, announced holders and counters say what each entry became.
-func TestSeacastMalformedControls(t *testing.T) {
-	synctestTest(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		root := strings.Repeat("m", haveRootLen)
-		topic := "seg/col/0"
-		hosts := getDefaultHosts(t, 2)
-		params := DefaultGossipSubParams()
-		params.IDontWantMessageThreshold = 1
-		wantsB := &wantsSent{seq: map[peer.ID][]string{}}
-		psubs := getGossipsubsOptFn(ctx, hosts, func(i int, h host.Host) []Option {
-			T := &testObjectType{name: "col", params: TypeParams{RNode: 2}, topics: []string{topic}}
-			opts := []Option{
-				WithGossipSubParams(params),
-				WithMessageIdFn(seacastTestID),
-				WithHaveBitmaps(seacastTestIndex),
-				WithPhaseForwarding(func(t string) bool { return t != topic }, 2),
-				WithSeacast([]ObjectType{T}, nil),
-			}
-			if i == 1 {
-				opts = append(opts, WithRawTracer(wantsB)) // what B asks, as it queues it
-			}
-			return opts
-		})
-		// A hand-sends controls (a holding of an index it does not hold among them) to test B's parsing, an
-		// act the ordering checks count on purpose: every other honest count is asserted 0.
-		seacastOrdZeroAtEnd(t, psubs, ordHoldingUnheld)
-		for _, ps := range psubs {
-			if _, err := ps.Subscribe(topic); err != nil {
-				t.Fatal(err)
-			}
-		}
-		connect(t, hosts[0], hosts[1])
-		time.Sleep(2 * time.Second)
-		a, b := psubs[0], psubs[1]
-		gsA, gsB := a.rt.(*GossipSubRouter), b.rt.(*GossipSubRouter)
-		pA := hosts[0].ID()
-		read := func(gs *GossipSubRouter, f func()) {
-			done := make(chan struct{})
-			gs.p.eval <- func() { f(); close(done) }
-			<-done
-		}
-		cell := func(index byte) []byte { return append([]byte(root+string(index)), []byte(strings.Repeat("x", 64))...) }
-		// B learns the group's type (and IndexCount 32) from the first cell.
-		if err := a.Publish(topic, cell(0)); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(time.Second)
-		ctrB := gsB.seacast.ctr
-		base := ctrB.Malformed.Load()
-		var unwantedBefore int
-		read(gsB, func() { unwantedBefore = len(gsB.unwanted[pA]) })
-		send := func(ctl *pb.ControlMessage) {
-			read(gsA, func() { gsA.sendRPC(hosts[1].ID(), &RPC{RPC: pb.RPC{Control: ctl}}, true) })
-			time.Sleep(time.Second)
-		}
-
-		// The IDONTWANT.
-		var beyond, two haveBits
-		beyond.Set(32)
-		two.Set(1)
-		two.Set(2)
-		ordinary := root + "\x09" // an id of the group B does not hold
-		send(&pb.ControlMessage{Idontwant: []*pb.ControlIDontWant{{MessageIDs: []string{
-			"HAV", haveMagic, haveMagic + "\x04short",
-			encodeHaveV2(root, &beyond, false, false), encodeHave(root, &beyond),
-			encodeHaveV2(root, &two, false, false), ordinary}}}})
-		if n := ctrB.Malformed.Load() - base; n != 3 {
-			t.Fatalf("malformed after the IDONTWANT: %d, want 3 (a short v4, a v4 and a v1 bit beyond IndexCount)", n)
-		}
-		read(gsB, func() {
-			e := gsB.have.peers[pA][seacastGID(root)]
-			if e == nil || !e.Bits.Has(1) || !e.Bits.Has(2) || e.Bits.Has(32) {
-				t.Errorf("B's record of A's holding: %+v, want bits 1 and 2 and not 32", e)
-			}
-			if n := len(gsB.unwanted[pA]) - unwantedBefore; n != 3 {
-				t.Errorf("B's unwanted set of A grew by %d, want 3 (the two short ordinary ids and the ordinary one)", n)
-			}
-		})
-
-		// The IHAVE: only the ordinary id is an announce, and B asks A for it. On the path an announce
-		// records no id (seacast-lite.md §4.4). A pseudo id taken for an announce would be asked too,
-		// and A counts an ask by an unknown pseudo id as malformed.
-		unknown := haveMagic + "\x09" + root + "\x01"
-		v4 := encodeHaveV2(root, &two, false, false)
-		malformedA := gsA.seacast.ctr.Malformed.Load()
-		send(&pb.ControlMessage{Ihave: []*pb.ControlIHave{{TopicID: &topic, MessageIDs: []string{v4, unknown, ordinary}}}})
-		if n := ctrB.Malformed.Load() - base; n != 5 {
-			t.Fatalf("malformed after the IHAVE: %d, want 5 (a v4 holding and an unknown version in an offer)", n)
-		}
-		read(gsB, func() {
-			if _, asked := gsB.seacast.asked[root][9][pA]; !asked {
-				t.Errorf("B did not take the ordinary id's announce: no ask of index 9 to A")
-			}
-			if m := gsB.have.mids[root]; m != nil && m.ids[9] != "" {
-				t.Errorf("B recorded %q for index 9 from the announce, want none", m.ids[9])
-			}
-		})
-		if n := gsA.seacast.ctr.Malformed.Load() - malformedA; n != 0 {
-			t.Fatalf("A counted %d malformed asks after B's reply to the IHAVE, want 0: a pseudo id in an offer was taken as an announce", n)
-		}
-		// A counts an ask by an unknown version, not one by a v4 holding: what B queued to A says it.
-		asked := wantsB.of(pA)
-		if len(asked) == 0 {
-			t.Fatal("B queued no ask to A after the IHAVE; want the ordinary id's")
-		}
-		for _, id := range asked {
-			if strings.HasPrefix(id, haveMagic) {
-				t.Fatalf("B asked A for a holding's pseudo id %x from the IHAVE; want only the ordinary id's ask", id)
-			}
-		}
-
-		// The IWANT: a WANT with hops is malformed (no routed request); the plain v4 WANT resolves.
-		// Of a cell A does not hold: A's writer drops its own asks for cells it holds, v4's as v1's
-		// (seacast-lite.md §7.2's filter_entry).
-		send(&pb.ControlMessage{Iwant: []*pb.ControlIWant{{MessageIDs: []string{encodeWantV2(root, 3, false, 1), encodeWantV2(root, 3, false, 0)}}}})
-		if n := ctrB.Malformed.Load() - base; n != 6 || ctrB.WantsV4.Load() != 1 {
-			t.Fatalf("after the IWANT: malformed %d (want 6), v4 WANTs %d (want 1)", n, ctrB.WantsV4.Load())
-		}
-	})
 }
 
 // TestSeacastHoldingWriters is the flags' and the writers' contract on a hand-built router with a
@@ -526,28 +392,6 @@ func TestSeacastWireCore(t *testing.T) {
 	if _, ok := seacastMessageOf(core.Chunk{Group: g, Index: 6}); ok {
 		t.Fatalf("a rebuilt chunk (no Ref) gave a message")
 	}
-}
-
-// wantsSent records the ids of the IWANTs a router queues to each peer, in order.
-type wantsSent struct {
-	mockRawTracer
-	mu  sync.Mutex
-	seq map[peer.ID][]string
-}
-
-func (w *wantsSent) SendRPC(rpc *RPC, p peer.ID) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for _, iw := range rpc.GetControl().GetIwant() {
-		w.seq[p] = append(w.seq[p], iw.GetMessageIDs()...)
-	}
-}
-
-// of is what was asked of p so far.
-func (w *wantsSent) of(p peer.ID) []string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return slices.Clone(w.seq[p])
 }
 
 // TestSeacastHoldingPaddingTrimmed: a holding padded with trailing zero bytes, of either version,

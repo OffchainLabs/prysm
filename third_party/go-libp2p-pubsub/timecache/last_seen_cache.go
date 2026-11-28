@@ -60,3 +60,10 @@ func (tc *LastSeenCache) Has(s string) bool {
 
 	return ok
 }
+
+// Delete forgets s, as if it had not been added.
+func (tc *LastSeenCache) Delete(s string) {
+	tc.lk.Lock()
+	defer tc.lk.Unlock()
+	delete(tc.m, s)
+}

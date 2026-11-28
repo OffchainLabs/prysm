@@ -330,6 +330,13 @@ func (gs *GossipSubRouter) seacastRootType(root string) ObjectType {
 	if len(root) != haveRootLen || gs.seacastRootKnownOff(root) {
 		return nil
 	}
+	if gs.node != nil {
+		// The node keeps the groups: the type that places the root answers, and nothing registers.
+		if T, _ := gs.seacastTopicOfPlaces(root); T != nil {
+			return T
+		}
+		return nil
+	}
 	T, topic := gs.seacastTopicOfPlaces(root)
 	if T == nil {
 		return nil

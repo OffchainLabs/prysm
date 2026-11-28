@@ -443,6 +443,10 @@ func (gs *GossipSubRouter) seacastJoinPush(p peer.ID, topic string, own bool) {
 	} else {
 		sc.ctr.JoinPushAccepted.Add(1)
 	}
+	if gs.node != nil {
+		gs.node.joinPush(p, topic, own) // the node's join_push
+		return
+	}
 	roots := make([]string, 0, len(gs.have.mine))
 	for gid := range gs.have.mine {
 		root := seacastGIDRoot(gid)

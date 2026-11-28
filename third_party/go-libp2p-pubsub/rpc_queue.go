@@ -127,6 +127,10 @@ type rpcQueue struct {
 	owedAnswers []*pb.Message
 	owedFilter  func(*RPC) *RPC
 	owedSent    *atomic.Int64
+
+	// node, when set, is the peer's queue under the node (seacast_node_writer.go): pushes enter it
+	// through the node's writer, and the sending loop takes its batches from there.
+	node *nodeLane
 }
 
 // owedGroup is one group's offers owed to the peer.
@@ -204,10 +208,16 @@ func (q *rpcQueue) dispatch(rpc *RPC) *RPC {
 }
 
 func (q *rpcQueue) Push(rpc *RPC, block bool) error {
+	if q.node != nil {
+		return q.node.push(rpc, false)
+	}
 	return q.push(rpc, false, block)
 }
 
 func (q *rpcQueue) UrgentPush(rpc *RPC, block bool) error {
+	if q.node != nil {
+		return q.node.push(rpc, true)
+	}
 	return q.push(rpc, true, block)
 }
 
@@ -916,6 +926,9 @@ func (q *rpcQueue) withOwedLocked(out *RPC) *RPC {
 }
 
 func (q *rpcQueue) Close() {
+	if l := q.node; l != nil {
+		l.b.queueGone(l.p) // on the router's goroutine, as every close is
+	}
 	q.queueMu.Lock()
 	defer q.queueMu.Unlock()
 

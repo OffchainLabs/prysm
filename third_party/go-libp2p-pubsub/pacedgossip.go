@@ -146,6 +146,11 @@ func (gs *GossipSubRouter) startPacer() {
 func (gs *GossipSubRouter) releaseGossip() {
 	j, mids, ok := gs.nextPaced(time.Now())
 	if !ok {
+		if gs.node != nil {
+			// The path's jobs come after the stock topics' of the same heartbeat, as in one queue:
+			// the tick is the node's once the stock topics have no job for it.
+			gs.node.beat(core.BeatPace)
+		}
 		return
 	}
 	if len(j.topics) > 0 {

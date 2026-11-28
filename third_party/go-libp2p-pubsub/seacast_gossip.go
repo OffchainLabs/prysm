@@ -21,6 +21,14 @@ import (
 // selected peer. Router goroutine, from the heartbeat after the per-topic loops.
 func (gs *GossipSubRouter) seacastEmitGossip(topics []string) {
 	sc := gs.seacast
+	if gs.node != nil {
+		// The node's gossip; paced, its jobs follow the stock topics' at each tick (releaseGossip).
+		gs.node.beat(core.BeatGossip)
+		if gs.paced != nil {
+			gs.startPacer()
+		}
+		return
+	}
 	if sc == nil || len(topics) == 0 {
 		return
 	}

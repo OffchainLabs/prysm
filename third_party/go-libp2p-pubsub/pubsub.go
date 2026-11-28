@@ -312,6 +312,8 @@ type Message struct {
 	Local         bool
 	// rebuilt marks a publication of chunks this node rebuilt (WithRebuiltPublication).
 	rebuilt bool
+	// node is a chunk's arrival as the SEACAST node admitted it (seacast_node_chunk.go).
+	node *nodeAttempt
 }
 
 func (m *Message) GetFrom() peer.ID {
@@ -1829,7 +1831,9 @@ func (p *PubSub) shouldPush(msg *Message) bool {
 		p.tracer.DuplicateMessage(msg)
 		if gs, ok := p.rt.(*GossipSubRouter); ok {
 			gs.noteDuplicate(id, src)
-			gs.seacastAckDuplicate(id, src) // the hose's acknowledgement off the path; on it, the path's own
+			if gs.node == nil || !gs.node.duplicate(msg) {
+				gs.seacastAckDuplicate(id, src) // the hose's acknowledgement off the path; on it, the path's own
+			}
 		}
 		return false
 	}

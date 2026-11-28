@@ -588,6 +588,9 @@ func WithGossipSubParams(cfg GossipSubParams) Option {
 // is the fanout map. Fanout peer lists are expired if we don't publish any
 // messages to their topic for GossipSubFanoutTTL.
 type GossipSubRouter struct {
+	// node is SEACAST's node, which runs the path's rules (seacast_node_host.go); nil off the path.
+	node *nodeBinding
+
 	p          *PubSub
 	logger     *slog.Logger
 	peers      map[peer.ID]protocol.ID // peer protocols
@@ -709,8 +712,16 @@ func (gs *GossipSubRouter) Attach(p *PubSub) {
 	gs.logger = p.logger
 	gs.tracer = p.tracer
 
-	// A chunk's promise opens at the write (seacast_pull.go): the writer reports its asks.
-	if p.queueHooks == nil && gs.pullOn() {
+	if gs.seacast != nil {
+		// SEACAST's path runs on the node: each peer's queue is the node's.
+		b, err := newNodeBinding(gs)
+		if err != nil {
+			panic(fmt.Sprintf("seacast: %v", err))
+		}
+		gs.node = b
+		p.queueHooks = func(q *rpcQueue) { b.queueMade(q.peer, q) }
+	} else if p.queueHooks == nil && gs.pullOn() {
+		// A chunk's promise opens at the write (seacast_pull.go): the writer reports its asks.
 		p.queueHooks = gs.v05QueueHooks
 	}
 
@@ -1001,6 +1012,10 @@ func (gs *GossipSubRouter) HandleRPC(rpc *RPC) {
 
 	ctl := rpc.GetControl()
 	if ctl == nil {
+		return
+	}
+	if gs.node != nil {
+		gs.node.handleControl(rpc.from, ctl) // one frame for the RPC, and its one reply
 		return
 	}
 
@@ -1691,6 +1706,17 @@ func (gs *GossipSubRouter) connector() {
 
 func (gs *GossipSubRouter) PublishBatch(messages []*Message, opts *BatchPublishOptions) {
 	strategy := opts.Strategy
+	var admitted int // peers the node admitted an entry of the batch for
+	if gs.node != nil {
+		// The chunks through the node's source; the rest, off the path, as before.
+		messages, admitted = gs.node.publishBatch(messages, strategy)
+		if len(messages) == 0 {
+			if opts.enqueued != nil {
+				opts.enqueued(admitted)
+			}
+			return
+		}
+	}
 	for _, msg := range messages {
 		gs.seacastOriginOpen(msg) // v0.9's source: its state before anything of the group is sent
 	}
@@ -1713,7 +1739,7 @@ func (gs *GossipSubRouter) PublishBatch(messages []*Message, opts *BatchPublishO
 	var enqueued map[peer.ID]struct{} // peers with an RPC of the batch admitted (WithBatchEnqueued)
 	if opts.enqueued != nil {
 		enqueued = make(map[peer.ID]struct{})
-		defer func() { opts.enqueued(len(enqueued)) }()
+		defer func() { opts.enqueued(admitted + len(enqueued)) }()
 	}
 	for p, rpc := range strategy.All() {
 		// Re-check IDONTWANT here, not only at plan time above: a batch plans every
@@ -1812,7 +1838,10 @@ func shallowRPCCopy(rpc *RPC) *RPC {
 }
 
 func (gs *GossipSubRouter) Publish(msg *Message) {
-	onPath := gs.seacastType(msg.GetTopic()) != nil
+	if gs.node != nil && gs.node.delivered(msg) {
+		return // a chunk: the node's forward, or its source for our own
+	}
+	onPath := gs.node == nil && gs.seacastType(msg.GetTopic()) != nil
 	if onPath {
 		gs.seacastOriginOpen(msg) // v0.9's source: before the accept's holding, which then names nothing yet
 		gs.seacastAccepted(msg)   // the fill at ACCEPT, and the holding to the scope and the sender
@@ -2202,6 +2231,9 @@ func (gs *GossipSubRouter) sendRPC(p peer.ID, out *RPC, urgent bool) bool {
 		// No queue to send to this peer. Nothing to do.
 		gs.doDropRPC(out, p, "No send queue for peer. Can't send RPC")
 		return false
+	}
+	if gs.node != nil {
+		return gs.node.send(p, out, urgent)
 	}
 	if gs.seacast != nil {
 		gs.seacastOrderSend(p, out) // the ordering checks on what enters the writer (seacast_order.go)

@@ -469,6 +469,10 @@ func (gs *GossipSubRouter) pullPeerGone(p peer.ID) int {
 // made, a chunk's time asked once its window has run and no try is left, and parks once they ended.
 // Router goroutine.
 func (gs *GossipSubRouter) pullSweep() {
+	if gs.node != nil {
+		gs.node.beat(core.BeatSweep) // the node's offers, tries, last resorts and parks
+		return
+	}
 	if !gs.pullOn() {
 		return
 	}

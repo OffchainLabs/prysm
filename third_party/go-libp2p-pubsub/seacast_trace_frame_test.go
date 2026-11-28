@@ -136,57 +136,12 @@ func (s *pathScene) queue() *rpcQueue {
 	return q
 }
 
-// counts notes the IHAVE limits' counts for B: offer-bearing frames and asks this heartbeat. On
-// S's loop.
-func (s *pathScene) counts(when string) {
-	frames, asked := s.gs.seacast.ihave.Counts(s.B)
-	s.rec.note("%s: frames %d, asks %d", when, frames, asked)
-}
-
 func bitsOf(is ...uint32) *haveBits {
 	var b haveBits
 	for _, i := range is {
 		b.Set(i)
 	}
 	return &b
-}
-
-// TestSeacastTraceFrameSubGraftHolding: one RPC from B carries a subscription to traceCol1, a chunk
-// of a group on it, a GRAFT for it and B's holding of that group's chunks 0 and 1. S holds chunk 0.
-// The trace shows the order the router takes them in: the subscription first (handleIncomingRPC),
-// the chunk's validation, then the control, the GRAFT before the holding (HandleRPC), and what S
-// sends B on the GRAFT before it reads B's holding.
-func TestSeacastTraceFrameSubGraftHolding(t *testing.T) {
-	synctestTest(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		root := strings.Repeat("j", haveRootLen)
-		s := newPathScene(t, ctx, func(s *pathScene) { s.publish(t, traceCol1, root, 0) })
-		s.rec.set(func(r *traceRec) { r.recv, r.events = true, true })
-		s.rec.mark("the case: B's subscription, chunk 1, GRAFT and holding {0 1} of the group on "+traceCol1+", in one RPC", true)
-		traceOn(s.gs, func() {
-			topic := traceCol1
-			sub := true
-			_, mesh := s.gs.mesh[topic][s.B]
-			s.rec.note("before: B in S's mesh on %s %v", topic, mesh)
-			s.gs.p.handleIncomingRPC(&RPC{RPC: pb.RPC{
-				Subscriptions: []*pb.RPC_SubOpts{{Subscribe: &sub, Topicid: &topic}},
-				Publish:       []*pb.Message{{Data: seacastCell(root, 1), Topic: &topic}},
-				Control: &pb.ControlMessage{
-					Graft:     []*pb.ControlGraft{{TopicID: &topic}},
-					Idontwant: []*pb.ControlIDontWant{{MessageIDs: []string{encodeHave(root, bitsOf(0, 1))}}},
-				},
-			}, from: s.B})
-			_, subscribed := s.gs.p.topics[topic][s.B]
-			_, mesh = s.gs.mesh[topic][s.B]
-			s.rec.note("after the RPC: B subscribed %v, in S's mesh %v; S's record of B's holding: 0 %v, 1 %v", subscribed, mesh,
-				s.gs.havePeerHolds(s.B, root, 0), s.gs.havePeerHolds(s.B, root, 1))
-		})
-		time.Sleep(50 * time.Millisecond)
-		traceIdle(s.gs, s.queue())
-		s.rec.check(t, "frame-sub-graft-holding", "# A subscription, a chunk, a GRAFT and a holding in one RPC (seacast_trace_frame_test.go, TestSeacastTraceFrameSubGraftHolding).\n"+
-			"# Lines: recv is the RPC S takes from B; admit, drop and written are S's sends to B; validate, deliver and mesh are S's events.\n")
-	})
 }
 
 // TestSeacastTraceFrameGraftRefused: B's GRAFT for traceCol1 while S holds a backoff for B there.
@@ -210,105 +165,6 @@ func TestSeacastTraceFrameGraftRefused(t *testing.T) {
 		})
 		traceIdle(s.gs, s.queue())
 		s.rec.check(t, "frame-graft-refused", "# A refused GRAFT (seacast_trace_frame_test.go, TestSeacastTraceFrameGraftRefused).\n")
-	})
-}
-
-// TestSeacastTraceFrameMixedOffers: one IHAVE frame from B offers a stock message and a chunk, with
-// one ask left (MaxIHaveLength 1 at S). With the stock candidate allowed, it takes the ask and the
-// chunk is held back; with it refused (asked of another peer within the ask discipline), the chunk
-// takes the ask.
-func TestSeacastTraceFrameMixedOffers(t *testing.T) {
-	for _, refused := range []bool{false, true} {
-		name := "frame-mixed-stock-allowed"
-		if refused {
-			name = "frame-mixed-stock-refused"
-		}
-		t.Run(name, func(t *testing.T) {
-			synctestTest(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				root := strings.Repeat("m", haveRootLen)
-				const stockID = "stock-message"
-				s := newPathScene(t, ctx, nil)
-				s.rec.mark("the case: one frame offering a stock message and chunk 0 of a group, one ask left", true)
-				traceOn(s.gs, func() {
-					s.counts("before")
-					s.gs.params.MaxIHaveLength = 1
-					if refused {
-						s.gs.iwantAsked[stockID] = time.Now()
-						s.rec.note("the stock message asked of another peer just now")
-					}
-					stock, col := traceStock, traceCol0
-					s.gs.HandleRPC(&RPC{RPC: pb.RPC{Control: &pb.ControlMessage{Ihave: []*pb.ControlIHave{
-						{TopicID: &stock, MessageIDs: []string{stockID}},
-						{TopicID: &col, MessageIDs: []string{encodeHave(root, bitsOf(0))}},
-					}}}, from: s.B})
-					_, g, i, _ := s.gs.pullChunk(root + string([]byte{0}))
-					_, stockHeld := s.gs.seacast.heldBack[stockID][s.B]
-					s.rec.note("held back: chunk 0 %v, the stock message %v", s.gs.pull.held.Holds(g, i), stockHeld)
-					s.counts("after")
-				})
-				traceIdle(s.gs, s.queue())
-				s.rec.check(t, name, "# Stock and protocol offers in one frame, one ask left (seacast_trace_frame_test.go, TestSeacastTraceFrameMixedOffers/"+name+").\n")
-			})
-		})
-	}
-}
-
-// TestSeacastTraceFrameTwoHaves: one IHAVE frame from B offers chunks 0 and 1 of a group, with one
-// ask left. The router draws the order (a shuffle), so the trace names the chunks by role: a is the
-// one asked, b the one held back.
-func TestSeacastTraceFrameTwoHaves(t *testing.T) {
-	synctestTest(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		root := strings.Repeat("n", haveRootLen)
-		s := newPathScene(t, ctx, nil)
-		s.rec.set(func(r *traceRec) { r.roles = true })
-		s.rec.mark("the case: one frame offering chunks 0 and 1, one ask left", true)
-		traceOn(s.gs, func() {
-			s.gs.params.MaxIHaveLength = 1
-			col := traceCol0
-			s.gs.HandleRPC(&RPC{RPC: pb.RPC{Control: &pb.ControlMessage{Ihave: []*pb.ControlIHave{
-				{TopicID: &col, MessageIDs: []string{encodeHave(root, bitsOf(0, 1))}},
-			}}}, from: s.B})
-			s.counts("after")
-			var held []string
-			for i := uint32(0); i < 2; i++ {
-				_, g, gi, _ := s.gs.pullChunk(root + string([]byte{byte(i)}))
-				if s.gs.pull.held.Holds(g, gi) {
-					s.rec.mu.Lock()
-					held = append(held, s.rec.index(root, i))
-					s.rec.mu.Unlock()
-				}
-			}
-			s.rec.note("held back [%s]", strings.Join(held, " "))
-		})
-		traceIdle(s.gs, s.queue())
-		s.rec.check(t, "frame-two-haves", "# Two offers in one frame, one ask left (seacast_trace_frame_test.go, TestSeacastTraceFrameTwoHaves).\n"+
-			"# Roles: a is the chunk asked, b the one held back; which index each is, the router draws.\n")
-	})
-}
-
-// TestSeacastTraceFrameNoEligible: an IHAVE frame from B whose only offer S already holds: no
-// candidate. The trace records whether the frame still counts against the offer-bearing frames.
-func TestSeacastTraceFrameNoEligible(t *testing.T) {
-	synctestTest(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		root := strings.Repeat("p", haveRootLen)
-		s := newPathScene(t, ctx, func(s *pathScene) { s.publish(t, traceCol0, root, 0) })
-		s.rec.mark("the case: a frame offering only chunk 0, which S holds", true)
-		traceOn(s.gs, func() {
-			s.counts("before")
-			col := traceCol0
-			s.gs.HandleRPC(&RPC{RPC: pb.RPC{Control: &pb.ControlMessage{Ihave: []*pb.ControlIHave{
-				{TopicID: &col, MessageIDs: []string{encodeHave(root, bitsOf(0))}},
-			}}}, from: s.B})
-			s.counts("after")
-		})
-		traceIdle(s.gs, s.queue())
-		s.rec.check(t, "frame-no-eligible", "# An offer with no eligible candidate (seacast_trace_frame_test.go, TestSeacastTraceFrameNoEligible).\n")
 	})
 }
 

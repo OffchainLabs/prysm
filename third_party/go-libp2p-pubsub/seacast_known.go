@@ -29,6 +29,11 @@ func (p *PubSub) SeacastKnown(roots []string) {
 	done := make(chan struct{})
 	select {
 	case p.eval <- func() {
+		if gs.node != nil {
+			gs.node.known(roots)
+			close(done)
+			return
+		}
 		for _, root := range roots {
 			if gs.seacastRootType(root) != nil {
 				gs.seacast.noteKnown(root)

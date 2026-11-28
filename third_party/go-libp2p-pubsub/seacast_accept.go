@@ -59,7 +59,9 @@ func (gs *GossipSubRouter) seacastPreprocess(from peer.ID, msg *Message) bool {
 		return false
 	}
 	mid := gs.p.idGen.ID(msg)
-	gs.seacastNoteRoot(msg.GetTopic(), mid)
+	if gs.node == nil {
+		gs.seacastNoteRoot(msg.GetTopic(), mid)
+	}
 	if msg.Local || from == gs.p.host.ID() {
 		gs.seacast.ctr.Own.Add(1) // the node's own publication passing Preprocess (§4.7), not an arrival
 		gs.seacastNoteOwn(mid)    // its header the node's own (seacast_order.go)
@@ -75,6 +77,9 @@ func (gs *GossipSubRouter) seacastPreprocess(from peer.ID, msg *Message) bool {
 // second copy of a kept id or over the per-peer bound, its sender tied either way. Off the path's
 // topics, true.
 func (gs *GossipSubRouter) seacastAdmit(msg *Message, validated bool) bool {
+	if gs.node != nil {
+		return gs.node.admit(msg, validated)
+	}
 	T := gs.seacastType(msg.GetTopic())
 	if T == nil || gs.have == nil {
 		return true
@@ -150,6 +155,10 @@ func (gs *GossipSubRouter) seacastAdmit(msg *Message, validated bool) bool {
 // Router goroutine (through eval); a REJECT marks the id so its copies are never acknowledged.
 func (gs *GossipSubRouter) seacastVerdict(src peer.ID, msg *Message, result ValidationResult) {
 	if gs.seacastType(msg.GetTopic()) == nil {
+		return
+	}
+	if gs.node != nil {
+		gs.node.validated(msg, result)
 		return
 	}
 	mid := gs.p.idGen.ID(msg)
@@ -295,6 +304,10 @@ func (gs *GossipSubRouter) seacastExpire(roots []string) {
 	if sc == nil {
 		return
 	}
+	if gs.node != nil {
+		gs.node.expire(roots)
+		return
+	}
 	if sc.expired == nil {
 		sc.expired = map[string]struct{}{}
 	}
@@ -314,6 +327,10 @@ func (p *PubSub) SeacastHeaderValidated(roots []string) {
 	}
 	select {
 	case p.eval <- func() {
+		if gs.node != nil {
+			gs.node.groupsKnown(roots) // the count known: drop_beyond, then the gate's opening
+			return
+		}
 		gs.seacastDropBeyond(roots)
 		for _, r := range roots {
 			gs.seacastOpenGate(r)

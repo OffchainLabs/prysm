@@ -10,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	core "github.com/cskiraly/seacast-go"
 	pb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -67,77 +66,6 @@ func (c *seacastF13Cell) read(i int, f func(gs *GossipSubRouter)) {
 	done := make(chan struct{})
 	gs.p.eval <- func() { f(gs); close(done) }
 	<-done
-}
-
-func (c *seacastF13Cell) offer(mid string) {
-	topic := "seg/col/0"
-	to := c.hosts[1].ID()
-	c.read(0, func(gs *GossipSubRouter) {
-		gs.sendRPC(to, rpcWithControl(nil, []*pb.ControlIHave{{TopicID: &topic, MessageIDs: []string{mid}}}, nil, nil, nil, nil), false)
-	})
-	time.Sleep(50 * time.Millisecond)
-}
-
-// TestSeacastAskGoesWithOffer: B asks A for a cell A offered and never serves, with a 60 s promise.
-// When the offer table drops A's offer thirty seconds on, A's promise closes with it, so no break
-// falls due at 60 s. The controls: A renews its offer at 20 s and 45 s, of the same index or of
-// another index of the same group (offers age per announcer and group, seacast_pull.go), the offer
-// lives past 60 s and the promise breaks. The other index's own promise falls due at 80 s.
-func TestSeacastAskGoesWithOffer(t *testing.T) {
-	for _, renew := range []string{"", "same index", "other index"} {
-		synctestTest(t, func(t *testing.T) {
-			root := strings.Repeat("d", haveRootLen)
-			c := newSeacastF13Cell(t)
-			mid := root + string(byte(2))
-			renewal := mid
-			if renew == "other index" {
-				renewal = root + string(byte(3))
-			}
-			A := c.hosts[0].ID()
-			ctrB := c.gs(1).seacast.ctr
-			c.offer(mid)
-			var promised, offered bool
-			c.read(1, func(gs *GossipSubRouter) {
-				promised = gs.pullPromised(A, mid)
-				offered = gs.pullOffered(A, mid)
-			})
-			if !promised || !offered {
-				t.Fatalf("after A's offer: promised %v offered %v, want both", promised, offered)
-			}
-			if renew != "" {
-				time.Sleep(20 * time.Second)
-				c.offer(renewal)
-				time.Sleep(11 * time.Second) // 31 s
-				c.read(1, func(gs *GossipSubRouter) {
-					promised = gs.pullPromised(A, mid)
-					offered = gs.pullOffered(A, mid)
-				})
-				if !promised || !offered {
-					t.Fatalf("control, renewed by the %s at 20 s: at 31 s promised %v offered %v, want both", renew, promised, offered)
-				}
-				time.Sleep(14 * time.Second)
-				c.offer(renewal)
-				time.Sleep(16 * time.Second) // 61 s
-			} else {
-				time.Sleep(31 * time.Second)
-				c.read(1, func(gs *GossipSubRouter) {
-					promised = gs.pullPromised(A, mid)
-					offered = gs.pullOffered(A, mid)
-				})
-				if promised || offered || ctrB.F13Closed.Load() != 1 {
-					t.Fatalf("31 s on, A's offer swept: promised %v offered %v closed-with-offer %d; want false false 1", promised, offered, ctrB.F13Closed.Load())
-				}
-				time.Sleep(30 * time.Second) // 61 s
-			}
-			if renew != "" {
-				if c.breaks.Load() != 1 || c.parks.Load() != 1 {
-					t.Fatalf("control, renewed by the %s: breaks %d parks %d, want 1 1", renew, c.breaks.Load(), c.parks.Load())
-				}
-			} else if c.breaks.Load() != 0 || c.parks.Load() != 0 {
-				t.Fatalf("the offer dropped at 30 s: breaks %d parks %d at 61 s, want 0 0", c.breaks.Load(), c.parks.Load())
-			}
-		})
-	}
 }
 
 // TestSeacastStockWriteKeepsRecord: without v0.5's E, a writer's report closes the queued record of a
@@ -249,72 +177,6 @@ func TestSeacastDroppedAskLeavesQueue(t *testing.T) {
 		}
 		if len(written) != 1 || written[0] != mid || !fresh {
 			t.Fatalf("a fresh ask after a drop that found nothing queued: written %q, still queued %v; want it, true", written, fresh)
-		}
-	})
-}
-
-// TestSeacastOfferPastGroupsKept: A offers B one chunk of each of 65 groups in one IHAVE, and an ask by
-// index of the first group's index MAX_PLAIN_CHUNKS. B keeps the offers of the first 64 groups
-// (offeredRootsPerPeer) and asks for those chunks. The 65th group's offer is ignored: neither kept nor
-// asked, so no ask is left that the offer's aging could not close. B learns none of the offered ids:
-// on the path an id is recorded only for a chunk the node stored (seacast-lite.md §4.4). The index no
-// group can have is ignored too.
-func TestSeacastOfferPastGroupsKept(t *testing.T) {
-	synctestTest(t, func(t *testing.T) {
-		c := newSeacastF13Cell(t)
-		A := c.hosts[0].ID()
-		mids := make([]string, offeredRootsPerPeer+1)
-		for k := range mids {
-			mids[k] = fmt.Sprintf("%0*d", haveRootLen, k) + string(byte(1))
-		}
-		beyond := encodeWant(fmt.Sprintf("%0*d", haveRootLen, 0), core.MaxPlainChunks)
-		topic := "seg/col/0"
-		to := c.hosts[1].ID()
-		c.read(0, func(gs *GossipSubRouter) {
-			gs.sendRPC(to, rpcWithControl(nil, []*pb.ControlIHave{{TopicID: &topic, MessageIDs: mids}}, nil, nil, nil, nil), false)
-		})
-		time.Sleep(50 * time.Millisecond)
-		var renewedBefore, renewedAfter time.Time
-		g0 := seacastGID(fmt.Sprintf("%0*d", haveRootLen, 0))
-		c.read(1, func(gs *GossipSubRouter) { renewedBefore = gs.pull.lastOffer[A][g0] })
-		c.offer(beyond) // on its own: not cut by the asks one IHAVE allows
-		c.read(1, func(gs *GossipSubRouter) {
-			// The pull's own check, as a router without SEACAST reaches it: no offer check before it.
-			gs.pullAddOffer(A, g0, core.MaxPlainChunks)
-			renewedAfter = gs.pull.lastOffer[A][g0]
-		})
-		if renewedBefore.IsZero() || !renewedAfter.Equal(renewedBefore) {
-			t.Fatalf("A's offers of the first group: last renewed %v, then %v after the ask by index %d, offered and "+
-				"taken by the pull itself; want the same, set", renewedBefore, renewedAfter, core.MaxPlainChunks)
-		}
-		var kept, asked, learned int
-		var lastKept, lastAsked, lastLearned, beyondKept, beyondAsked bool
-		c.read(1, func(gs *GossipSubRouter) {
-			for k, mid := range mids {
-				o, a := gs.pullOffered(A, mid), gs.pullTried(A, mid)
-				l := gs.have.mids[mid[:haveRootLen]] != nil && gs.have.mids[mid[:haveRootLen]].ids[1] == mid
-				if k < offeredRootsPerPeer {
-					if o {
-						kept++
-					}
-					if a {
-						asked++
-					}
-					if l {
-						learned++
-					}
-					continue
-				}
-				lastKept, lastAsked, lastLearned = o, a, l
-			}
-			beyondKept, beyondAsked = gs.pullOffered(A, beyond), gs.pullTried(A, beyond)
-		})
-		if kept != offeredRootsPerPeer || asked != offeredRootsPerPeer || learned != 0 || lastKept || lastAsked || lastLearned {
-			t.Fatalf("first %d groups: %d kept, %d asked, %d learned; the next: kept %v asked %v learned %v; want %d %d 0 false false false",
-				offeredRootsPerPeer, kept, asked, learned, lastKept, lastAsked, lastLearned, offeredRootsPerPeer, offeredRootsPerPeer)
-		}
-		if beyondKept || beyondAsked {
-			t.Fatalf("the ask by index of index %d: kept %v asked %v; want neither", core.MaxPlainChunks, beyondKept, beyondAsked)
 		}
 	})
 }

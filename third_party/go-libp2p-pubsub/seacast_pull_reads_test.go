@@ -1,8 +1,6 @@
 package pubsub
 
 import (
-	"slices"
-
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
@@ -16,30 +14,8 @@ func (gs *GossipSubRouter) pullOffered(p peer.ID, mid string) bool {
 	return ok && gs.pull.offers.Offered(p, g, i)
 }
 
-// pullOfferedByAny says whether any peer's offer of mid's chunk is kept.
-func (gs *GossipSubRouter) pullOfferedByAny(mid string) bool {
-	_, g, i, ok := gs.pullChunk(mid)
-	return ok && slices.Contains(gs.pull.offers.Beyond(g, i), i)
-}
-
 // pullPromised says whether p's promise of mid's chunk is open.
 func (gs *GossipSubRouter) pullPromised(p peer.ID, mid string) bool {
 	_, g, i, ok := gs.pullChunk(mid)
 	return ok && gs.pull.promises.Promised(p, g, i)
-}
-
-// pullAsked says whether the time mid's chunk was last asked is kept.
-func (gs *GossipSubRouter) pullAsked(mid string) bool {
-	_, g, i, ok := gs.pullChunk(mid)
-	return ok && slices.Contains(gs.pull.asks.Beyond(g, i), i)
-}
-
-// pullTried says whether p's try of mid's chunk is kept.
-func (gs *GossipSubRouter) pullTried(p peer.ID, mid string) bool {
-	_, g, i, ok := gs.pullChunk(mid)
-	if !ok {
-		return false
-	}
-	_, tried := gs.pull.asks.Tried(g, i, p)
-	return tried
 }

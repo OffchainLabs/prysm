@@ -342,6 +342,10 @@ func (gs *GossipSubRouter) haveHeartbeat() {
 	if h == nil {
 		return
 	}
+	if gs.node != nil {
+		gs.node.beat(core.BeatAge) // the node's holdings, the peers' and the push records
+		return
+	}
 	for root, n := range h.tomb {
 		if n--; n <= 0 {
 			delete(h.tomb, root)

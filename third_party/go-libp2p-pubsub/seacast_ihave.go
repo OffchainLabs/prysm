@@ -125,10 +125,14 @@ func (gs *GossipSubRouter) seacastHeartbeatLimits() {
 	if sc == nil {
 		return
 	}
-	core.HeartbeatLimits(&sc.ihave, &gs.pull.held, func(g core.GroupID, i uint32) {
-		sc.ctr.HeldBackRetried.Add(1)
-		gs.pullRetry(g, i) // the retry's own checks: held, stop-pull, expiry (seacast_pull.go)
-	})
+	if gs.node != nil {
+		gs.node.beat(core.BeatLimits) // the node's limits, its held-back chunks, its stale waits
+	} else {
+		core.HeartbeatLimits(&sc.ihave, &gs.pull.held, func(g core.GroupID, i uint32) {
+			sc.ctr.HeldBackRetried.Add(1)
+			gs.pullRetry(g, i) // the retry's own checks: held, stop-pull, expiry (seacast_pull.go)
+		})
+	}
 	held := sc.heldBack
 	sc.heldBack = nil
 	for mid, peers := range held {
