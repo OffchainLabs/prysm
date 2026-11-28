@@ -3,6 +3,7 @@ package pubsub
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,10 +12,12 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
+// joinPushRoot is the root of column 0's group that the join_push test publishes.
+var joinPushRoot = strings.Repeat("g", haveRootLen-1) + string(rune(0))
+
 // joinPushCell is a cell of column 0's group at index i.
 func joinPushCell(i int) []byte {
-	root := strings.Repeat("g", haveRootLen-1) + string(rune(0))
-	return append([]byte(root+string(byte(i))), []byte(strings.Repeat("x", 64))...)
+	return append([]byte(joinPushRoot+string(byte(i))), []byte(strings.Repeat("x", 64))...)
 }
 
 // newJoinPushFixture: two routers on one path topic, seg/col/0. Heartbeat gossip is off (Dlazy 0,
@@ -22,8 +25,8 @@ func joinPushCell(i int) []byte {
 // mesh learns of a cell only from join_push. A's mesh degree is aD (0: B stays out until a GRAFT),
 // B's bD (0: B never grafts A itself). At a mesh
 // degree of 0 A accepts a GRAFT only from an outbound peer (the stock rule at Dhi): the callers mark
-// B so.
-func newJoinPushFixture(t *testing.T, ctx context.Context, joinPush bool, aD, bD int, extraA ...Option) (psubs []*PubSub, topic string) {
+// B so. Both join the topic; A subscribes, and B is left for the caller to subscribe.
+func newJoinPushFixture(t *testing.T, ctx context.Context, joinPush bool, aD, bD int, extraA ...Option) (psubs []*PubSub, tps []*Topic, topic string) {
 	hosts := getDefaultHosts(t, 2)
 	topic = "seg/col/0"
 	psubs = getGossipsubsOptFn(ctx, hosts, func(i int, h host.Host) []Option {
@@ -51,10 +54,17 @@ func newJoinPushFixture(t *testing.T, ctx context.Context, joinPush bool, aD, bD
 		}
 		return opts
 	})
-	if _, err := psubs[0].Subscribe(topic); err != nil {
+	for _, ps := range psubs {
+		tp, err := ps.Join(topic)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tps = append(tps, tp)
+	}
+	if _, err := tps[0].Subscribe(); err != nil {
 		t.Fatal(err)
 	}
-	return psubs, topic
+	return psubs, tps, topic
 }
 
 // joinPushRun runs f on ps's router goroutine and waits for it.
@@ -64,54 +74,69 @@ func joinPushRun(ps *PubSub, f func(gs *GossipSubRouter)) {
 	<-done
 }
 
-// joinPushHeld is what B stores of column 0's group, by index.
-func joinPushHeld(ps *PubSub) (held []uint32) {
-	joinPushRun(ps, func(gs *GossipSubRouter) {
-		if e := gs.have.mine[seacastGID(strings.Repeat("g", haveRootLen-1)+string(rune(0)))]; e != nil {
-			for i := uint32(0); i < 8; i++ {
-				if e.Bits.Has(i) {
-					held = append(held, i)
-				}
-			}
-		}
-	})
-	return held
-}
-
-// TestSeacastJoinPushNothing: join_push offers nothing of a group past its lifetime.
+// TestSeacastJoinPushNothing: join_push offers nothing of a group past its lifetime. A publishes a
+// group of 8 chunks before B is linked. B, outside A's mesh with the heartbeat's gossip off, can
+// learn of the group only from join_push, when A takes B's GRAFT. With the group expired at A first,
+// B receives none of it. The control: with the group live, B receives its chunks.
 func TestSeacastJoinPushNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		expired bool
-	}{{"expired", true}} {
+	}{{"expired", true}, {"live", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctestTest(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
-				psubs, topic := newJoinPushFixture(t, ctx, true, 0, 0)
+				psubs, tps, topic := newJoinPushFixture(t, ctx, true, 0, 0)
 				a, b := psubs[0], psubs[1]
-				if err := a.Publish(topic, joinPushCell(1)); err != nil {
+				var batch MessageBatch
+				for i := range 8 {
+					if err := tps[0].AddToBatch(ctx, &batch, joinPushCell(i)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := a.PublishBatch(&batch); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := b.Subscribe(topic); err != nil {
+				sub, err := tps[1].Subscribe()
+				if err != nil {
 					t.Fatal(err)
 				}
+				var mu sync.Mutex
+				got := 0
+				go func() {
+					for {
+						if _, err := sub.Next(ctx); err != nil {
+							return
+						}
+						mu.Lock()
+						got++
+						mu.Unlock()
+					}
+				}()
 				connect(t, a.host, b.host)
 				time.Sleep(500 * time.Millisecond)
-				root := strings.Repeat("g", haveRootLen-1) + string(rune(0))
+				mu.Lock()
+				before := got
+				mu.Unlock()
 				bid := b.host.ID()
 				joinPushRun(a, func(gs *GossipSubRouter) {
 					if tc.expired {
-						gs.seacastExpire([]string{root}) // the application's expiry, which the node takes
+						gs.seacastExpire([]string{joinPushRoot}) // the application's expiry, which the node takes
 					}
 					gs.outbound[bid] = true
 					gs.handleGraft(bid, &pb.ControlMessage{Graft: []*pb.ControlGraft{{TopicID: &topic}}})
 				})
-				time.Sleep(300 * time.Millisecond)
+				time.Sleep(time.Second)
+				mu.Lock()
+				n := got
+				mu.Unlock()
 				c := a.rt.(*GossipSubRouter).seacast.ctr
-				want := int64(1)
-				if c.JoinPushAccepted.Load() != want || c.JoinPushIDs.Load() != 0 || len(joinPushHeld(b)) != 0 {
-					t.Fatalf("accepted %d (want %d), ids %d, B holds %v; want nothing offered or held", c.JoinPushAccepted.Load(), want, c.JoinPushIDs.Load(), joinPushHeld(b))
+				if before != 0 || c.JoinPushAccepted.Load() != 1 {
+					t.Fatalf("the scene: B received %d before the GRAFT, join_push accepted %d; want 0 and 1", before, c.JoinPushAccepted.Load())
+				}
+				if tc.expired && n != 0 || !tc.expired && n == 0 {
+					t.Fatalf("B received %d chunks of the group; want none expired, some live", n)
 				}
 			})
 		})
