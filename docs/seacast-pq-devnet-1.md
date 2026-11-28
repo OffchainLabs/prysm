@@ -1,4 +1,4 @@
-# SEACAST's payload path on pq-devnet-0
+# SEACAST's payload path on pq-devnet-1
 
 This branch carries SEACAST's payload path: the execution payload envelope is cut into chunks and spread over
 gossipsub, through a fork of go-libp2p-pubsub vendored in `third_party/go-libp2p-pubsub`. The path was first written
@@ -10,10 +10,17 @@ Every choice below can be undone. Where the undo isn't obvious, the note says ho
 ## The bases
 
 - **`develop`:** the path was written on `develop` at `0c1e3d248a` ("add hdiff kv metrics (#17893)").
-- **This branch:** on `pq-devnet-0` at `3c86e2d1b0` ("Stop the beacon REST server closing connections the validator
-  still uses", 2026-11-23), that exact commit, not the moving branch.
+- **This branch:** on `pq-devnet-1` at `722ac9b846` ("Sign and verify XMSS with the leanVM Go binding instead of
+  go-leanxmss", 2026-11-28), that exact commit, not the moving branch.
+- **Before that,** the path was on `pq-devnet-0` at `3c86e2d1b0` ("Stop the beacon REST server closing connections the
+  validator still uses", 2026-11-23). `pq-devnet-1` is that commit plus 12 commits: the PQ aggregators staggered with
+  redundant aggregates skipped, the VRF leaves committed to secrets, proving in process with the leanVM v0.19.0
+  bindings, XMSS tree precomputation, signing changes, XMSS signed and verified with the leanVM Go binding instead of
+  go-leanxmss, and metrics. None of them changes the envelope code, and they share only `go.mod`, `go.sum`,
+  `deps.bzl` and one `BUILD.bazel` with this branch. The rest of this note says `pq-devnet-0` for that envelope code,
+  which `pq-devnet-1` keeps unchanged.
 - `pq-devnet-0` leaves `develop` at `844d8b8df5` ("Drop Gloas from unsupportedVersions (#17853)"), 15 commits before
-  `0c1e3d248a`.
+  `0c1e3d248a`. `pq-devnet-1` leaves it at the same commit.
 
 These 15 `develop` commits are therefore not on this branch:
 
