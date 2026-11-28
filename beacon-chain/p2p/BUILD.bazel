@@ -149,6 +149,7 @@ go_test(
         "pubsub_fuzz_test.go",
         "pubsub_test.go",
         "rpc_topic_mappings_test.go",
+        "segment_abort_test.go",
         "segment_broadcast_test.go",
         "segment_gossip_test.go",
         "segment_message_id_test.go",
