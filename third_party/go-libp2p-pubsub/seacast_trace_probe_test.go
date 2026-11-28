@@ -75,17 +75,20 @@ func TestSeacastTraceProbeExemption(t *testing.T) {
 
 // probeSettledCase is one run of a probe at S's writer: with, the asks besides the probe in the
 // same RPC; settle, whether the probe is settled while its RPC waits in the send delay; fail,
-// whether the write fails (S's outgoing stream reset during the send delay).
+// whether the write fails (S's outgoing stream reset during the send delay); lose, whether the
+// IWANT class loss takes every ask at the pop (the queue's askLoss).
 type probeSettledCase struct {
-	name         string
-	with         []string
-	settle, fail bool
+	name               string
+	with               []string
+	settle, fail, lose bool
 }
 
 // TestSeacastTraceProbeSettled: S's probe of B, popped and held in the send delay (100ms). Settled
 // there, it is taken out at the write: alone, nothing is written; beside another ask, the RPC goes
 // without it. The trace records what is written and its size, the asks the write reports, and the
 // probes it notifies as written. In "probe-write-fails" the write fails instead: nothing is reported.
+// In "probe-lost" and "probe-settled-lost" the class loss takes the probe at the pop: a marker with
+// no control carries the asks to the write, where they are reported and nothing is written.
 func TestSeacastTraceProbeSettled(t *testing.T) {
 	other := strings.Repeat("o", 32)
 	cases := []probeSettledCase{
@@ -94,6 +97,8 @@ func TestSeacastTraceProbeSettled(t *testing.T) {
 		{name: "probe-unsettled-beside-ask", with: []string{encodeWant(other, 1)}},
 		{name: "probe-settled-beside-ask", settle: true, with: []string{encodeWant(other, 1)}},
 		{name: "probe-write-fails", fail: true},
+		{name: "probe-lost", lose: true},
+		{name: "probe-settled-lost", settle: true, lose: true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -130,6 +135,9 @@ func TestSeacastTraceProbeSettled(t *testing.T) {
 						q.have.probeWaits = map[string]struct{}{}
 					}
 					q.have.probeWaits[probe] = struct{}{}
+					if c.lose {
+						q.askLoss = func(ids []string) (kept, lost []string) { return nil, ids }
+					}
 					q.queueMu.Unlock()
 				})
 				s.psubs[0].sendDelay.Store(int64(100 * time.Millisecond))
