@@ -1,0 +1,6 @@
+# The promise's clock (seacast_trace_probe_test.go, TestSeacastTracePromiseClock/promise-clock-pickup-late).
+# the case: B offers chunk 0, S asks, B never sends it
+admit iwant:1
+written iwant:1
+the report taken 151ms after the write
+the promise broken (B parked for the group) 400ms after the write, 250ms after the report was taken

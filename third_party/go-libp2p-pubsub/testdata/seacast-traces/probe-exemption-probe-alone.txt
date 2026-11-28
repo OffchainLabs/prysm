@@ -1,0 +1,7 @@
+# The probe answer's exemption (seacast_trace_probe_test.go, TestSeacastTraceProbeExemption/probe-exemption-probe-alone).
+# A standalone queue; pop lines are what Pop returns. A cancelled entry is consumed inside Pop.
+# the case: the peer holds chunk 3; answers of it queued
+the probe's answer of chunk 3 decided (its exemption marked) and queued; exemption true
+pop msg:a
+after pop 1: exemption false
+pop 2: nothing more (rpc queue operation cancelled)

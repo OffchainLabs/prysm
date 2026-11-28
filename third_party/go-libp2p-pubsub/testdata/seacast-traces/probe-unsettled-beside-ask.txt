@@ -1,0 +1,7 @@
+# A probe at the writer (seacast_trace_probe_test.go, TestSeacastTraceProbeSettled/probe-unsettled-beside-ask).
+# the case: S's probe of B popped and held in the send delay
+admit iwant:[probe:G1/5 want:G2/1]
+the write reports asks [probe:G1/5 want:G2/1]
+probes notified written [probe:G1/5]
+written iwant:[probe:G1/5 want:G2/1] (92 bytes)
+the send delay is over

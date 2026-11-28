@@ -38,6 +38,7 @@ type traceRec struct {
 	detail, roles bool
 	events        bool              // also record validation, delivery and mesh events
 	topics        bool              // also name each message's wire topic (msg:a@topic)
+	sizes         bool              // also give each written RPC's encoded size
 	groups        map[string]string // root -> its name in the trace
 	role          map[string]string // message id -> its role in the trace
 	lines         []string
@@ -241,7 +242,11 @@ func (r *traceRec) add(kind string, rpc *RPC, p peer.ID) {
 	if kind == "recv" && !r.recv {
 		return
 	}
-	r.lines = append(r.lines, kind+" "+r.describe(rpc))
+	line := kind + " " + r.describe(rpc)
+	if r.sizes && kind == "written" {
+		line += fmt.Sprintf(" (%d bytes)", proto.Size(&rpc.RPC))
+	}
+	r.lines = append(r.lines, line)
 }
 
 func (r *traceRec) SendRPC(rpc *RPC, p peer.ID) { r.add("admit", rpc, p) }
