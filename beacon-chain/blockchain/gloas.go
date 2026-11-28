@@ -119,7 +119,7 @@ func (s *Service) checkIfProposing(st state.ReadOnlyBeaconState, slot primitives
 // If the parent's payload was delivered (full), it applies the parent's
 // execution requests on a state copy before computing withdrawals.
 // If the parent was empty, it returns the existing payload_expected_withdrawals.
-func (s *Service) computePayloadWithdrawals(ctx context.Context, st state.BeaconState, parentRoot [32]byte, headFull bool) ([]*enginev1.Withdrawal, error) {
+func (s *Service) computePayloadWithdrawals(ctx context.Context, st state.ReadOnlyBeaconState, parentRoot [32]byte, headFull bool) ([]*enginev1.Withdrawal, error) {
 	if slots.ToEpoch(s.HeadSlot()) < params.BeaconConfig().GloasForkEpoch {
 		result, err := st.ExpectedWithdrawalsGloas()
 		if err != nil {
@@ -135,10 +135,12 @@ func (s *Service) computePayloadWithdrawals(ctx context.Context, st state.Beacon
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get parent execution payload envelope")
 	}
-	if err := coregloas.ApplyParentExecutionPayload(ctx, st, envelope.Message.ExecutionRequests); err != nil {
+	// st may be shared with the state caches, so apply the requests on a copy.
+	cp := st.Copy()
+	if err := coregloas.ApplyParentExecutionPayload(ctx, cp, envelope.Message.ExecutionRequests); err != nil {
 		return nil, errors.Wrap(err, "could not apply parent execution payload")
 	}
-	result, err := st.ExpectedWithdrawalsGloas()
+	result, err := cp.ExpectedWithdrawalsGloas()
 	if err != nil {
 		return nil, errors.Wrap(err, "could not compute expected withdrawals")
 	}

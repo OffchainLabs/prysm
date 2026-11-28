@@ -69,7 +69,7 @@ import (
 //	</spec>
 func VerifyExecutionPayloadEnvelope(
 	ctx context.Context,
-	st state.BeaconState,
+	st state.ReadOnlyBeaconState,
 	signedEnvelope interfaces.ROSignedExecutionPayloadEnvelope,
 ) error {
 	if err := verifyExecutionPayloadEnvelopeSignature(st, signedEnvelope); err != nil {
@@ -89,7 +89,7 @@ func VerifyExecutionPayloadEnvelope(
 // No state mutations are performed.
 func VerifyExecutionPayloadEnvelopeWithDeferredSig(
 	ctx context.Context,
-	st state.BeaconState,
+	st state.ReadOnlyBeaconState,
 	signedEnvelope interfaces.ROSignedExecutionPayloadEnvelope,
 ) (*bls.SignatureBatch, error) {
 	sigBatch, err := ExecutionPayloadEnvelopeSignatureBatch(st, signedEnvelope)
@@ -110,7 +110,7 @@ func VerifyExecutionPayloadEnvelopeWithDeferredSig(
 
 // validatePayloadConsistency checks that the envelope and payload are consistent
 // with the beacon block header, the committed bid, and the current state.
-func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envelope interfaces.ROExecutionPayloadEnvelope) error {
+func validatePayloadConsistency(ctx context.Context, st state.ReadOnlyBeaconState, envelope interfaces.ROExecutionPayloadEnvelope) error {
 	header := st.LatestBlockHeader()
 	if header == nil {
 		return errors.New("latest block header is nil")
@@ -198,7 +198,7 @@ func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envel
 // ExecutionPayloadEnvelopeSignatureBatch extracts the BLS signature from a signed execution payload
 // envelope as a SignatureBatch for deferred batch verification.
 func ExecutionPayloadEnvelopeSignatureBatch(
-	st state.BeaconState,
+	st state.ReadOnlyBeaconState,
 	signedEnvelope interfaces.ROSignedExecutionPayloadEnvelope,
 ) (*bls.SignatureBatch, error) {
 	envelope, err := signedEnvelope.Envelope()
@@ -255,7 +255,7 @@ func ExecutionPayloadEnvelopeSignatureBatch(
 //	    )
 //	    return bls.Verify(pubkey, signing_root, signed_envelope.signature)
 //	</spec>
-func verifyExecutionPayloadEnvelopeSignature(st state.BeaconState, signedEnvelope interfaces.ROSignedExecutionPayloadEnvelope) error {
+func verifyExecutionPayloadEnvelopeSignature(st state.ReadOnlyBeaconState, signedEnvelope interfaces.ROSignedExecutionPayloadEnvelope) error {
 	envelope, err := signedEnvelope.Envelope()
 	if err != nil {
 		return fmt.Errorf("failed to get envelope: %w", err)
@@ -296,14 +296,14 @@ func verifyExecutionPayloadEnvelopeSignature(st state.BeaconState, signedEnvelop
 	return nil
 }
 
-func envelopePublicKey(st state.BeaconState, builderIdx primitives.BuilderIndex) (bls.PublicKey, error) {
+func envelopePublicKey(st state.ReadOnlyBeaconState, builderIdx primitives.BuilderIndex) (bls.PublicKey, error) {
 	if builderIdx == params.BeaconConfig().BuilderIndexSelfBuild {
 		return proposerPublicKey(st)
 	}
 	return builderPublicKey(st, builderIdx)
 }
 
-func proposerPublicKey(st state.BeaconState) (bls.PublicKey, error) {
+func proposerPublicKey(st state.ReadOnlyBeaconState) (bls.PublicKey, error) {
 	header := st.LatestBlockHeader()
 	if header == nil {
 		return nil, fmt.Errorf("latest block header is nil")
@@ -316,7 +316,7 @@ func proposerPublicKey(st state.BeaconState) (bls.PublicKey, error) {
 	return publicKey, nil
 }
 
-func builderPublicKey(st state.BeaconState, builderIdx primitives.BuilderIndex) (bls.PublicKey, error) {
+func builderPublicKey(st state.ReadOnlyBeaconState, builderIdx primitives.BuilderIndex) (bls.PublicKey, error) {
 	builder, err := st.Builder(builderIdx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get builder: %w", err)
