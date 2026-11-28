@@ -1,0 +1,7 @@
+# How a writer's wait in Pop ends (seacast_trace_hose_test.go, TestSeacastTraceQueueWaitEnds).
+# a writer waiting in Pop, and how the wait ends
+empty queue, context cancelled: cancelled
+empty queue, queue closed: closed
+waiting on the hose, context cancelled: cancelled, hose waiters 0, in flight 1
+waiting on the hose, queue closed: still waiting (hose waiters 1); the other frame's slot released
+waiting on the hose, queue closed: closed, hose waiters 0, in flight 0

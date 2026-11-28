@@ -1,0 +1,15 @@
+# An ask reissued under the same wire id, and the old report (seacast_trace_hose_test.go, TestSeacastTraceAskReissued).
+# the case: B offers chunk 0 of a group, S asks, the report held
+admit iwant:[want:G1/0]
+written iwant:[want:G1/0]
+the first ask's report held (1 asks)
+admit ihave:["filler"]
+# the ask discipline asks again; the writer is held
+admit iwant:[want:G1/0]
+occupancy 1 of 8
+# the old report delivered, the new ask still queued
+after the old report: promises opened at write (counters): score 0, park 1
+# the writer runs
+written ihave:["filler"]
+written iwant:[want:G1/0]
+after the new ask's write: promises opened at write (counters): score 0, park 1

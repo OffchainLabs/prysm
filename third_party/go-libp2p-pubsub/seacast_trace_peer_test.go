@@ -66,17 +66,26 @@ func newV05Scene(t *testing.T, ctx context.Context, rules SpecV05, root string, 
 // limit.
 func (r *traceRec) waitFor(t *testing.T, line string, limit time.Duration) {
 	t.Helper()
+	r.waitForN(t, line, 1, limit)
+}
+
+// waitForN is waitFor for the line's nth occurrence.
+func (r *traceRec) waitForN(t *testing.T, line string, n int, limit time.Duration) {
+	t.Helper()
 	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(time.Millisecond) {
 		r.mu.Lock()
+		seen := 0
 		for _, l := range r.lines {
 			if l == line {
-				r.mu.Unlock()
-				return
+				seen++
 			}
 		}
 		r.mu.Unlock()
+		if seen >= n {
+			return
+		}
 	}
-	t.Fatalf("no %q within %v", line, limit)
+	t.Fatalf("no %q (occurrence %d) within %v", line, n, limit)
 }
 
 // traceStream is h's open pubsub stream to p in the direction dir.

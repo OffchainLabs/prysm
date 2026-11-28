@@ -1,0 +1,10 @@
+# The hose's wait (seacast_trace_hose_test.go, TestSeacastTraceHoseWait/hose-close-waiting).
+# the case: B's queue closed while it waits behind the test's frame, then the slot released
+before: hose 0 of 1 in flight, 0 waiting, 0 slots taken
+the test holds the slot: hose 1 of 1 in flight, 0 waiting, 1 slots taken
+admit msg:a
+chunk 0 queued: hose 1 of 1 in flight, 1 waiting, 1 slots taken
+B's queue closed
+after the close: hose 1 of 1 in flight, 1 waiting, 1 slots taken
+the test's slot released
+after the release: hose 0 of 1 in flight, 0 waiting, 1 slots taken

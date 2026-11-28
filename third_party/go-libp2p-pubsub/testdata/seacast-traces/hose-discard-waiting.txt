@@ -1,0 +1,10 @@
+# The hose's wait (seacast_trace_hose_test.go, TestSeacastTraceHoseWait/hose-discard-waiting).
+# the case: the waiting group's entries discarded, then the slot released
+before: hose 0 of 1 in flight, 0 waiting, 0 slots taken
+the test holds the slot: hose 1 of 1 in flight, 0 waiting, 1 slots taken
+admit msg:a
+chunk 0 queued: hose 1 of 1 in flight, 1 waiting, 1 slots taken
+discarded 1 entries of the group
+after the discard: hose 1 of 1 in flight, 1 waiting, 1 slots taken
+the test's slot released
+after the release: hose 0 of 1 in flight, 0 waiting, 1 slots taken
