@@ -409,8 +409,7 @@ func (gs *GossipSubRouter) pullPeerGone(p peer.ID) int {
 func (gs *GossipSubRouter) pullSweep() {
 	if gs.node != nil {
 		gs.node.beat(core.BeatSweep) // the node's offers, tries, last resorts and parks
-		// The node takes the path's chunks, but an id of a chunk's shape offered on another topic still
-		// reaches this pull (considerAnnounced), so its state ages here as well.
+		return
 	}
 	if !gs.pullOn() {
 		return

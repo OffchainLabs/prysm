@@ -57,13 +57,6 @@ func (gs *GossipSubRouter) seacastHeartbeatLimits() {
 		return
 	}
 	gs.node.beat(core.BeatLimits) // the node's limits, its held-back chunks, its stale waits
-	// The pull's held-back chunks (seacastHoldBack: an id of a chunk's shape offered on a topic not the
-	// path's) are retried in the order held, and clear. The node keeps the limits, so the ones passed
-	// here are a throwaway.
-	core.HeartbeatLimits(&core.IHaveLimits[peer.ID]{}, &gs.pull.held, func(g core.GroupID, i uint32) {
-		sc.ctr.HeldBackRetried.Add(1)
-		gs.pullRetry(g, i) // the retry's own checks: held, expiry (seacast_pull.go)
-	})
 	held := sc.heldBack
 	sc.heldBack = nil
 	for mid, peers := range held {
