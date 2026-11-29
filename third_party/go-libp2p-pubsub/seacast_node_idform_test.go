@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	core "github.com/cskiraly/seacast-go"
 	pb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/host"
 )
@@ -14,7 +15,8 @@ import (
 // own form. On a path topic an id that is neither a holding's offer nor a chunk's id is ignored, and
 // on a stock topic an id of a path topic's form (a chunk's id, a HAVE or WANT pseudo id) is, each
 // counted as malformed: the router's own chunk pull and its offer table take nothing of them, over
-// the IHAVE limits as well. A stock topic's plain ids, and a path topic's chunk ids, go on as before.
+// the IHAVE limits as well. A stock topic's plain ids, among them one that begins as a v4 WANT does,
+// go on as before, and a path topic's chunk ids reach the node.
 func TestSeacastNodeIgnoresOtherTopicForms(t *testing.T) {
 	const pathTopic, stock = "seg/col/0", "stock"
 	rootOf := func(c, g int) string {
@@ -23,6 +25,10 @@ func TestSeacastNodeIgnoresOtherTopicForms(t *testing.T) {
 		return string(root)
 	}
 	chunkID := func(root string) string { return root + string([]byte{0}) } // seacastTestIndex's form
+	v4Prefix := wantMagic + string([]byte{seacastVersion})
+	reservedWant := func(root string) string { // a v4 WANT of its own length, with reserved flag bits
+		return v4Prefix + root + string([]byte{0, 0, 0, 0, 0xFC, 0})
+	}
 	for c, v := range []struct {
 		name  string
 		topic string
@@ -30,16 +36,19 @@ func TestSeacastNodeIgnoresOtherTopicForms(t *testing.T) {
 		form  func(root string, g int) string
 		rpcs  bool // one id per RPC: past the 10th, over the IHAVE limits
 		// want: counted as malformed; B's groups in the chunk pull; ids in the offer table for B;
-		// ids held back in the chunk pull
-		malformed, groups, inTable, held int
+		// ids held back in the chunk pull; offers the node recorded
+		malformed, groups, inTable, held, offered int
 	}{
-		{"chunk-ids-stock", stock, 70, func(r string, _ int) string { return chunkID(r) }, false, 70, 0, 0, 0},
-		{"want-ids-stock", stock, 10, func(r string, _ int) string { return encodeWant(r, 0) }, false, 10, 0, 0, 0},
-		{"have-offers-stock", stock, 10, func(r string, _ int) string { return encodeHave(r, bitsOf(0)) }, false, 10, 0, 0, 0},
-		{"want-ids-path", pathTopic, 10, func(r string, _ int) string { return encodeWant(r, 0) }, false, 10, 0, 0, 0},
-		{"chunk-ids-stock-held", stock, 11, func(r string, _ int) string { return chunkID(r) }, true, 11, 0, 0, 0},
-		{"control-plain-stock", stock, 10, func(_ string, g int) string { return "plain-id-of-20-bytes"[:19] + string(rune('a'+g)) }, false, 0, 0, 10, 0},
-		{"control-chunk-ids-path", pathTopic, 10, func(r string, _ int) string { return chunkID(r) }, false, 0, 0, 0, 0},
+		{"chunk-ids-stock", stock, 70, func(r string, _ int) string { return chunkID(r) }, false, 70, 0, 0, 0, 0},
+		{"want-ids-stock", stock, 10, func(r string, _ int) string { return encodeWant(r, 0) }, false, 10, 0, 0, 0, 0},
+		{"have-offers-stock", stock, 10, func(r string, _ int) string { return encodeHave(r, bitsOf(0)) }, false, 10, 0, 0, 0, 0},
+		{"want-ids-path", pathTopic, 10, func(r string, _ int) string { return encodeWant(r, 0) }, false, 10, 0, 0, 0, 0},
+		{"chunk-ids-stock-held", stock, 11, func(r string, _ int) string { return chunkID(r) }, true, 11, 0, 0, 0, 0},
+		{"control-plain-stock", stock, 10, func(_ string, g int) string { return "plain-id-of-20-bytes"[:19] + string(rune('a'+g)) }, false, 0, 0, 10, 0, 0},
+		{"control-chunk-ids-path", pathTopic, 10, func(r string, _ int) string { return chunkID(r) }, false, 0, 0, 0, 0, 10},
+		// 20 bytes: the v4 WANT's magic and version, then 15 a stock hash may have
+		{"control-want-prefix-stock", stock, 1, func(string, int) string { return v4Prefix + "stock-id-15byte" }, false, 0, 0, 1, 0, 0},
+		{"reserved-want-stock", stock, 1, func(r string, _ int) string { return reservedWant(r) }, false, 1, 0, 0, 0, 0},
 	} {
 		t.Run(v.name, func(t *testing.T) {
 			synctestTest(t, func(t *testing.T) {
@@ -90,13 +99,21 @@ func TestSeacastNodeIgnoresOtherTopicForms(t *testing.T) {
 						batches = append(batches, []string{mid})
 					}
 				}
-				var node bool
+				var node, hooked bool
 				var malformed int64
 				var groups, inTable, held int
+				var offered atomic.Int64 // the node's own count, which the router maps nowhere
 				done := make(chan struct{})
 				A.eval <- func() {
 					gs := A.rt.(*GossipSubRouter)
 					node = gs.node != nil
+					if node {
+						for k := range core.Counters {
+							if core.CounterName(core.Counter(k)) == "Offered" {
+								gs.node.counters[k], hooked = &offered, true
+							}
+						}
+					}
 					before := gs.seacast.ctr.Malformed.Load()
 					topic := v.topic
 					for _, b := range batches {
@@ -117,12 +134,12 @@ func TestSeacastNodeIgnoresOtherTopicForms(t *testing.T) {
 				}
 				<-done
 
-				if !node {
-					t.Fatal("the node was not built")
+				if !node || !hooked {
+					t.Fatalf("the node built %v, its Offered counter found %v", node, hooked)
 				}
-				if malformed != int64(v.malformed) || groups != v.groups || inTable != v.inTable || held != v.held {
-					t.Fatalf("malformed %d, B's groups in the pull %d, in the offer table %d, held back %d; want %d, %d, %d, %d",
-						malformed, groups, inTable, held, v.malformed, v.groups, v.inTable, v.held)
+				if malformed != int64(v.malformed) || groups != v.groups || inTable != v.inTable || held != v.held || offered.Load() != int64(v.offered) {
+					t.Fatalf("malformed %d, B's groups in the pull %d, in the offer table %d, held back %d, offers the node recorded %d; want %d, %d, %d, %d, %d",
+						malformed, groups, inTable, held, offered.Load(), v.malformed, v.groups, v.inTable, v.held, v.offered)
 				}
 			})
 		})

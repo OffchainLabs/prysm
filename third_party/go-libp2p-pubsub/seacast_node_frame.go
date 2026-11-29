@@ -160,13 +160,17 @@ func (b *nodeBinding) frameOffers(fr *core.IncomingFrame[peer.ID], p peer.ID, ct
 }
 
 // pathForm says whether mid has the form of a path topic's id: a HAVE or WANT pseudo id of any
-// version, or a chunk's id. Every other id on a stock topic is opaque to the binding.
+// version, or a chunk's id. Every other id on a stock topic is opaque to the binding. A v4 WANT is
+// told by its magic and version, five bytes a stock id may begin with, so it has the form only at a
+// WANT's own length.
 func (b *nodeBinding) pathForm(mid string) bool {
 	if _, isHave, _ := seacastHaveOf(mid, true); isHave {
 		return true
 	}
 	if _, isWant, _ := seacastWantOf(mid); isWant {
-		return true
+		if _, _, _, _, v4, _ := decodeWantV2(mid); !v4 || len(mid) == seacastWantLen {
+			return true
+		}
 	}
 	root, _, isChunk := b.gs.have.index(mid)
 	return isChunk && len(root) == haveRootLen
