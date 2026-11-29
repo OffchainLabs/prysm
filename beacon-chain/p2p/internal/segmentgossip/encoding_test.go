@@ -9,6 +9,7 @@ import (
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	core "github.com/cskiraly/seacast-go"
+	"github.com/cskiraly/seacast-go/wire"
 	"github.com/golang/snappy"
 )
 
@@ -31,13 +32,13 @@ func TestCoreEncodingIsTheSegment(t *testing.T) {
 		Proof:   bytes.Join(seg.Proof, nil),
 		Data:    seg.Data,
 	}
-	enc, err := core.Encode(c)
+	enc, err := wire.Encode(c)
 	require.NoError(t, err)
 	require.Equal(t, byte(0x06), enc[0])
 	body, err := snappy.Decode(nil, enc[1:])
 	require.NoError(t, err)
 	require.Equal(t, true, bytes.Equal(body, ssz), "the core's body is not the segment's SSZ")
-	m, err := core.Decode(append([]byte{0x06}, snappy.Encode(nil, ssz)...))
+	m, err := wire.Decode(append([]byte{0x06}, snappy.Encode(nil, ssz)...))
 	require.NoError(t, err)
 	require.Equal(t, true, reflect.DeepEqual(m, c), "the segment's SSZ decodes to another chunk")
 
@@ -53,12 +54,12 @@ func TestCoreEncodingIsTheSegment(t *testing.T) {
 	}
 	hb, err := h.MarshalSSZ()
 	require.NoError(t, err)
-	require.Equal(t, core.HeaderFixedLen+2*core.KZGCommitmentLen, len(hb))
+	require.Equal(t, wire.HeaderFixedLen+2*wire.KZGCommitmentLen, len(hb))
 	cell := core.Chunk{Group: core.NewGroupID(core.TypeColumn, key, 3), Index: 1,
-		Data: bytes.Repeat([]byte{0x5a}, core.BytesPerCell), Proof: bytes.Repeat([]byte{0x6b}, core.KZGProofLen), Header: hb}
-	enc, err = core.Encode(cell)
+		Data: bytes.Repeat([]byte{0x5a}, wire.BytesPerCell), Proof: bytes.Repeat([]byte{0x6b}, wire.KZGProofLen), Header: hb}
+	enc, err = wire.Encode(cell)
 	require.NoError(t, err)
-	m, err = core.Decode(enc)
+	m, err = wire.Decode(enc)
 	require.NoError(t, err)
 	require.Equal(t, true, reflect.DeepEqual(m, cell), "a cell with a real header does not come back")
 }

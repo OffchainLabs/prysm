@@ -3,7 +3,7 @@ module github.com/libp2p/go-libp2p-pubsub
 go 1.26.6
 
 require (
-	github.com/cskiraly/seacast-go v0.2.0
+	github.com/cskiraly/seacast-go v0.3.0
 	github.com/libp2p/go-buffer-pool v0.1.0
 	github.com/libp2p/go-libp2p v0.51.0
 	github.com/libp2p/go-libp2p-testing v0.12.0
