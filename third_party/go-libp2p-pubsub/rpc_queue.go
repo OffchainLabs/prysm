@@ -562,6 +562,37 @@ func payloadFrame(rpc *RPC, index func(*pb.Message) (string, uint32, bool)) bool
 	return true
 }
 
+// stripIWant is rpc without its asks of mid, and how many it removed: rpc itself when it asks none,
+// nil when nothing else is left to send.
+func stripIWant(rpc *RPC, mid string) (*RPC, int) {
+	ctl := rpc.GetControl()
+	var iwant []*pb.ControlIWant
+	k := 0
+	for _, iw := range ctl.GetIwant() {
+		var ids []string
+		for _, id := range iw.GetMessageIDs() {
+			if id == mid {
+				k++
+				continue
+			}
+			ids = append(ids, id)
+		}
+		if len(ids) > 0 {
+			iwant = append(iwant, &pb.ControlIWant{MessageIDs: ids})
+		}
+	}
+	if k == 0 {
+		return rpc, 0
+	}
+	out := shallowRPCCopy(rpc)
+	out.Control = &pb.ControlMessage{Ihave: ctl.Ihave, Iwant: iwant, Graft: ctl.Graft, Prune: ctl.Prune, Idontwant: ctl.Idontwant, Extensions: ctl.Extensions}
+	if len(out.Publish) == 0 && rpcOtherwiseEmpty(out) {
+		return nil, k
+	}
+	out.size = proto.Size(&out.RPC)
+	return out, k
+}
+
 // stripAsk removes the asks of mid from the IWANTs still queued, and an RPC left with nothing to send,
 // and returns how many it removed. An ask the writer has popped already is beyond it. Router goroutine.
 func (q *rpcQueue) stripAsk(mid string) int {
@@ -569,32 +600,8 @@ func (q *rpcQueue) stripAsk(mid string) int {
 	defer q.queueMu.Unlock()
 	n := 0
 	strip := func(rpc *RPC) *RPC {
-		ctl := rpc.GetControl()
-		var iwant []*pb.ControlIWant
-		k := 0
-		for _, iw := range ctl.GetIwant() {
-			var ids []string
-			for _, id := range iw.GetMessageIDs() {
-				if id == mid {
-					k++
-					continue
-				}
-				ids = append(ids, id)
-			}
-			if len(ids) > 0 {
-				iwant = append(iwant, &pb.ControlIWant{MessageIDs: ids})
-			}
-		}
-		if k == 0 {
-			return rpc
-		}
+		out, k := stripIWant(rpc, mid)
 		n += k
-		out := shallowRPCCopy(rpc)
-		out.Control = &pb.ControlMessage{Ihave: ctl.Ihave, Iwant: iwant, Graft: ctl.Graft, Prune: ctl.Prune, Idontwant: ctl.Idontwant, Extensions: ctl.Extensions}
-		if len(out.Publish) == 0 && rpcOtherwiseEmpty(out) {
-			return nil
-		}
-		out.size = proto.Size(&out.RPC)
 		return out
 	}
 	priority := q.queue.priority[:0]

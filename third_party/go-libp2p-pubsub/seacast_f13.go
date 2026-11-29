@@ -38,11 +38,27 @@ func (gs *GossipSubRouter) seacastOfferDropped(p peer.ID, mid string) bool {
 // seacastDropQueuedAsk drops p's queued ask of mid with p's offer: the ask leaves p's queue, unless the
 // writer has popped it already, and its record closes, so a write reported later opens no promise.
 // The score's promise pending its write goes too, as for an ask the queue refused, so neither the
-// park nor the score holds p to it. Nothing is left behind for the writer to read. Router goroutine.
+// park nor the score holds p to it. Nothing is left behind for the writer to read. Under the node the
+// ask waits in the node's queue, in either form: the frame's stock ask, or an IWANT of the router's
+// own RPC. Router goroutine.
 func (gs *GossipSubRouter) seacastDropQueuedAsk(p peer.ID, mid string) {
 	if gs.p != nil {
 		if q, ok := gs.p.peers[p]; ok {
-			q.stripAsk(mid)
+			if l := q.node; l != nil {
+				l.b.w.DropStockAsks(l.end, mid, func(w any) (any, int) {
+					rpc, ok := w.(*RPC)
+					if !ok {
+						return w, 0
+					}
+					out, k := stripIWant(rpc, mid)
+					if out == nil {
+						return nil, k // a nil *RPC would be a part still there
+					}
+					return out, k
+				})
+			} else {
+				q.stripAsk(mid)
+			}
 		}
 	}
 	gs.seacastAskClosed(p, mid)
