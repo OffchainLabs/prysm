@@ -7,7 +7,7 @@ package pubsub
 // order, is held back to the next heartbeat while the peer is over either limit, and is otherwise
 // asked if the request policies allow it; only the asks made count. The heartbeat
 // starts the limits again and then retries what they held back, a chunk's in the order held
-// (core.HeartbeatLimits). The retry's and the last resort's asks don't count. The limits delay asks
+// (the node's heartbeat, core.BeatLimits). The retry's and the last resort's asks don't count. The limits delay asks
 // and lose no offer.
 
 import (
