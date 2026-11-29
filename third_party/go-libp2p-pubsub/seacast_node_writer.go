@@ -118,13 +118,18 @@ func (b *nodeBinding) written(now time.Time, end core.End, r core.Report) {
 				ids := wireAskIDs(it)
 				mids, stock = append(mids, ids...), append(stock, ids...)
 			}
+			// The pop's stamp on the asks' counter (writerConfig's PopStamp): an ask of the same id
+			// numbered after it, queued after the pop, is not this batch's (rpcQueue.dispatch's popped).
+			popped := r.PopStamp
+			if popped == 0 {
+				popped = math.MaxUint64
+			}
 			if len(mids) > 0 {
-				// Every ask the report names was popped: no later ask of the same id reads as carried.
-				opened := gs.gossipTracer.promisesWritten(p, mids, math.MaxUint64, r.At)
+				opened := gs.gossipTracer.promisesWritten(p, mids, popped, r.At)
 				gs.v05Ctr().ScorePromisesAtWrite.Add(int64(opened))
 			}
 			if len(stock) > 0 {
-				gs.promisesFromWrite(p, stock, math.MaxUint64, r.At)
+				gs.promisesFromWrite(p, stock, popped, r.At)
 			}
 		}
 		var dropped []string

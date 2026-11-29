@@ -158,10 +158,12 @@ func (b *nodeBinding) config(T ObjectType) (core.Config, error) {
 }
 
 // writerConfig is the writer's cards from the HAVE dispatch's options: the cancel, the rarest
-// first, and the projection by the type's fan-in.
+// first, and the projection by the type's fan-in; and each pop stamped on the asks' counter
+// (nextAskSeq), as the router's queue stamped its pops, so a write report tells the asks it
+// carried from newer ones (written).
 func (b *nodeBinding) writerConfig() core.WriterConfig {
 	h := b.gs.have
-	wc := core.WriterConfig{Cancel: h.cancel, Rarest: h.rarest, Counted: b.count}
+	wc := core.WriterConfig{Cancel: h.cancel, Rarest: h.rarest, Counted: b.count, PopStamp: nextAskSeq}
 	if T := b.gs.nodePayloadType(); T != nil {
 		if fan := T.Params().ProjectFanIn; fan > 0 {
 			wc.Project, wc.FanIn = true, fan
