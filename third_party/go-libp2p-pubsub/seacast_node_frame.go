@@ -61,7 +61,9 @@ type nodeCand struct {
 
 // frameOffers is handleIHave under the node. Below the gossip threshold, or parked, p's offers are
 // ignored; otherwise the RPC counts once against p's offer-bearing frames. Each offer on a path
-// topic is the node's (RecordOffer), a stock id the router's (considerAnnounced). The candidates
+// topic is the node's (RecordOffer), a stock id the router's (considerAnnounced). A topic's ids are
+// of its own form: any other id on a path topic, and an id of a path topic's form on another
+// topic (pathForm), is ignored, counted as malformed. The candidates
 // are drawn in one random order; over a limit all are held back, else the stock ids go through the
 // router's allowance and request policies, then SelectOffers charges them and decides the chunks'.
 func (b *nodeBinding) frameOffers(fr *core.IncomingFrame[peer.ID], p peer.ID, ctl *pb.ControlMessage) {
@@ -103,10 +105,14 @@ func (b *nodeBinding) frameOffers(fr *core.IncomingFrame[peer.ID], p peer.ID, ct
 					for _, c := range fr.RecordOffer(o) {
 						cands = append(cands, nodeCand{chunk: c})
 					}
-					continue
-				} else if o.Bitmap != nil {
-					continue // a chunk's id past MAX_PLAIN_CHUNKS, or a holding the codec refuses
-				}
+				} else if o.Bitmap == nil {
+					b.ctr.Malformed.Add(1) // no offer (a WANT's id, say): the path topic's ids are its own
+				} // else a chunk's id past MAX_PLAIN_CHUNKS, or a holding the codec refuses
+				continue
+			}
+			if b.pathForm(mid) {
+				b.ctr.Malformed.Add(1) // a path topic's form on another topic: not this topic's id
+				continue
 			}
 			n := len(stock)
 			gs.considerAnnounced(p, topic, mid, iwant, &stock)
@@ -151,6 +157,19 @@ func (b *nodeBinding) frameOffers(fr *core.IncomingFrame[peer.ID], p peer.ID, ct
 		}
 	}
 	fr.SelectOffers(selected, drawnChunks)
+}
+
+// pathForm says whether mid has the form of a path topic's id: a HAVE or WANT pseudo id of any
+// version, or a chunk's id. Every other id on a stock topic is opaque to the binding.
+func (b *nodeBinding) pathForm(mid string) bool {
+	if _, isHave, _ := seacastHaveOf(mid, true); isHave {
+		return true
+	}
+	if _, isWant, _ := seacastWantOf(mid); isWant {
+		return true
+	}
+	root, _, isChunk := b.gs.have.index(mid)
+	return isChunk && len(root) == haveRootLen
 }
 
 // offerOf reads an offer on a path topic: a holding's bitmap of version 1 (the group and indices

@@ -58,7 +58,7 @@ func (c *seacastAskCell) read(i int, f func(*GossipSubRouter)) {
 	<-done
 }
 
-// TestSeacastIHaveStockKeepsAllowanceCut: on a router with the path, ids outside any group keep the
+// TestSeacastIHaveStockKeepsAllowanceCut: on a router with the path, a stock topic's ids keep the
 // stock rule. With MaxIHaveLength 1 at B, A offers two such ids, x and y, in one IHAVE, and x is in
 // flight from another peer (the pull discipline refuses it). The allowance is cut before the policies:
 // drawn first, x takes the one ask allowed, is refused, and y is held back; drawn second, y is asked.
@@ -70,7 +70,17 @@ func TestSeacastIHaveStockKeepsAllowanceCut(t *testing.T) {
 	synctestTest(t, func(t *testing.T) {
 		c := newSeacastIHaveCell(t, func(p *GossipSubParams) { p.MaxIHaveLength = 1 }, WithSpecV05(SpecV05{}, nil))
 		A, B := c.hosts[0].ID(), c.hosts[1].ID()
-		topic := "seg/col/0"
+		// A path topic's ids are its own, so x and y are a stock topic's: one each, since a stock
+		// topic's IHAVE takes MaxIHaveLength ids at most, and A's writer joins a topic's entries.
+		tx, ty := "stock/x", "stock/y"
+		for _, ps := range c.pubsubs {
+			for _, topic := range []string{tx, ty} {
+				if _, err := ps.Subscribe(topic); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		time.Sleep(2 * time.Second)
 		const rounds = 32
 		asked, held := 0, 0
 		for k := range rounds {
@@ -80,7 +90,7 @@ func TestSeacastIHaveStockKeepsAllowanceCut(t *testing.T) {
 				gs.iwantAsked[x] = time.Now() // asked of another peer now
 			})
 			c.read(0, func(gsA *GossipSubRouter) {
-				gsA.sendRPC(B, rpcWithControl(nil, []*pb.ControlIHave{{TopicID: &topic, MessageIDs: []string{x}}, {TopicID: &topic, MessageIDs: []string{y}}}, nil, nil, nil, nil), false)
+				gsA.sendRPC(B, rpcWithControl(nil, []*pb.ControlIHave{{TopicID: &tx, MessageIDs: []string{x}}, {TopicID: &ty, MessageIDs: []string{y}}}, nil, nil, nil, nil), false)
 			})
 			time.Sleep(50 * time.Millisecond)
 			if n := c.asksTo(x, A); n != 0 {
