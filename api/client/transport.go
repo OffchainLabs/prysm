@@ -16,10 +16,12 @@ func NewCustomHeadersTransport(base http.RoundTripper, headers map[string][]stri
 }
 
 func (t *CustomHeadersTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clonedReq := *req
+	clonedReq.Header = req.Header.Clone()
 	for header, values := range t.headers {
 		for _, value := range values {
-			req.Header.Add(header, value)
+			clonedReq.Header.Add(header, value)
 		}
 	}
-	return t.base.RoundTrip(req)
+	return t.base.RoundTrip(&clonedReq)
 }
