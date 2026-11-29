@@ -146,6 +146,7 @@ func (b *nodeBinding) config(T ObjectType) (core.Config, error) {
 		OfferTTL:                offerTTL,
 
 		Window:      gs.iwantWindow,
+		RetrySlack:  retrySlack,
 		Promise:     gs.parkPromise,
 		ParkTTL:     gs.parkTTL,
 		Heartbeat:   hb,
