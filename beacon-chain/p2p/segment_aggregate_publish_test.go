@@ -145,3 +145,66 @@ func TestBroadcastAggregateSegmentsNoPeers(t *testing.T) {
 	require.ErrorIs(t, err, ErrSegmentsNoPeers)
 	require.Equal(t, false, chunked)
 }
+
+// TestBroadcastAggregateSegmentsOurs: our own group opens settled and goes out whatever its votes
+// (Silver's settle_ours): under a peer's group of its slot and committee with more votes and no level 2
+// yet, our 0b0111 goes as chunks and is not held, where a peer's 0b0111 would be. Our group then
+// passed, so published again our 0b0111 is covered by it and goes whole, as in Silver, whose publish
+// asks whether a group covers the claim before it looks for the group in its store. An aggregate whose
+// group a peer opened, with no level 2 yet and not covered, counts as sent, and none of its chunks goes
+// out (Silver's store.find).
+func TestBroadcastAggregateSegmentsOurs(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	ctx := context.Background()
+	svc, topic, sub := aggregatePublisher(t, true)
+	agg := svc.segmentAggregateType
+
+	more, ok := segmentgossip.AggregateClaim(testAggregatePQ(0b1111, 8))
+	require.Equal(t, true, ok)
+	moreRoot := string(bytes.Repeat([]byte{0xd8}, 32))
+	require.Equal(t, true, agg.Open(moreRoot, topic, more, 26, 13, peer.ID("t-peer")))
+	held, ok := agg.Held(moreRoot)
+	require.Equal(t, true, ok)
+	require.Equal(t, false, held, "the peer's group is held")
+
+	ours := testAggregatePQ(0b0111, 9)
+	want, err := segmentauth.SegmentMessagesForAggregate(ours, segmentauth.DefaultParams())
+	require.NoError(t, err)
+	root := string(want[0].Group)
+	chunked, err := svc.BroadcastAggregateSegments(ctx, ours)
+	require.NoError(t, err)
+	require.Equal(t, true, chunked, "our 0b0111 under a peer's 0b1111 before its level 2")
+	held, ok = agg.Held(root)
+	require.Equal(t, true, ok, "our group's record")
+	require.Equal(t, false, held, "our group is held")
+	for range want {
+		c, cancel := context.WithTimeout(ctx, 5*time.Second)
+		msg, err := sub.Next(c)
+		cancel()
+		require.NoError(t, err)
+		_, seg, _, err := ReadAggregateSegment(msg.GetData())
+		require.NoError(t, err)
+		require.Equal(t, root, string(seg.Group), "a chunk of another group")
+	}
+
+	chunked, err = svc.BroadcastAggregateSegments(ctx, ours)
+	require.NoError(t, err)
+	require.Equal(t, false, chunked, "our 0b0111 published again, under our passed 0b0111")
+
+	// 0b1001 has a vote that neither our 0b0111 nor anything passed has.
+	theirs := testAggregatePQ(0b1001, 10)
+	claim, ok := segmentgossip.AggregateClaim(theirs)
+	require.Equal(t, true, ok)
+	segs, err := segmentauth.SegmentMessagesForAggregate(theirs, segmentauth.DefaultParams())
+	require.NoError(t, err)
+	theirRoot := string(segs[0].Group)
+	require.Equal(t, true, agg.Open(theirRoot, topic, claim, len(segs), int(segs[0].Descriptor.Required()), peer.ID("t-peer")))
+	chunked, err = svc.BroadcastAggregateSegments(ctx, theirs)
+	require.NoError(t, err)
+	require.Equal(t, true, chunked, "an aggregate whose group a peer opened")
+
+	c, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	_, err = sub.Next(c)
+	cancel()
+	require.NotNil(t, err, "a chunk beyond our 0b0111's")
+}
