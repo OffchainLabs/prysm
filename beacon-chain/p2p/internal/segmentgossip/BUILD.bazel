@@ -31,6 +31,7 @@ go_test(
     srcs = [
         "aggregateclaim_test.go",
         "aggregateframe_test.go",
+        "aggregatemsgid_test.go",
         "aggregatevectors_test.go",
         "msgid_test.go",
         "seacast_test.go",
