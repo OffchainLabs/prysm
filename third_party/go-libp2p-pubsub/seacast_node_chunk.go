@@ -34,6 +34,9 @@ func (b *nodeBinding) admit(m *Message, validated bool) bool {
 	if !ok {
 		return true
 	}
+	if !validated {
+		gs.nodeTold(c.Group, m.ReceivedFrom) // every copy, before the seen check
+	}
 	now := time.Now()
 	if validated {
 		if m.node == nil {

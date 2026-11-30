@@ -345,6 +345,7 @@ loop:
 					b.ctr.Malformed.Add(1)
 				} else {
 					holdings = append(holdings, h)
+					gs.nodeTold(h.Group, p)
 				}
 				continue
 			}

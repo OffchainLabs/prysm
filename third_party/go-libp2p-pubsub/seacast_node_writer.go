@@ -214,32 +214,54 @@ func (p *PubSub) nodeSendLoop(ctx context.Context, s network.Stream, outgoing *r
 			w.Done(l.ref, batch, core.WriteOK, time.Now()) // its asks lost on the wire, as written
 			continue
 		}
-		rpc := l.b.gs.nodeEncodeBatch(batch.Entry.Items)
-		if rpc == nil {
-			w.Done(l.ref, batch, core.WriteOK, time.Now())
-			continue
+		var failed error
+		for _, rpc := range l.b.gs.nodeEncodeBatch(l.p, batch.Entry.Items) {
+			if failed = write(rpc); failed != nil {
+				break
+			}
 		}
-		if err := write(rpc); err != nil {
+		if failed != nil {
 			// Not reported as written: the asks never left. The stream resets, and the peer is
 			// declared dead (handlePeerDead).
 			w.Done(l.ref, batch, core.WriteFailed, time.Now())
 			s.Reset()
-			p.logger.Debug("error writing message to peer", "peer", s.Conn().RemotePeer(), "err", err)
+			p.logger.Debug("error writing message to peer", "peer", s.Conn().RemotePeer(), "err", failed)
 			return
 		}
 		w.Done(l.ref, batch, core.WriteOK, time.Now())
 	}
 }
 
-// nodeEncodeBatch is nodeEncode with a plain RPC passed through: a direct push is its batch's one
-// item.
-func (gs *GossipSubRouter) nodeEncodeBatch(items []core.EntryItem) *RPC {
+// nodeEncodeBatch is the RPCs a batch of items is written to p as: nodeEncode's, with a plain RPC
+// passed through (a direct push is its batch's one item). The queue split the entry at the size
+// limit with the chunks as stored; where the forms an attaching type gives at the write push the RPC
+// over it (a claim adds some 2.8 KB to a chunk), it is split again, and a part still over the limit
+// is dropped. p's send loop.
+func (gs *GossipSubRouter) nodeEncodeBatch(p peer.ID, items []core.EntryItem) []*RPC {
 	if len(items) == 1 {
 		if w, ok := items[0].Wire.(nodeWirePlain); ok {
-			return w.rpc
+			return []*RPC{w.rpc}
 		}
 	}
-	return gs.nodeEncode(items)
+	rpc := gs.nodeEncode(p, items)
+	if rpc == nil {
+		return nil
+	}
+	limit, climit := gs.p.maxMessageSize, gs.p.maxControlMessageSize
+	if !rpc.exceedsSizeLimits(limit, climit) {
+		return []*RPC{rpc}
+	}
+	var out []*RPC
+	for sub := range rpc.split(limit, climit) {
+		if sub.exceedsSizeLimits(limit, climit) {
+			gs.logger.Warn("SEACAST: dropping a part of a write over the size limit", "peer", p,
+				"size", proto.Size(&sub.RPC), "limit", limit, "messages", len(sub.Publish))
+			continue
+		}
+		sub.solicited, sub.own, sub.repair = rpc.solicited, rpc.own, rpc.repair
+		out = append(out, sub)
+	}
+	return out
 }
 
 // nodeWriteRPC is the router's write of one RPC to s: its length and bytes under the write

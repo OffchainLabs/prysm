@@ -5,14 +5,16 @@ package pubsub
 import (
 	core "github.com/cskiraly/seacast-go"
 	pb "github.com/libp2p/go-libp2p-pubsub/pb"
+	"github.com/libp2p/go-libp2p/core/peer"
 )
 
-// nodeEncode is the RPC of items, in their order: each chunk as its message, the holdings in one
-// IDONTWANT, the offers in an IHAVE per topic in the order first named, the asks in one IWANT,
+// nodeEncode is the RPC of items to p, in their order: each chunk as its message, the holdings in
+// one IDONTWANT, the offers in an IHAVE per topic in the order first named, the asks in one IWANT,
 // and the router's own parts (an item's Wire, an *RPC) merged in. A chunk's marks become the
-// RPC's: an answer is solicited, our own chunk own, a rebuilt one repair. nil when nothing is
-// left to write.
-func (gs *GossipSubRouter) nodeEncode(items []core.EntryItem) *RPC {
+// RPC's: an answer is solicited, our own chunk own, a rebuilt one repair. A chunk of an attaching
+// type goes in the form its type gives for p, or not at all when the type puts the write off; an
+// offer of a group the type holds is left out. nil when nothing is left to write. p's send loop.
+func (gs *GossipSubRouter) nodeEncode(p peer.ID, items []core.EntryItem) *RPC {
 	out := &RPC{}
 	var holdings, wants []string
 	var offers []*pb.ControlIHave
@@ -62,7 +64,13 @@ func (gs *GossipSubRouter) nodeEncode(items []core.EntryItem) *RPC {
 			if !ok || msg == nil {
 				continue
 			}
-			out.Publish = append(out.Publish, msg.Message)
+			wire := msg.Message
+			if A, root := gs.nodeAttaching(m.Group); A != nil {
+				if wire = A.SeacastWrite(root, m.Index, msg, p); wire == nil {
+					continue // put off: the type gives the write back when it lets the group go
+				}
+			}
+			out.Publish = append(out.Publish, wire)
 			out.solicited = out.solicited || it.Marks&core.MarkSolicited != 0
 			out.own = out.own || (it.Marks&core.MarkOwn != 0 && it.Marks&core.MarkSolicited == 0)
 			out.repair = out.repair || it.Marks&core.MarkRepair != 0
@@ -72,6 +80,9 @@ func (gs *GossipSubRouter) nodeEncode(items []core.EntryItem) *RPC {
 				continue
 			}
 			if m.Offer {
+				if A, root := gs.nodeAttaching(m.Group); A != nil && !A.SeacastOfferable(root) {
+					continue // a held group is not offered
+				}
 				topic, ok := gs.nodeTopicOf(m.Group)
 				id, encoded := seacastHaveID(m)
 				if !ok || !encoded {

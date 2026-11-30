@@ -1,0 +1,49 @@
+package pubsub
+
+// The write-time hook of an attaching type (pq-silver's Attached layout): each chunk the node writes
+// to a peer passes nodeEncode on the peer's send loop (pushes, forwards, answers, our own
+// publication), where the type gives the message the chunk goes as to that peer.
+
+import (
+	core "github.com/cskiraly/seacast-go"
+	pb "github.com/libp2p/go-libp2p-pubsub/pb"
+	"github.com/libp2p/go-libp2p/core/peer"
+)
+
+// SeacastAttaching is an ObjectType whose chunks the node writes to each peer in the form the type
+// chooses at the write: the aggregates', whose message carries the group's claim to a peer not yet
+// told of the group and an empty attachment otherwise, and whose held group's writes wait. The node
+// stores one message per chunk; every form the type gives of a chunk has the chunk's id. The
+// methods run on the peers' send loops and the router's goroutine at once.
+type SeacastAttaching interface {
+	// SeacastWrite is chunk index of root's group, stored as m, as written to p now: the message to
+	// write, or nil to put the write off (a held group's chunk, which the type keeps and gives back
+	// when it lets the group go). A send loop.
+	SeacastWrite(root string, index uint32, m *Message, p peer.ID) *pb.Message
+	// SeacastOfferable says whether an offer of root's group may go out now: false while the type
+	// holds the group. A send loop.
+	SeacastOfferable(root string) bool
+	// SeacastTold is the node's word that p has root's group: p sent us a chunk of it (any copy,
+	// before validation) or a holding of it. Router goroutine.
+	SeacastTold(root string, p peer.ID)
+}
+
+// nodeAttaching is g's type where it attaches (SeacastAttaching), with g's root.
+func (gs *GossipSubRouter) nodeAttaching(g core.GroupID) (SeacastAttaching, string) {
+	A, ok := gs.nodeObjectType(g.Type()).(SeacastAttaching)
+	if !ok {
+		return nil, ""
+	}
+	root, ok := seacastRootOf(g)
+	if !ok {
+		return nil, ""
+	}
+	return A, root
+}
+
+// nodeTold tells g's type, where it attaches, that p has the group.
+func (gs *GossipSubRouter) nodeTold(g core.GroupID, p peer.ID) {
+	if A, root := gs.nodeAttaching(g); A != nil {
+		A.SeacastTold(root, p)
+	}
+}

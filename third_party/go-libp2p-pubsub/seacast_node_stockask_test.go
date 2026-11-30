@@ -124,7 +124,7 @@ func TestSeacastNodeDroppedStockAskLeavesQueue(t *testing.T) {
 				if mode == core.SkipWrite {
 					continue
 				}
-				if rpc := gs.nodeEncodeBatch(b.Entry.Items); rpc != nil {
+				for _, rpc := range gs.nodeEncodeBatch(rq.peer, b.Entry.Items) {
 					for _, iw := range rpc.GetControl().GetIwant() {
 						written = append(written, iw.GetMessageIDs()...)
 					}
