@@ -104,6 +104,9 @@ func wireEnvelopeGossipDeps(t *testing.T, s *Server) {
 	if s.HeadFetcher == nil {
 		s.HeadFetcher = chain
 	}
+	if s.ForkchoiceFetcher == nil {
+		s.ForkchoiceFetcher = chain
+	}
 	if s.SyncChecker == nil {
 		s.SyncChecker = &mockSync.Sync{IsSyncing: false}
 	}
