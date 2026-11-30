@@ -18,12 +18,13 @@ import (
 // The node then makes them, each to its peer, through the write-time hook again.
 
 // testReleasingType is the attaching test type with a level 2 (Decoder) at K = 2 of 4. A group it
-// holds has its writes put off, by peer and index. Its level 2 rebuilds the missing chunks in the
-// tests' form; where pass, it lets the group go and gives back the group's put-off writes, once;
-// otherwise it drops them, and the group stays held.
+// holds has its writes put off, by peer and index. Its level 2 waits for gate, where there is one,
+// then rebuilds the missing chunks in the tests' form; where pass, it lets the group go and gives
+// back the group's put-off writes, once; otherwise it drops them, and the group stays held.
 type testReleasingType struct {
 	*testAttachingType
 	pass bool
+	gate chan struct{}
 
 	pending  map[string][]SeacastPutOff // under amu
 	released []SeacastPutOff            // under amu
@@ -62,6 +63,9 @@ func (t *testReleasingType) SeacastReleased() []SeacastPutOff {
 
 func (t *testReleasingType) Decode(root string, held []uint32) func() (map[uint32]*Message, bool) {
 	return func() (map[uint32]*Message, bool) {
+		if t.gate != nil {
+			<-t.gate
+		}
 		t.amu.Lock()
 		defer t.amu.Unlock()
 		t.atDecode[root] = len(t.pending[root])
@@ -95,6 +99,19 @@ func (t *testReleasingType) givenTo(root string, p peer.ID) []uint32 {
 		}
 	}
 	return out
+}
+
+// putOffTo is the number of writes of root's chunks to p the type holds put off now.
+func (t *testReleasingType) putOffTo(root string, p peer.ID) int {
+	t.amu.Lock()
+	defer t.amu.Unlock()
+	n := 0
+	for _, w := range t.pending[root] {
+		if w.Peer == p {
+			n++
+		}
+	}
+	return n
 }
 
 // putOffAtDecode is the number of writes of root's group the type had put off when its level 2 ran,
@@ -148,9 +165,9 @@ func (r *indexRec) RecvRPC(rpc *RPC) {
 // TestSeacastNodeAttachRelease (the binding's part): the writes a type put off of a held group
 // are made once the type lets the group go in its level 2, and never when the group fails. A
 // publishes a group of 4 chunks (K = 2) to B, which holds the group from its first valid chunk and
-// is C's only link. B puts off its writes of the group's chunks to C. When B's level 2 passes, C
-// receives from B every chunk B put off to it; when it fails, C receives no chunk of the group from
-// B.
+// is C's only link. B's level 2 waits until the test lets it run. Meanwhile B puts off its writes of
+// the group's chunks to C, and C receives none from B. When B's level 2 passes, C receives from B
+// every chunk B put off to it; when it fails, C receives no chunk of the group from B.
 func TestSeacastNodeAttachRelease(t *testing.T) {
 	for _, pass := range []bool{true, false} {
 		t.Run(map[bool]string{true: "passed", false: "failed"}[pass], func(t *testing.T) {
@@ -160,10 +177,14 @@ func TestSeacastNodeAttachRelease(t *testing.T) {
 				hosts := getDefaultHosts(t, 3)
 				Ps := []*testObjectType{newTestPayloadType(), newTestPayloadType(), newTestPayloadType()}
 				As := []*testReleasingType{newTestReleasingType(true), newTestReleasingType(pass), newTestReleasingType(true)}
+				As[1].gate = make(chan struct{})
 				rec := &indexRec{}
 				psubs := getGossipsubsOptFn(ctx, hosts, func(i int, _ host.Host) []Option {
+					// Unsigned, as Prysm runs: a chunk's form with the claim is not the data a
+					// signature would cover.
 					opts := []Option{
 						WithGossipSubParams(DefaultGossipSubParams()),
+						WithMessageSignaturePolicy(StrictNoSign), WithNoAuthor(),
 						WithMessageIdFn(seacastTestID),
 						WithHaveBitmaps(seacastTestIndex),
 						WithPhaseForwarding(func(string) bool { return false }, 2),
@@ -208,15 +229,19 @@ func TestSeacastNodeAttachRelease(t *testing.T) {
 				time.Sleep(2 * time.Second)
 				As[0].record(root)
 				publishGroup(t, ctx, psubs[0], tps[0], root, 4)
-				time.Sleep(3 * time.Second)
+				time.Sleep(time.Second)
 
 				B, idB, idC := As[1], hosts[1].ID(), hosts[2].ID()
-				n, ran := B.putOffAtDecode(root)
-				if !ran {
-					t.Fatalf("B's level 2 did not run")
+				if got := rec.indices(root, idB); len(got) != 0 {
+					t.Errorf("C received chunks %v from B while B held the group; want none", got)
 				}
-				if n == 0 {
-					t.Fatalf("B put off no write before its level 2; the test shows nothing")
+				if B.putOffTo(root, idC) == 0 {
+					t.Fatalf("B put off no write to C before its level 2; the test shows nothing")
+				}
+				close(B.gate)
+				time.Sleep(2 * time.Second)
+				if _, ran := B.putOffAtDecode(root); !ran {
+					t.Fatalf("B's level 2 did not run")
 				}
 				got := rec.indices(root, idB)
 				if !pass {
