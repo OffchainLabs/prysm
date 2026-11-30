@@ -232,6 +232,7 @@ go_test(
     name = "go_default_test",
     timeout = "moderate",
     srcs = [
+        "aggregator_pq_segments_test.go",
         "aggregator_test.go",
         "attester_test.go",
         "blocks_test.go",

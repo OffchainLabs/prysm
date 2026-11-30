@@ -153,6 +153,7 @@ go_test(
         "pubsub_test.go",
         "rpc_topic_mappings_test.go",
         "segment_abort_test.go",
+        "segment_aggregate_publish_test.go",
         "segment_aggregate_test.go",
         "segment_broadcast_test.go",
         "segment_gossip_test.go",
