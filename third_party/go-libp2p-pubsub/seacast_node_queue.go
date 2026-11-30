@@ -169,7 +169,7 @@ func (gs *GossipSubRouter) nodeUnit(k int, it core.EntryItem) (nodeUnit, bool) {
 			return nodeUnit{}, false
 		}
 		if m.Offer {
-			topic, ok := gs.nodeTopicOf(root)
+			topic, ok := gs.nodeTopicOf(m.Group)
 			id, encoded := seacastHaveID(m)
 			return nodeUnit{item: k, kind: unitIHave, topic: topic, id: id}, ok && encoded
 		}

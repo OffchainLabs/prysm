@@ -6,6 +6,7 @@ package pubsub
 // router adds to the reply (its answers, the PRUNE refusing a GRAFT) rides in the frame's reply.
 
 import (
+	"fmt"
 	"math/rand"
 	"time"
 
@@ -182,7 +183,8 @@ func (b *nodeBinding) pathForm(mid string) bool {
 // refuses (counted), or an index at or beyond MAX_PLAIN_CHUNKS.
 func (b *nodeBinding) offerOf(topic, mid string) (o core.Offer, ok bool) {
 	o.Topic = core.Topic(topic)
-	if h, isHave, malformed := seacastHaveOf(mid, true); isHave {
+	groupOn := func(root string) (core.GroupID, bool) { return b.gs.nodeGroupOn(topic, root) }
+	if h, isHave, malformed := seacastHaveOfBy(groupOn, mid, true); isHave {
 		o.Bitmap = &h
 		if malformed {
 			b.ctr.Malformed.Add(1)
@@ -194,7 +196,7 @@ func (b *nodeBinding) offerOf(topic, mid string) (o core.Offer, ok bool) {
 	if !isChunk || len(root) != haveRootLen {
 		return o, false
 	}
-	g, _ := seacastGroupID(root)
+	g, _ := groupOn(root)
 	h := core.Have{Group: g, Offer: true}
 	o.Bitmap = &h
 	if index >= core.MaxPlainChunks {
@@ -266,7 +268,7 @@ func (b *nodeBinding) askOf(mid string) (a core.WireAsk, path, drop bool) {
 		b.ctr.Malformed.Add(1)
 		return a, false, true
 	}
-	if w, isWant, malformed := seacastWantOf(mid); isWant {
+	if w, isWant, malformed := seacastWantOfBy(b.gs.nodeGroupOf, mid); isWant {
 		if malformed || w.Hops > 0 {
 			b.ctr.Malformed.Add(1)
 			return a, false, true
@@ -289,7 +291,7 @@ func (b *nodeBinding) askOf(mid string) (a core.WireAsk, path, drop bool) {
 	if !isChunk || len(root) != haveRootLen {
 		return a, false, false
 	}
-	g, _ := seacastGroupID(root)
+	g, _ := b.gs.nodeGroupOf(root)
 	return core.WireAsk{WireID: mid, Cell: core.Projection{Group: g, Index: index}}, true, false
 }
 
@@ -338,7 +340,7 @@ loop:
 				break loop
 			}
 			total++
-			if h, isHave, malformed := seacastHaveOf(mid, false); isHave {
+			if h, isHave, malformed := seacastHaveOfBy(gs.nodeGroupOf, mid, false); isHave {
 				if malformed {
 					b.ctr.Malformed.Add(1)
 				} else {
@@ -363,10 +365,15 @@ loop:
 // mesh accepted, committed in the frame's Relations; otherwise our own GRAFT, at once on
 // gossipsub's wires (RelationOpened). Either runs join_push.
 func (b *nodeBinding) joinPush(p peer.ID, topic string, own bool) {
-	key := core.RelationKey{Topic: core.Topic(topic), Type: core.TypePayload}
+	T := b.gs.seacastType(topic)
+	if T == nil {
+		return
+	}
+	t := nodeTypeID(T)
+	key := core.RelationKey{Topic: core.Topic(topic), Type: t}
 	if !own && b.fr != nil {
 		b.committed = append(b.committed, core.RelationChange{Key: key,
-			Message: core.Graft{ObjectType: core.TypePayload}, Committed: true})
+			Message: core.Graft{ObjectType: t}, Committed: true})
 		return
 	}
 	l, up := b.links[p]
@@ -386,12 +393,24 @@ func (b *nodeBinding) beat(phase core.HeartbeatPhase) {
 	b.after()
 }
 
-// subscribe gives the node the JOIN of the payload on l, with interest ALL: on Prysm's paths every
-// peer's interest is the whole payload (its role table), so the node pushes and offers to every
-// related peer as the router did.
+// subscribe gives the node, on l, the JOIN of each of the path's types, with interest ALL: on
+// Prysm's paths every peer's interest is the whole of each (its role table), so the node pushes and
+// offers to every related peer as the router did. The payload's JOIN is under the empty topic, as
+// it was alone; another type's under its type id's own key, since the node keeps a peer's JOINs
+// by topic.
 func (b *nodeBinding) subscribe(l core.Link) {
-	b.n.Subscribed(time.Now(), l, core.Subscription{On: true,
-		Join: core.Join{ObjectType: core.TypePayload, Interest: core.InterestAll, Duty: core.DutyForward}})
+	for _, t := range b.gs.nodeTypeIDs() {
+		b.n.Subscribed(time.Now(), l, core.Subscription{Topic: nodeJoinKey(t), On: true,
+			Join: core.Join{ObjectType: t, Interest: core.InterestAll, Duty: core.DutyForward}})
+	}
+}
+
+// nodeJoinKey is the key a peer's JOIN of type t is kept under: none for the payload's.
+func nodeJoinKey(t core.TypeID) core.Topic {
+	if t == core.TypePayload {
+		return ""
+	}
+	return core.Topic(fmt.Sprintf("seacast-type-%d", t))
 }
 
 // advance is the node's slot moved to slot (AdvanceSlot); false for a lower slot.
@@ -405,7 +424,7 @@ func (b *nodeBinding) advance(slot uint64) bool {
 // beyond it goes, and the gate's opening resumes the copies the node kept (GroupKnown).
 func (b *nodeBinding) groupsKnown(roots []string) {
 	for _, r := range roots {
-		if g, ok := seacastGroupID(r); ok {
+		if g, ok := b.gs.nodeGroupOf(r); ok {
 			b.resume(b.n.GroupKnown(time.Now(), g))
 		}
 	}
@@ -414,7 +433,7 @@ func (b *nodeBinding) groupsKnown(roots []string) {
 // expire ends each root's group (Expire), as the application asked.
 func (b *nodeBinding) expire(roots []string) {
 	for _, r := range roots {
-		if g, ok := seacastGroupID(r); ok {
+		if g, ok := b.gs.nodeGroupOf(r); ok {
 			b.n.Expire(time.Now(), g)
 		}
 	}
@@ -424,7 +443,7 @@ func (b *nodeBinding) expire(roots []string) {
 // known is each root's group known to the application (Known).
 func (b *nodeBinding) known(roots []string) {
 	for _, r := range roots {
-		if g, ok := seacastGroupID(r); ok {
+		if g, ok := b.gs.nodeGroupOf(r); ok {
 			b.n.Known(time.Now(), g)
 		}
 	}

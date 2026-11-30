@@ -68,7 +68,12 @@ type nodeAttached struct {
 func newNodeBinding(gs *GossipSubRouter) (*nodeBinding, error) {
 	T := gs.nodePayloadType()
 	if T == nil {
-		return nil, fmt.Errorf("the node runs one object type, the payload's")
+		return nil, fmt.Errorf("the node runs one object type of the payload's id")
+	}
+	for _, t := range gs.nodeTypeIDs() {
+		if gs.nodeObjectType(t) == nil {
+			return nil, fmt.Errorf("the node runs one object type of each id, and has more of id %d", t)
+		}
 	}
 	b := &nodeBinding{gs: gs, links: map[peer.ID]core.Link{}, peers: map[core.End]peer.ID{},
 		queues: map[peer.ID]nodeAttached{}, ids: map[core.GroupID]*nodeIDs{}, ctr: gs.seacast.ctr,
@@ -166,8 +171,14 @@ func (b *nodeBinding) writerConfig() core.WriterConfig {
 	wc := core.WriterConfig{Cancel: h.cancel, Rarest: h.rarest, Counted: b.count, PopStamp: nextAskSeq}
 	if T := b.gs.nodePayloadType(); T != nil {
 		if fan := T.Params().ProjectFanIn; fan > 0 {
+			gs := b.gs
 			wc.Project, wc.FanIn = true, fan
-			wc.Need = func(g core.GroupID) int { return nodeType{T}.Threshold(g) }
+			wc.Need = func(g core.GroupID) int {
+				if T := gs.nodeObjectType(g.Type()); T != nil {
+					return nodeType{T}.Threshold(g)
+				}
+				return 0
+			}
 		}
 	}
 	return wc
@@ -400,7 +411,7 @@ func (b *nodeBinding) Put(g core.GroupID, i uint32, c core.Chunk) {
 	if !ok {
 		return
 	}
-	if T := b.gs.nodePayloadType(); T != nil {
+	if T := b.gs.nodeObjectType(g.Type()); T != nil {
 		if st := T.Store(); st != nil {
 			st.Put(root, i, m)
 			b.ctr.Stored.Add(1)
@@ -413,7 +424,7 @@ func (b *nodeBinding) Get(g core.GroupID, i uint32) (core.Chunk, bool) {
 	if !ok {
 		return core.Chunk{}, false
 	}
-	T := b.gs.nodePayloadType()
+	T := b.gs.nodeObjectType(g.Type())
 	if T == nil || T.Store() == nil {
 		return core.Chunk{}, false
 	}
@@ -463,17 +474,7 @@ func (b *nodeBinding) AllowPull(core.End, core.OfferCandidate) bool { return tru
 // --- Mesh ---
 
 // nodeTopic is the topic of g's chunks.
-func (b *nodeBinding) nodeTopic(g core.GroupID) (string, bool) {
-	root, ok := seacastRootOf(g)
-	if !ok {
-		return "", false
-	}
-	T := b.gs.nodePayloadType()
-	if T == nil {
-		return "", false
-	}
-	return T.TopicOf(root)
-}
+func (b *nodeBinding) nodeTopic(g core.GroupID) (string, bool) { return b.gs.nodeTopicOf(g) }
 
 // Scope is the mesh of g's topic.
 func (b *nodeBinding) Scope(g core.GroupID) []peer.ID {
@@ -581,16 +582,21 @@ func (b *nodeBinding) meshOrFanoutNoSideEffect(topic string) (map[peer.ID]struct
 	return m, ok
 }
 
-// Eligible is the peers the heartbeat's gossip of t may go to: joined to the type's topics,
-// outside their mesh and fanout, not direct, mesh-capable and above the gossip threshold.
+// Eligible is the peers the heartbeat's gossip of t may go to: joined to the topics of a type of
+// id t, outside their mesh and fanout, not direct, mesh-capable and above the gossip threshold.
+// The core draws every type's gossip from Eligible(TypePayload) (seacast-go nodeenv.go:588) and
+// offers each peer it draws only the groups GossipTo allows, so for the payload's id the peers are
+// those eligible on any of the path's topics; with the payload's type alone, its topics'.
 func (b *nodeBinding) Eligible(t core.TypeID) []peer.ID {
 	gs := b.gs
-	T := gs.nodePayloadType()
-	if t != core.TypePayload || T == nil {
+	if gs.nodeObjectType(t) == nil {
 		return nil
 	}
 	out := map[peer.ID]struct{}{}
-	for _, topic := range T.Topics() {
+	for topic, T := range gs.seacast.types {
+		if t != core.TypePayload && nodeTypeID(T) != t {
+			continue
+		}
 		for p := range gs.p.topics[topic] {
 			if b.gossipEligibleOn(p, topic) {
 				out[p] = struct{}{}

@@ -72,7 +72,7 @@ func (gs *GossipSubRouter) nodeEncode(items []core.EntryItem) *RPC {
 				continue
 			}
 			if m.Offer {
-				topic, ok := gs.nodeTopicOf(root)
+				topic, ok := gs.nodeTopicOf(m.Group)
 				id, encoded := seacastHaveID(m)
 				if !ok || !encoded {
 					continue
@@ -108,9 +108,13 @@ func (gs *GossipSubRouter) nodeEncode(items []core.EntryItem) *RPC {
 	return out
 }
 
-// nodeTopicOf is the topic root's chunks and offers travel on: the one its type answers for it.
-func (gs *GossipSubRouter) nodeTopicOf(root string) (string, bool) {
-	if T := gs.nodePayloadType(); T != nil {
+// nodeTopicOf is the topic g's chunks and offers travel on: the one g's type answers for its root.
+func (gs *GossipSubRouter) nodeTopicOf(g core.GroupID) (string, bool) {
+	root, ok := seacastRootOf(g)
+	if !ok {
+		return "", false
+	}
+	if T := gs.nodeObjectType(g.Type()); T != nil {
 		return T.TopicOf(root)
 	}
 	return "", false

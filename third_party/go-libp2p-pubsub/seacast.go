@@ -290,8 +290,9 @@ type seacast struct {
 	fault int
 }
 
-// WithSeacast installs the path for the types' topics. Two types on one topic, or a topic the
-// installed phase matcher accepts, are refused.
+// WithSeacast installs the path for the types' topics. Two types on one topic, a topic the
+// installed phase matcher accepts, and a type naming a type id the binding doesn't map
+// (SeacastTyped: the aggregates' alone) are refused.
 func WithSeacast(types []ObjectType, ctr *SeacastCounters) Option {
 	return func(ps *PubSub) error {
 		gs, ok := ps.rt.(*GossipSubRouter)
@@ -317,6 +318,9 @@ func WithSeacast(types []ObjectType, ctr *SeacastCounters) Option {
 		for _, T := range types {
 			if T == nil {
 				return fmt.Errorf("seacast: a nil object type")
+			}
+			if t := nodeTypeID(T); !nodeTypeIDKnown(t) {
+				return fmt.Errorf("seacast: type %q names type id %d, neither the payload's nor the aggregates'", T.Name(), t)
 			}
 			for _, topic := range T.Topics() {
 				if prev, dup := sc.types[topic]; dup {

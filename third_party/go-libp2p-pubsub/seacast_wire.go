@@ -233,19 +233,36 @@ func (gs *GossipSubRouter) seacastRootType(root string) ObjectType {
 }
 
 // seacastTopicOfPlaces is the one type whose TopicOf places root on a topic the type owns, with that
-// topic; nil when no type does, or when two do.
+// topic; nil when no type does, or when two do. A type of an id of its own (SeacastTyped) places
+// only the roots it recorded, so where one such type places root, root is that type's, whatever
+// the payload's type, which places any root, answers.
 func (gs *GossipSubRouter) seacastTopicOfPlaces(root string) (ObjectType, string) {
-	var placed ObjectType
-	var placedOn string
+	var placed, typed ObjectType
+	var placedOn, typedOn string
+	ambiguous, typedAmbiguous := false, false
 	for topic, T := range gs.seacast.types {
-		if t, ok := T.TopicOf(root); ok && t == topic {
-			if placed != nil && placed != T {
-				return nil, ""
-			}
-			placed, placedOn = T, topic
+		t, ok := T.TopicOf(root)
+		if !ok || t != topic {
+			continue
 		}
+		if nodeTypeID(T) != core.TypePayload {
+			if typed != nil && typed != T {
+				typedAmbiguous = true
+			}
+			typed, typedOn = T, topic
+		}
+		if placed != nil && placed != T {
+			ambiguous = true
+		}
+		placed, placedOn = T, topic
 	}
-	return placed, placedOn
+	switch {
+	case typed != nil && !typedAmbiguous:
+		return typed, typedOn
+	case placed != nil && !ambiguous:
+		return placed, placedOn
+	}
+	return nil, ""
 }
 
 // seacastRootKnownOff says whether root is known and not the path's: a group the router has seen
@@ -371,17 +388,24 @@ func (sc *seacast) String() string {
 
 // seacastGroupID is the core's GroupID of a payload group the binding names by root.
 func seacastGroupID(root string) (core.GroupID, bool) {
-	if len(root) != haveRootLen {
+	return seacastGroupIDOf(core.TypePayload, root)
+}
+
+// seacastGroupIDOf is the core's GroupID of a group of type t the binding names by root: the
+// payload's or the aggregates' (SeacastTypeAggregate), whose group key is its whole id as the
+// payload's is.
+func seacastGroupIDOf(t core.TypeID, root string) (core.GroupID, bool) {
+	if len(root) != haveRootLen || !nodeTypeIDKnown(t) {
 		return "", false
 	}
 	var key [32]byte
 	copy(key[:], root)
-	return core.NewGroupID(core.TypePayload, key, 0), true
+	return core.NewGroupID(t, key, 0), true
 }
 
-// seacastRootOf is the binding's name of g: the payload group's key.
+// seacastRootOf is the binding's name of g: the payload's or the aggregates' group key.
 func seacastRootOf(g core.GroupID) (string, bool) {
-	if !g.Valid() || g.Type() != core.TypePayload || g.Index() != 0 {
+	if !g.Valid() || !nodeTypeIDKnown(g.Type()) || g.Index() != 0 {
 		return "", false
 	}
 	key := g.Key()
@@ -393,13 +417,18 @@ func seacastRootOf(g core.GroupID) (string, bool) {
 // version 1"). ok is false for an ordinary id, and for a version-1 entry over the cap, which the
 // binding reads as one (decodeHave; seacast-bindings.md §4: any other entry "is an opaque id"); malformed is
 // true, with ok, for what the binding ignores: a v4 holding the codec refuses, a version it
-// doesn't write, and anything but version 1 in an offer.
+// doesn't write, and anything but version 1 in an offer. The root names a payload group.
 func seacastHaveOf(mid string, offer bool) (h core.Have, ok, malformed bool) {
+	return seacastHaveOfBy(seacastGroupID, mid, offer)
+}
+
+// seacastHaveOfBy is seacastHaveOf with the root's group as groupOf names it.
+func seacastHaveOfBy(groupOf func(root string) (core.GroupID, bool), mid string, offer bool) (h core.Have, ok, malformed bool) {
 	if strings.HasPrefix(mid, haveMagic) && seacastPseudoUnknown(mid) {
 		return core.Have{}, true, true
 	}
 	if root, claimAll, complete, bitmap, isV4, mal := decodeHaveV2(mid); isV4 {
-		g, mapped := seacastGroupID(root)
+		g, mapped := groupOf(root)
 		if offer || mal || !mapped {
 			return core.Have{}, true, true
 		}
@@ -409,7 +438,7 @@ func seacastHaveOf(mid string, offer bool) (h core.Have, ok, malformed bool) {
 	if !isV1 {
 		return core.Have{}, false, false
 	}
-	g, mapped := seacastGroupID(root)
+	g, mapped := groupOf(root)
 	if !mapped {
 		return core.Have{}, true, true
 	}
@@ -436,13 +465,19 @@ func seacastHaveID(h core.Have) (string, bool) {
 // port reads it as an ask, as today). One id names one index. ok is false for an ordinary id, and
 // for a version-1 WANT of the wrong length, which the binding reads as one (decodeWant); malformed
 // is true, with ok, for a WANT the codec refuses and a version the binding doesn't write.
-// The hops bound per type (ROUTE_HOPS) is the receiver's (seacastWantIn), not the codec's.
+// The hops bound per type (ROUTE_HOPS) is the receiver's (seacastWantIn), not the codec's. The root
+// names a payload group.
 func seacastWantOf(mid string) (w core.Want, ok, malformed bool) {
+	return seacastWantOfBy(seacastGroupID, mid)
+}
+
+// seacastWantOfBy is seacastWantOf with the root's group as groupOf names it.
+func seacastWantOfBy(groupOf func(root string) (core.GroupID, bool), mid string) (w core.Want, ok, malformed bool) {
 	if strings.HasPrefix(mid, wantMagic) && seacastPseudoUnknown(mid) {
 		return core.Want{}, true, true
 	}
 	if root, index, standing, hops, isV4, mal := decodeWantV2(mid); isV4 {
-		g, mapped := seacastGroupID(root)
+		g, mapped := groupOf(root)
 		if mal || !mapped {
 			return core.Want{}, true, true
 		}
@@ -457,7 +492,7 @@ func seacastWantOf(mid string) (w core.Want, ok, malformed bool) {
 	if !isV1 {
 		return core.Want{}, false, false
 	}
-	g, mapped := seacastGroupID(root)
+	g, mapped := groupOf(root)
 	if !mapped {
 		return core.Want{}, true, true
 	}
