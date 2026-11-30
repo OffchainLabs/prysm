@@ -8,9 +8,9 @@ name: SEACAST
 
 on:
   push:
-    branches: [ seacast-devnet-clean ]
+    branches: [ seacast-devnet-clean, seacast-pq-devnet-1 ]
   pull_request:
-    branches: [ seacast-devnet-clean ]
+    branches: [ seacast-devnet-clean, seacast-pq-devnet-1 ]
   workflow_dispatch:
 
 permissions:
