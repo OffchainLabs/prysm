@@ -306,6 +306,50 @@ func TestAggregateRuleHeldIsNotWrittenOrOffered(t *testing.T) {
 	require.Equal(t, true, typ.SeacastOfferable(covered.root))
 }
 
+// Added because a mutation of the rule passed the earlier tests: a group that settles held keeps no put-off write,
+// so a peer that feeds groups which never pass grows no list. A group held under the primary has its
+// writes put off; once its level 2 fails, its list is empty, and 1,100 writes after (more than
+// would fill the cap of 1,024) put nothing off and are not made. A later held group then puts off
+// its own writes up to the cap, and gives back all 1,024, and only its own, when it passes. The cap
+// is a group's, as Silver's DEFERRED is a store slot's, so the later group's part holds whatever the
+// failed group kept; the failed group's empty list is what fails if a group settled held still has
+// its writes put off.
+func TestAggregateRuleFailedGroupKeepsNoPutOff(t *testing.T) {
+	v := loadAggregateVectors(t)
+	typ := newRuleType(v, "")
+	best, failed, later := newRuleGroup(t, v, 0b111, 0, false), newRuleGroup(t, v, 0b011, 1, true), newRuleGroup(t, v, 0b001, 2, false)
+	receive(t, typ, v, best, 0)
+	receive(t, typ, v, failed, from(1, failed.n)...)
+	require.DeepEqual(t, []bool{false, true}, heldStates(t, typ, best, failed))
+	m := stored(v, failed, 1, true)
+	for i := range 10 {
+		require.Equal(t, true, typ.SeacastWrite(failed.root, 1, m, peer.ID(fmt.Sprintf("t-%d", i))) == nil)
+	}
+	require.Equal(t, 10, typ.PutOffCount(failed.root))
+	require.Equal(t, false, level2(t, typ, failed), "the spoiled group passed")
+	require.DeepEqual(t, []bool{false, true}, heldStates(t, typ, best, failed))
+	require.Equal(t, 0, typ.PutOffCount(failed.root), "a group settled held keeps its put-off writes")
+	for i := range 1100 {
+		require.Equal(t, true, typ.SeacastWrite(failed.root, uint32(i%failed.n), m, peer.ID(fmt.Sprintf("t-%d", i))) == nil, "write %d of a failed group made", i)
+	}
+	require.Equal(t, 0, typ.PutOffCount(failed.root), "a group settled held puts writes off")
+	require.Equal(t, 0, len(typ.SeacastReleased()))
+
+	receive(t, typ, v, later, 0)
+	require.DeepEqual(t, []bool{false, true, true}, heldStates(t, typ, best, failed, later))
+	lm := stored(v, later, 0, true)
+	for i := range 1100 {
+		require.Equal(t, true, typ.SeacastWrite(later.root, 0, lm, peer.ID(fmt.Sprintf("t-%d", i))) == nil)
+	}
+	require.Equal(t, 1024, typ.PutOffCount(later.root))
+	typ.Settle(later.root, true)
+	got := typ.SeacastReleased()
+	require.Equal(t, 1024, len(got))
+	for _, w := range got {
+		require.Equal(t, later.root, w.Root)
+	}
+}
+
 // Our own group goes out whatever its votes, as Silver's settle_ours has it: opened at the source
 // ("" for the opener) under a forwarded group with more votes, it is not held and its writes are
 // made. It counts as passed: a group it covers that comes later is held.

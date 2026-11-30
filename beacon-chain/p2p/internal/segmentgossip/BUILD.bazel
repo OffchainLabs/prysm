@@ -39,6 +39,7 @@ go_test(
         "aggregaterule_test.go",
         "aggregatetype_test.go",
         "aggregatevectors_test.go",
+        "export_test.go",
         "msgid_test.go",
         "seacast_test.go",
     ],
