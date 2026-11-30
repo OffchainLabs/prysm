@@ -226,9 +226,13 @@ func (s *Server) PublishBlobs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		readOnlySc, err := blocks.NewROBlobWithRoot(sc, bytesutil.ToBytes32(root))
+		readOnlySc, err := blocks.NewROBlob(sc)
 		if err != nil {
 			httputil.HandleError(w, "Could not create read-only blob: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if readOnlySc.BlockRoot() != bytesutil.ToBytes32(root) {
+			httputil.HandleError(w, "Block root does not match the blob sidecar header", http.StatusBadRequest)
 			return
 		}
 

@@ -165,7 +165,7 @@ var PublishBlobsRequestSeveralFieldsMissing = fmt.Sprintf(`{
 }`, Blob)
 
 var PublishBlobsRequest = fmt.Sprintf(`{
-	"block_root" : "0x0000000000000000000000000000000000000000000000000000000000000000",
+	"block_root" : "0xc78009fdf07fc56a11f122370658a353aaa542ed63e44c4bc15ff4cd105ab33c",
 	"blob_sidecars" : {
 	   "sidecars" : [
 		  {
