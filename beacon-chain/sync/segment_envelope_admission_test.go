@@ -386,8 +386,8 @@ func TestSegmentEnvelopeAdmission(t *testing.T) {
 		}
 	})
 	for _, only := range []bool{false, true} {
-		t.Run(fmt.Sprintf("block known, payload-only %v: the whole envelope relayed only without payload-only", only), func(t *testing.T) {
-			reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true, SeacastPayloadOnly: only})
+		t.Run(fmt.Sprintf("block known, segments-only %v: the whole envelope relayed only with whole copies", only), func(t *testing.T) {
+			reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true, SeacastWholeCopies: !only})
 			defer reset()
 			n := newSegmentNode(t, 1, mockExecutionPayloadEnvelopeVerifier{})
 			env, _ := n.block(t, 1)
@@ -399,7 +399,7 @@ func TestSegmentEnvelopeAdmission(t *testing.T) {
 			require.Equal(t, 1, n.imported(env))
 			got := rec.messages()
 			if only {
-				require.Equal(t, 0, len(got), "relayed with payload-only")
+				require.Equal(t, 0, len(got), "relayed with segments only")
 				return
 			}
 			require.Equal(t, 1, len(got), "not relayed once")

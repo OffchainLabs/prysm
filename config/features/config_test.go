@@ -111,20 +111,29 @@ func TestConfigureBeaconConfig_ReorgLatePayloads(t *testing.T) {
 	assert.Equal(t, true, Get().ReorgLatePayloads)
 }
 
-// TestConfigureBeaconChain_SeacastPayloadOnly: the switch that stops the whole envelope needs the
-// segment path, or a node would publish its envelopes nowhere.
-func TestConfigureBeaconChain_SeacastPayloadOnly(t *testing.T) {
+// TestConfigureBeaconChain_SeacastWholeCopies: the segment path sends envelopes as segments only
+// unless asked for whole copies beside them, and whole copies need the segment path.
+func TestConfigureBeaconChain_SeacastWholeCopies(t *testing.T) {
 	app := cli.App{}
 	set := flag.NewFlagSet("test", 0)
-	set.Bool(SeacastPayloadOnly.Name, true, "test")
+	require.NoError(t, ConfigureBeaconChain(cli.NewContext(&app, set, nil)))
+	assert.Equal(t, false, Get().SeacastSegmentsOnly(), "segments only without the segment path")
+
+	set = flag.NewFlagSet("test", 0)
+	set.Bool(EnableSegmentedPayloadGossip.Name, true, "test")
+	require.NoError(t, ConfigureBeaconChain(cli.NewContext(&app, set, nil)))
+	assert.Equal(t, true, Get().SeacastSegmentsOnly(), "the segment path's default")
+
+	set = flag.NewFlagSet("test", 0)
+	set.Bool(SeacastWholeCopies.Name, true, "test")
 	require.ErrorContains(t, EnableSegmentedPayloadGossip.Name, ConfigureBeaconChain(cli.NewContext(&app, set, nil)))
 
 	set = flag.NewFlagSet("test", 0)
-	set.Bool(SeacastPayloadOnly.Name, true, "test")
+	set.Bool(SeacastWholeCopies.Name, true, "test")
 	set.Bool(EnableSegmentedPayloadGossip.Name, true, "test")
 	require.NoError(t, ConfigureBeaconChain(cli.NewContext(&app, set, nil)))
-	assert.Equal(t, true, Get().SeacastPayloadOnly)
-	assert.Equal(t, true, Get().EnableSegmentedPayloadGossip)
+	assert.Equal(t, true, Get().SeacastWholeCopies)
+	assert.Equal(t, false, Get().SeacastSegmentsOnly(), "segments only with whole copies")
 }
 
 func TestValidateNetworkFlags(t *testing.T) {

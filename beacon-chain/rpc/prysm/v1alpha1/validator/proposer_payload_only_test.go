@@ -31,9 +31,9 @@ func fallbackCount(t *testing.T, reason string) float64 {
 }
 
 // TestPublishPQEnvelopeSegments: the PQ publish call sends a PQ envelope as the Gloas call sends a
-// Gloas one. With --seacast-payload-only it sends the segments and not the whole envelope, and falls
-// back to the whole envelope, counted under the reason, when the segments cannot go out. Without
-// payload-only it sends the whole envelope and the segments beside it.
+// Gloas one. By default it sends the segments and not the whole envelope, and falls back to the
+// whole envelope, counted under the reason, when the segments cannot go out. With
+// --seacast-whole-copies it sends the whole envelope and the segments beside it.
 func TestPublishPQEnvelopeSegments(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
 	cfg := params.BeaconConfig().Copy()
@@ -60,8 +60,8 @@ func TestPublishPQEnvelopeSegments(t *testing.T) {
 		waitForEnvelopeImport(t, receiver)
 	}
 
-	t.Run("payload-only: segments, not the whole envelope", func(t *testing.T) {
-		reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true, SeacastPayloadOnly: true})
+	t.Run("segments only: segments, not the whole envelope", func(t *testing.T) {
+		reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true})
 		defer reset()
 		b := &mockp2p.MockBroadcaster{}
 		signed := envelope()
@@ -73,8 +73,8 @@ func TestPublishPQEnvelopeSegments(t *testing.T) {
 		require.Equal(t, 0, b.NumMessages(), "whole envelope broadcast")
 	})
 
-	t.Run("payload-only: falls back to the whole envelope", func(t *testing.T) {
-		reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true, SeacastPayloadOnly: true})
+	t.Run("segments only: falls back to the whole envelope", func(t *testing.T) {
+		reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true})
 		defer reset()
 		before := fallbackCount(t, fallbackNoPeers)
 		b := &mockp2p.MockBroadcaster{SegmentsErr: p2p.ErrSegmentsNoPeers}
@@ -83,8 +83,8 @@ func TestPublishPQEnvelopeSegments(t *testing.T) {
 		require.Equal(t, before+1, fallbackCount(t, fallbackNoPeers))
 	})
 
-	t.Run("without payload-only: the whole envelope, and the segments beside it", func(t *testing.T) {
-		reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true})
+	t.Run("with whole copies: the whole envelope, and the segments beside it", func(t *testing.T) {
+		reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true, SeacastWholeCopies: true})
 		defer reset()
 		b := &mockp2p.MockBroadcaster{}
 		publish(t, b, envelope())
@@ -98,8 +98,8 @@ func TestPublishPQEnvelopeSegments(t *testing.T) {
 	})
 }
 
-// TestPublishPayloadOnly: with --seacast-payload-only the proposer sends the envelope's segments
-// and not the whole envelope. Each reason the segments cannot go out sends the whole envelope,
+// TestPublishPayloadOnly: by default the proposer sends the envelope's segments and not the whole
+// envelope. Each reason the segments cannot go out sends the whole envelope,
 // moves the counter under the reason and logs the slot, the block root and the reason; a whole
 // envelope that also fails fails the call and moves the counter under fallback-failed.
 func TestPublishPayloadOnly(t *testing.T) {
@@ -107,7 +107,7 @@ func TestPublishPayloadOnly(t *testing.T) {
 	cfg := params.BeaconConfig().Copy()
 	cfg.GloasForkEpoch = 0
 	params.OverrideBeaconConfig(cfg)
-	reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true, SeacastPayloadOnly: true})
+	reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true})
 	defer reset()
 
 	root := bytesutil.PadTo([]byte{0xab, 0xcd, 0xef}, 32)

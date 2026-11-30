@@ -276,8 +276,8 @@ func (s *Service) acceptOpenSegment(ctx context.Context, a segmentArrival) (segm
 	// starts here rather than at the delivery of this segment, which the router may still drop
 	// (a full subscription buffer, its own admission check after validation).
 	s.segmentWork.Go(func() { s.importReassembledEnvelope(envelope, envelopeFields(ro)) })
-	if !features.Get().SeacastPayloadOnly {
-		// Without payload-only, peers without segments still take the payload on the envelope
+	if !features.Get().SeacastSegmentsOnly() {
+		// With whole copies, peers without segments still take the payload on the envelope
 		// topic. The seen mark keeps this node from forwarding a whole copy it receives later, so
 		// it relays the envelope once now, as develop forwards one it accepts.
 		s.segmentWork.Go(func() {

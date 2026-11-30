@@ -163,11 +163,12 @@ var (
 		Usage: "The node's uplink in Mbps, which sizes the segment topic's send window and push budget. " +
 			"Required with --enable-segmented-payload-gossip.",
 	}
-	SeacastPayloadOnly = &cli.BoolFlag{
-		Name: "seacast-payload-only",
-		Usage: "Sends a published execution payload envelope as segments only, without the whole envelope, " +
-			"falling back to the whole envelope when the segments cannot go out; and does not rebroadcast a " +
-			"queued envelope whole. For networks whose nodes all reassemble segments. " +
+	SeacastWholeCopies = &cli.BoolFlag{
+		Name: "seacast-whole-copies",
+		Usage: "Also sends each published execution payload envelope whole, beside its segments, relays a " +
+			"reassembled envelope whole once, and rebroadcasts a queued envelope whole. For networks where " +
+			"some nodes do not reassemble segments. Without it, a node with the segment path sends envelopes " +
+			"as segments only, falling back to the whole envelope when the segments cannot go out. " +
 			"Requires --enable-segmented-payload-gossip.",
 	}
 	EnableLightClient = &cli.BoolFlag{
@@ -323,7 +324,7 @@ var BeaconChainFlags = combinedFlags([]cli.Flag{
 	EnableLightClient,
 	EnableSegmentedPayloadGossip,
 	SeacastUplinkMbps,
-	SeacastPayloadOnly,
+	SeacastWholeCopies,
 	BlobSaveFsync,
 	DisableQUIC,
 	EnableDiscoveryReboot,

@@ -63,7 +63,7 @@ func (s *Service) processPendingPayloadEnvelope(ctx context.Context, root [32]by
 			continue
 		}
 		s.setSeenPayloadEnvelope(root, env.BuilderIndex())
-		if features.Get().SeacastPayloadOnly {
+		if features.Get().SeacastSegmentsOnly() {
 			// The segment path carries the payload, Gloas's and the PQ fork's alike, so the whole
 			// envelope stays off the network.
 			continue

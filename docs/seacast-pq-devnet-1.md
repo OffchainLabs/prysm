@@ -75,26 +75,36 @@ path changes:
 5. **With the segment path off, the pending queue behaves as `pq-devnet-0`'s does.** The first well-formed entry
    decides the gossip path's slot check for its root, and the first entry the map yields decides its pruning.
    `develop`'s code did the same.
-6. **`--seacast-payload-only` keeps every envelope off the network, Gloas and PQ alike.** The segment path carries
-   both types (below), so the pending queue rebroadcasts no envelope whole under the switch, as on `develop`.
+6. **With the segment path, no envelope goes out whole, Gloas or PQ, unless `--seacast-whole-copies` asks for it.** The
+   segment path carries both types (below), so the pending queue rebroadcasts no envelope whole by default.
 
 ## The PQ envelope on the segment path
 
 On `pq-devnet-0` the PQ fork is active from genesis, so every envelope is a `SignedExecutionPayloadEnvelopePQ`.
 SEACAST carries it as it carries a Gloas one:
 
-- **Publishing.** `PublishExecutionPayloadEnvelopeContentsPQ` sends the envelope the way the Gloas call does: with
-  `--seacast-payload-only` as segments only, falling back to the whole envelope for the same reasons and with the same
-  counter; without it, the whole envelope and its segments beside it. `SegmentMessagesForEnvelope` segments either
+- **Publishing.** `PublishExecutionPayloadEnvelopeContentsPQ` sends the envelope the way the Gloas call does: as
+  segments only by default, falling back to the whole envelope for the same reasons and with the same counter; with
+  `--seacast-whole-copies`, the whole envelope and its segments beside it. `SegmentMessagesForEnvelope` segments either
   type from its own SSZ encoding.
 - **Reassembling.** A completed group decodes as the envelope of the segment topic's fork: the topic's digest gives
   the fork's epoch, and the envelope topic's type at that epoch is the one decoded (PQ from `PQ_FORK_EPOCH`, Gloas
   before it). The type follows the digest, not the node's clock, so a group published just before a fork boundary
   decodes as its own fork's envelope. Bytes that don't decode as that type are rejected.
 - **Unchanged.** The segment topic, its message ids, the first-seen authority and the router's payload type carry
-  bytes and don't depend on the envelope's type. The envelope's own checks, its import and the relay without
-  payload-only are `pq-devnet-0`'s, which take either type.
+  bytes and don't depend on the envelope's type. The envelope's own checks, its import and the relay with whole
+  copies are `pq-devnet-0`'s, which take either type.
 
 Tests: `TestSegmentMessagesForEnvelopePQ`, `TestSegmentValidatorTypeFollowsTheDigest`,
 `TestPublishPQEnvelopeSegments` and `TestPendingPQEnvelopeRebroadcast`. Two controls in them: a Gloas envelope on the
-Gloas fork's topic, and a PQ envelope's rebroadcast without payload-only.
+Gloas fork's topic, and a PQ envelope's rebroadcast with whole copies.
+
+## Segments only by default
+
+With `--enable-segmented-payload-gossip`, a node sends envelopes as segments only, falling back to the whole
+envelope when the segments cannot go out. `--seacast-whole-copies` restores the mixed mode for networks where some
+nodes do not reassemble segments: the proposer also sends the whole envelope, a node that reassembles an envelope
+relays it whole once, and the pending queue rebroadcasts it whole. The earlier `--seacast-payload-only` switch, which
+made segments only an opt-in, is gone on this branch; `seacast-devnet-clean` keeps it. Tests:
+`TestConfigureBeaconChain_SeacastWholeCopies`, and the publish, relay and rebroadcast tests above, each run in both
+modes.

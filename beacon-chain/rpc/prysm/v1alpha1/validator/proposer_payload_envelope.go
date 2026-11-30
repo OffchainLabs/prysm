@@ -34,9 +34,9 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-// envelopeFallbackCounter counts the payload-only publishes (--seacast-payload-only) that sent the
-// whole envelope, by the reason the segments did not go out, and under fallback-failed those whose
-// whole envelope also failed.
+// envelopeFallbackCounter counts the segments-only publishes (the default with the segment path)
+// that sent the whole envelope, by the reason the segments did not go out, and under
+// fallback-failed those whose whole envelope also failed.
 var envelopeFallbackCounter = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "execution_payload_segment_fallback_total",
 	Help: "Payload-only publishes that sent the whole execution payload envelope, by reason; fallback-failed counts those whose whole envelope also failed.",
@@ -231,7 +231,7 @@ func (vs *Server) PublishExecutionPayloadEnvelopeV2(
 		}
 	}
 
-	payloadOnly := features.Get().SeacastPayloadOnly
+	payloadOnly := features.Get().SeacastSegmentsOnly()
 	if payloadOnly {
 		if err := vs.publishPayloadOnly(ctx, log, signed, beaconBlockRoot); err != nil {
 			return nil, status.Errorf(codes.Internal, "failed to broadcast execution payload envelope: %v", err)
@@ -450,7 +450,7 @@ func (vs *Server) publishEnvelopeSegments(
 	log.WithField("segments", len(segs)).Debug("Broadcast execution payload segments")
 }
 
-// The reasons a payload-only publish falls back to the whole envelope, and the counter's label for
+// The reasons a segments-only publish falls back to the whole envelope, and the counter's label for
 // a fallback that also failed.
 const (
 	fallbackSegmentError = "segment-error" // the envelope could not be segmented
@@ -460,11 +460,11 @@ const (
 	fallbackFailed       = "fallback-failed"
 )
 
-// publishPayloadOnly sends the envelope, a Gloas or a PQ one, as segments only
-// (--seacast-payload-only). It runs on the RPC path, so that when the segments cannot go out the
-// whole envelope still can before the call returns. Each fallback is logged with the slot, the
-// block root and the reason, and counted under the reason; a whole envelope that also fails is
-// counted under fallback-failed and its error returned.
+// publishPayloadOnly sends the envelope, a Gloas or a PQ one, as segments only (the default with the
+// segment path, unless --seacast-whole-copies). It runs on the RPC path, so that when the segments
+// cannot go out the whole envelope still can before the call returns. Each fallback is logged with
+// the slot, the block root and the reason, and counted under the reason; a whole envelope that also
+// fails is counted under fallback-failed and its error returned.
 func (vs *Server) publishPayloadOnly(
 	ctx context.Context,
 	log *logrus.Entry,

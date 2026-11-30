@@ -43,7 +43,7 @@ type Flags struct {
 	EnableQUIC                          bool // EnableQUIC specifies whether to enable QUIC transport for libp2p.
 	EnableSegmentedPayloadGossip        bool // EnableSegmentedPayloadGossip publishes and reassembles execution payload envelopes as gossip segments.
 	SeacastUplinkMbps                   int  // SeacastUplinkMbps is the node's uplink, which sizes the segment path's send window and push budget.
-	SeacastPayloadOnly                  bool // SeacastPayloadOnly sends a published or queued envelope as segments only, never whole, unless segmenting fails.
+	SeacastWholeCopies                  bool // SeacastWholeCopies sends envelopes whole beside their segments, for networks where some nodes do not reassemble them.
 	WriteWalletPasswordOnWebOnboarding  bool // WriteWalletPasswordOnWebOnboarding writes the password to disk after Prysm web signup.
 	EnableDoppelGanger                  bool // EnableDoppelGanger enables doppelganger protection on startup for the validator.
 	EnableHistoricalSpaceRepresentation bool // EnableHistoricalSpaceRepresentation enables the saving of registry validators in separate buckets to save space
@@ -109,6 +109,12 @@ type Flags struct {
 var featureConfig atomic.Pointer[Flags]
 
 // Get retrieves feature config.
+// SeacastSegmentsOnly reports whether this node sends execution payload envelopes as segments only:
+// it has the segment path and was not asked for whole copies beside the segments.
+func (c *Flags) SeacastSegmentsOnly() bool {
+	return c.EnableSegmentedPayloadGossip && !c.SeacastWholeCopies
+}
+
 func Get() *Flags {
 	if c := featureConfig.Load(); c != nil {
 		return c
@@ -263,12 +269,12 @@ func ConfigureBeaconChain(ctx *cli.Context) error {
 	if ctx.IsSet(SeacastUplinkMbps.Name) {
 		cfg.SeacastUplinkMbps = ctx.Int(SeacastUplinkMbps.Name)
 	}
-	if ctx.Bool(SeacastPayloadOnly.Name) {
+	if ctx.Bool(SeacastWholeCopies.Name) {
 		if !cfg.EnableSegmentedPayloadGossip {
-			return fmt.Errorf("--%s requires --%s", SeacastPayloadOnly.Name, EnableSegmentedPayloadGossip.Name)
+			return fmt.Errorf("--%s requires --%s", SeacastWholeCopies.Name, EnableSegmentedPayloadGossip.Name)
 		}
-		logEnabled(SeacastPayloadOnly)
-		cfg.SeacastPayloadOnly = true
+		logEnabled(SeacastWholeCopies)
+		cfg.SeacastWholeCopies = true
 	}
 	if ctx.Bool(EnableLightClient.Name) {
 		logEnabled(EnableLightClient)

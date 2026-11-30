@@ -120,11 +120,11 @@ func (vs *Server) PublishExecutionPayloadEnvelopeContentsPQ(ctx context.Context,
 			log.WithError(err).Error("Failed to broadcast PQ data column sidecars")
 		}
 	}
-	// SEACAST carries a PQ envelope's payload as it carries a Gloas one's: as segments only with
-	// --seacast-payload-only, otherwise the whole envelope with its segments beside it, sent off the
-	// call's path while the envelope is imported.
+	// SEACAST carries a PQ envelope's payload as it carries a Gloas one's: as segments only by default,
+	// or with --seacast-whole-copies (or without the segment path) the whole envelope with its segments
+	// beside it, sent off the call's path while the envelope is imported.
 	plog := log.WithField("slot", req.Message.Payload.SlotNumber)
-	if features.Get().SeacastPayloadOnly {
+	if features.Get().SeacastSegmentsOnly() {
 		if err := vs.publishPayloadOnly(ctx, plog, req, bytesutil.ToBytes32(req.Message.BeaconBlockRoot)); err != nil {
 			return status.Errorf(codes.Internal, "Could not broadcast envelope: %v", err)
 		}

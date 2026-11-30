@@ -17,13 +17,13 @@ import (
 )
 
 // TestPendingEnvelopeRebroadcast: the pending queue rebroadcasts an envelope whole once it imports
-// it, and with --seacast-payload-only it does not, since the whole envelope is what the switch
-// keeps off the network.
+// it with --seacast-whole-copies, and by default it does not, since segments only keep the whole
+// envelope off the network.
 func TestPendingEnvelopeRebroadcast(t *testing.T) {
 	notSeen := errors.New("block not seen")
 	for _, only := range []bool{false, true} {
-		t.Run(fmt.Sprintf("payload-only=%v", only), func(t *testing.T) {
-			reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true, SeacastPayloadOnly: only})
+		t.Run(fmt.Sprintf("segments-only=%v", only), func(t *testing.T) {
+			reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true, SeacastWholeCopies: !only})
 			defer reset()
 			n := newSegmentNode(t, 1, mockExecutionPayloadEnvelopeVerifier{errBlockRootSeen: notSeen})
 			env, root := n.block(t, 1)
@@ -57,11 +57,11 @@ func pqEnvelopeOf(env *ethpb.SignedExecutionPayloadEnvelope) *ethpb.SignedExecut
 
 // TestPendingPQEnvelopeRebroadcast: the segment path carries PQ envelopes as it carries Gloas ones,
 // so the pending queue treats them alike: it rebroadcasts a PQ envelope whole once it imports it,
-// and with --seacast-payload-only it does not.
+// with --seacast-whole-copies, and by default it does not.
 func TestPendingPQEnvelopeRebroadcast(t *testing.T) {
 	for _, only := range []bool{false, true} {
-		t.Run(fmt.Sprintf("payload-only=%v", only), func(t *testing.T) {
-			reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true, SeacastPayloadOnly: only})
+		t.Run(fmt.Sprintf("segments-only=%v", only), func(t *testing.T) {
+			reset := features.InitWithReset(&features.Flags{EnableSegmentedPayloadGossip: true, SeacastWholeCopies: !only})
 			defer reset()
 			n := newSegmentNode(t, 1, mockExecutionPayloadEnvelopeVerifier{})
 			env, root := n.block(t, 1)
