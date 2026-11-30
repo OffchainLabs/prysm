@@ -71,7 +71,7 @@ func (m *mockEnvelopeVerifier) VerifyExecutionRequestsRoot(_ interfaces.ROExecut
 }
 func (*mockEnvelopeVerifier) VerifyExecutionRequestsLimits() error { return nil }
 func (*mockEnvelopeVerifier) VerifyWithdrawalsLimit() error        { return nil }
-func (*mockEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ func() (uint64, error)) error {
+func (*mockEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ uint64, _ bool) error {
 	return nil
 }
 func (m *mockEnvelopeVerifier) VerifySignature(_ context.Context, _ state.ReadOnlyBeaconState) error {

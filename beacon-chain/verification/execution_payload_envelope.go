@@ -30,7 +30,7 @@ type ExecutionPayloadEnvelopeVerifier interface {
 	VerifyExecutionRequestsRoot(interfaces.ROExecutionPayloadBid) error
 	VerifyExecutionRequestsLimits() error
 	VerifyWithdrawalsLimit() error
-	VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit func() (uint64, error)) error
+	VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit uint64, parentKnown bool) error
 	VerifySignature(context.Context, state.ReadOnlyBeaconState) error
 	VerifySignatureWithPubkey(pubkey [fieldparams.BLSPubkeyLength]byte, genesisValidatorsRoot [32]byte) error
 	SatisfyRequirement(Requirement)
@@ -224,7 +224,7 @@ func (v *EnvelopeVerifier) VerifyWithdrawalsLimit() (err error) {
 	return nil
 }
 
-func (v *EnvelopeVerifier) VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit func() (uint64, error)) (err error) {
+func (v *EnvelopeVerifier) VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit uint64, parentKnown bool) (err error) {
 	defer v.record(RequireTransactionsLimitValid, &err)
 	env, err := v.e.Envelope()
 	if err != nil {
@@ -243,8 +243,8 @@ func (v *EnvelopeVerifier) VerifyTransactionsLimit(bid interfaces.ROExecutionPay
 	}
 	count := uint64(p.Transactions.Len())
 	maxGasLimit := bid.GasLimit()
-	if parent, err := parentGasLimit(); err == nil {
-		maxGasLimit = parent + max(parent/1024, 1) - 1
+	if parentKnown {
+		maxGasLimit = parentGasLimit + max(parentGasLimit/1024, 1) - 1
 	}
 	limit := maxGasLimit / params.BeaconConfig().MinTransactionGas
 	if count > limit {

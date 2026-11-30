@@ -300,7 +300,7 @@ func (m *mockExecutionPayloadEnvelopeVerifier) VerifyWithdrawalsLimit() error {
 	return m.errWithdrawalsLimit
 }
 
-func (m *mockExecutionPayloadEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ func() (uint64, error)) error {
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ uint64, _ bool) error {
 	return m.errTransactionsLimit
 }
 
@@ -365,7 +365,7 @@ func (r *recordingEnvelopeVerifier) VerifyWithdrawalsLimit() error {
 	return nil
 }
 
-func (r *recordingEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ func() (uint64, error)) error {
+func (r *recordingEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ uint64, _ bool) error {
 	r.recorded[verification.RequireTransactionsLimitValid] = true
 	return nil
 }

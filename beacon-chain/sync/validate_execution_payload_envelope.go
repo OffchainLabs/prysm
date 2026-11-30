@@ -132,9 +132,8 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 		return pubsub.ValidationReject, err
 	}
 	// [REJECT] The number of transactions is within the limit implied by the parent payload's gas limit.
-	if err := v.VerifyTransactionsLimit(bid, func() (uint64, error) {
-		return s.cfg.chain.GasLimit(block.Block().ParentRoot(), bid.ParentBlockHash())
-	}); err != nil {
+	parentGasLimit, err := s.cfg.chain.GasLimit(block.Block().ParentRoot(), bid.ParentBlockHash())
+	if err := v.VerifyTransactionsLimit(bid, parentGasLimit, err == nil); err != nil {
 		return pubsub.ValidationReject, err
 	}
 

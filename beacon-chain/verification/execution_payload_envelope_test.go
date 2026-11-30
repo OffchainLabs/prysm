@@ -2,7 +2,6 @@ package verification
 
 import (
 	"bytes"
-	"errors"
 	"testing"
 
 	ssz "github.com/OffchainLabs/methodical-ssz/ssz"
@@ -219,8 +218,6 @@ func TestEnvelopeVerifier_VerifyTransactionsLimit(t *testing.T) {
 	parentGasLimit := 4 * 1024 * minGas
 	parentLimit := (parentGasLimit + parentGasLimit/1024 - 1) / minGas
 	require.Equal(t, uint64(4099), parentLimit)
-	known := func() (uint64, error) { return parentGasLimit, nil }
-	unknown := func() (uint64, error) { return 0, errors.New("no full ancestor") }
 
 	newVerifier := func(t *testing.T, count uint64) *EnvelopeVerifier {
 		txs, err := enginev1.NewProgressiveTransactionList(make([][]byte, count))
@@ -233,19 +230,19 @@ func TestEnvelopeVerifier_VerifyTransactionsLimit(t *testing.T) {
 	}
 
 	t.Run("at parent limit", func(t *testing.T) {
-		require.NoError(t, newVerifier(t, parentLimit).VerifyTransactionsLimit(bid, known))
+		require.NoError(t, newVerifier(t, parentLimit).VerifyTransactionsLimit(bid, parentGasLimit, true))
 	})
 
 	t.Run("over parent limit", func(t *testing.T) {
-		require.ErrorIs(t, newVerifier(t, parentLimit+1).VerifyTransactionsLimit(bid, known), ErrTooManyTransactions)
+		require.ErrorIs(t, newVerifier(t, parentLimit+1).VerifyTransactionsLimit(bid, parentGasLimit, true), ErrTooManyTransactions)
 	})
 
 	t.Run("unknown parent at bid limit", func(t *testing.T) {
-		require.NoError(t, newVerifier(t, bidLimit).VerifyTransactionsLimit(bid, unknown))
+		require.NoError(t, newVerifier(t, bidLimit).VerifyTransactionsLimit(bid, 0, false))
 	})
 
 	t.Run("unknown parent over bid limit", func(t *testing.T) {
-		require.ErrorIs(t, newVerifier(t, bidLimit+1).VerifyTransactionsLimit(bid, unknown), ErrTooManyTransactions)
+		require.ErrorIs(t, newVerifier(t, bidLimit+1).VerifyTransactionsLimit(bid, 0, false), ErrTooManyTransactions)
 	})
 }
 
