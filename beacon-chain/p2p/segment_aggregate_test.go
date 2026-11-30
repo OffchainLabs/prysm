@@ -152,7 +152,7 @@ func testAggregatePQ(bits, salt byte) *ethpb.SignedAggregateAttestationAndProofP
 }
 
 // aggregateNoted is the hook's lines of an aggregate group's first noting.
-func aggregateNoted(hook *logTest.Hook) []*logrus.Entry {
+func aggregateNoted(t *testing.T, hook *logTest.Hook) []*logrus.Entry {
 	var lines []*logrus.Entry
 	for _, e := range hook.AllEntries() {
 		require.NotEqual(t, segmentGroupNoted, e.Message, "an aggregate group logged as a payload's")
@@ -194,9 +194,9 @@ func TestAggregateGroupSeen(t *testing.T) {
 	require.Equal(t, false, svc.AggregateGroupOpenable(g1, nil), "a claimless chunk of an unknown group")
 	require.Equal(t, true, svc.AggregateGroupOpenable(g1, claimBest), "a chunk with the claim")
 	svc.AggregateGroupSeen(g1, topic, claimBest, 26, 13, from)
-	require.Equal(t, 1, len(aggregateNoted(hook)))
+	require.Equal(t, 1, len(aggregateNoted(t, hook)))
 	svc.AggregateGroupSeen(g1, topic, claimBest, 26, 13, peer.ID("t-other"))
-	lines := aggregateNoted(hook)
+	lines := aggregateNoted(t, hook)
 	require.Equal(t, 1, len(lines), "lines after the second noting")
 	e := lines[0]
 	require.Equal(t, logrus.InfoLevel, e.Level)
