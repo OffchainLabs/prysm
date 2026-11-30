@@ -104,6 +104,84 @@ func TestFirstSeenAdmitsTwoGroupsPerSlot(t *testing.T) {
 	})
 }
 
+// The aggregates' admission, as pq-silver f06eaec1c2 admits groups (host.rs:74-112): the
+// first 64 groups of a wall slot are admitted and the 65th is refused (ErrFirstSeenConflict, which
+// a validator maps to Ignore: no fault of the sender), and our own group is admitted whatever the
+// slot holds (Admit). A group admitted in a slot is found in every retained slot, as Silver's
+// slot_of finds it in its ring, so a group admitted in slot s and met again in s+1 is admitted there
+// without taking a place, even with all of s+1's places taken. Today's NewFirstSeen looks in the
+// current slot only, and refuses it there: the control.
+func TestFirstSeenNAdmitsPerSlotAndAcrossSlots(t *testing.T) {
+	var ds []*segments.Descriptor
+	var ids [][]byte
+	for i := range 200 {
+		d, id, _ := groupFor(t, []byte{byte(i), byte(i >> 8), 0xA7})
+		ds, ids = append(ds, d), append(ids, id)
+	}
+	auth := func(f *FirstSeenAuthenticator, i int) error { return f.AuthenticateDescriptor(ds[i], ids[i]) }
+
+	t.Run("the 65th new group of a slot is refused, our own 65th admitted", func(t *testing.T) {
+		f := NewFirstSeenN(fixedSlot(testSlot), 64)
+		for i := range 64 {
+			require.NoError(t, auth(f, i), "group %d", i)
+		}
+		require.ErrorIs(t, auth(f, 64), ErrFirstSeenConflict)
+		f.Admit(ids[65])
+		require.NoError(t, auth(f, 65), "our own group, admitted beyond the slot's places")
+		require.NoError(t, auth(f, 0), "an admitted group again")
+		require.ErrorIs(t, auth(f, 64), ErrFirstSeenConflict, "the refused group again")
+	})
+
+	t.Run("a group admitted in slot s is admitted in s+1 without a place", func(t *testing.T) {
+		current := testSlot
+		f := NewFirstSeenN(func() primitives.Slot { return current }, 64)
+		require.NoError(t, auth(f, 0))
+		current = testSlot + 1
+		for i := 1; i <= 64; i++ {
+			require.NoError(t, auth(f, i), "group %d", i)
+		}
+		require.NoError(t, auth(f, 0), "the group of slot s, met again in s+1")
+		require.ErrorIs(t, auth(f, 65), ErrFirstSeenConflict)
+
+		current = testSlot
+		today := NewFirstSeen(func() primitives.Slot { return current })
+		require.NoError(t, today.AuthenticateDescriptor(ds[0], ids[0]))
+		current = testSlot + 1
+		require.NoError(t, today.AuthenticateDescriptor(ds[1], ids[1]))
+		require.NoError(t, today.AuthenticateDescriptor(ds[2], ids[2]))
+		require.ErrorIs(t, today.AuthenticateDescriptor(ds[0], ids[0]), ErrFirstSeenConflict,
+			"today's NewFirstSeen looks in the current slot only")
+	})
+
+	t.Run("a group past the retained slots takes a place again", func(t *testing.T) {
+		current := testSlot
+		f := NewFirstSeenN(func() primitives.Slot { return current }, 64)
+		require.NoError(t, auth(f, 0))
+		current = testSlot + SlotRetention
+		for i := 1; i <= 64; i++ {
+			require.NoError(t, auth(f, i))
+		}
+		require.NoError(t, auth(f, 0), "slot s is still retained at s+SlotRetention")
+		current = testSlot + SlotRetention + 1
+		for i := 100; i < 164; i++ {
+			require.NoError(t, auth(f, i))
+		}
+		require.ErrorIs(t, auth(f, 0), ErrFirstSeenConflict, "slot s is no longer retained")
+	})
+
+	t.Run("the table stays bounded as slots advance", func(t *testing.T) {
+		current := testSlot
+		f := NewFirstSeenN(func() primitives.Slot { return current }, 64)
+		for s := range 20 {
+			current = testSlot + primitives.Slot(s)
+			for i := range 100 {
+				_ = auth(f, (s*7+i)%len(ds))
+			}
+			require.Equal(t, true, f.Len() <= int(SlotRetention)+1, "at most SlotRetention+1 slots retained")
+		}
+	})
+}
+
 // TestEndToEndWithReassembler drives the receive path: wire bytes in, authenticated group out,
 // original message rebuilt.
 func TestEndToEndWithReassembler(t *testing.T) {

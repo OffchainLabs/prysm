@@ -65,13 +65,15 @@ func (s *aggregateTypeScene) write(t *testing.T, i int, p peer.ID) []byte {
 }
 
 // The group's record: until it is open the type places no root (so the binding takes an unseen root
-// for the payload's), and once open it answers with the group's topic, count, threshold and the
-// claim's slot.
+// for the payload's), and once open it answers with the group's topic, count, threshold and slot.
+// The slot is the wall slot of the group's first chunk (as Silver opens a group), here the
+// clock's 40, not the claim's 33.
 func TestAggregateTypeRecord(t *testing.T) {
 	v := loadAggregateVectors(t)
 	frames := vectorFrames(t, v)
 	root := string(frames[0][:32])
-	typ := segmentgossip.NewAggregateType(segmentgossip.AggregateConfig{Topics: []string{v.Topic}, UplinkMbps: 50})
+	typ := segmentgossip.NewAggregateType(segmentgossip.AggregateConfig{Topics: []string{v.Topic}, UplinkMbps: 50,
+		CurrentSlot: func() uint64 { return 40 }})
 	_, ok := typ.TopicOf(root)
 	require.Equal(t, false, ok)
 	_, ok = typ.SlotOf(root)
@@ -86,7 +88,8 @@ func TestAggregateTypeRecord(t *testing.T) {
 	require.Equal(t, v.K, typ.Threshold(root))
 	slot, ok := typ.SlotOf(root)
 	require.Equal(t, true, ok)
-	require.Equal(t, v.Input.Slot, slot)
+	require.Equal(t, uint64(40), slot)
+	require.NotEqual(t, v.Input.Slot, slot)
 	_, ok = typ.TopicOf(string(frames[0][1:33]))
 	require.Equal(t, false, ok, "a root never opened placed")
 }

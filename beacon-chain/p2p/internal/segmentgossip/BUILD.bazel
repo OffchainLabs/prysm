@@ -34,6 +34,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "aggregateclaim_test.go",
+        "aggregateexpiry_test.go",
         "aggregateframe_test.go",
         "aggregatemsgid_test.go",
         "aggregaterule_test.go",
