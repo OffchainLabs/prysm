@@ -176,8 +176,10 @@ func (s *Service) BroadcastAggregateSegments(ctx context.Context, signed *ethpb.
 	}
 	slot, _ := t.SlotOf(root)
 	votes, _ := t.Votes(root)
+	// The descriptor's root is what Silver's "seacast: aggregate from segments" names a group by.
 	log.WithFields(logrus.Fields{
 		"group":      fmt.Sprintf("%#x", segs[0].Group),
+		"root":       fmt.Sprintf("%#x", d.Root),
 		"slot":       slot,
 		"k":          threshold,
 		"n":          count,
