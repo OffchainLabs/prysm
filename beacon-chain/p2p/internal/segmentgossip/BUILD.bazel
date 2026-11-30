@@ -4,8 +4,10 @@ go_library(
     name = "go_default_library",
     srcs = [
         "aggregateclaim.go",
+        "aggregatedecode.go",
         "aggregateframe.go",
         "aggregatemsgid.go",
+        "aggregaterule.go",
         "aggregatetype.go",
         "msgid.go",
         "payloadtype.go",

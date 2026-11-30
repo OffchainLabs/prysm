@@ -729,6 +729,7 @@ func (b *nodeBinding) decoded(tok core.Token, res core.DecodeResult) {
 	if b.decodeDone { // installed, not stale (EvDecodeDone)
 		b.ctr.CellsRebuilt.Add(int64(rebuilt))
 	}
+	b.release() // the writes put off of the groups the decode let go (SeacastReleasing)
 	b.after()
 }
 

@@ -28,6 +28,22 @@ type SeacastAttaching interface {
 	SeacastTold(root string, p peer.ID)
 }
 
+// SeacastPutOff is a write an attaching type put off: chunk Index of Root's group to Peer.
+type SeacastPutOff struct {
+	Root  string
+	Index uint32
+	Peer  peer.ID
+}
+
+// SeacastReleasing is an attaching type that gives back the writes it put off once it lets their
+// group go. A type lets a group go in a level 2 (Decoder), its own group's or another's of the same
+// rank, so the node asks after each decode's result.
+type SeacastReleasing interface {
+	// SeacastReleased is the writes put off of the groups the type let go since the last call, each
+	// once. Router goroutine.
+	SeacastReleased() []SeacastPutOff
+}
+
 // nodeAttaching is g's type where it attaches (SeacastAttaching), with g's root.
 func (gs *GossipSubRouter) nodeAttaching(g core.GroupID) (SeacastAttaching, string) {
 	A, ok := gs.nodeObjectType(g.Type()).(SeacastAttaching)
@@ -45,5 +61,29 @@ func (gs *GossipSubRouter) nodeAttaching(g core.GroupID) (SeacastAttaching, stri
 func (gs *GossipSubRouter) nodeTold(g core.GroupID, p peer.ID) {
 	if A, root := gs.nodeAttaching(g); A != nil {
 		A.SeacastTold(root, p)
+	}
+}
+
+// release makes the writes the path's types gave back (SeacastReleasing): each enters its peer's
+// queue as the chunk the store holds now, and passes the write-time hook again. A write whose chunk
+// left the store, or whose peer's link is gone, is dropped. Router goroutine.
+func (b *nodeBinding) release() {
+	for _, t := range b.gs.nodeTypeIDs() {
+		R, ok := b.gs.nodeObjectType(t).(SeacastReleasing)
+		if !ok {
+			continue
+		}
+		for _, w := range R.SeacastReleased() {
+			g, ok := seacastGroupIDOf(t, w.Root)
+			if !ok {
+				continue
+			}
+			c, held := b.Get(g, w.Index)
+			l, up := b.links[w.Peer]
+			if !held || !up {
+				continue
+			}
+			b.w.Enqueue(l.End(), core.Entry{Lane: core.LaneNormal, Items: []core.EntryItem{{Msg: c}}})
+		}
 	}
 }
