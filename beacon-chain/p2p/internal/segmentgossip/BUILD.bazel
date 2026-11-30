@@ -3,6 +3,7 @@ load("@prysm//tools/go:def.bzl", "go_library", "go_test")
 go_library(
     name = "go_default_library",
     srcs = [
+        "aggregateclaim.go",
         "msgid.go",
         "payloadtype.go",
         "routeropts.go",
@@ -13,6 +14,7 @@ go_library(
     visibility = ["//beacon-chain/p2p:__subpackages__"],
     deps = [
         "//beacon-chain/p2p/encoder:go_default_library",
+        "//config/fieldparams:go_default_library",
         "//config/params:go_default_library",
         "//container/segments:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
