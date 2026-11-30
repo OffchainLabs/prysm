@@ -22,10 +22,12 @@ go_test(
     name = "go_default_test",
     size = "small",
     srcs = [
+        "aggregate_test.go",
         "bench_test.go",
         "publish_test.go",
         "segmentauth_test.go",
     ],
+    data = ["//beacon-chain/p2p/internal/segmentgossip:aggregate_vectors"],
     embed = [":go_default_library"],
     deps = [
         "//config/fieldparams:go_default_library",

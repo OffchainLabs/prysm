@@ -29,6 +29,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "aggregateclaim_test.go",
+        "aggregateframe_test.go",
         "aggregatevectors_test.go",
         "msgid_test.go",
         "seacast_test.go",
@@ -37,9 +38,19 @@ go_test(
     embed = [":go_default_library"],
     deps = [
         "//consensus-types/primitives:go_default_library",
+        "//container/segments:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
         "//testing/require:go_default_library",
+        "@com_github_golang_snappy//:go_default_library",
         "@com_github_libp2p_go_libp2p_pubsub//:go_default_library",
         "@com_github_prysmaticlabs_go_bitfield//:go_default_library",
     ],
+)
+
+# The aggregate vectors, for the tests of other packages that build or read the aggregate's group
+# (segmentauth, sync).
+filegroup(
+    name = "aggregate_vectors",
+    srcs = glob(["testdata/aggregate_vectors_*.json"]),
+    visibility = ["//beacon-chain:__subpackages__"],
 )

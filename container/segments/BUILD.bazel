@@ -25,6 +25,7 @@ go_test(
     name = "go_default_test",
     size = "small",
     srcs = [
+        "attached_test.go",
         "codec_test.go",
         "context_test.go",
         "gf256_test.go",
