@@ -3,7 +3,6 @@ package segmentgossip
 import (
 	"bytes"
 	"cmp"
-	"encoding/binary"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -25,15 +24,24 @@ type AggregateConfig struct {
 	UplinkMbps int
 	// Rule is the rule the node holds groups back by (aggregaterule.go); empty is Silver's.
 	Rule AggregateRule
+	// CurrentSlot is the node's clock, which keys a group before the type's first advance; nil reads
+	// slot 0.
+	CurrentSlot func() uint64
 }
 
-// aggregatePutOffs is the most writes put off of a held group, as Silver's DEFERRED
-// (crates/gossip/src/handler/seacast/store.rs:34).
-const aggregatePutOffs = 1024
+const (
+	// aggregatePutOffs is the most writes put off of a held group, as Silver's DEFERRED
+	// (crates/gossip/src/handler/seacast/store.rs:34).
+	aggregatePutOffs = 1024
+	// aggregateFreedKeys is how many freed groups' keys the type keeps, so that a late chunk of one
+	// opens nothing: Silver's freed ring, four slots of 64 groups (store.rs:280).
+	aggregateFreedKeys = 4 * 64
+)
 
 // aggregateGroup is the record of a group the node met: its claim, topic, count, threshold and
 // slot, the peers told of it, its chunks' written forms, and its place under the rule.
 type aggregateGroup struct {
+	root  string
 	claim []byte
 	topic string
 	n, k  int
@@ -93,6 +101,12 @@ type AggregateType struct {
 	seq    uint64
 	// released is the put-off writes of the groups let go, until SeacastReleased takes them.
 	released []pubsub.SeacastPutOff
+	// slot is the slot of the type's last advance, once slotKnown; a group opens at it.
+	slot      uint64
+	slotKnown bool
+	// freed is a ring of the keys of the groups freed last, freedAt its next place.
+	freed   [aggregateFreedKeys]string
+	freedAt int
 }
 
 var (
@@ -122,10 +136,12 @@ func NewAggregateType(cfg AggregateConfig) *AggregateType {
 func (t *AggregateType) recorded(root string) bool { return t.record(root) != nil }
 
 // Open records a group: its claim, the topic its chunks travel on, its count n and threshold k, and
-// the peer whose chunk opened it, which is told of it ("" at the source). The group's slot is its
-// claim's. A group opened from a peer is ranked at once; our own is settled and goes out whatever
-// its votes, as Silver's settle_ours has it. It reports whether the record is new; a standing record
-// is kept, and the peer is told of it. A root, claim or shape the type cannot hold opens nothing.
+// the peer whose chunk opened it, which is told of it ("" at the source). The group's slot is the
+// wall slot of its first chunk, as Silver opens a group (mod.rs:579): the type's slot, or the clock's
+// before the type's first advance. A group opened from a peer is ranked at once; our own is settled
+// and goes out whatever its votes, as Silver's settle_ours has it. It reports whether the record is
+// new; a standing record is kept, and the peer is told of it. A root, claim or shape the type cannot
+// hold opens nothing, nor does the key of a group freed lately (Freed).
 func (t *AggregateType) Open(root, topic string, claim []byte, n, k int, from peer.ID) bool {
 	if len(root) != 32 || len(claim) != AggregateClaimLen() || k <= 0 || n < k {
 		return false
@@ -138,12 +154,20 @@ func (t *AggregateType) Open(root, topic string, claim []byte, n, k int, from pe
 		}
 		return false
 	}
+	if t.freedLocked(root) {
+		return false
+	}
+	slot := t.slot
+	if !t.slotKnown && t.cfg.CurrentSlot != nil {
+		slot = t.cfg.CurrentSlot()
+	}
 	g := &aggregateGroup{
+		root:   root,
 		claim:  bytes.Clone(claim),
 		topic:  topic,
 		n:      n,
 		k:      k,
-		slot:   binary.LittleEndian.Uint64(claim[aggregateClaimData : aggregateClaimData+8]),
+		slot:   slot,
 		told:   map[peer.ID]struct{}{},
 		chunks: map[uint32]*aggregateChunk{},
 	}
@@ -159,6 +183,67 @@ func (t *AggregateType) Open(root, topic string, claim []byte, n, k int, from pe
 	g.told[from] = struct{}{}
 	t.rule.rank(t.groups, g)
 	return true
+}
+
+// Freed says whether root's group was freed lately: its key is in the ring of freed keys, and opens
+// nothing.
+func (t *AggregateType) Freed(root string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.freedLocked(root)
+}
+
+func (t *AggregateType) freedLocked(root string) bool {
+	return slices.Contains(t.freed[:], root) && root != ""
+}
+
+// Ending is the groups due at an advance to slot: those whose slot is before it, which end with
+// their slot (Silver's expire, store.rs:600-617), in the order opened. The caller ends their active
+// lifetime in the router (SeacastExpire) while the type still places them, then frees them
+// (Advance).
+func (t *AggregateType) Ending(slot uint64) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var due []*aggregateGroup
+	for _, g := range t.groups {
+		if g.slot < slot {
+			due = append(due, g)
+		}
+	}
+	slices.SortFunc(due, func(a, b *aggregateGroup) int { return cmp.Compare(a.seq, b.seq) })
+	roots := make([]string, 0, len(due))
+	for _, g := range due {
+		roots = append(roots, g.root)
+	}
+	return roots
+}
+
+// Advance takes the slot of the node's clock (a lower one is ignored), and frees the groups of ended
+// (Ending's, for this slot) whose slot is before it: their records, chunks and writes go, put off or
+// given back but not yet taken, and their keys go into the ring of freed keys. A group due and not
+// named stays, until an advance names it.
+func (t *AggregateType) Advance(slot uint64, ended []string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.slotKnown && slot < t.slot {
+		return
+	}
+	t.slot, t.slotKnown = slot, true
+	gone := map[string]bool{}
+	for _, root := range ended {
+		g, ok := t.groups[root]
+		if !ok || g.slot >= slot {
+			continue
+		}
+		delete(t.groups, root)
+		t.store.Drop(root)
+		t.freed[t.freedAt] = root
+		t.freedAt = (t.freedAt + 1) % len(t.freed)
+		gone[root] = true
+	}
+	if len(gone) > 0 {
+		t.released = slices.DeleteFunc(t.released, func(w pubsub.SeacastPutOff) bool { return gone[w.Root] })
+	}
 }
 
 // Held says whether the rule holds root's group; the second result is false without a record.
@@ -229,14 +314,18 @@ func (t *AggregateType) Compressions() int64 { return t.compressions.Load() }
 // SeacastWrite is chunk index of root's group, stored as m, as written to p: with the group's claim
 // when p is not yet told of the group, which it then is, and with an empty attachment otherwise. A
 // chunk of a group the rule holds is not written (nil): the write is put off while the group's level
-// 2 is to come, and dropped after, as Silver's defer has it (store.rs:526-532). A chunk of a group
-// the type has no record of goes as stored, and so does a stored message that is no attached
-// message.
+// 2 is to come, and dropped after, as Silver's defer has it (store.rs:526-532). Nor is a chunk of a
+// group freed since it was queued (Silver's live check, wire.rs:177-180). A chunk of a group the
+// type never recorded goes as stored, and so does a stored message that is no attached message.
 func (t *AggregateType) SeacastWrite(root string, index uint32, m *pubsub.Message, p peer.ID) *pubsubpb.Message {
 	t.mu.Lock()
 	g, ok := t.groups[root]
 	if !ok {
+		freed := t.freedLocked(root)
 		t.mu.Unlock()
+		if freed {
+			return nil
+		}
 		return m.Message
 	}
 	if g.held {
@@ -347,7 +436,7 @@ func (*AggregateType) DerivedInterest(string, pubsub.NodeID, pubsub.Join) ([]uin
 	return nil, false
 }
 
-// SlotOf is the slot of the group's claim, once recorded.
+// SlotOf is the wall slot of the group's first chunk, once recorded.
 func (t *AggregateType) SlotOf(root string) (uint64, bool) {
 	if g := t.record(root); g != nil {
 		return g.slot, true

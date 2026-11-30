@@ -114,6 +114,10 @@ func (a *Authenticator) AuthenticateDescriptor(_ *segments.Descriptor, groupID [
 // taken is refused, and the fetch by root is then its fallback.
 type FirstSeenAuthenticator struct {
 	now CurrentSlot
+	// perSlot is how many groups a slot admits; anySlot finds an admitted group in every retained
+	// slot, not only in the current one (NewFirstSeenN).
+	perSlot int
+	anySlot bool
 
 	mu      sync.Mutex
 	bySlot  map[primitives.Slot][]string
@@ -131,7 +135,16 @@ const SlotRetention = primitives.Slot(2)
 
 // NewFirstSeen builds the interim authority.
 func NewFirstSeen(now CurrentSlot) *FirstSeenAuthenticator {
-	return &FirstSeenAuthenticator{now: now, bySlot: make(map[primitives.Slot][]string)}
+	return &FirstSeenAuthenticator{now: now, perSlot: GroupsPerSlot, bySlot: make(map[primitives.Slot][]string)}
+}
+
+// NewFirstSeenN builds the admission of a type whose groups nothing commits to, the aggregates', as
+// pq-silver f06eaec1c2 admits them (crates/gossip/src/handler/seacast/host.rs:74-112): the first
+// perSlot groups of a slot of the node's clock, and our own whatever the slot holds (Admit). A group
+// admitted in any retained slot is admitted again without taking a place, as Silver's slot_of finds
+// it in its ring of accepted groups; the ring holds 256, these SlotRetention+1 slots of perSlot.
+func NewFirstSeenN(now CurrentSlot, perSlot int) *FirstSeenAuthenticator {
+	return &FirstSeenAuthenticator{now: now, perSlot: perSlot, anySlot: true, bySlot: make(map[primitives.Slot][]string)}
 }
 
 // AuthenticateDescriptor implements segments.Authenticator.
@@ -139,8 +152,33 @@ func (f *FirstSeenAuthenticator) AuthenticateDescriptor(_ *segments.Descriptor, 
 	slot := f.now()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	// Drop slots that have fallen behind. Keyed on our own clock, so the table holds at most
-	// SlotRetention+1 entries however much a peer sends.
+	f.advance(slot)
+	if f.admitted(slot, groupID) {
+		return nil
+	}
+	admitted := f.bySlot[slot]
+	if len(admitted) >= f.perSlot {
+		return fmt.Errorf("%w: slot %d", ErrFirstSeenConflict, slot)
+	}
+	f.bySlot[slot] = append(admitted, string(groupID))
+	return nil
+}
+
+// Admit admits our own group in the current slot whatever the slot holds, as Silver's host.admit
+// does at the source: it takes no place from a peer's group.
+func (f *FirstSeenAuthenticator) Admit(groupID []byte) {
+	slot := f.now()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.advance(slot)
+	if !f.admitted(slot, groupID) {
+		f.bySlot[slot] = append(f.bySlot[slot], string(groupID))
+	}
+}
+
+// advance drops slots that have fallen behind. Keyed on our own clock, so the table holds at most
+// SlotRetention+1 entries however much a peer sends. Under f.mu.
+func (f *FirstSeenAuthenticator) advance(slot primitives.Slot) {
 	if slot > f.horizon {
 		f.horizon = slot
 		for s := range f.bySlot {
@@ -149,15 +187,20 @@ func (f *FirstSeenAuthenticator) AuthenticateDescriptor(_ *segments.Descriptor, 
 			}
 		}
 	}
-	admitted := f.bySlot[slot]
-	if slices.Contains(admitted, string(groupID)) {
-		return nil
+}
+
+// admitted says whether groupID was admitted in slot, or, with anySlot, in any retained slot. Under
+// f.mu.
+func (f *FirstSeenAuthenticator) admitted(slot primitives.Slot, groupID []byte) bool {
+	if !f.anySlot {
+		return slices.Contains(f.bySlot[slot], string(groupID))
 	}
-	if len(admitted) >= GroupsPerSlot {
-		return fmt.Errorf("%w: slot %d", ErrFirstSeenConflict, slot)
+	for _, admitted := range f.bySlot {
+		if slices.Contains(admitted, string(groupID)) {
+			return true
+		}
 	}
-	f.bySlot[slot] = append(admitted, string(groupID))
-	return nil
+	return false
 }
 
 // Len reports how many slots hold an admitted group. For tests and metrics.
