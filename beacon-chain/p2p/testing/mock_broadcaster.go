@@ -28,6 +28,12 @@ type MockBroadcaster struct {
 	SegmentsErr error
 	// BroadcastedSegments holds the segments of every BroadcastSegments call, in order.
 	BroadcastedSegments [][]*segments.SegmentMessage
+	// AggregateChunked is what BroadcastAggregateSegments reports: whether the aggregate went out as
+	// chunks. AggregateSegmentsErr, when set, is its error.
+	AggregateChunked     bool
+	AggregateSegmentsErr error
+	// BroadcastedAggregates holds the aggregate of every BroadcastAggregateSegments call, in order.
+	BroadcastedAggregates []*ethpb.SignedAggregateAttestationAndProofPQ
 }
 
 // Broadcast records a broadcast occurred.
@@ -116,4 +122,13 @@ func (m *MockBroadcaster) NumSegmentBroadcasts() int {
 	m.msgLock.Lock()
 	defer m.msgLock.Unlock()
 	return len(m.BroadcastedSegments)
+}
+
+// BroadcastAggregateSegments records the aggregate and reports AggregateChunked and
+// AggregateSegmentsErr.
+func (m *MockBroadcaster) BroadcastAggregateSegments(_ context.Context, signed *ethpb.SignedAggregateAttestationAndProofPQ) (bool, error) {
+	m.msgLock.Lock()
+	defer m.msgLock.Unlock()
+	m.BroadcastedAggregates = append(m.BroadcastedAggregates, signed)
+	return m.AggregateChunked, m.AggregateSegmentsErr
 }

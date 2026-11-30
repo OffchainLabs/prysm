@@ -5,10 +5,14 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/pqpool"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -82,13 +86,40 @@ func (vs *Server) SubmitSignedAggregateAndProofPQ(ctx context.Context, signed *e
 	if redundant {
 		return &ethpb.SignedAggregateSubmitResponse{AttestationDataRoot: root[:]}, nil
 	}
-	if err := vs.P2P.Broadcast(ctx, signed); err != nil {
+	if err := vs.broadcastAggregatePQ(ctx, signed); err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not broadcast aggregate: %v", err)
 	}
 	if _, err := vs.PQAttPool.SaveAggregate(aggregate, signed.Message.Proof); err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not save aggregate: %v", err)
 	}
 	return &ethpb.SignedAggregateSubmitResponse{AttestationDataRoot: root[:]}, nil
+}
+
+// broadcastAggregatePQ sends our own PQ aggregate. With the aggregates' chunk path on, it goes as
+// chunks where it can (p2p's BroadcastAggregateSegments says when it cannot), and then as chunks
+// only, as pq-silver's seacast_segments_only has it, unless --seacast-whole-copies sends it whole as
+// well. An aggregate that did not go as chunks, for whatever reason, goes whole; the whole send's
+// error is the call's.
+func (vs *Server) broadcastAggregatePQ(ctx context.Context, signed *ethpb.SignedAggregateAttestationAndProofPQ) error {
+	f := features.Get()
+	if f.EnableSegmentedAggregateGossip {
+		chunked, err := vs.P2P.BroadcastAggregateSegments(ctx, signed)
+		if err != nil {
+			entry := log.WithError(err).WithFields(logrus.Fields{
+				"slot":       signed.Message.Aggregate.Data.Slot,
+				"aggregator": signed.Message.AggregatorIndex,
+			})
+			if errors.Is(err, p2p.ErrSegmentsNoPeers) {
+				entry.Debug("No peers on the aggregate segment topic, publishing the whole aggregate")
+			} else {
+				entry.Warn("Aggregate chunks not sent, publishing the whole aggregate")
+			}
+		}
+		if chunked && f.SeacastAggregatesChunksOnly() {
+			return nil
+		}
+	}
+	return vs.P2P.Broadcast(ctx, signed)
 }
 
 // The REST aggregate endpoint names the data root, not the aggregator.

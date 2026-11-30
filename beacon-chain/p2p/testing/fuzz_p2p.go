@@ -250,3 +250,8 @@ func (*FakeP2P) SegmentGroupCommitted(_ [32]byte, _ []byte) {}
 func (*FakeP2P) BroadcastSegments(_ context.Context, _ []*segments.SegmentMessage) error {
 	return nil
 }
+
+// BroadcastAggregateSegments -- fuzz target, no-op: nothing goes out as chunks.
+func (*FakeP2P) BroadcastAggregateSegments(_ context.Context, _ *ethpb.SignedAggregateAttestationAndProofPQ) (bool, error) {
+	return false, nil
+}

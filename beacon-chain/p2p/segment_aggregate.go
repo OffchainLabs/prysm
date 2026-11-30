@@ -1,12 +1,18 @@
 package p2p
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/internal/segmentgossip"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification/segmentauth"
 	"github.com/OffchainLabs/prysm/v7/container/segments"
+	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
+	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
+	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/golang/snappy"
+	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/sirupsen/logrus"
 )
@@ -90,4 +96,105 @@ func (s *Service) AggregateGroupSeen(group [32]byte, topic string, claim []byte,
 		"held":  held,
 	}).Info("Aggregate segment group noted")
 	s.pubsub.SeacastHeaderValidated([]string{root})
+}
+
+// BroadcastAggregateSegments publishes our own PQ aggregate as the chunks of its group, as pq-silver
+// f06eaec1c2's publish does (crates/gossip/src/handler/seacast/mod.rs:885-946), and reports whether
+// the aggregate went out as chunks; when it did not, the caller sends it whole. It does not go as
+// chunks while the aggregates' chunk path is off, when it covers other than one committee, when it
+// has no claim (aggregation bits over 257 bytes), when a group that passed its level 2 has every
+// vote of its claim (Covered), or when its group was freed lately. A group the path already
+// records was published before, or came from a peer: its chunks are not sent again, and it counts
+// as sent, as in Silver. Otherwise the group opens settled and not held, and every chunk goes to the
+// router with the claim; the router's write hook gives a peer the claim until the peer is told of
+// the group. ErrSegmentsNoPeers reports a topic without peers, before the group opens, and
+// ErrSegmentsNotEnqueued a batch that no peer's queue took.
+func (s *Service) BroadcastAggregateSegments(ctx context.Context, signed *ethpb.SignedAggregateAttestationAndProofPQ) (bool, error) {
+	t := s.segmentAggregateType
+	if t == nil || signed == nil || signed.Message == nil || signed.Message.Aggregate == nil {
+		return false, nil
+	}
+	// pq-devnet-1's aggregator covers one committee. Silver's claim holds the bits of one, so an
+	// aggregate of more goes whole.
+	if signed.Message.Aggregate.CommitteeBits.Count() != 1 {
+		return false, nil
+	}
+	claim, ok := segmentgossip.AggregateClaim(signed)
+	if !ok || t.Covered(claim) {
+		return false, nil
+	}
+
+	ctx, span := trace.StartSpan(ctx, "p2p.BroadcastAggregateSegments")
+	defer span.End()
+
+	segs, err := segmentauth.SegmentMessagesForAggregate(signed, segmentauth.DefaultParams())
+	if err != nil {
+		tracing.AnnotateError(span, err)
+		return false, fmt.Errorf("could not segment aggregate: %w", err)
+	}
+	root := string(segs[0].Group)
+	if _, recorded := t.TopicOf(root); recorded {
+		return true, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, segmentBatchDeadline)
+	defer cancel()
+	forkDigest, err := s.currentForkDigest()
+	if err != nil {
+		tracing.AnnotateError(span, err)
+		return false, fmt.Errorf("could not retrieve fork digest: %w", err)
+	}
+	// The full name, with the encoding suffix, as the subscription allowlist holds it.
+	fullTopic := fmt.Sprintf(AggregateAndProofSegmentTopicFormat, forkDigest) + s.Encoding().ProtocolSuffix()
+	span.SetAttributes(trace.StringAttribute("topic", fullTopic))
+	topicHandle, err := s.JoinTopic(fullTopic)
+	if err != nil {
+		tracing.AnnotateError(span, err)
+		return false, fmt.Errorf("could not join aggregate segment topic: %w", err)
+	}
+	if len(topicHandle.ListPeers()) == 0 {
+		return false, ErrSegmentsNoPeers
+	}
+
+	d := segs[0].Descriptor
+	count, threshold := int(d.Count), int(d.Required()) // lint:ignore uintcast -- bounded by segments.MaxSegments.
+	// Our own group: authentic, and its level 2 holds by construction (Silver's settle_ours).
+	if !t.Open(root, fullTopic, claim, count, threshold, "") {
+		return false, nil
+	}
+	var batch pubsub.MessageBatch
+	for _, seg := range segs {
+		frame, err := seg.MarshalAttached()
+		if err != nil {
+			tracing.AnnotateError(span, err)
+			return false, fmt.Errorf("could not frame aggregate chunk: %w", err)
+		}
+		if err := s.addToBatch(ctx, &batch, fullTopic, snappy.Encode(nil, segmentgossip.Attach(claim, frame))); err != nil {
+			tracing.AnnotateError(span, err)
+			return false, fmt.Errorf("could not batch aggregate chunk: %w", err)
+		}
+	}
+	slot, _ := t.SlotOf(root)
+	votes, _ := t.Votes(root)
+	log.WithFields(logrus.Fields{
+		"group":      fmt.Sprintf("%#x", segs[0].Group),
+		"slot":       slot,
+		"k":          threshold,
+		"n":          count,
+		"topic":      fullTopic,
+		"votes":      votes,
+		"aggregator": signed.Message.AggregatorIndex,
+	}).Info("Aggregate published as segments")
+	s.pubsub.SeacastHeaderValidated([]string{root})
+	// The router reports once, from its event loop, after it has tried every peer's queue.
+	report := make(chan int, 1)
+	if err := s.pubsub.PublishBatch(&batch, pubsub.WithBatchEnqueued(func(peers int) { report <- peers })); err != nil {
+		tracing.AnnotateError(span, err)
+		return false, fmt.Errorf("could not publish aggregate chunk batch: %w", err)
+	}
+	if err := awaitEnqueued(ctx, report); err != nil {
+		tracing.AnnotateError(span, err)
+		return false, err
+	}
+	return true, nil
 }

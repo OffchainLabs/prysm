@@ -108,6 +108,10 @@ func (mb *mockBroadcaster) BroadcastSegments(_ context.Context, _ []*segments.Se
 	return nil
 }
 
+func (*mockBroadcaster) BroadcastAggregateSegments(_ context.Context, _ *ethpb.SignedAggregateAttestationAndProofPQ) (bool, error) {
+	return false, nil
+}
+
 var _ p2p.Broadcaster = (*mockBroadcaster)(nil)
 
 // mockCustodyManager is a mock implementation of p2p.CustodyManager

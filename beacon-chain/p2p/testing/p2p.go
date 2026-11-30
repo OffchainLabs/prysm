@@ -297,6 +297,11 @@ func (p *TestP2P) BroadcastedSegments() []*segments.SegmentMessage {
 	return p.broadcastedSegments
 }
 
+// BroadcastAggregateSegments sends nothing as chunks, so the caller sends the aggregate whole.
+func (*TestP2P) BroadcastAggregateSegments(_ context.Context, _ *ethpb.SignedAggregateAttestationAndProofPQ) (bool, error) {
+	return false, nil
+}
+
 // SeenSegmentGroup is one call of SegmentGroupSeen.
 type SeenSegmentGroup struct {
 	Group            [32]byte

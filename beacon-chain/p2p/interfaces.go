@@ -60,6 +60,9 @@ type (
 		BroadcastLightClientFinalityUpdate(ctx context.Context, update interfaces.LightClientFinalityUpdate) error
 		BroadcastDataColumnSidecars(ctx context.Context, sidecars []blocks.VerifiedRODataColumn, partialColumns []blocks.PartialDataColumn) error
 		BroadcastSegments(ctx context.Context, segs []*segments.SegmentMessage) error
+		// BroadcastAggregateSegments publishes our own PQ aggregate as chunks, and reports whether
+		// it went out as chunks; when it did not, the caller sends it whole.
+		BroadcastAggregateSegments(ctx context.Context, signed *ethpb.SignedAggregateAttestationAndProofPQ) (bool, error)
 	}
 
 	// SegmentGossiper lets the sync layer tell the payload's path the shape and topic of each group
