@@ -194,6 +194,11 @@ func (s *Service) allTopics() []topic {
 		// Only a node on the segment path may join the segment topic; others refuse its subscriptions.
 		templates = append(templates, newTopic(gloas, future, empty, GossipExecutionPayloadSegmentMessage))
 	}
+	if features.Get().EnableSegmentedAggregateGossip {
+		// The PQ aggregates' chunks, from the PQ fork on, as pq-silver runs the topic; only a node on
+		// the aggregates' chunk path may join it.
+		templates = append(templates, newTopic(cfg.PQForkEpoch, future, empty, GossipAggregateAndProofSegmentMessage))
+	}
 	last := params.GetNetworkScheduleEntry(genesis)
 	schedule := []params.NetworkScheduleEntry{last}
 	for next := params.NextNetworkScheduleEntry(last.Epoch); next.ForkDigest != last.ForkDigest; next = params.NextNetworkScheduleEntry(next.Epoch) {

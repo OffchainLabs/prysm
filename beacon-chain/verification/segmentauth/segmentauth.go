@@ -127,6 +127,10 @@ type FirstSeenAuthenticator struct {
 // GroupsPerSlot is how many groups the interim authority admits per slot of the node's clock.
 const GroupsPerSlot = 2
 
+// AggregateGroupsPerSlot is how many groups of the PQ aggregates a slot of the node's clock admits,
+// as pq-silver f06eaec1c2's admission (crates/gossip/src/handler/seacast/host.rs:80-112) has it.
+const AggregateGroupsPerSlot = 64
+
 // SlotRetention is how many past slots keep an admitted group.
 //
 // Two is enough to cover a payload whose segments straddle a slot boundary while keeping the

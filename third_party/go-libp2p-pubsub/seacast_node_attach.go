@@ -28,6 +28,16 @@ type SeacastAttaching interface {
 	SeacastTold(root string, p peer.ID)
 }
 
+// SeacastAdmitting is an attaching type that admits each received copy of a chunk before the seen
+// check. A copy it refuses never enters the router: its id stays unseen, so a later copy it takes is
+// no duplicate. The aggregates' type refuses a chunk of a group it has no record of when the copy
+// carries no claim.
+type SeacastAdmitting interface {
+	// SeacastAdmit says whether the received copy m of a chunk of root's group enters. Router
+	// goroutine.
+	SeacastAdmit(root string, m *Message) bool
+}
+
 // SeacastPutOff is a write an attaching type put off: chunk Index of Root's group to Peer.
 type SeacastPutOff struct {
 	Root  string
@@ -55,6 +65,17 @@ func (gs *GossipSubRouter) nodeAttaching(g core.GroupID) (SeacastAttaching, stri
 		return nil, ""
 	}
 	return A, root
+}
+
+// nodeAdmits is g's type's word on the received copy m of a chunk of g, where the type admits
+// copies (SeacastAdmitting); true where it does not.
+func (gs *GossipSubRouter) nodeAdmits(g core.GroupID, m *Message) bool {
+	A, ok := gs.nodeObjectType(g.Type()).(SeacastAdmitting)
+	if !ok {
+		return true
+	}
+	root, ok := seacastRootOf(g)
+	return !ok || A.SeacastAdmit(root, m)
 }
 
 // nodeTold tells g's type, where it attaches, that p has the group.

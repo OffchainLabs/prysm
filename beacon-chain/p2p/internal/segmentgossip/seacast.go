@@ -43,16 +43,21 @@ func PayloadParams(uplinkMbps int) pubsub.TypeParams {
 	}
 }
 
-// Setting is the node's SEACAST setting for the payload: what the router's options are built from,
-// and what CheckSetting reads before the router is built.
+// Setting is the node's SEACAST setting for the payload, and for the PQ aggregates where the node
+// runs their type: what the router's options are built from, and what CheckSetting reads before the
+// router is built.
 type Setting struct {
-	// SegmentTopics is the segment topic at every fork digest the node can run, from Gloas on.
+	// SegmentTopics is the segment topic at every fork digest the node can run, from Gloas on, and
+	// the aggregate segment topic at every one from the PQ fork on where the node runs the aggregates.
 	SegmentTopics []string
 	// Allowed is the subscription allowlist's verdict on a topic.
 	Allowed func(topic string) bool
-	// TypeTopics and Params are the payload type's Topics and Params.
+	// TypeTopics is the topics of the types the node runs on the path, all of them. Params is the
+	// payload type's Params, which the aggregate type shares but for its decode at K.
 	TypeTopics []string
 	Params     pubsub.TypeParams
+	// Aggregate is the aggregates' type, nil where the node does not run it.
+	Aggregate *AggregateType
 	// Limits is what WithSeacastLimits installs.
 	Limits pubsub.SeacastLimits
 	// Cancel is WithHaveDispatch's cancel.
@@ -65,9 +70,10 @@ type Setting struct {
 //
 // The fork carried here has none of the bounds SEACAST added in v0.10.12. Leaving them out changes
 // nothing an all-honest network does with the payload, but only under four conditions, found by
-// reading every rule of v0.10.12 against the payload type:
-//  1. every link has joined the payload type: the segment topic of every digest is allowed and is the
-//     type's (the sync service subscribes to it whenever segments are on);
+// reading every rule of v0.10.12 against the payload type. The aggregates' type runs the payload's
+// parameters on its own topic, and the conditions are read for it as for the payload:
+//  1. every link has joined the types: every segment topic of every digest is allowed and is a
+//     type's (the sync service subscribes to each whenever its segments are on);
 //  2. HAVE dispatch cancels, so that a bit a peer repeats never stands behind a copy written to it;
 //  3. no serve or relation bounds and no limit on a peer's unknown groups;
 //  4. no sampler and no routed requests on the payload.
@@ -93,7 +99,7 @@ func CheckSetting(s Setting) error {
 			return fmt.Errorf("seacast condition 1 (every link joined): the subscription allowlist refuses %s", t)
 		}
 		if !typeTopics[t] {
-			return fmt.Errorf("seacast condition 1 (every link joined): the payload type does not own %s", t)
+			return fmt.Errorf("seacast condition 1 (every link joined): no type on the path owns %s", t)
 		}
 	}
 	if !s.Cancel {

@@ -23,8 +23,9 @@ type nodeAttempt struct {
 // onPath says whether m travels on the path's topics.
 func (b *nodeBinding) onPath(m *Message) bool { return b.gs.seacastType(m.GetTopic()) != nil }
 
-// admit is the router's admission of m under the node (admitMsg): before the seen check, Admit;
-// once validated, PreDeliver. A message off the path, our own, or not a chunk passes.
+// admit is the router's admission of m under the node (admitMsg): before the seen check, the
+// type's admission where it has one (SeacastAdmitting), then Admit; once validated, PreDeliver. A
+// message off the path, our own, or not a chunk passes.
 func (b *nodeBinding) admit(m *Message, validated bool) bool {
 	gs := b.gs
 	if !b.onPath(m) || m.Local || m.ReceivedFrom == gs.p.host.ID() {
@@ -36,6 +37,9 @@ func (b *nodeBinding) admit(m *Message, validated bool) bool {
 	}
 	if !validated {
 		gs.nodeTold(c.Group, m.ReceivedFrom) // every copy, before the seen check
+		if !gs.nodeAdmits(c.Group, m) {
+			return false // the copy's id stays unseen
+		}
 	}
 	now := time.Now()
 	if validated {

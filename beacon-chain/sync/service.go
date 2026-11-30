@@ -219,7 +219,8 @@ type Service struct {
 	pendingFetchedEnvelopes              map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope // the pending entries a request by root queued unverified, while the queue holds them
 	segmentReassembler                   *segments.Reassembler
 	segmentAuthLimiter                   *leakybucket.Collector
-	segmentWork                          sync.WaitGroup // what the segment path starts in the background: imports and block requests
+	aggregateReassembler                 *segments.Reassembler // the PQ aggregates' chunks; nil with their flag off
+	segmentWork                          sync.WaitGroup        // what the segment path starts in the background: imports and block requests
 	pendingEnvelopeLock                  sync.RWMutex
 	selfBuildSigFailures                 int
 	selfBuildSlot                        primitives.Slot
@@ -337,6 +338,10 @@ func (s *Service) Start() {
 	// reassembly is enabled, so the reassembler has to exist by then.
 	if err := s.initSegmentReassembly(); err != nil {
 		log.WithError(err).Error("Could not initialise payload segment reassembly")
+		return
+	}
+	if err := s.initAggregateSegmentReassembly(); err != nil {
+		log.WithError(err).Error("Could not initialise aggregate segment reassembly")
 		return
 	}
 

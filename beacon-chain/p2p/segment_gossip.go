@@ -75,8 +75,23 @@ func (s *Service) seacastWindow() {
 // publisher notes between the two (NoteGroup runs on their goroutines) takes the type's earlier slot:
 // after an advance by one slot, it leaves the window one slot early. Before the type's first advance,
 // NoteGroup takes the clock's slot instead.
+//
+// Where the node runs the PQ aggregates, the aggregate groups of the slots before slot end with their
+// slot, as Silver's expire has it: the router ends their lifetime first, while the aggregates' type
+// still places them, and the type frees them in the advance's router event, after the router's. A
+// group opened between the two stays until the next advance.
 func (s *Service) seacastAdvance(slot uint64) {
+	agg := s.segmentAggregateType
+	var ended []string
+	if agg != nil {
+		if ended = agg.Ending(slot); len(ended) > 0 {
+			s.pubsub.SeacastExpire(ended)
+		}
+	}
 	s.pubsub.SeacastAdvanceSlotWith(slot, func(slot uint64) {
 		s.segmentPayloadType.Advance(slot, pubsub.DefaultSeacastLimits.LiveWindow)
+		if agg != nil {
+			agg.Advance(slot, ended)
+		}
 	})
 }

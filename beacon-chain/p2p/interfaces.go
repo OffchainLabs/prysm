@@ -29,6 +29,7 @@ type (
 	P2P interface {
 		Broadcaster
 		SegmentGossiper
+		AggregateGossiper
 		SetStreamHandler
 		PubSubProvider
 		PartialColumnBroadcasterProvider
@@ -66,6 +67,14 @@ type (
 	SegmentGossiper interface {
 		SegmentGroupSeen(group [32]byte, topic string, count, threshold int)
 		SegmentGroupCommitted(group [32]byte, committed []byte)
+	}
+
+	// AggregateGossiper lets the sync layer ask the PQ aggregates' path whether a chunk that passed
+	// level 1 may open or join its group's record, and tell it of each group whose chunk passed
+	// validation.
+	AggregateGossiper interface {
+		AggregateGroupOpenable(group [32]byte, claim []byte) bool
+		AggregateGroupSeen(group [32]byte, topic string, claim []byte, count, threshold int, from peer.ID)
 	}
 
 	// SetStreamHandler configures p2p to handle streams of a certain topic ID.

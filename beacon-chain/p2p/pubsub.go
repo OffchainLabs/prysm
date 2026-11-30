@@ -207,10 +207,20 @@ func (s *Service) pubsubOptions() ([]pubsub.Option, error) {
 // breaks one of the path's conditions does not start.
 func (s *Service) seacastOptions(filt pubsub.SubscriptionFilter) ([]pubsub.Option, error) {
 	setting, typ := s.seacastSetting(filt)
+	agg, err := s.seacastAggregateType()
+	if err != nil {
+		return nil, err
+	}
+	if agg != nil {
+		setting.SegmentTopics = append(setting.SegmentTopics, agg.Topics()...)
+		setting.TypeTopics = append(setting.TypeTopics, agg.Topics()...)
+		setting.Aggregate = agg
+	}
 	if err := segmentgossip.CheckSetting(setting); err != nil {
 		return nil, err
 	}
 	s.segmentPayloadType = typ
+	s.segmentAggregateType = agg
 	s.seacastMetrics = &segmentgossip.PathMetrics{Payload: typ.Counts()} // exported once the router is built (NewService)
 	return segmentgossip.RouterOptions(setting, typ, gossipSubHeartbeatInterval, s.seacastMetrics), nil
 }
@@ -241,6 +251,32 @@ func (s *Service) seacastSetting(filt pubsub.SubscriptionFilter) (segmentgossip.
 		Cancel:        true,
 		UplinkMbps:    uplink,
 	}, typ
+}
+
+// seacastAggregateType is the PQ aggregates' type on the segment path, nil with their flag off: the
+// aggregate segment topic at every fork digest of the schedule from the PQ fork on, under the rule
+// --seacast-aggregate-rule names. A rule the node does not know is an error, and the node does not
+// start.
+func (s *Service) seacastAggregateType() (*segmentgossip.AggregateType, error) {
+	if !features.Get().EnableSegmentedAggregateGossip {
+		return nil, nil
+	}
+	rule, err := segmentgossip.ParseAggregateRule(features.Get().SeacastAggregateRule)
+	if err != nil {
+		return nil, errors.Wrap(err, "seacast")
+	}
+	var topics []string
+	for _, t := range s.allTopicStrings() {
+		if isAggregateSegmentTopic(t) {
+			topics = append(topics, t)
+		}
+	}
+	return segmentgossip.NewAggregateType(segmentgossip.AggregateConfig{
+		Topics:      topics,
+		UplinkMbps:  features.Get().SeacastUplinkMbps,
+		Rule:        rule,
+		CurrentSlot: s.seacastCurrentSlot,
+	}), nil
 }
 
 // currentSegmentTopic is the segment topic at the current fork digest, empty before the node knows

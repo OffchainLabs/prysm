@@ -168,8 +168,23 @@ var (
 		Usage: "Also sends each published execution payload envelope whole, beside its segments, relays a " +
 			"reassembled envelope whole once, and rebroadcasts a queued envelope whole. For networks where " +
 			"some nodes do not reassemble segments. Without it, a node with the segment path sends envelopes " +
-			"as segments only, falling back to the whole envelope when the segments cannot go out. " +
+			"as segments only, falling back to the whole envelope when the segments cannot go out. With " +
+			"--enable-segmented-aggregate-gossip, the same holds for the PQ aggregates: each is also sent " +
+			"whole beside its chunks, and one rebuilt from chunks is relayed whole. " +
 			"Requires --enable-segmented-payload-gossip.",
+	}
+	EnableSegmentedAggregateGossip = &cli.BoolFlag{
+		Name: "enable-segmented-aggregate-gossip",
+		Usage: "Sends signed PQ aggregates as chunks on their own topic from the PQ fork on, and rebuilds " +
+			"aggregates from the chunks received, as pq-silver does. Without --seacast-whole-copies, an " +
+			"aggregate sent as chunks is not also sent whole. Requires --enable-segmented-payload-gossip.",
+	}
+	// SeacastAggregateRule names the rule the aggregates' path holds groups back by: "silver" (the
+	// default) or "forward-all", a control that holds none. Hidden: it is for experiments.
+	SeacastAggregateRule = &cli.StringFlag{
+		Name:   "seacast-aggregate-rule",
+		Usage:  "The rule the aggregates' chunk path holds groups back by: silver (default) or forward-all.",
+		Hidden: true,
 	}
 	EnableLightClient = &cli.BoolFlag{
 		Name:  "enable-light-client",
@@ -325,6 +340,8 @@ var BeaconChainFlags = combinedFlags([]cli.Flag{
 	EnableSegmentedPayloadGossip,
 	SeacastUplinkMbps,
 	SeacastWholeCopies,
+	EnableSegmentedAggregateGossip,
+	SeacastAggregateRule,
 	BlobSaveFsync,
 	DisableQUIC,
 	EnableDiscoveryReboot,

@@ -80,8 +80,9 @@ type Service struct {
 	metaData                 metadata.Metadata
 	pubsub                   *pubsub.PubSub
 	partialColumnBroadcaster partialdatacolumnbroadcaster.Broadcaster
-	segmentPayloadType       *segmentgossip.PayloadType // the payload on SEACAST's path; nil with the segment flag off
-	seacastMetrics           *segmentgossip.PathMetrics // what the path's options count
+	segmentPayloadType       *segmentgossip.PayloadType   // the payload on SEACAST's path; nil with the segment flag off
+	segmentAggregateType     *segmentgossip.AggregateType // the PQ aggregates on SEACAST's path; nil with their flag off
+	seacastMetrics           *segmentgossip.PathMetrics   // what the path's options count
 	joinedTopics             map[string]*pubsub.Topic
 	joinedTopicsLock         sync.RWMutex
 	subnetsLock              map[uint64]*sync.RWMutex

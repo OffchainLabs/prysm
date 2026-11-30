@@ -14,6 +14,7 @@ import (
 	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/peerdas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/encoder"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/internal/segmentgossip"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/partialdatacolumnbroadcaster"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers/scorers"
@@ -64,6 +65,9 @@ type TestP2P struct {
 	broadcastedSegments   []*segments.SegmentMessage
 	seenGroups            []SeenSegmentGroup
 	committedGroups       []CommittedSegmentGroup
+	aggType               *segmentgossip.AggregateType // the aggregates' path, made at its first use
+	aggSlot               uint64
+	seenAggregates        []SeenAggregateGroup
 	partialBroadcaster    partialdatacolumnbroadcaster.Broadcaster
 	DelaySend             bool
 	Digest                [4]byte
@@ -333,6 +337,68 @@ func (p *TestP2P) CommittedSegmentGroups() []CommittedSegmentGroup {
 	defer p.mu.Unlock()
 	return p.committedGroups
 }
+
+// aggregates is the PQ aggregates' path of the test service: a real aggregates' type under Silver's
+// rule, on no topic, at slot 0 until AdvanceAggregates moves it.
+func (p *TestP2P) aggregates() *segmentgossip.AggregateType {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.aggType == nil {
+		p.aggType = segmentgossip.NewAggregateType(segmentgossip.AggregateConfig{UplinkMbps: 100})
+	}
+	return p.aggType
+}
+
+// AggregateGroupOpenable answers as the node's path does, from the test service's aggregates' type.
+func (p *TestP2P) AggregateGroupOpenable(group [32]byte, claim []byte) bool {
+	return p.aggregates().Openable(string(group[:]), claim)
+}
+
+// SeenAggregateGroup is one call of AggregateGroupSeen.
+type SeenAggregateGroup struct {
+	Group            [32]byte
+	Topic            string
+	Claim            []byte
+	Count, Threshold int
+	From             peer.ID
+}
+
+// AggregateGroupSeen records the call, and opens the group's record in the test service's aggregates'
+// type as the node's path does.
+func (p *TestP2P) AggregateGroupSeen(group [32]byte, topic string, claim []byte, count, threshold int, from peer.ID) {
+	t := p.aggregates()
+	p.mu.Lock()
+	p.seenAggregates = append(p.seenAggregates, SeenAggregateGroup{Group: group, Topic: topic, Claim: claim, Count: count, Threshold: threshold, From: from})
+	p.mu.Unlock()
+	t.Open(string(group[:]), topic, claim, count, threshold, from)
+}
+
+// SeenAggregateGroups returns the calls of AggregateGroupSeen, in order.
+func (p *TestP2P) SeenAggregateGroups() []SeenAggregateGroup {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.seenAggregates
+}
+
+// AggregateHeld says whether the test service's aggregates' type holds the group; the second result
+// is false without a record.
+func (p *TestP2P) AggregateHeld(group [32]byte) (held, ok bool) {
+	return p.aggregates().Held(string(group[:]))
+}
+
+// AdvanceAggregates moves the test service's aggregates' type n slots on, freeing the groups of the
+// slots before, as the node's advance does.
+func (p *TestP2P) AdvanceAggregates(n uint64) {
+	t := p.aggregates()
+	p.mu.Lock()
+	p.aggSlot += n
+	slot := p.aggSlot
+	p.mu.Unlock()
+	t.Advance(slot, t.Ending(slot))
+}
+
+// AggregateType is the test service's aggregates' type.
+func (p *TestP2P) AggregateType() *segmentgossip.AggregateType { return p.aggregates() }
 
 // EnablePartialColumnBroadcaster sets a non-nil partial column broadcaster.
 func (p *TestP2P) EnablePartialColumnBroadcaster() {

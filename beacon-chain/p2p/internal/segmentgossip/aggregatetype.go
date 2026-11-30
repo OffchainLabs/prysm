@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/OffchainLabs/prysm/v7/container/segments"
 	"github.com/golang/snappy"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	pubsubpb "github.com/libp2p/go-libp2p-pubsub/pb"
@@ -36,6 +37,12 @@ const (
 	// aggregateFreedKeys is how many freed groups' keys the type keeps, so that a late chunk of one
 	// opens nothing: Silver's freed ring, four slots of 64 groups (store.rs:280).
 	aggregateFreedKeys = 4 * 64
+	// aggregateNotedClaims is how many claims of groups without a record the type keeps, noted at
+	// their copies' admission (SeacastAdmit): as many as the freed keys.
+	aggregateNotedClaims = aggregateFreedKeys
+	// MaxAggregateMessage bounds a decompressed message of the aggregate segment topic: the length
+	// prefix, the largest attachment, and the largest attached frame. A larger one is no chunk.
+	MaxAggregateMessage = 2 + MaxAttachment + segments.AttachedFixedLen + segments.MaxProofDepth*32 + segments.MaxWireSegmentSize
 )
 
 // aggregateGroup is the record of a group the node met: its claim, topic, count, threshold and
@@ -87,7 +94,7 @@ type aggregateChunk struct {
 // are put off, and its offers left out, until its level 2 (Decode) or another group's lets it go.
 //
 // It implements pubsub.ObjectType, pubsub.SeacastTyped, pubsub.SeacastAttaching,
-// pubsub.SeacastReleasing and pubsub.Decoder.
+// pubsub.SeacastAdmitting, pubsub.SeacastReleasing and pubsub.Decoder.
 type AggregateType struct {
 	cfg    AggregateConfig
 	params pubsub.TypeParams
@@ -107,12 +114,18 @@ type AggregateType struct {
 	// freed is a ring of the keys of the groups freed last, freedAt its next place.
 	freed   [aggregateFreedKeys]string
 	freedAt int
+	// noted is the claims of groups without a record that a copy of their chunk carried at its
+	// admission, the first for each group; notedKeys is a ring of their keys, notedAt its next place.
+	noted     map[string][]byte
+	notedKeys [aggregateNotedClaims]string
+	notedAt   int
 }
 
 var (
 	_ pubsub.ObjectType       = (*AggregateType)(nil)
 	_ pubsub.SeacastTyped     = (*AggregateType)(nil)
 	_ pubsub.SeacastAttaching = (*AggregateType)(nil)
+	_ pubsub.SeacastAdmitting = (*AggregateType)(nil)
 	_ pubsub.SeacastReleasing = (*AggregateType)(nil)
 	_ pubsub.Decoder          = (*AggregateType)(nil)
 )
@@ -125,6 +138,7 @@ func NewAggregateType(cfg AggregateConfig) *AggregateType {
 		store:  pubsub.NewMapCellStore(),
 		rule:   newAggregateRule(cfg.Rule),
 		groups: map[string]*aggregateGroup{},
+		noted:  map[string][]byte{},
 	}
 	// Silver decodes every group as it completes (seacast-rs's decode_at_k): its level 2 settles the
 	// group under the rule.
@@ -140,10 +154,11 @@ func (t *AggregateType) recorded(root string) bool { return t.record(root) != ni
 // wall slot of its first chunk, as Silver opens a group (mod.rs:579): the type's slot, or the clock's
 // before the type's first advance. A group opened from a peer is ranked at once; our own is settled
 // and goes out whatever its votes, as Silver's settle_ours has it. It reports whether the record is
-// new; a standing record is kept, and the peer is told of it. A root, claim or shape the type cannot
-// hold opens nothing, nor does the key of a group freed lately (Freed).
+// new; a standing record is kept, and the peer is told of it. Without a claim (nil), the group opens
+// with the claim noted at a copy's admission (SeacastAdmit), if any. A root, claim or shape the type
+// cannot hold opens nothing, nor does the key of a group freed lately (Freed).
 func (t *AggregateType) Open(root, topic string, claim []byte, n, k int, from peer.ID) bool {
-	if len(root) != 32 || len(claim) != AggregateClaimLen() || k <= 0 || n < k {
+	if len(root) != 32 || k <= 0 || n < k {
 		return false
 	}
 	t.mu.Lock()
@@ -157,6 +172,13 @@ func (t *AggregateType) Open(root, topic string, claim []byte, n, k int, from pe
 	if t.freedLocked(root) {
 		return false
 	}
+	if claim == nil {
+		claim = t.noted[root]
+	}
+	if len(claim) != AggregateClaimLen() {
+		return false
+	}
+	delete(t.noted, root)
 	slot := t.slot
 	if !t.slotKnown && t.cfg.CurrentSlot != nil {
 		slot = t.cfg.CurrentSlot()
@@ -383,6 +405,94 @@ func (t *AggregateType) SeacastOfferable(root string) bool {
 	defer t.mu.Unlock()
 	g, ok := t.groups[root]
 	return !ok || !g.held
+}
+
+// SeacastAdmit is the admission of a received copy m of a chunk of root's group, before the seen
+// check, as Silver takes a chunk (read_chunk, mod.rs:579-591): a group without a record opens only
+// with its claim, and a chunk without one is of a sender that took this node to have it, so it is not
+// taken, with no fault of the sender. A copy refused here keeps its id unseen, so a later copy with
+// the claim can open the group. A freed group's copies are refused, claim or not.
+//
+// Silver reads a chunk to its end before it takes the next. Prysm validates off the router's
+// goroutine, after the router admitted every message of an RPC, so a group's record may open only
+// after a claimless copy of it was admitted: the claim a copy carries is noted here, and a claimless
+// copy of a noted group is taken; the record then opens with the noted claim (Open). The first claim
+// noted stands, and the type keeps the last aggregateNotedClaims groups' claims. A message that is no
+// attached message is taken, for validation to reject. Router goroutine.
+func (t *AggregateType) SeacastAdmit(root string, m *pubsub.Message) bool {
+	t.mu.Lock()
+	freed, known := t.freedLocked(root), t.groups[root] != nil || t.noted[root] != nil
+	t.mu.Unlock()
+	if freed {
+		return false
+	}
+	if known {
+		return true
+	}
+	data := m.GetData()
+	if n, err := snappy.DecodedLen(data); err != nil || n > MaxAggregateMessage {
+		return true
+	}
+	decoded, err := snappy.Decode(nil, data)
+	if err != nil {
+		return true
+	}
+	attachment, _, ok := SplitAttached(decoded)
+	if !ok {
+		return true
+	}
+	claim, ok := ReadAggregateClaim(attachment)
+	if !ok {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.freedLocked(root) {
+		return false
+	}
+	if t.groups[root] == nil && t.noted[root] == nil {
+		if old := t.notedKeys[t.notedAt]; old != "" {
+			delete(t.noted, old)
+		}
+		t.noted[root] = bytes.Clone(claim)
+		t.notedKeys[t.notedAt] = root
+		t.notedAt = (t.notedAt + 1) % len(t.notedKeys)
+	}
+	return true
+}
+
+// Openable says whether a chunk of root's group that passed level 1 may join the group's record or
+// open it, claim being the claim its copy carried (nil for none): a group freed lately takes no chunk;
+// one with a record, or with a claim noted at a copy's admission (SeacastAdmit), takes any; another
+// needs a version-1 claim, as Silver's read_chunk has it (mod.rs:579-591).
+func (t *AggregateType) Openable(root string, claim []byte) bool {
+	t.mu.Lock()
+	freed, known := t.freedLocked(root), t.groups[root] != nil || t.noted[root] != nil
+	t.mu.Unlock()
+	if freed {
+		return false
+	}
+	if known {
+		return true
+	}
+	_, ok := ReadAggregateClaim(claim)
+	return ok
+}
+
+// Votes is the votes of the recorded group's claim (AggregateVotes); false without a record.
+func (t *AggregateType) Votes(root string) (int, bool) {
+	if g := t.record(root); g != nil {
+		return g.votes, true
+	}
+	return 0, false
+}
+
+// Rule is the rule the type holds groups back by.
+func (t *AggregateType) Rule() AggregateRule {
+	if t.cfg.Rule == "" {
+		return AggregateRuleSilver
+	}
+	return t.cfg.Rule
 }
 
 // SeacastTold records that p has root's group. Nothing for a group the type has no record of.

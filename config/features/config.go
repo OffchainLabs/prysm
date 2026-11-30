@@ -38,25 +38,27 @@ const disabledFeatureFlag = "Disabled feature flag"
 // Flags is a struct to represent which features the client will perform on runtime.
 type Flags struct {
 	// Feature related flags.
-	EnablePeerScorer                    bool // EnablePeerScorer enables experimental peer scoring in p2p.
-	EnableLightClient                   bool // EnableLightClient enables light client APIs.
-	EnableQUIC                          bool // EnableQUIC specifies whether to enable QUIC transport for libp2p.
-	EnableSegmentedPayloadGossip        bool // EnableSegmentedPayloadGossip publishes and reassembles execution payload envelopes as gossip segments.
-	SeacastUplinkMbps                   int  // SeacastUplinkMbps is the node's uplink, which sizes the segment path's send window and push budget.
-	SeacastWholeCopies                  bool // SeacastWholeCopies sends envelopes whole beside their segments, for networks where some nodes do not reassemble them.
-	WriteWalletPasswordOnWebOnboarding  bool // WriteWalletPasswordOnWebOnboarding writes the password to disk after Prysm web signup.
-	EnableDoppelGanger                  bool // EnableDoppelGanger enables doppelganger protection on startup for the validator.
-	EnableHistoricalSpaceRepresentation bool // EnableHistoricalSpaceRepresentation enables the saving of registry validators in separate buckets to save space
-	EnableBeaconRESTApi                 bool // EnableBeaconRESTApi enables experimental usage of the beacon REST API by the validator when querying a beacon node
-	EnableExperimentalAttestationPool   bool // EnableExperimentalAttestationPool enables an experimental attestation pool design.
-	EnableFastConfirmation              bool // EnableFastConfirmation enables the fast confirmation rule (FCR) for rapid block confirmation.
-	DisableDutiesV2                     bool // DisableDutiesV2 sets validator client to use the get Duties endpoint
-	EnableWeb                           bool // EnableWeb enables the webui on the validator client
-	EnableStateDiff                     bool // EnableStateDiff enables the experimental state diff feature for the beacon node.
-	EnableArchive                       bool // EnableArchive backfills blocks to the archive origin and regenerates all historical states into the state-diff tree.
-	ReorgLatePayloads                   bool // ReorgLatePayloads enables reorging late payloads in the beacon node.
-	SubmitBlacklistedBuilderBids        bool // SubmitBlacklistedBuilderBids skips the circuit breaker check when submitting a signed execution payload bid.
-	DisableBuilderRelayCircuitBreaker   bool // DisableBuilderRelayCircuitBreaker stops the circuit breaker from tracking and banning direct connection endpoints.
+	EnablePeerScorer                    bool   // EnablePeerScorer enables experimental peer scoring in p2p.
+	EnableLightClient                   bool   // EnableLightClient enables light client APIs.
+	EnableQUIC                          bool   // EnableQUIC specifies whether to enable QUIC transport for libp2p.
+	EnableSegmentedPayloadGossip        bool   // EnableSegmentedPayloadGossip publishes and reassembles execution payload envelopes as gossip segments.
+	SeacastUplinkMbps                   int    // SeacastUplinkMbps is the node's uplink, which sizes the segment path's send window and push budget.
+	SeacastWholeCopies                  bool   // SeacastWholeCopies sends envelopes whole beside their segments, for networks where some nodes do not reassemble them; and aggregates beside their chunks.
+	EnableSegmentedAggregateGossip      bool   // EnableSegmentedAggregateGossip sends and rebuilds signed PQ aggregates as chunks on their own topic, as pq-silver does.
+	SeacastAggregateRule                string // SeacastAggregateRule names the rule the aggregates' path holds groups back by; empty is the default (segmentgossip.ParseAggregateRule).
+	WriteWalletPasswordOnWebOnboarding  bool   // WriteWalletPasswordOnWebOnboarding writes the password to disk after Prysm web signup.
+	EnableDoppelGanger                  bool   // EnableDoppelGanger enables doppelganger protection on startup for the validator.
+	EnableHistoricalSpaceRepresentation bool   // EnableHistoricalSpaceRepresentation enables the saving of registry validators in separate buckets to save space
+	EnableBeaconRESTApi                 bool   // EnableBeaconRESTApi enables experimental usage of the beacon REST API by the validator when querying a beacon node
+	EnableExperimentalAttestationPool   bool   // EnableExperimentalAttestationPool enables an experimental attestation pool design.
+	EnableFastConfirmation              bool   // EnableFastConfirmation enables the fast confirmation rule (FCR) for rapid block confirmation.
+	DisableDutiesV2                     bool   // DisableDutiesV2 sets validator client to use the get Duties endpoint
+	EnableWeb                           bool   // EnableWeb enables the webui on the validator client
+	EnableStateDiff                     bool   // EnableStateDiff enables the experimental state diff feature for the beacon node.
+	EnableArchive                       bool   // EnableArchive backfills blocks to the archive origin and regenerates all historical states into the state-diff tree.
+	ReorgLatePayloads                   bool   // ReorgLatePayloads enables reorging late payloads in the beacon node.
+	SubmitBlacklistedBuilderBids        bool   // SubmitBlacklistedBuilderBids skips the circuit breaker check when submitting a signed execution payload bid.
+	DisableBuilderRelayCircuitBreaker   bool   // DisableBuilderRelayCircuitBreaker stops the circuit breaker from tracking and banning direct connection endpoints.
 
 	// Logging related toggles.
 	DisableGRPCConnectionLogs bool // Disables logging when a new grpc client has connected.
@@ -113,6 +115,15 @@ var featureConfig atomic.Pointer[Flags]
 // it has the segment path and was not asked for whole copies beside the segments.
 func (c *Flags) SeacastSegmentsOnly() bool {
 	return c.EnableSegmentedPayloadGossip && !c.SeacastWholeCopies
+}
+
+// SeacastAggregatesChunksOnly reports whether this node sends signed PQ aggregates as chunks only, as
+// pq-silver's seacast_segments_only has it: it has the aggregates' chunk path and was not asked for
+// whole copies beside the chunks. Then neither an aggregate it publishes as chunks nor one it rebuilt
+// from chunks goes whole. Every aggregate path's whole-copy check reads this, so that it follows the
+// one flag.
+func (c *Flags) SeacastAggregatesChunksOnly() bool {
+	return c.EnableSegmentedAggregateGossip && !c.SeacastWholeCopies
 }
 
 func Get() *Flags {
@@ -275,6 +286,16 @@ func ConfigureBeaconChain(ctx *cli.Context) error {
 		}
 		logEnabled(SeacastWholeCopies)
 		cfg.SeacastWholeCopies = true
+	}
+	if ctx.Bool(EnableSegmentedAggregateGossip.Name) {
+		if !cfg.EnableSegmentedPayloadGossip {
+			return fmt.Errorf("--%s requires --%s", EnableSegmentedAggregateGossip.Name, EnableSegmentedPayloadGossip.Name)
+		}
+		logEnabled(EnableSegmentedAggregateGossip)
+		cfg.EnableSegmentedAggregateGossip = true
+	}
+	if rule := ctx.String(SeacastAggregateRule.Name); rule != "" {
+		cfg.SeacastAggregateRule = rule
 	}
 	if ctx.Bool(EnableLightClient.Name) {
 		logEnabled(EnableLightClient)

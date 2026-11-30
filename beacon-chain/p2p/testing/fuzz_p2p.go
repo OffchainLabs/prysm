@@ -237,6 +237,12 @@ func (*FakeP2P) CustodyGroupCountFromPeer(peer.ID) uint64 {
 // SegmentGroupSeen -- fuzz target, no-op.
 func (*FakeP2P) SegmentGroupSeen(_ [32]byte, _ string, _, _ int) {}
 
+// AggregateGroupOpenable -- fuzz target, false.
+func (*FakeP2P) AggregateGroupOpenable(_ [32]byte, _ []byte) bool { return false }
+
+// AggregateGroupSeen -- fuzz target, no-op.
+func (*FakeP2P) AggregateGroupSeen(_ [32]byte, _ string, _ []byte, _, _ int, _ peer.ID) {}
+
 // SegmentGroupCommitted -- fuzz target, no-op.
 func (*FakeP2P) SegmentGroupCommitted(_ [32]byte, _ []byte) {}
 

@@ -64,6 +64,7 @@ go_library(
         "subscription_topic_handler.go",
         "timing_pq.go",
         "validate_aggregate_proof.go",
+        "validate_aggregate_segment.go",
         "validate_attester_slashing.go",
         "validate_beacon_attestation.go",
         "validate_beacon_block_gloas.go",

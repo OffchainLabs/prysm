@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
@@ -54,6 +55,30 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 	if !ok {
 		return pubsub.ValidationReject, errors.Errorf("invalid message type: %T", raw)
 	}
+	res, err := s.admitAggregateAndProof(ctx, pid, m, receivedTime, func(data *ethpb.AttestationData, aggregate ethpb.Att) {
+		if signedPQ, ok := m.(*ethpb.SignedAggregateAttestationAndProofPQ); ok {
+			recordPQReceipt(ctx, msg, "aggregate", data, aggregate.GetCommitteeIndex(), aggregate.GetAggregationBits().Count(), signedPQ.SizeSSZ())
+		}
+	})
+	if res == pubsub.ValidationAccept {
+		msg.ValidatorData = m
+	}
+	return res, err
+}
+
+// admitAggregateAndProof is the aggregate topic's checks on a decoded signed aggregate, whichever way
+// it came: whole on the topic, or rebuilt from its chunks. received is called once the aggregate is
+// known not to be nil, with its attestation data, before any other check. A node still syncing is the
+// caller's to turn away. On acceptance the aggregator is marked seen for the epoch, so another copy of
+// the aggregate is ignored.
+func (s *Service) admitAggregateAndProof(
+	ctx context.Context,
+	pid peer.ID,
+	m ethpb.SignedAggregateAttAndProof,
+	receivedTime time.Time,
+	received func(data *ethpb.AttestationData, aggregate ethpb.Att),
+) (pubsub.ValidationResult, error) {
+	span := trace.FromContext(ctx)
 	if m.AggregateAttestationAndProof() == nil {
 		return pubsub.ValidationReject, errNilMessage
 	}
@@ -63,9 +88,7 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 		return pubsub.ValidationReject, err
 	}
 	data := aggregate.GetData()
-	if signedPQ, ok := m.(*ethpb.SignedAggregateAttestationAndProofPQ); ok {
-		recordPQReceipt(ctx, msg, "aggregate", data, aggregate.GetCommitteeIndex(), aggregate.GetAggregationBits().Count(), signedPQ.SizeSSZ())
-	}
+	received(data, aggregate)
 	// Do not process slot 0 aggregates.
 	if data.Slot == 0 {
 		return pubsub.ValidationIgnore, nil
@@ -154,8 +177,6 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 	if first := s.setAggregatorIndexEpochSeen(data.Target.Epoch, m.AggregateAttestationAndProof().GetAggregatorIndex()); !first {
 		return pubsub.ValidationIgnore, nil
 	}
-
-	msg.ValidatorData = m
 
 	aggregateAttestationVerificationGossipSummary.Observe(float64(prysmTime.Since(receivedTime).Milliseconds()))
 

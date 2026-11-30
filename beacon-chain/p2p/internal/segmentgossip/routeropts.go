@@ -46,11 +46,12 @@ type PathMetrics struct {
 	Payload *DecodeCounts
 }
 
-// payloadRoles is §6.1's JOIN for every peer: interest ALL and duty FORWARD on the payload, no node id.
+// payloadRoles is §6.1's JOIN for every peer: interest ALL and duty FORWARD on the payload and on the
+// PQ aggregates, no node id.
 type payloadRoles struct{}
 
 func (payloadRoles) JoinOf(_ peer.ID, t pubsub.ObjectType) (pubsub.Join, bool) {
-	if t.Name() != PayloadTypeName {
+	if name := t.Name(); name != PayloadTypeName && name != AggregateTypeName {
 		return pubsub.Join{}, false
 	}
 	return pubsub.Join{Interest: pubsub.InterestAll, Duty: pubsub.DutyForward}, true
@@ -59,7 +60,8 @@ func (payloadRoles) JoinOf(_ peer.ID, t pubsub.ObjectType) (pubsub.Join, bool) {
 func (payloadRoles) NodeIDOf(peer.ID) (pubsub.NodeID, bool) { return pubsub.NodeID{}, false }
 
 // RouterOptions are the router's options for SEACAST's payload path, built from a setting that
-// CheckSetting passed, in the order the options require. heartbeat is the router's heartbeat.
+// CheckSetting passed, in the order the options require, for the payload type t and, where the
+// setting has one, the aggregates' type beside it. heartbeat is the router's heartbeat.
 //
 // Phase forwarding is installed with a matcher that accepts no topic: SEACAST needs it first, and on
 // the path's own topics it puts its sub-settings (the fewest-held selection, its guard and the
@@ -83,6 +85,10 @@ func RouterOptions(s Setting, t pubsub.ObjectType, heartbeat time.Duration, m *P
 		return root, ok
 	}
 	w := float64(Window(s.UplinkMbps))
+	types := []pubsub.ObjectType{t}
+	if s.Aggregate != nil {
+		types = append(types, s.Aggregate)
+	}
 	opts := []pubsub.Option{
 		pubsub.WithPhaseForwarding(func(string) bool { return false }, s.Params.RNode),
 		// A relay's sender stays a candidate of the forward and can take a place of the push budget;
@@ -134,7 +140,7 @@ func RouterOptions(s Setting, t pubsub.ObjectType, heartbeat time.Duration, m *P
 			Timeout:    windowTimeout,
 			FrameSlots: true,
 		}),
-		pubsub.WithSeacast([]pubsub.ObjectType{t}, &m.Seacast),
+		pubsub.WithSeacast(types, &m.Seacast),
 		pubsub.WithSeacastRoles(payloadRoles{}),
 		pubsub.WithSeacastLimits(s.Limits),
 		// seacast.md §4.1's join_push: a peer that joins the payload topic's mesh is offered what the

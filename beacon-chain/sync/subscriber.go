@@ -348,6 +348,19 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 		})
 	}
 
+	// The PQ aggregates' chunks, from the PQ fork on. The node stays subscribed to the whole aggregate
+	// topic: a network may hold nodes without the chunk topic.
+	if s.aggregateReassembler != nil && params.BeaconConfig().PQForkEpoch <= nse.Epoch {
+		s.spawn(func() {
+			s.subscribe(
+				p2p.AggregateAndProofSegmentTopicFormat,
+				s.validateAggregateSegment,
+				s.aggregateSegmentSubscriber,
+				nse,
+			)
+		})
+	}
+
 	// New gossip topic in Gloas.
 	if params.BeaconConfig().GloasForkEpoch <= nse.Epoch {
 		s.spawn(func() {

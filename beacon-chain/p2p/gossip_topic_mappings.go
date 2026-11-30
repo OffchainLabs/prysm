@@ -32,6 +32,10 @@ var gossipTopicMappings = map[string]func() proto.Message{
 	ExecutionPayloadBidTopicFormat:            func() proto.Message { return &ethpb.SignedExecutionPayloadBid{} },
 	SignedProposerPreferencesTopicFormat:      func() proto.Message { return &ethpb.SignedProposerPreferences{} },
 	ExecutionPayloadSegmentTopicFormat:        func() proto.Message { return &ethpb.ExecutionPayloadSegment{} },
+	// The aggregate segment topic's messages are no SSZ object: each is a claim and an attached frame
+	// (ReadAggregateSegment). It maps to the segment's type, which the subscription needs, and which
+	// the validator hands the subscriber with the chunk's group and index.
+	AggregateAndProofSegmentTopicFormat: func() proto.Message { return &ethpb.ExecutionPayloadSegment{} },
 }
 
 // GossipTopicMappings is a function to return the assigned data type
@@ -176,6 +180,9 @@ func init() {
 	for k, v := range gossipTopicMappings {
 		GossipTypeMapping[reflect.TypeOf(v())] = k
 	}
+	// Two topics map to the segment's type, and the loop above takes them in the map's random order:
+	// the type is the payload's segment topic's.
+	GossipTypeMapping[reflect.TypeFor[*ethpb.ExecutionPayloadSegment]()] = ExecutionPayloadSegmentTopicFormat
 
 	// Specially handle Altair objects.
 	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedBeaconBlockAltair]()] = BlockSubnetTopicFormat

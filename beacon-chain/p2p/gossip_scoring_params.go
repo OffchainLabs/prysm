@@ -126,6 +126,10 @@ func (s *Service) topicScoreParams(topic string) (*pubsub.TopicScoreParams, erro
 	switch {
 	case strings.Contains(topic, GossipBlockMessage):
 		return defaultBlockTopicParams(), nil
+	// This case must precede the aggregate case below: "beacon_aggregate_and_proof_segment" contains
+	// "beacon_aggregate_and_proof", whose parameters need the validator count.
+	case strings.Contains(topic, GossipAggregateAndProofSegmentMessage):
+		return segmentTopicParams(), nil
 	case strings.Contains(topic, GossipAggregateAndProofMessage):
 		activeValidators, err := s.retrieveActiveValidators()
 		if err != nil {
