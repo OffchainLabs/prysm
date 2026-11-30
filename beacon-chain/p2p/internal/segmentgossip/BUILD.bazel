@@ -26,13 +26,18 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
+        "aggregateclaim_test.go",
+        "aggregatevectors_test.go",
         "msgid_test.go",
         "seacast_test.go",
     ],
+    data = glob(["testdata/**"]),
     embed = [":go_default_library"],
     deps = [
+        "//consensus-types/primitives:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
         "//testing/require:go_default_library",
         "@com_github_libp2p_go_libp2p_pubsub//:go_default_library",
+        "@com_github_prysmaticlabs_go_bitfield//:go_default_library",
     ],
 )
