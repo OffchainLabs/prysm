@@ -34,6 +34,7 @@ go_test(
         "aggregateclaim_test.go",
         "aggregateframe_test.go",
         "aggregatemsgid_test.go",
+        "aggregaterule_test.go",
         "aggregatetype_test.go",
         "aggregatevectors_test.go",
         "msgid_test.go",
