@@ -136,6 +136,41 @@ func TestConfigureBeaconChain_SeacastWholeCopies(t *testing.T) {
 	assert.Equal(t, false, Get().SeacastSegmentsOnly(), "segments only with whole copies")
 }
 
+// TestConfigureBeaconChain_SegmentedAggregateGossip: the aggregates' segments need the
+// payload's; with them, an aggregate goes as chunks only by default, as pq-silver's
+// seacast_segments_only has it, and whole as well with --seacast-whole-copies. The aggregate rule
+// is taken as given (the router's setup checks its name); none given is the default.
+func TestConfigureBeaconChain_SegmentedAggregateGossip(t *testing.T) {
+	app := cli.App{}
+	set := flag.NewFlagSet("test", 0)
+	set.Bool(EnableSegmentedAggregateGossip.Name, true, "test")
+	require.ErrorContains(t, EnableSegmentedPayloadGossip.Name, ConfigureBeaconChain(cli.NewContext(&app, set, nil)))
+
+	set = flag.NewFlagSet("test", 0)
+	set.Bool(EnableSegmentedPayloadGossip.Name, true, "test")
+	require.NoError(t, ConfigureBeaconChain(cli.NewContext(&app, set, nil)))
+	assert.Equal(t, false, Get().EnableSegmentedAggregateGossip)
+	assert.Equal(t, false, Get().SeacastAggregatesChunksOnly(), "chunks only without the aggregates' segments")
+
+	set = flag.NewFlagSet("test", 0)
+	set.Bool(EnableSegmentedPayloadGossip.Name, true, "test")
+	set.Bool(EnableSegmentedAggregateGossip.Name, true, "test")
+	require.NoError(t, ConfigureBeaconChain(cli.NewContext(&app, set, nil)))
+	assert.Equal(t, true, Get().EnableSegmentedAggregateGossip)
+	assert.Equal(t, true, Get().SeacastAggregatesChunksOnly(), "the aggregates' default")
+	assert.Equal(t, "", Get().SeacastAggregateRule)
+
+	set = flag.NewFlagSet("test", 0)
+	set.Bool(EnableSegmentedPayloadGossip.Name, true, "test")
+	set.Bool(EnableSegmentedAggregateGossip.Name, true, "test")
+	set.Bool(SeacastWholeCopies.Name, true, "test")
+	set.String(SeacastAggregateRule.Name, "forward-all", "test")
+	require.NoError(t, ConfigureBeaconChain(cli.NewContext(&app, set, nil)))
+	assert.Equal(t, false, Get().SeacastAggregatesChunksOnly(), "chunks only with whole copies")
+	assert.Equal(t, false, Get().SeacastSegmentsOnly(), "the payload follows the same flag")
+	assert.Equal(t, "forward-all", Get().SeacastAggregateRule)
+}
+
 func TestValidateNetworkFlags(t *testing.T) {
 	// Define the test cases
 	tests := []struct {

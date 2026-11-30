@@ -258,6 +258,7 @@ go_test(
         "validate_bls_to_execution_change_test.go",
         "validate_data_column_gloas_test.go",
         "validate_data_column_test.go",
+        "validate_aggregate_segment_test.go",
         "validate_execution_payload_bid_test.go",
         "validate_execution_payload_envelope_test.go",
         "validate_execution_payload_segment_test.go",
@@ -271,6 +272,7 @@ go_test(
         "validate_sync_contribution_proof_test.go",
         "validate_voluntary_exit_test.go",
     ],
+    data = ["//beacon-chain/p2p/internal/segmentgossip:aggregate_vectors"],
     embed = [":go_default_library"],
     shard_count = 4,
     deps = [
@@ -299,6 +301,7 @@ go_test(
         "//beacon-chain/forkchoice/doubly-linked-tree:go_default_library",
         "//beacon-chain/light-client:go_default_library",
         "//beacon-chain/operations/attestations:go_default_library",
+        "//beacon-chain/operations/attestations/pqpool:go_default_library",
         "//beacon-chain/operations/blstoexec:go_default_library",
         "//beacon-chain/operations/payloadattestation:go_default_library",
         "//beacon-chain/operations/slashings:go_default_library",

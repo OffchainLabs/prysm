@@ -10,3 +10,13 @@ func (t *AggregateType) PutOffCount(root string) int {
 	}
 	return 0
 }
+
+// ClaimOf is the claim root's record holds; nil without a record. For tests.
+func (t *AggregateType) ClaimOf(root string) []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if g, ok := t.groups[root]; ok {
+		return g.claim
+	}
+	return nil
+}
