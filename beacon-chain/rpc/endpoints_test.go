@@ -131,7 +131,6 @@ func Test_endpoints(t *testing.T) {
 		"/prysm/v1/beacon/weak_subjectivity":                 {http.MethodGet},
 		"/prysm/v1/beacon/states/{state_id}/validator_count": {http.MethodGet},
 		"/prysm/v1/beacon/chain_head":                        {http.MethodGet},
-		"/prysm/v1/beacon/blobs":                             {http.MethodPost},
 		"/prysm/v1/beacon/states/{state_id}/query":           {http.MethodPost},
 		"/prysm/v1/beacon/blocks/{block_id}/query":           {http.MethodPost},
 	}
