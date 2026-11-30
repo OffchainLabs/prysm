@@ -83,33 +83,11 @@ func SegmentMessagesForEnvelope(
 	if err != nil {
 		return nil, err
 	}
-	hasher, err := segments.HasherByID(p.HashID)
+	committed, err := encode(encoded, p)
 	if err != nil {
 		return nil, err
 	}
-	segmentSize, err := segmentSizeAsInt(p.SegmentSize)
-	if err != nil {
-		return nil, err
-	}
-
-	committed := encoded
-	switch p.Encoding {
-	case segments.EncodingRaw:
-	case segments.EncodingSnappy:
-		committed = snappy.Encode(nil, encoded)
-	default:
-		return nil, fmt.Errorf("%w: encoding %d", segments.ErrEncoding, p.Encoding)
-	}
-
-	layout := segments.Layout{SegmentSize: segmentSize, Hasher: hasher, Encoding: p.Encoding}
-	if p.Coded {
-		k := (len(encoded) + segmentSize - 1) / segmentSize
-		if 2*k <= segments.MaxCodedSegments {
-			layout.SegmentSize = (len(committed) + k - 1) / k
-			layout.Parity = k
-		}
-	}
-	out, err := segments.Build(committed, layout)
+	out, hasher, err := cut(len(encoded), committed, p)
 	if err != nil {
 		return nil, fmt.Errorf("segment envelope: %w", err)
 	}
@@ -117,6 +95,79 @@ func SegmentMessagesForEnvelope(
 		return nil, fmt.Errorf("segment envelope: %w", err)
 	}
 	return out, nil
+}
+
+// SegmentMessagesForAggregate derives the segmentation of a signed PQ aggregate as pq-silver
+// f06eaec1c2 cuts its own (build_group of seacast-rs 8bfb7ce645): its SSZ encoding is cut as an
+// envelope's is, and every chunk is keyed in the attached layout, by sha256(0x03 || group_id),
+// with no slot and no block root (segments.AttachedGroupKey). Nothing commits to an aggregate's
+// group: a receiver admits it on first sight, and its aggregator's claim travels beside the frame.
+func SegmentMessagesForAggregate(signed *ethpb.SignedAggregateAttestationAndProofPQ, p Params) ([]*segments.SegmentMessage, error) {
+	if signed == nil || signed.Message == nil || signed.Message.Aggregate == nil || signed.Message.Aggregate.Data == nil {
+		return nil, fmt.Errorf("%w: nil or incomplete aggregate", ErrEnvelopeMalformed)
+	}
+	encoded, err := signed.MarshalSSZ()
+	if err != nil {
+		return nil, fmt.Errorf("marshal signed aggregate: %w", err)
+	}
+	committed, err := encode(encoded, p)
+	if err != nil {
+		return nil, err
+	}
+	return segmentAttached(len(encoded), committed, p)
+}
+
+// segmentAttached cuts the committed bytes of a body of encodedLen SSZ bytes as p says and keys
+// every chunk in the attached layout.
+func segmentAttached(encodedLen int, committed []byte, p Params) ([]*segments.SegmentMessage, error) {
+	out, hasher, err := cut(encodedLen, committed, p)
+	if err != nil {
+		return nil, fmt.Errorf("segment aggregate: %w", err)
+	}
+	if err := segments.WithAttachedKey(out, hasher); err != nil {
+		return nil, fmt.Errorf("segment aggregate: %w", err)
+	}
+	return out, nil
+}
+
+// encode is what p's encoding makes of a body's SSZ bytes before they are committed to.
+func encode(encoded []byte, p Params) ([]byte, error) {
+	switch p.Encoding {
+	case segments.EncodingRaw:
+		return encoded, nil
+	case segments.EncodingSnappy:
+		return snappy.Encode(nil, encoded), nil
+	default:
+		return nil, fmt.Errorf("%w: encoding %d", segments.ErrEncoding, p.Encoding)
+	}
+}
+
+// cut builds the group of committed, the encoding of a body of encodedLen SSZ bytes. A coded
+// group has K data segments, K the body's SSZ length over the segment size rounded up, each a
+// K-th of the committed bytes, and K parity segments; a body the code cannot hold goes plain, cut
+// at the segment size. The chunks' keys are the caller's to set.
+func cut(encodedLen int, committed []byte, p Params) ([]*segments.SegmentMessage, segments.Hasher, error) {
+	hasher, err := segments.HasherByID(p.HashID)
+	if err != nil {
+		return nil, nil, err
+	}
+	segmentSize, err := segmentSizeAsInt(p.SegmentSize)
+	if err != nil {
+		return nil, nil, err
+	}
+	layout := segments.Layout{SegmentSize: segmentSize, Hasher: hasher, Encoding: p.Encoding}
+	if p.Coded {
+		k := (encodedLen + segmentSize - 1) / segmentSize
+		if 2*k <= segments.MaxCodedSegments {
+			layout.SegmentSize = (len(committed) + k - 1) / k
+			layout.Parity = k
+		}
+	}
+	out, err := segments.Build(committed, layout)
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, hasher, nil
 }
 
 // marshalEnvelope is a signed envelope's SSZ encoding, with its slot and block root, for the
