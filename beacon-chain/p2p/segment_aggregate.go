@@ -174,19 +174,6 @@ func (s *Service) BroadcastAggregateSegments(ctx context.Context, signed *ethpb.
 			return false, fmt.Errorf("could not batch aggregate chunk: %w", err)
 		}
 	}
-	slot, _ := t.SlotOf(root)
-	votes, _ := t.Votes(root)
-	// The descriptor's root is what Silver's "seacast: aggregate from segments" names a group by.
-	log.WithFields(logrus.Fields{
-		"group":      fmt.Sprintf("%#x", segs[0].Group),
-		"root":       fmt.Sprintf("%#x", d.Root),
-		"slot":       slot,
-		"k":          threshold,
-		"n":          count,
-		"topic":      fullTopic,
-		"votes":      votes,
-		"aggregator": signed.Message.AggregatorIndex,
-	}).Info("Aggregate published as segments")
 	s.pubsub.SeacastHeaderValidated([]string{root})
 	// The router reports once, from its event loop, after it has tried every peer's queue.
 	report := make(chan int, 1)
@@ -198,5 +185,21 @@ func (s *Service) BroadcastAggregateSegments(ctx context.Context, signed *ethpb.
 		tracing.AnnotateError(span, err)
 		return false, err
 	}
+	groupSlot, _ := t.SlotOf(root)
+	votes, _ := t.Votes(root)
+	// The slot is the vote's, so that the line matches the validator client's submission by slot
+	// and aggregator; groupSlot is the slot the path keys the group by. The descriptor's root is what
+	// Silver's "seacast: aggregate from segments" names a group by.
+	log.WithFields(logrus.Fields{
+		"slot":       signed.Message.Aggregate.Data.Slot,
+		"aggregator": signed.Message.AggregatorIndex,
+		"group":      fmt.Sprintf("%#x", segs[0].Group),
+		"root":       fmt.Sprintf("%#x", d.Root),
+		"k":          threshold,
+		"n":          count,
+		"groupSlot":  groupSlot,
+		"topic":      fullTopic,
+		"votes":      votes,
+	}).Info("Broadcast aggregate segments")
 	return true, nil
 }
