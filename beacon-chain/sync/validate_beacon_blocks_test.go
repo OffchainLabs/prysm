@@ -1643,7 +1643,7 @@ func TestService_setBadBlock_DoesntSetWithContextErr(t *testing.T) {
 	}
 }
 
-func TestValidateBeaconBlockPubSub_ValidExecutionPayload(t *testing.T) {
+func validateBellatrixGossipBlock(t *testing.T, mutate func(*enginev1.ExecutionPayload)) (pubsub.ValidationResult, chan *feed.Event, error) {
 	params.SetupTestConfigCleanup(t)
 	params.BeaconConfig().InitializeForkSchedule()
 	db := dbtest.SetupDB(t)
@@ -1674,6 +1674,9 @@ func TestValidateBeaconBlockPubSub_ValidExecutionPayload(t *testing.T) {
 	msg.Block.Body.ExecutionPayload.ParentHash = bytesutil.PadTo([]byte("parentHash"), 32)
 	msg.Block.Body.ExecutionPayload.Transactions = append(msg.Block.Body.ExecutionPayload.Transactions, []byte("transaction 1"), []byte("transaction 2"))
 	setExecutionBlockHash(t, msg.Block.Body.ExecutionPayload)
+	if mutate != nil {
+		mutate(msg.Block.Body.ExecutionPayload)
+	}
 	msg.Signature, err = signing.ComputeDomainAndSign(beaconState, 0, msg.Block, params.BeaconConfig().DomainBeaconProposer, privKeys[proposerIdx])
 	require.NoError(t, err)
 
@@ -1722,9 +1725,13 @@ func TestValidateBeaconBlockPubSub_ValidExecutionPayload(t *testing.T) {
 	}
 
 	res, err := r.validateBeaconBlockPubSub(ctx, "", m)
+	return res, opChannel, err
+}
+
+func TestValidateBeaconBlockPubSub_ValidExecutionPayload(t *testing.T) {
+	res, opChannel, err := validateBellatrixGossipBlock(t, nil)
 	require.NoError(t, err)
-	result := res == pubsub.ValidationAccept
-	require.Equal(t, true, result)
+	require.Equal(t, pubsub.ValidationAccept, res)
 
 	blockGossipFound := false
 	select {
@@ -1733,9 +1740,14 @@ func TestValidateBeaconBlockPubSub_ValidExecutionPayload(t *testing.T) {
 			blockGossipFound = true
 		}
 	default:
-		// this case is needed, otherwise the test will never finish
 	}
 	assert.Equal(t, true, blockGossipFound, "BlockGossipReceived event should be sent")
+}
+
+func TestValidateBeaconBlockPubSub_ExecutionBlockHashMismatch(t *testing.T) {
+	res, _, err := validateBellatrixGossipBlock(t, func(p *enginev1.ExecutionPayload) { p.GasUsed++ })
+	require.ErrorIs(t, err, blockhash.ErrMismatch)
+	require.Equal(t, pubsub.ValidationReject, res)
 }
 
 func TestValidateBeaconBlockPubSub_InvalidPayloadTimestamp(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	"github.com/OffchainLabs/prysm/v7/config/features"
@@ -159,7 +160,7 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	if features.Get().DisableGossipBlockHashCheck {
 		v.SatisfyRequirement(verification.RequireExecutionBlockHashValid)
 	} else if err := v.VerifyExecutionBlockHash(); err != nil {
-		return pubsub.ValidationIgnore, err
+		return blockHashResult(err), err
 	}
 	s.setSeenPayloadEnvelope(root, env.BuilderIndex())
 	msg.ValidatorData = signedEnvelope
@@ -264,7 +265,7 @@ func (s *Service) queuePendingPayloadEnvelope(
 	}
 	if !features.Get().DisableGossipBlockHashCheck {
 		if err := v.VerifyExecutionBlockHash(); err != nil {
-			return pubsub.ValidationIgnore, err
+			return blockHashResult(err), err
 		}
 	}
 	if !rootExists {
@@ -346,4 +347,11 @@ func (s *Service) setSeenPayloadEnvelope(root [32]byte, builderIdx primitives.Bu
 
 	b := append(bytesutil.Bytes32(uint64(builderIdx)), root[:]...)
 	s.seenPayloadEnvelopeCache.Add(string(b), true)
+}
+
+func blockHashResult(err error) pubsub.ValidationResult {
+	if errors.Is(err, blockhash.ErrMismatch) {
+		return pubsub.ValidationReject
+	}
+	return pubsub.ValidationIgnore
 }

@@ -3,6 +3,7 @@ package sync
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	opfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
@@ -116,7 +118,13 @@ func TestValidateExecutionPayloadEnvelope_ErrorPathsWithMock(t *testing.T) {
 		},
 		{
 			name:      "execution block hash mismatch",
-			verifier:  mockExecutionPayloadEnvelopeVerifier{errExecutionBlockHash: errors.New("computed block hash mismatch")},
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errExecutionBlockHash: fmt.Errorf("%w: %w", verification.ErrEnvelopeExecutionBlockHash, blockhash.ErrMismatch)},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
+			name:      "execution block hash not computable",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errExecutionBlockHash: errors.New("could not compute block hash")},
 			result:    pubsub.ValidationIgnore,
 			wantError: true,
 		},
