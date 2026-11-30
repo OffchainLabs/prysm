@@ -57,6 +57,9 @@ const (
 	GossipSignedProposerPreferencesMessage = "proposer_preferences"
 	// GossipExecutionPayloadSegmentMessage is the name for one segment of a segmented execution payload envelope.
 	GossipExecutionPayloadSegmentMessage = "execution_payload_segment"
+	// GossipAggregateAndProofSegmentMessage is the name for one chunk of a signed PQ aggregate on SEACAST's path,
+	// as pq-silver names its topic.
+	GossipAggregateAndProofSegmentMessage = "beacon_aggregate_and_proof_segment"
 
 	// Topic Formats
 	//
@@ -96,6 +99,8 @@ const (
 	SignedProposerPreferencesTopicFormat = GossipProtocolAndDigest + GossipSignedProposerPreferencesMessage
 	// ExecutionPayloadSegmentTopicFormat is the topic format for execution payload segments.
 	ExecutionPayloadSegmentTopicFormat = GossipProtocolAndDigest + GossipExecutionPayloadSegmentMessage
+	// AggregateAndProofSegmentTopicFormat is the topic format for the chunks of signed PQ aggregates.
+	AggregateAndProofSegmentTopicFormat = GossipProtocolAndDigest + GossipAggregateAndProofSegmentMessage
 )
 
 // topic is a struct representing a single gossipsub topic.

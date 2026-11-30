@@ -14,11 +14,18 @@ import (
 // ids carry the segment's claim ahead of the content id; see segmentgossip.MessageID.
 var isSegmentTopic = segmentgossip.TopicMatcher(GossipExecutionPayloadSegmentMessage)
 
+// isAggregateSegmentTopic reports whether a topic is the aggregate segment topic, whose message ids
+// carry the chunk's group key and index ahead of the content id of its frame; see
+// segmentgossip.AggregateMessageID.
+var isAggregateSegmentTopic = segmentgossip.TopicMatcher(GossipAggregateAndProofSegmentMessage)
+
 // MsgID is a content addressable ID function.
 //
 // On the execution payload segment topic the 20-byte content id below is the tail of a
-// 56-byte id whose head names the segment's group root and index, read from the SSZ body;
-// every other topic keeps the spec's 20 bytes. See segmentgossip.MessageID.
+// 56-byte id whose head names the segment's group root and index, read from the SSZ body. On
+// the aggregate segment topic the id has the same form, but its content id is that of the chunk's
+// frame without the attachment before it, as pq-silver computes it. Every other topic keeps the
+// spec's 20 bytes. See segmentgossip.MessageID and segmentgossip.AggregateMessageID.
 //
 // Ethereum Beacon Chain spec defines the message ID as:
 //
@@ -135,6 +142,12 @@ func postAltairMsgID(pmsg *pubsubpb.Message) string {
 	combinedData = append(combinedData, decodedData...)
 	h := hash.Hash(combinedData)
 	contentID := string(h[:20])
+	if isAggregateSegmentTopic(topic) {
+		if id, ok := segmentgossip.AggregateMessageID(topic, decodedData); ok {
+			return id
+		}
+		return contentID
+	}
 	if isSegmentTopic(topic) {
 		return segmentgossip.MessageID(decodedData, contentID)
 	}

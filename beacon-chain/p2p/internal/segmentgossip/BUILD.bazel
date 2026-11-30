@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "aggregateclaim.go",
         "aggregateframe.go",
+        "aggregatemsgid.go",
         "msgid.go",
         "payloadtype.go",
         "routeropts.go",
