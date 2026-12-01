@@ -2,6 +2,8 @@ package pq
 
 import (
 	"context"
+	"slices"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
@@ -41,6 +43,72 @@ type ProofBackend interface {
 
 // Every client on a network must use the same backend.
 var Proofs ProofBackend = concatenation{}
+
+// BackendObserver is called once the inputs of one backend call are fixed. The functions it returns mark the start of that call and report its return.
+type BackendObserver func(children, signatures, messages int) (started func(), finished func(returned time.Time, proofBytes int, err error))
+
+func (o BackendObserver) call(children, signatures, messages int) (func(), func(time.Time, int, error)) {
+	if o == nil {
+		return func() {}, func(time.Time, int, error) {}
+	}
+	return o(children, signatures, messages)
+}
+
+type observedBackend interface {
+	prove(statements []Statement, signatures [][][]byte, observe BackendObserver) ([]byte, error)
+	merge(children []ProofChild, observe BackendObserver) ([]byte, error)
+}
+
+func distinctMessages(statements []Statement) [][32]byte {
+	var messages [][32]byte
+	for _, s := range statements {
+		if !slices.Contains(messages, s.Message) {
+			messages = append(messages, s.Message)
+		}
+	}
+	return messages
+}
+
+// Without an observer these are the plain backend calls.
+func ProveObserved(statements []Statement, signatures [][][]byte, observe BackendObserver) ([]byte, error) {
+	if observe == nil {
+		return Proofs.Prove(statements, signatures)
+	}
+	if b, ok := Proofs.(observedBackend); ok {
+		return b.prove(statements, signatures, observe)
+	}
+	total := 0
+	for _, sigs := range signatures {
+		total += len(sigs)
+	}
+	started, finished := observe.call(0, total, len(distinctMessages(statements)))
+	started()
+	proof, err := Proofs.Prove(statements, signatures)
+	finished(time.Now(), len(proof), err)
+	return proof, err
+}
+
+func MergeObserved(children []ProofChild, observe BackendObserver) ([]byte, error) {
+	if observe == nil {
+		return Proofs.Merge(children)
+	}
+	if b, ok := Proofs.(observedBackend); ok {
+		return b.merge(children, observe)
+	}
+	// One child is passed on as it is, which is not a backend call.
+	if len(children) < 2 {
+		return Proofs.Merge(children)
+	}
+	var statements []Statement
+	for _, c := range children {
+		statements = append(statements, c.Statements...)
+	}
+	started, finished := observe.call(len(children), 0, len(distinctMessages(statements)))
+	started()
+	proof, err := Proofs.Merge(children)
+	finished(time.Now(), len(proof), err)
+	return proof, err
+}
 
 // The spec reference backend, a proof is the signatures in statement order.
 type concatenation struct{}

@@ -22,6 +22,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -519,6 +520,10 @@ func (s *Service) wrapAndReportValidation(topic string, v wrappedVal) (string, p
 		res = pubsub.ValidationIgnore // nolint:wastedassign
 		ctx, cancel := context.WithTimeout(ctx, pubsubMessageTimeout)
 		defer cancel()
+		if pqtel.Enabled() && pid == s.cfg.p2p.PeerID() {
+			// Gossipsub validates a local publish inside the publish call, which is where the message ID is known.
+			pqtel.PublishValidated(msg.Data, msg.ID)
+		}
 		messageReceivedCounter.WithLabelValues(topic).Inc()
 		if msg.Topic == nil {
 			messageFailedValidationCounter.WithLabelValues(topic).Inc()

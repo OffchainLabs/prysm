@@ -10,6 +10,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/sirupsen/logrus"
@@ -50,22 +51,32 @@ func (vs *Server) PreparePQProposals() {
 	}
 }
 
-func (vs *Server) packPQ(ctx context.Context, slot primitives.Slot, head state.ReadOnlyBeaconState) ([]ethpb.Att, []byte, error) {
+func (vs *Server) packPQ(ctx context.Context, slot primitives.Slot, parentRoot [32]byte, head state.ReadOnlyBeaconState) ([]ethpb.Att, []byte, error) {
 	reference := slot - min(slot, params.BeaconConfig().MinAttestationInclusionDelayPQ)
 	snapshot := timing.NewJob(ctx, "initial", uint64(slot), uint64(reference))
 	start, err := slots.StartTime(vs.TimeFetcher.GenesisTime(), slot)
 	if err != nil {
 		return nil, nil, err
 	}
+	duty := pqtel.ScheduleProposal(uint64(slot), start)
 	builder := vs.pqBuilder.Load()
 	var prepared *pqpool.Prepared
+	none := pqpool.NothingReady
 	if builder != nil {
 		packStart := time.Now()
-		prepared = builder.Pack(ctx, slot, head, pqpool.FallbackDeadline(start, slot))
+		prepared, none = builder.Pack(ctx, slot, head, pqpool.FallbackDeadline(start, slot))
 		pqProposalPackDuration.Observe(time.Since(packStart).Seconds())
 	}
 	if prepared == nil {
 		snapshot.Emit("proposal_snapshot", "no_candidate", nil)
+		selection := pqtel.Selection{ParentRoot: parentRoot, Outcome: "unavailable", Reason: pqtel.ReasonNoInputs}
+		switch none {
+		case pqpool.Covered:
+			selection.Outcome, selection.Reason = "empty", pqtel.ReasonAlreadyCovered
+		case pqpool.Unfit:
+			selection.Reason = pqtel.ReasonOther
+		}
+		duty.Select(selection)
 		if builder != nil && builder.Has(reference) {
 			log.WithFields(logrus.Fields{"slot": slot, "voteSlot": reference}).Info("Nothing to pack in the PQ block, the ready votes are already on chain")
 			return nil, nil, nil
@@ -75,6 +86,18 @@ func (vs *Server) packPQ(ctx context.Context, slot primitives.Slot, head state.R
 		return nil, nil, nil
 	}
 	pqProposalPackedOffset.Observe(time.Since(start).Seconds())
+	if duty != nil {
+		claims := make([]pqtel.SlotClaims, 0, len(prepared.VoteSlots))
+		for i, voteSlot := range prepared.VoteSlots {
+			if i < len(prepared.SlotValidators) {
+				claims = append(claims, pqtel.SlotClaims{Slot: uint64(voteSlot), Claims: prepared.SlotValidators[i]})
+			}
+		}
+		duty.Select(pqtel.Selection{
+			ParentRoot: parentRoot, Proof: prepared.Proof, Operations: prepared.Operations, Reused: prepared.Reused,
+			Records: len(prepared.Atts), Claims: claims,
+		})
+	}
 	snapshot.Emit("proposal_snapshot", "candidate", map[string]any{
 		"proof_id": timing.ProofID(prepared.Proof), "records": len(prepared.Atts), "claims": prepared.Validators, "round": prepared.Round,
 	})

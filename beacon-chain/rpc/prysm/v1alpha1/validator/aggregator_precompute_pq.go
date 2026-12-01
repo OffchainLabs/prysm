@@ -1,16 +1,19 @@
 package validator
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/pqpool"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
@@ -25,6 +28,9 @@ type pqAggregateEntry struct {
 	done      chan struct{}
 	aggregate *pqpool.Aggregate
 	err       error
+	// The validator that registered the position, nil for an entry made to serve an unregistered request.
+	owner *primitives.ValidatorIndex
+	duty  *pqtel.CommitteeDuty
 }
 
 type pqAggregateCache struct {
@@ -50,10 +56,10 @@ func (vs *Server) aggregatorPositionPQ(slot primitives.Slot, index primitives.Co
 
 // Proving starts at the cutoff of the aggregator so the aggregate is ready when the validator client asks for it.
 func (vs *Server) RegisterAggregationDutyPQ(slot primitives.Slot, index primitives.CommitteeIndex, validator primitives.ValidatorIndex) {
-	vs.registerAggregationPositionPQ(slot, index, vs.aggregatorPositionPQ(slot, index, validator))
+	vs.registerAggregationPositionPQ(slot, index, vs.aggregatorPositionPQ(slot, index, validator), &validator)
 }
 
-func (vs *Server) registerAggregationPositionPQ(slot primitives.Slot, index primitives.CommitteeIndex, position uint64) {
+func (vs *Server) registerAggregationPositionPQ(slot primitives.Slot, index primitives.CommitteeIndex, position uint64, owner *primitives.ValidatorIndex) {
 	key := pqAggregateKey{slot: slot, index: index}
 	c := &vs.pqAggregates
 	c.mu.Lock()
@@ -64,6 +70,9 @@ func (vs *Server) registerAggregationPositionPQ(slot primitives.Slot, index prim
 	current := vs.TimeFetcher.CurrentSlot()
 	for k := range c.entries {
 		if k.slot+2 < current {
+			for _, e := range c.entries[k] {
+				e.duty.Expire()
+			}
 			delete(c.entries, k)
 		}
 	}
@@ -72,15 +81,27 @@ func (vs *Server) registerAggregationPositionPQ(slot primitives.Slot, index prim
 		c.mu.Unlock()
 		return
 	}
-	entry := &pqAggregateEntry{position: position, done: make(chan struct{})}
+	entry := &pqAggregateEntry{position: position, done: make(chan struct{}), owner: owner}
 	c.entries[key] = slices.Insert(c.entries[key], at, entry)
 	c.mu.Unlock()
+	// Only a registered aggregator has a duty, an entry made for an unregistered request has none.
+	var duty *pqtel.CommitteeDuty
+	if owner != nil {
+		if duty = vs.scheduleCommitteeDutyPQ(slot, index, position); duty != nil {
+			c.mu.Lock()
+			entry.duty = duty
+			c.mu.Unlock()
+		}
+	}
 
 	go func() {
+		// Runs after the entry is done, which is when a request can fetch the proof.
+		defer duty.Installed()
 		defer close(entry.done)
 		start, err := slots.StartTime(vs.TimeFetcher.GenesisTime(), slot)
 		if err != nil {
 			entry.err = err
+			duty.Unserved("failed", pqtel.ReasonOther)
 			return
 		}
 		cutoff := start.Add(params.BeaconConfig().AggregationCutoffPQ(position))
@@ -90,11 +111,13 @@ func (vs *Server) registerAggregationPositionPQ(slot primitives.Slot, index prim
 		case <-time.After(time.Until(cutoff)):
 		case <-vs.Ctx.Done():
 			entry.err = vs.Ctx.Err()
+			duty.Complete("cancelled", pqtel.ReasonShutdown)
 			return
 		}
 		st, err := vs.HeadFetcher.HeadStateReadOnly(vs.Ctx)
 		if err != nil {
 			entry.err = err
+			duty.Unserved("failed", pqtel.ReasonMissingState)
 			return
 		}
 		// Subscriptions come in any order, so the earlier positions are read at the cutoff.
@@ -104,8 +127,9 @@ func (vs *Server) registerAggregationPositionPQ(slot primitives.Slot, index prim
 			previous = c.entries[key][at-1]
 		}
 		c.mu.Unlock()
+		duty.CollectionClosed()
 		singles := vs.PQAttPool.All()
-		entry.aggregate, entry.err = pqpool.BuildAggregate(vs.Ctx, st, singles, slot, index, func(att *ethpb.AttestationPQ) (*pqpool.Aggregate, error) {
+		entry.aggregate, entry.err = pqpool.BuildAggregate(pqtel.WithCommitteeDuty(vs.Ctx, duty), st, singles, slot, index, func(att *ethpb.AttestationPQ) (*pqpool.Aggregate, error) {
 			// An earlier local aggregator with the same attesters has the proof already, or is building it.
 			if previous != nil {
 				select {
@@ -121,6 +145,9 @@ func (vs *Server) registerAggregationPositionPQ(slot primitives.Slot, index prim
 		})
 		if entry.err != nil {
 			log.WithError(entry.err).WithField("slot", slot).Error("Could not build PQ aggregate ahead of time")
+			duty.Unserved("failed", pqtel.ReasonBackendError)
+		} else if entry.aggregate == nil {
+			duty.Unserved("no_inputs", pqtel.ReasonNoInputs)
 		}
 		if entry.aggregate != nil && !stale {
 			margin := time.Until(start.Add(params.BeaconConfig().AggregateDuePQ(position)))
@@ -131,6 +158,68 @@ func (vs *Server) registerAggregationPositionPQ(slot primitives.Slot, index prim
 			}
 		}
 	}()
+}
+
+func (vs *Server) scheduleCommitteeDutyPQ(slot primitives.Slot, index primitives.CommitteeIndex, position uint64) *pqtel.CommitteeDuty {
+	if !pqtel.Enabled() {
+		return nil
+	}
+	st, err := vs.HeadFetcher.HeadStateReadOnly(vs.Ctx)
+	if err != nil {
+		return nil
+	}
+	committee, err := helpers.BeaconCommitteeFromState(vs.Ctx, st, slot, index)
+	if err != nil {
+		return nil
+	}
+	active, err := helpers.ActiveValidatorCount(vs.Ctx, st, slots.ToEpoch(slot))
+	if err != nil {
+		return nil
+	}
+	start, err := slots.StartTime(vs.TimeFetcher.GenesisTime(), slot)
+	if err != nil {
+		return nil
+	}
+	cfg := params.BeaconConfig()
+	return pqtel.ScheduleCommittee(pqtel.CommitteeSchedule{
+		Slot:              uint64(slot),
+		CommitteeIndex:    uint64(index),
+		Position:          position,
+		Members:           uint64(len(committee)),
+		CommitteesPerSlot: helpers.SlotCommitteeCount(active),
+		Collection:        start.Add(cfg.AggregationCutoffPQ(position)),
+		Broadcast:         start.Add(cfg.AggregateDuePQ(position)),
+	})
+}
+
+// The duty is the one the signing aggregator registered, if it did. The proof may come from another position or another node, so its origin is found by the proof itself.
+func (vs *Server) submittedAggregatePQ(signed *ethpb.SignedAggregateAttestationAndProofPQ) (pqtel.PublishLink, pqtel.Origin) {
+	if !pqtel.Enabled() {
+		return pqtel.PublishLink{}, pqtel.Origin{}
+	}
+	aggregate := signed.Message.Aggregate
+	slot, index := aggregate.Data.Slot, aggregate.GetCommitteeIndex()
+	var link pqtel.PublishLink
+	var origin pqtel.Origin
+	vs.pqAggregates.mu.Lock()
+	entries := slices.Clone(vs.pqAggregates.entries[pqAggregateKey{slot: slot, index: index}])
+	for _, e := range entries {
+		if e.owner != nil && *e.owner == signed.Message.AggregatorIndex {
+			link.Duty = e.duty
+		}
+	}
+	vs.pqAggregates.mu.Unlock()
+	for _, e := range entries {
+		select {
+		case <-e.done:
+			if e.aggregate != nil && bytes.Equal(e.aggregate.Proof, signed.Message.Proof) {
+				origin = e.aggregate.Origin
+			}
+		default:
+		}
+	}
+	link.Operation = origin.Operation
+	return link, origin
 }
 
 // The request names no aggregator, so it gets the aggregate of the last position that is due and has the data asked for.

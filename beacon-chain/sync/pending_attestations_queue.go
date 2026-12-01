@@ -20,6 +20,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -443,7 +444,19 @@ func (s *Service) processVerifiedAttestation(
 }
 
 func (s *Service) processAggregate(ctx context.Context, aggregate ethpb.SignedAggregateAttAndProof) error {
-	res, err := s.validateAggregatedAtt(ctx, aggregate)
+	signedPQ, isPQ := aggregate.(*ethpb.SignedAggregateAttestationAndProofPQ)
+	var attempt *pqtel.Attempt
+	if isPQ {
+		attempt = pqtel.Resume(signedPQ)
+	}
+	res, err := s.validateAggregatedAtt(pqtel.WithAttempt(ctx, attempt), aggregate)
+	switch res {
+	case pubsub.ValidationAccept:
+	case pubsub.ValidationReject:
+		attempt.Rejected()
+	default:
+		attempt.Ignored()
+	}
 	if err != nil {
 		log.WithError(err).Debug("Pending aggregated attestation failed validation")
 		return errors.Wrap(err, "validate aggregated att")
@@ -454,8 +467,10 @@ func (s *Service) processAggregate(ctx context.Context, aggregate ethpb.SignedAg
 	}
 
 	att := aggregate.AggregateAttestationAndProof().AggregateVal()
-	if signedPQ, ok := aggregate.(*ethpb.SignedAggregateAttestationAndProofPQ); ok {
-		if _, err := s.cfg.pqAttPool.SaveAggregate(signedPQ.Message.Aggregate, signedPQ.Message.Proof); err != nil {
+	if isPQ {
+		inserted, err := s.cfg.pqAttPool.SaveAggregateFrom(signedPQ.Message.Aggregate, signedPQ.Message.Proof, attempt.Origin())
+		attempt.Pooled(inserted, err)
+		if err != nil {
 			return errors.Wrap(err, "save attestation")
 		}
 	} else if err := s.saveAttestation(att); err != nil {
@@ -475,10 +490,10 @@ func (s *Service) processAggregate(ctx context.Context, aggregate ethpb.SignedAg
 // root of the missing block. The value is the list of pending attestations/aggregates
 // that voted for that block root. The caller of this function is responsible
 // for not sending repeated aggregates to the pending queue.
-func (s *Service) savePendingAggregate(pid peer.ID, agg ethpb.SignedAggregateAttAndProof) {
+func (s *Service) savePendingAggregate(pid peer.ID, agg ethpb.SignedAggregateAttAndProof) (saved, full bool) {
 	root := bytesutil.ToBytes32(agg.AggregateAttestationAndProof().AggregateVal().GetData().BeaconBlockRoot)
 
-	s.savePending(root, pid, agg, func(other any) bool {
+	return s.savePending(root, pid, agg, func(other any) bool {
 		a, ok := other.(ethpb.SignedAggregateAttAndProof)
 		return ok && pendingAggregatesAreEqual(agg, a, includeAggregatorIndex)
 	})
@@ -496,7 +511,7 @@ func (s *Service) savePendingAtt(pid peer.ID, att ethpb.Att) {
 
 	root := bytesutil.ToBytes32(att.GetData().BeaconBlockRoot)
 
-	s.savePending(root, pid, att, func(other any) bool {
+	_, _ = s.savePending(root, pid, att, func(other any) bool {
 		a, ok := other.(ethpb.Att)
 		return ok && pendingAttsAreEqual(att, a)
 	})
@@ -505,7 +520,7 @@ func (s *Service) savePendingAtt(pid peer.ID, att ethpb.Att) {
 // We want to avoid saving duplicate items, which is the purpose of the passed-in closure.
 // It is the responsibility of the caller to provide a function that correctly determines quality
 // in the context of the pending queue.
-func (s *Service) savePending(root [32]byte, pid peer.ID, pending any, isEqual func(other any) bool) {
+func (s *Service) savePending(root [32]byte, pid peer.ID, pending any, isEqual func(other any) bool) (saved, full bool) {
 	s.pendingAttsLock.Lock()
 	defer s.pendingAttsLock.Unlock()
 
@@ -515,13 +530,13 @@ func (s *Service) savePending(root [32]byte, pid peer.ID, pending any, isEqual f
 	}
 	// Exit early if we exceed the pending attestations limit.
 	if numOfPendingAtts >= pendingAttsLimit {
-		return
+		return false, true
 	}
 
 	// Skip if the attestation/aggregate from the same validator already exists in
 	// the pending queue.
 	if slices.ContainsFunc(s.blkRootToPendingAtts[root], isEqual) {
-		return
+		return false, false
 	}
 
 	pendingAttCount.Inc()
@@ -532,6 +547,7 @@ func (s *Service) savePending(root [32]byte, pid peer.ID, pending any, isEqual f
 		s.pendingAttSenders[root] = make(map[peer.ID]bool)
 	}
 	s.pendingAttSenders[root][pid] = true
+	return true, false
 }
 
 // pendingAggregatesAreEqual checks if two pending aggregate attestations are equal.

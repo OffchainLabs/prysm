@@ -11,6 +11,7 @@ import (
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
+	pubsubpb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
@@ -24,6 +25,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/hash"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -62,7 +64,28 @@ func (s *Service) Broadcast(ctx context.Context, msg proto.Message) error {
 	if !ok {
 		return errors.Errorf("message of %T does not support marshaller interface", msg)
 	}
+	if signed, ok := msg.(*ethpb.SignedAggregateAttestationAndProofPQ); ok && pqtel.Enabled() {
+		return s.broadcastAggregatePQ(ctx, signed, fmt.Sprintf(topic, forkDigest))
+	}
 	return s.broadcastObject(ctx, castMsg, fmt.Sprintf(topic, forkDigest))
+}
+
+func (s *Service) broadcastAggregatePQ(ctx context.Context, signed *ethpb.SignedAggregateAttestationAndProofPQ, topic string) error {
+	// Read before the call, the validator of a subscribed topic runs inside every publish that gossipsub does not drop.
+	validated := pqtel.TrafficJoined(topic + s.Encoding().ProtocolSuffix())
+	ctx, publish := pqtel.WithPublish(ctx)
+	err := s.broadcastObject(ctx, signed, topic)
+	if publish == nil || publish.Requested.IsZero() {
+		return err
+	}
+	duplicate := false
+	if err == nil && publish.GossipID == nil {
+		// The validator did not run, so gossipsub dropped the message as already delivered or the topic has no validator. Only this path hashes the payload again.
+		publish.GossipID = []byte(MsgID(&pubsubpb.Message{Data: publish.Data, Topic: &publish.Topic}))
+		duplicate = validated
+	}
+	pqtel.AggregatePublished(ctx, publish, duplicate, signed)
+	return err
 }
 
 // BroadcastForEpoch broadcasts a message using the fork digest for the given epoch.

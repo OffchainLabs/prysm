@@ -219,6 +219,7 @@ var appHelpFlagGroups = []flagGroup{
 			flags.PQProverThreads,
 			flags.PQMeasurement,
 			flags.PQTimingOutput,
+			flags.TelemetryEvents,
 			flags.SlasherFlag,
 		},
 	},

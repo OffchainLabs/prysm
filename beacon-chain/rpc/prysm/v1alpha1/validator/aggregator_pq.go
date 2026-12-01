@@ -6,6 +6,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/pqpool"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -72,6 +73,7 @@ func (vs *Server) SubmitSignedAggregateAndProofPQ(ctx context.Context, signed *e
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get attestation root: %v", err)
 	}
+	link, origin := vs.submittedAggregatePQ(signed)
 	vs.pqAggregates.submit.Lock()
 	defer vs.pqAggregates.submit.Unlock()
 	// Spec: should_broadcast_aggregate
@@ -80,12 +82,15 @@ func (vs *Server) SubmitSignedAggregateAndProofPQ(ctx context.Context, signed *e
 		return nil, status.Errorf(codes.Internal, "Could not check the seen aggregates: %v", err)
 	}
 	if redundant {
+		link.Duty.Complete("suppressed", pqtel.ReasonAlreadyCovered)
 		return &ethpb.SignedAggregateSubmitResponse{AttestationDataRoot: root[:]}, nil
 	}
-	if err := vs.P2P.Broadcast(ctx, signed); err != nil {
+	err = vs.P2P.Broadcast(pqtel.WithPublishLink(ctx, link), signed)
+	link.Duty.Broadcast(err)
+	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not broadcast aggregate: %v", err)
 	}
-	if _, err := vs.PQAttPool.SaveAggregate(aggregate, signed.Message.Proof); err != nil {
+	if _, err := vs.PQAttPool.SaveAggregateFrom(aggregate, signed.Message.Proof, origin); err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not save aggregate: %v", err)
 	}
 	return &ethpb.SignedAggregateSubmitResponse{AttestationDataRoot: root[:]}, nil
@@ -98,7 +103,7 @@ func (vs *Server) AggregateAttestationPQ(ctx context.Context, slot primitives.Sl
 	registered := len(vs.pqAggregates.entries[pqAggregateKey{slot: slot, index: index}]) != 0
 	vs.pqAggregates.mu.Unlock()
 	if !registered {
-		vs.registerAggregationPositionPQ(slot, index, 0)
+		vs.registerAggregationPositionPQ(slot, index, 0, nil)
 	}
 	aggregate, err := vs.precomputedAggregatePQ(ctx, slot, index, dataRoot)
 	if err != nil {

@@ -150,6 +150,7 @@ go_library(
         "//encoding/ssz/equality:go_default_library",
         "//io/file:go_default_library",
         "//math:go_default_library",
+        "//monitoring/telemetry/pq:go_default_library",
         "//monitoring/tracing:go_default_library",
         "//monitoring/tracing/trace:go_default_library",
         "//proto/engine/v1:go_default_library",

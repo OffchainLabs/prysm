@@ -374,6 +374,12 @@ var (
 		Name:  "pq-timing-output",
 		Usage: "Directory for local PQ timing events, one folder per run. With --pq-measurement it defaults to pq-timing under the data directory.",
 	}
+	TelemetryEvents = &cli.StringFlag{
+		Name: "telemetry-events",
+		Usage: "Comma-separated measurement event families to export as OpenTelemetry log records, without spaces. Only pq is defined. " +
+			"The exporter is configured with the standard OTEL_EXPORTER_OTLP_LOGS_* variables, over grpc by default or http/protobuf, " +
+			"and OTEL_RESOURCE_ATTRIBUTES must set eth.node.id.",
+	}
 	// SlasherDirFlag defines a path on disk where the slasher database is stored.
 	SlasherDirFlag = &cli.StringFlag{
 		Name:  "slasher-datadir",

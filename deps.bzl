@@ -4507,6 +4507,18 @@ def prysm_deps():
         version = "v1.43.0",
     )
     go_repository(
+        name = "io_opentelemetry_go_otel_exporters_otlp_otlplog_otlploggrpc",
+        importpath = "go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc",
+        sum = "h1:Dn8rkudDzY6KV9dr/D/bTUuWgqDf9xe0rr4G2elrn0Y=",
+        version = "v0.19.0",
+    )
+    go_repository(
+        name = "io_opentelemetry_go_otel_exporters_otlp_otlplog_otlploghttp",
+        importpath = "go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp",
+        sum = "h1:HIBTQ3VO5aupLKjC90JgMqpezVXwFuq6Ryjn0/izoag=",
+        version = "v0.19.0",
+    )
+    go_repository(
         name = "io_opentelemetry_go_otel_exporters_otlp_otlptrace",
         importpath = "go.opentelemetry.io/otel/exporters/otlp/otlptrace",
         sum = "h1:ao6Oe+wSebTlQ1OEht7jlYTzQKE+pnx/iNywFvTbuuI=",
@@ -4525,6 +4537,12 @@ def prysm_deps():
         version = "v1.41.0",
     )
     go_repository(
+        name = "io_opentelemetry_go_otel_log",
+        importpath = "go.opentelemetry.io/otel/log",
+        sum = "h1:KUZs/GOsw79TBBMfDWsXS+KZ4g2Ckzksd1ymzsIEbo4=",
+        version = "v0.19.0",
+    )
+    go_repository(
         name = "io_opentelemetry_go_otel_metric",
         importpath = "go.opentelemetry.io/otel/metric",
         sum = "h1:d7638QeInOnuwOONPp4JAOGfbCEpYb+K6DVWvdxGzgM=",
@@ -4535,6 +4553,18 @@ def prysm_deps():
         importpath = "go.opentelemetry.io/otel/sdk",
         sum = "h1:pi5mE86i5rTeLXqoF/hhiBtUNcrAGHLKQdhg4h4V9Dg=",
         version = "v1.43.0",
+    )
+    go_repository(
+        name = "io_opentelemetry_go_otel_sdk_log",
+        importpath = "go.opentelemetry.io/otel/sdk/log",
+        sum = "h1:scYVLqT22D2gqXItnWiocLUKGH9yvkkeql5dBDiXyko=",
+        version = "v0.19.0",
+    )
+    go_repository(
+        name = "io_opentelemetry_go_otel_sdk_log_logtest",
+        importpath = "go.opentelemetry.io/otel/sdk/log/logtest",
+        sum = "h1:BEbF7ZBB6qQloV/Ub1+3NQoOUnVtcGkU3XX4Ws3GQfk=",
+        version = "v0.19.0",
     )
     go_repository(
         name = "io_opentelemetry_go_otel_sdk_metric",
@@ -4551,8 +4581,8 @@ def prysm_deps():
     go_repository(
         name = "io_opentelemetry_go_proto_otlp",
         importpath = "go.opentelemetry.io/proto/otlp",
-        sum = "h1:l706jCMITVouPOqEnii2fIAuO3IVGBRPV5ICjceRb/A=",
-        version = "v1.9.0",
+        sum = "h1:IQRWgT5srOCYfiWnpqUYz9CVmbO8bFmKcwYxpuCSL2g=",
+        version = "v1.10.0",
     )
     go_repository(
         name = "io_rsc_binaryregexp",
@@ -4611,14 +4641,14 @@ def prysm_deps():
     go_repository(
         name = "org_golang_google_genproto_googleapis_api",
         importpath = "google.golang.org/genproto/googleapis/api",
-        sum = "h1:tu/dtnW1o3wfaxCOjSLn5IRX4YDcJrtlpzYkhHhGaC4=",
-        version = "v0.0.0-20260226221140-a57be14db171",
+        sum = "h1:VPWxll4HlMw1Vs/qXtN7BvhZqsS9cdAittCNvVENElA=",
+        version = "v0.0.0-20260401024825-9d38bb4040a9",
     )
     go_repository(
         name = "org_golang_google_genproto_googleapis_rpc",
         importpath = "google.golang.org/genproto/googleapis/rpc",
-        sum = "h1:ggcbiqK8WWh6l1dnltU4BgWGIGo+EVYxCaAPih/zQXQ=",
-        version = "v0.0.0-20260226221140-a57be14db171",
+        sum = "h1:m8qni9SQFH0tJc1X0vmnpw/0t+AImlSvp30sEupozUg=",
+        version = "v0.0.0-20260401024825-9d38bb4040a9",
     )
     go_repository(
         name = "org_golang_google_grpc",

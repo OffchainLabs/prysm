@@ -3,6 +3,7 @@ package pq
 import (
 	"encoding/binary"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -44,6 +45,14 @@ func (l *leanVM) start() error {
 	return l.setupErr
 }
 
+// Empty when proofs do not come from a prover.
+func ProverRevision() string {
+	if _, ok := Proofs.(*leanVM); !ok {
+		return ""
+	}
+	return "leanvm.org/go protocol " + strconv.FormatUint(uint64(leanpq.ProtocolVersion()), 10)
+}
+
 // The leaf index is not part of a leanVM claim.
 func statementClaims(statements []Statement) []leanpq.Claim {
 	var claims []leanpq.Claim
@@ -61,17 +70,29 @@ func closeAggregates(aggregates []*leanpq.Aggregate) {
 	}
 }
 
-func (l *leanVM) aggregate(children []*leanpq.Aggregate, signed []leanpq.XmssSignedMessage) (*leanpq.Aggregate, error) {
+// With intermediate set the proof feeds another call, so its size is read here for the observer.
+func (l *leanVM) aggregate(children []*leanpq.Aggregate, signed []leanpq.XmssSignedMessage, messages int, intermediate bool, observe BackendObserver) (*leanpq.Aggregate, error) {
 	if err := l.start(); err != nil {
 		return nil, errors.Wrap(err, "could not start the leanVM prover")
 	}
+	started, finished := observe.call(len(children), len(signed), messages)
 	// leanVM proves one job at a time, the lock keeps waiting time out of the logged duration.
 	queued := time.Now()
 	l.proveLock.Lock()
 	defer l.proveLock.Unlock()
 	start := time.Now()
 	proverQueueWait.Observe(start.Sub(queued).Seconds())
+	started()
 	proven, err := leanpq.AggregateSignatures(children, signed, nil)
+	// Read before the size is, which serializes the proof and is not part of the backend call.
+	returned := time.Now()
+	size := 0
+	if err == nil && intermediate && observe != nil {
+		if encoded, err := proven.Bytes(); err == nil {
+			size = len(encoded)
+		}
+	}
+	finished(returned, size, err)
 	if err != nil {
 		return nil, errors.Wrap(err, "leanVM could not prove")
 	}
@@ -90,6 +111,10 @@ func (l *leanVM) aggregate(children []*leanpq.Aggregate, signed []leanpq.XmssSig
 }
 
 func (l *leanVM) Prove(statements []Statement, signatures [][][]byte) ([]byte, error) {
+	return l.prove(statements, signatures, nil)
+}
+
+func (l *leanVM) prove(statements []Statement, signatures [][][]byte, observe BackendObserver) ([]byte, error) {
 	if len(statements) != len(signatures) {
 		return nil, errors.Errorf("%d statements but %d signature lists", len(statements), len(signatures))
 	}
@@ -118,7 +143,7 @@ func (l *leanVM) Prove(statements []Statement, signatures [][][]byte) ([]byte, e
 	if len(signed) == 0 {
 		return nil, nil
 	}
-	proven, err := l.aggregate(nil, signed)
+	proven, err := l.aggregate(nil, signed, len(distinctMessages(statements)), false, observe)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +152,13 @@ func (l *leanVM) Prove(statements []Statement, signatures [][][]byte) ([]byte, e
 }
 
 func (l *leanVM) Merge(children []ProofChild) ([]byte, error) {
+	return l.merge(children, nil)
+}
+
+func (l *leanVM) merge(children []ProofChild, observe BackendObserver) ([]byte, error) {
 	var level []*leanpq.Aggregate
+	// The distinct signing messages of each proof of the level, tracked only when an observer wants the count.
+	var messages [][][32]byte
 	defer func() { closeAggregates(level) }()
 	for i, child := range children {
 		claims := statementClaims(child.Statements)
@@ -142,18 +173,33 @@ func (l *leanVM) Merge(children []ProofChild) ([]byte, error) {
 			return nil, errors.Wrapf(err, "child %d is not a valid proof", i)
 		}
 		level = append(level, a)
+		if observe != nil {
+			messages = append(messages, distinctMessages(child.Statements))
+		}
 	}
 	if len(level) == 0 {
 		return nil, nil
 	}
 	for len(level) > 1 {
 		var next []*leanpq.Aggregate
+		var nextMessages [][][32]byte
+		at := 0
 		for chunk := range slices.Chunk(level, leanVMMaxChildren) {
+			var chunkMessages [][32]byte
+			if observe != nil {
+				for _, m := range slices.Concat(messages[at : at+len(chunk)]...) {
+					if !slices.Contains(chunkMessages, m) {
+						chunkMessages = append(chunkMessages, m)
+					}
+				}
+				at += len(chunk)
+				nextMessages = append(nextMessages, chunkMessages)
+			}
 			if len(chunk) == 1 {
 				next = append(next, chunk[0])
 				continue
 			}
-			merged, err := l.aggregate(chunk, nil)
+			merged, err := l.aggregate(chunk, nil, len(chunkMessages), len(level) > leanVMMaxChildren, observe)
 			if err != nil {
 				closeAggregates(next)
 				return nil, err
@@ -161,7 +207,7 @@ func (l *leanVM) Merge(children []ProofChild) ([]byte, error) {
 			closeAggregates(chunk)
 			next = append(next, merged)
 		}
-		level = next
+		level, messages = next, nextMessages
 	}
 	return level[0].Bytes()
 }

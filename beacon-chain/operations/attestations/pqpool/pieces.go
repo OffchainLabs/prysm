@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/attestation"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -36,7 +38,20 @@ type Piece struct {
 	Validators uint64
 	statements []pq.Statement
 	covered    bool
+	// The merge that built the proof, or the source of its only input when no merge was needed.
+	origin pqtel.Origin
 }
+
+// NoPick says why no vote slot proof was chosen for a block.
+type NoPick int
+
+const (
+	NothingReady NoPick = iota
+	// Every proof old enough holds only votes that are on chain.
+	Covered
+	// A proof old enough does not fit the parent of the block.
+	Unfit
+)
 
 type pick struct {
 	piece *Piece
@@ -71,7 +86,16 @@ func (b *Builder) Slot(ctx context.Context, slot primitives.Slot) {
 	b.mu.Unlock()
 	local := false
 	for s := slot + cfg.MinAttestationInclusionDelayPQ; s <= slot+lookbackSlots; s++ {
-		local = local || b.Local(ctx, st, s)
+		if !b.Local(ctx, st, s) {
+			continue
+		}
+		local = true
+		if !pqtel.Enabled() {
+			break
+		}
+		if proposal, err := slots.StartTime(b.GenesisTime, s); err == nil {
+			pqtel.ScheduleProposal(uint64(s), proposal)
+		}
 	}
 	if !local {
 		return
@@ -170,6 +194,7 @@ func (b *Builder) ensure(ctx context.Context, voteSlot primitives.Slot) {
 	}
 	piece := &Piece{Slot: voteSlot, Validators: validators}
 	var children []pq.ProofChild
+	var only pqtel.Origin
 	for _, v := range votes {
 		indices := make([]primitives.CommitteeIndex, 0, len(v.committees))
 		for ci := range v.committees {
@@ -190,20 +215,41 @@ func (b *Builder) ensure(ctx context.Context, voteSlot primitives.Slot) {
 		}
 		for i, ci := range indices {
 			children = append(children, pq.ProofChild{Statements: statements[i : i+1], Proof: v.committees[ci].Proof})
+			only = v.committees[ci].Origin
 		}
 		piece.Atts = append(piece.Atts, att)
 		piece.statements = append(piece.statements, statements...)
 	}
+	merge := pqtel.Merge{VoteSlots: []uint64{uint64(voteSlot)}, Sequence: "voteslot-" + strconv.FormatUint(uint64(voteSlot), 10)}
+	if old != nil {
+		merge.Previous = old.origin.Operation
+	}
+	plan := pqtel.AdmitMerge(merge)
+	// A nil observer tells the backend that nobody is measuring.
+	var observe pq.BackendObserver
+	if plan != nil {
+		observe = plan.Observe
+	}
 	start := time.Now()
 	job := timing.NewJob(ctx, "initial", uint64(voteSlot+params.BeaconConfig().MinAttestationInclusionDelayPQ), uint64(voteSlot))
 	proof, err := job.Run(map[string]any{"input_proof_count": len(children), "records": len(piece.Atts), "claims": validators}, func() ([]byte, error) {
-		return pq.Proofs.Merge(children)
+		return pq.MergeObserved(children, observe)
 	})
+	result := pqtel.Result{
+		ProofBytes: len(proof), Err: err, ReadyKind: pqtel.ReadyReusable,
+		Claims: &pqtel.Claims{InputSum: validators, InputUnique: validators, OutputUnique: validators, AddedUnique: validators},
+	}
 	if err != nil {
+		plan.Complete(result)
 		log.WithError(err).WithField("voteSlot", voteSlot).Warn("Could not build a PQ vote slot proof")
 		return
 	}
 	piece.Proof = proof
+	// A single input is passed on without a backend call, so the proof keeps the origin of that input.
+	piece.origin = only
+	if id := plan.ID(); id != "" {
+		piece.origin = pqtel.Origin{Operation: id}
+	}
 	observeProof("vote_slot", start, float64(validators))
 	b.mu.Lock()
 	if b.pieces == nil {
@@ -211,6 +257,7 @@ func (b *Builder) ensure(ctx context.Context, voteSlot primitives.Slot) {
 	}
 	b.pieces[voteSlot] = piece
 	b.mu.Unlock()
+	plan.Complete(result)
 	slotStart, _ := slots.StartTime(b.GenesisTime, voteSlot)
 	fields := logrus.Fields{
 		"voteSlot":        voteSlot,
@@ -289,7 +336,7 @@ func score(ctx context.Context, st state.ReadOnlyBeaconState, piece *Piece) (uin
 	return total, fresh, nil
 }
 
-func (b *Builder) choose(ctx context.Context, st state.ReadOnlyBeaconState) []pick {
+func (b *Builder) choose(ctx context.Context, st state.ReadOnlyBeaconState) ([]pick, NoPick) {
 	cfg := params.BeaconConfig()
 	b.mu.Lock()
 	pieces := make([]*Piece, 0, len(b.pieces))
@@ -298,6 +345,7 @@ func (b *Builder) choose(ctx context.Context, st state.ReadOnlyBeaconState) []pi
 	}
 	b.mu.Unlock()
 	var picks []pick
+	var covered, unfit bool
 	for _, piece := range pieces {
 		if piece.Slot+cfg.MinAttestationInclusionDelayPQ > st.Slot() {
 			continue
@@ -305,9 +353,11 @@ func (b *Builder) choose(ctx context.Context, st state.ReadOnlyBeaconState) []pi
 		total, fresh, err := score(ctx, st, piece)
 		if err != nil {
 			log.WithError(err).WithFields(logrus.Fields{"voteSlot": piece.Slot, "proposalSlot": st.Slot()}).Debug("PQ vote slot proof does not fit this block")
+			unfit = true
 			continue
 		}
 		if total == 0 {
+			covered = true
 			b.mu.Lock()
 			seen := piece.covered
 			piece.covered = true
@@ -340,21 +390,45 @@ func (b *Builder) choose(ctx context.Context, st state.ReadOnlyBeaconState) []pi
 		}
 	}
 	slices.SortFunc(picks, func(a, c pick) int { return cmp.Compare(a.piece.Slot, c.piece.Slot) })
-	return picks
+	none := NothingReady
+	switch {
+	case unfit:
+		none = Unfit
+	case covered:
+		none = Covered
+	}
+	return picks, none
 }
 
 func single(slot primitives.Slot, p pick) *Prepared {
-	return &Prepared{
+	prepared := &Prepared{
 		Slot: slot, Atts: p.piece.Atts, Proof: p.piece.Proof, Validators: p.piece.Validators,
 		Gain: int(p.fresh), Round: 1, VoteSlots: []primitives.Slot{p.piece.Slot}, Score: p.score, // #nosec G115 -- a voter count
+		SlotValidators: []uint64{p.piece.Validators},
 	}
+	switch origin := p.piece.origin; {
+	case origin.Operation != "":
+		prepared.Operations = []string{origin.Operation}
+	case origin.GossipID != "":
+		prepared.Reused = []pqtel.Message{{Topic: origin.Topic, GossipID: origin.GossipID}}
+	}
+	return prepared
 }
 
-func (b *Builder) join(ctx context.Context, slot primitives.Slot, picks []pick) *Prepared {
+// The telemetry of a join is closed by Pack, which knows if the proof was used or came too late.
+type joined struct {
+	prepared *Prepared
+	plan     *pqtel.Plan
+	result   pqtel.Result
+}
+
+func (b *Builder) join(ctx context.Context, slot primitives.Slot, picks []pick, submitted time.Time) joined {
 	b.lane.Lock()
 	defer b.lane.Unlock()
 	prepared := &Prepared{Slot: slot, Round: 2}
 	children := make([]pq.ProofChild, 0, len(picks))
+	// The inputs were fixed when Pack submitted the join, the wait for the lane counts as queueing.
+	merge := pqtel.Merge{Sequence: "proposal-" + strconv.FormatUint(uint64(slot), 10), Queued: submitted}
 	for _, p := range picks {
 		children = append(children, pq.ProofChild{Statements: p.piece.statements, Proof: p.piece.Proof})
 		prepared.Atts = append(prepared.Atts, p.piece.Atts...)
@@ -362,28 +436,46 @@ func (b *Builder) join(ctx context.Context, slot primitives.Slot, picks []pick) 
 		prepared.Gain += int(p.fresh) // #nosec G115 -- a voter count
 		prepared.Score += p.score
 		prepared.VoteSlots = append(prepared.VoteSlots, p.piece.Slot)
+		prepared.SlotValidators = append(prepared.SlotValidators, p.piece.Validators)
+		merge.VoteSlots = append(merge.VoteSlots, uint64(p.piece.Slot))
+	}
+	var plan *pqtel.Plan
+	var observe pq.BackendObserver
+	if proposal, err := slots.StartTime(b.GenesisTime, slot); err == nil && pqtel.Enabled() {
+		merge.Duty = pqtel.ScheduleProposal(uint64(slot), proposal)
+		if plan = pqtel.AdmitMerge(merge); plan != nil {
+			observe = plan.Observe
+		}
 	}
 	start := time.Now()
 	reference := slot - min(slot, params.BeaconConfig().MinAttestationInclusionDelayPQ)
 	job := timing.NewJob(timing.WithRound(ctx, 2), "initial", uint64(slot), uint64(reference))
 	proof, err := job.Run(map[string]any{"input_proof_count": len(children), "records": len(prepared.Atts), "claims": prepared.Validators}, func() ([]byte, error) {
-		return pq.Proofs.Merge(children)
+		return pq.MergeObserved(children, observe)
 	})
+	result := pqtel.Result{
+		ProofBytes: len(proof), Err: err, ReadyKind: pqtel.ReadyProposal,
+		Claims: &pqtel.Claims{InputSum: prepared.Validators, InputUnique: prepared.Validators, OutputUnique: prepared.Validators, AddedUnique: prepared.Validators},
+	}
 	if err != nil {
+		plan.Complete(result)
 		log.WithError(err).WithFields(logrus.Fields{"slot": slot, "voteSlots": prepared.VoteSlots}).Warn("Could not join PQ vote slot proofs")
-		return nil
+		return joined{}
 	}
 	prepared.Proof = proof
 	prepared.JoinTime = time.Since(start)
+	if id := plan.ID(); id != "" {
+		prepared.Operations = []string{id}
+	}
 	observeProof("join", start, float64(prepared.Validators))
-	return prepared
+	return joined{prepared: prepared, plan: plan, result: result}
 }
 
 // Votes are checked against the parent state here, so no proof is tied to a parent before the slot.
-func (b *Builder) Pack(ctx context.Context, slot primitives.Slot, st state.ReadOnlyBeaconState, deadline time.Time) *Prepared {
-	picks := b.choose(ctx, st)
+func (b *Builder) Pack(ctx context.Context, slot primitives.Slot, st state.ReadOnlyBeaconState, deadline time.Time) (*Prepared, NoPick) {
+	picks, none := b.choose(ctx, st)
 	if len(picks) == 0 {
-		return nil
+		return nil, none
 	}
 	best := picks[0]
 	for _, p := range picks {
@@ -392,19 +484,29 @@ func (b *Builder) Pack(ctx context.Context, slot primitives.Slot, st state.ReadO
 		}
 	}
 	if len(picks) == 1 {
-		return single(slot, best)
+		return single(slot, best), none
 	}
-	done := make(chan *Prepared, 1)
-	go func() { done <- b.join(ctx, slot, picks) }()
+	done := make(chan joined, 1)
+	submitted := time.Now()
+	go func() { done <- b.join(ctx, slot, picks, submitted) }()
 	select {
-	case prepared := <-done:
-		if prepared != nil {
-			return prepared
+	case j := <-done:
+		if j.prepared != nil {
+			j.plan.Complete(j.result)
+			return j.prepared, none
 		}
 	case <-time.After(time.Until(deadline)):
+		if pqtel.Enabled() {
+			go func() {
+				if j := <-done; j.prepared != nil {
+					j.result.Discarded = true
+					j.plan.Complete(j.result)
+				}
+			}()
+		}
 		log.WithFields(logrus.Fields{"slot": slot, "voteSlot": best.piece.Slot}).Warn("Joining PQ vote slot proofs took too long, packing the best one alone")
 	}
-	return single(slot, best)
+	return single(slot, best), none
 }
 
 func (b *Builder) Has(voteSlot primitives.Slot) bool {

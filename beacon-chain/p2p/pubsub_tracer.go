@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -60,6 +61,9 @@ func (g *gossipTracer) OnClosedOutboundStream(p peer.ID) {
 // Join .
 func (g *gossipTracer) Join(topic string) {
 	pubsubTopicsActive.WithLabelValues(topic).Set(1)
+	if isPQAggregateTopic(topic) {
+		pqtel.TrafficJoin(topic)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.partialMessagePeers == nil {
@@ -80,6 +84,9 @@ func (g *gossipTracer) Join(topic string) {
 // Leave .
 func (g *gossipTracer) Leave(topic string) {
 	pubsubTopicsActive.WithLabelValues(topic).Set(0)
+	if isPQAggregateTopic(topic) {
+		pqtel.TrafficLeave(topic)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.partialMessagePeers, topic)
@@ -143,6 +150,7 @@ func (g *gossipTracer) ThrottlePeer(p peer.ID) {
 func (g *gossipTracer) RecvRPC(rpc *pubsub.RPC) {
 	from := rpc.From()
 	g.setMetricFromRPC(recv, pubsubRPCSubRecv, pubsubRPCPubRecv, pubsubRPCPubRecvSize, pubsubRPCRecv, rpc)
+	tracePQAggregateTraffic(rpc, pqtel.TrafficRX)
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -175,6 +183,7 @@ func (g *gossipTracer) RecvRPC(rpc *pubsub.RPC) {
 // SendRPC .
 func (g *gossipTracer) SendRPC(rpc *pubsub.RPC, p peer.ID) {
 	g.setMetricFromRPC(send, pubsubRPCSubSent, pubsubRPCPubSent, pubsubRPCPubSentSize, pubsubRPCSent, rpc)
+	tracePQAggregateTraffic(rpc, pqtel.TrafficTX)
 }
 
 // SendRPCCompleted .

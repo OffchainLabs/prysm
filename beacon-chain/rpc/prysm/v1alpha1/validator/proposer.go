@@ -24,6 +24,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -521,7 +522,17 @@ func (vs *Server) broadcastBlock(ctx context.Context, wg *sync.WaitGroup, block 
 	if err != nil {
 		return errors.Wrap(err, "protobuf conversion failed")
 	}
-	if err := vs.P2P.Broadcast(ctx, protoBlock); err != nil {
+	duty := pqtel.ProposalDutyAt(uint64(block.Block().Slot()))
+	var publish *pqtel.Publish
+	if duty != nil {
+		ctx, publish = pqtel.WithPublish(ctx)
+	}
+	err = vs.P2P.Broadcast(ctx, protoBlock)
+	if publish != nil && publish.Err == nil {
+		publish.Err = err
+	}
+	duty.Published(publish, block.Block().ParentRoot(), block.Block().Body().AttestationProof())
+	if err != nil {
 		return errors.Wrap(err, "broadcast failed")
 	}
 
