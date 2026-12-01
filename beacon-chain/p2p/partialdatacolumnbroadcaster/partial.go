@@ -121,16 +121,14 @@ type PartialColumnBroadcaster struct {
 	// validHeaderCache caches validated headers by group ID (works across topics)
 	validHeaderCache map[string]*ethpb.PartialDataColumnHeader
 	// map groupID -> map[peer.ID]bool
-	headerSentCache  map[string]map[peer.ID]bool
-	incomingReq      chan request
-	priorityReq      chan request
-	eagerPushed      map[string]*eagerPushAgg
-	republishSkipped map[string]map[uint64]bool
-	republishWindow  time.Duration
-	republishLast    map[republishKey]time.Time
-	republishDirty   map[republishKey]struct{}
-	republishTimer   *time.Timer
-	republishTimerC  <-chan time.Time
+	headerSentCache     map[string]map[peer.ID]bool
+	incomingReq         chan request
+	priorityReq         chan request
+	eagerPushed         map[string]*eagerPushAgg
+	republishSkipped    map[string]map[uint64]bool
+	republishDirty      map[republishKey]struct{}
+	republishDirtySince time.Time
+	republishMaxDelay   time.Duration
 }
 
 type republishKey struct {
@@ -325,9 +323,8 @@ func NewBroadcaster(ctx context.Context, logger *logrus.Logger) *PartialColumnBr
 		concurrentValidatorSemaphore:     make(chan struct{}, concurrency),
 		concurrentHeaderHandlerSemaphore: make(chan struct{}, concurrency),
 
-		republishWindow: republishCoalesceWindow,
-		republishLast:   make(map[republishKey]time.Time),
-		republishDirty:  make(map[republishKey]struct{}),
+		republishDirty:    make(map[republishKey]struct{}),
+		republishMaxDelay: defaultRepublishMaxDelay,
 	}
 }
 
@@ -497,6 +494,9 @@ var (
 func (p *PartialColumnBroadcaster) loop() {
 	cleanup := time.NewTicker(params.BeaconConfig().SlotDuration())
 	for {
+		if p.republishDue() {
+			p.flushRepublish()
+		}
 		// Own requests first, so a burst of peer RPCs never delays publishing our own columns.
 		select {
 		case req := <-p.priorityReq:
@@ -509,11 +509,6 @@ func (p *PartialColumnBroadcaster) loop() {
 			p.handle(req)
 		case req := <-p.incomingReq:
 			p.handle(req)
-		case <-p.republishTimerC:
-			// The coalescing timer fired: mark it unarmed (flushRepublish re-arms it if columns are
-			// still waiting) and republish every dirty column whose window has elapsed.
-			p.republishTimerC = nil
-			p.flushRepublish()
 		case <-p.ctx.Done():
 			// Drain remaining requests before exiting the loop.
 			for {
@@ -628,12 +623,6 @@ func (p *PartialColumnBroadcaster) evictExpiredGroups() {
 		delete(p.groupTTL, groupID)
 		delete(p.validHeaderCache, groupID)
 		delete(p.headerSentCache, groupID)
-		for key := range p.republishLast {
-			if key.group == groupID {
-				delete(p.republishLast, key)
-				delete(p.republishDirty, key)
-			}
-		}
 		for topic, msgStore := range p.partialMsgStore {
 			delete(msgStore, groupID)
 			if len(msgStore) == 0 {
@@ -951,7 +940,6 @@ func (p *PartialColumnBroadcaster) republishColumn(ourDataColumn *blocks.Partial
 	}
 
 	if shouldRepublish {
-		// Coalesced: publishes now, or only marks the column for the next flush if it was republished recently.
 		err := p.requestRepublish(topicId, ourDataColumn)
 		if err != nil {
 			return errors.Wrap(err, "publish partial column")
@@ -1059,7 +1047,6 @@ func (p *PartialColumnBroadcaster) handleCellsValidated(cells *cellsValidated) e
 			return nil
 		}
 
-		// The column grew, so peers should hear about the new cells; coalesced with the other republish triggers.
 		err = p.requestRepublish(cells.topic, ourDataColumn)
 		if err != nil {
 			return errors.Wrap(err, "publish partial column")
@@ -1100,7 +1087,6 @@ func (p *PartialColumnBroadcaster) gossip(topic string, groupID []byte) {
 	if !existing.Column.Published {
 		return
 	}
-	// A gossip emission is just another republish trigger, so it goes through the same coalescing.
 	err := p.requestRepublish(topic, existing.Column)
 	if err != nil {
 		p.logger.WithFields(logrus.Fields{"err": err}).Warn("Failed to publish gossip")
@@ -1223,65 +1209,39 @@ func (p *PartialColumnBroadcaster) unsubscribe(topic string) error {
 	return nil
 }
 
-// republishCoalesceWindow is the minimum time between two republishes of the same (topic, group).
-const republishCoalesceWindow = 250 * time.Millisecond
+// defaultRepublishMaxDelay bounds how long a deferred republish waits while the request queues stay busy.
+const defaultRepublishMaxDelay = 50 * time.Millisecond
 
 func (p *PartialColumnBroadcaster) requestRepublish(topic string, col *blocks.PartialDataColumn) error {
 	key := republishKey{topic: topic, group: string(col.GroupID())}
-	now := time.Now()
-	last, seen := p.republishLast[key]
-	// Never republished, coalescing disabled, or window already elapsed: publish right now.
-	if !seen || p.republishWindow <= 0 || now.Sub(last) >= p.republishWindow {
-		p.republishLast[key] = now
+	if len(p.incomingReq) == 0 && len(p.priorityReq) == 0 {
+		delete(p.republishDirty, key)
 		return p.publishPartialCol(topic, col.GroupID(), col)
 	}
-	// Inside the window: any number of triggers collapse into this one dirty mark, and the timer
-	// publishes the column when the window ends.
+	if len(p.republishDirty) == 0 {
+		p.republishDirtySince = time.Now()
+	}
 	p.republishDirty[key] = struct{}{}
-	p.armRepublishTimer(last.Add(p.republishWindow))
 	return nil
 }
 
-func (p *PartialColumnBroadcaster) armRepublishTimer(at time.Time) {
-	if p.republishTimerC != nil {
-		return
+func (p *PartialColumnBroadcaster) republishDue() bool {
+	if len(p.republishDirty) == 0 || len(p.priorityReq) > 0 {
+		return false
 	}
-	d := max(time.Until(at), 0)
-	if p.republishTimer == nil {
-		p.republishTimer = time.NewTimer(d)
-	} else {
-		p.republishTimer.Reset(d)
-	}
-	p.republishTimerC = p.republishTimer.C
+	return len(p.incomingReq) == 0 || time.Since(p.republishDirtySince) >= p.republishMaxDelay
 }
 
-// flushRepublish runs when the timer fires. It republishes every dirty column whose window has
-// elapsed (one publish per column, carrying all cells gathered during the window), skips columns
-// that were evicted or never published in the meantime, and re-arms the timer for the earliest
-// column whose window is still running.
+// flushRepublish publishes every deferred column once, skipping columns evicted or unpublished since.
 func (p *PartialColumnBroadcaster) flushRepublish() {
-	now := time.Now()
-	var next time.Time
 	for key := range p.republishDirty {
-		deadline := p.republishLast[key].Add(p.republishWindow)
-		if now.Before(deadline) {
-			// Marked dirty after the timer was armed and still inside its window: handle it on the next flush.
-			if next.IsZero() || deadline.Before(next) {
-				next = deadline
-			}
-			continue
-		}
 		delete(p.republishDirty, key)
 		verifier := p.getPartialVerifier(key.topic, []byte(key.group))
 		if verifier == nil || !verifier.Column.Published {
 			continue
 		}
-		p.republishLast[key] = now
 		if err := p.publishPartialCol(key.topic, verifier.Column.GroupID(), verifier.Column); err != nil {
 			p.logger.WithError(err).WithFields(logrus.Fields{"topic": key.topic, "group": fmt.Sprintf("%#x", key.group)}).Warn("Failed to republish partial column")
 		}
-	}
-	if !next.IsZero() {
-		p.armRepublishTimer(next)
 	}
 }

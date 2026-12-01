@@ -3322,49 +3322,113 @@ func TestPartialColumnBroadcaster_handleIncomingRPC_GloasSlotMismatchRejected(t 
 	require.IsNil(t, h.broadcaster.getDataColumn(validTopic, group))
 }
 
-// Verifies republishes of the same (topic, group) inside the coalescing window collapse into one deferred republish.
-func TestPartialColumnBroadcaster_requestRepublish_coalesces(t *testing.T) {
+// Verifies republishes go out immediately when idle and are deferred and collapsed only while requests are queued.
+func TestPartialColumnBroadcaster_requestRepublish_coalescesOnlyWhileQueued(t *testing.T) {
 	const validTopic = "/eth2/abcd1234/data_column_sidecar_12/ssz_snappy"
 	ps := newMockPubSub(nil, nil)
 	h := newBroadcasterHarness(t, ps)
 	defer h.Stop()
 	b := h.broadcaster
-	b.republishWindow = 20 * time.Millisecond
 
 	col := createPartialColumn(t, 3, map[uint64][]byte{0: {0x55}})
 	group := col.GroupID()
 	b.partialMsgStore[validTopic] = map[string]*verification.PartialColumnVerifier{string(group): newMarkedVerifier(col)}
 	b.partialMsgStore[validTopic][string(group)].Column.Published = true
 
-	// First republish goes out immediately.
-	require.NoError(t, b.requestRepublish(validTopic, col))
-	require.Equal(t, 1, ps.publishedColumnCount())
-	// Repeats inside the window are coalesced into a single pending republish.
+	// Nothing queued: every trigger publishes right away.
 	require.NoError(t, b.requestRepublish(validTopic, col))
 	require.NoError(t, b.requestRepublish(validTopic, col))
-	require.Equal(t, 1, ps.publishedColumnCount())
-	require.Equal(t, 1, len(b.republishDirty))
-	require.NotNil(t, b.republishTimerC)
-
-	// Before the window elapses a flush keeps the entry pending.
-	b.flushRepublish()
-	require.Equal(t, 1, ps.publishedColumnCount())
-	require.Equal(t, 1, len(b.republishDirty))
-
-	// Once the window has elapsed the flush republishes exactly once.
-	<-b.republishTimerC
-	b.republishTimerC = nil
-	b.flushRepublish()
 	require.Equal(t, 2, ps.publishedColumnCount())
+	require.Equal(t, false, b.republishDue())
+
+	// A request is queued: triggers are deferred and collapse into one pending republish.
+	_, ok := b.tryEnqueue(requestKindGossip, requestValues{gossip: gossip{topic: validTopic, groupID: group}})
+	require.Equal(t, true, ok)
+	require.NoError(t, b.requestRepublish(validTopic, col))
+	require.NoError(t, b.requestRepublish(validTopic, col))
+	require.Equal(t, 2, ps.publishedColumnCount())
+	require.Equal(t, 1, len(b.republishDirty))
+	require.Equal(t, false, b.republishDue())
+
+	// Once the deferred republish has waited republishMaxDelay it is due even if the queue is still busy.
+	b.republishDirtySince = time.Now().Add(-b.republishMaxDelay)
+	require.Equal(t, true, b.republishDue())
+	b.republishDirtySince = time.Now()
+
+	// Once the queue drains it is due, and the flush publishes it exactly once.
+	<-b.incomingReq
+	require.Equal(t, true, b.republishDue())
+	b.flushRepublish()
+	require.Equal(t, 3, ps.publishedColumnCount())
 	require.Equal(t, 0, len(b.republishDirty))
 
-	// A pending republish for an evicted group is dropped without publishing.
+	// An idle trigger for a deferred column publishes now and clears the pending mark.
+	_, ok = b.tryEnqueue(requestKindGossip, requestValues{gossip: gossip{topic: validTopic, groupID: group}})
+	require.Equal(t, true, ok)
 	require.NoError(t, b.requestRepublish(validTopic, col))
-	require.Equal(t, 1, len(b.republishDirty))
+	<-b.incomingReq
+	require.NoError(t, b.requestRepublish(validTopic, col))
+	require.Equal(t, 4, ps.publishedColumnCount())
+	require.Equal(t, 0, len(b.republishDirty))
+
+	// A deferred republish for an evicted group is dropped without publishing.
+	_, ok = b.tryEnqueue(requestKindGossip, requestValues{gossip: gossip{topic: validTopic, groupID: group}})
+	require.Equal(t, true, ok)
+	require.NoError(t, b.requestRepublish(validTopic, col))
+	<-b.incomingReq
 	delete(b.partialMsgStore[validTopic], string(group))
-	time.Sleep(b.republishWindow)
 	b.flushRepublish()
-	require.Equal(t, 2, ps.publishedColumnCount())
+	require.Equal(t, 4, ps.publishedColumnCount())
+	require.Equal(t, 0, len(b.republishDirty))
+}
+
+// Verifies a pending own request keeps deferred republishes waiting until it has been handled.
+func TestPartialColumnBroadcaster_republishDue_waitsForPriority(t *testing.T) {
+	const validTopic = "/eth2/abcd1234/data_column_sidecar_12/ssz_snappy"
+	h := newBroadcasterHarness(t, newMockPubSub(nil, nil))
+	defer h.Stop()
+	b := h.broadcaster
+
+	b.republishDirty[republishKey{topic: validTopic, group: "g"}] = struct{}{}
+	b.republishDirtySince = time.Now().Add(-b.republishMaxDelay)
+	b.priorityReq <- newRequest(t.Context(), requestKindSubscribe, requestValues{})
+	require.Equal(t, false, b.republishDue())
+	<-b.priorityReq
+	require.Equal(t, true, b.republishDue())
+}
+
+// Verifies a burst of queued triggers for one column is served by a single publish once the loop drains the queue.
+func TestPartialColumnBroadcaster_loop_coalescesQueuedRepublishes(t *testing.T) {
+	const validTopic = "/eth2/abcd1234/data_column_sidecar_12/ssz_snappy"
+	ps := newMockPubSub(nil, nil)
+	h := newBroadcasterHarness(t, ps)
+	b := h.broadcaster
+	// Only the drained-queue flush may publish here, never the max-delay one.
+	b.republishMaxDelay = time.Hour
+
+	col := createPartialColumn(t, 3, map[uint64][]byte{0: {0x55}})
+	group := col.GroupID()
+	b.partialMsgStore[validTopic] = map[string]*verification.PartialColumnVerifier{string(group): newMarkedVerifier(col)}
+	b.partialMsgStore[validTopic][string(group)].Column.Published = true
+	for range 100 {
+		_, ok := b.tryEnqueue(requestKindGossip, requestValues{gossip: gossip{topic: validTopic, groupID: group}})
+		require.Equal(t, true, ok)
+	}
+	// A no-op request queued last keeps every trigger deferred, so only the loop's flush can publish.
+	barrier, ok := b.tryEnqueue(requestKindGossip, requestValues{gossip: gossip{topic: "unknown"}})
+	require.Equal(t, true, ok)
+
+	stopped := make(chan struct{})
+	go func() {
+		b.Start(newCallbackRecorder(1, false, nil, nil))
+		close(stopped)
+	}()
+	require.NoError(t, b.waitForResponse(barrier))
+	require.Eventually(t, func() bool { return ps.publishedColumnCount() == 1 }, 5*time.Second, time.Millisecond)
+
+	h.Stop()
+	<-stopped
+	require.Equal(t, 1, ps.publishedColumnCount())
 	require.Equal(t, 0, len(b.republishDirty))
 }
 
