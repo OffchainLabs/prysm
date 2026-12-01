@@ -74,6 +74,7 @@ func (*mockEnvelopeVerifier) VerifyWithdrawalsLimit() error        { return nil 
 func (*mockEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ uint64, _ bool) error {
 	return nil
 }
+func (*mockEnvelopeVerifier) VerifyExecutionBlockHash() error { return nil }
 func (m *mockEnvelopeVerifier) VerifySignature(_ context.Context, _ state.ReadOnlyBeaconState) error {
 	return m.errSignature
 }

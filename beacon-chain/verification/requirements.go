@@ -38,6 +38,7 @@ const (
 	RequireExecutionRequestsLimitsValid
 	RequireWithdrawalsLimitValid
 	RequireTransactionsLimitValid
+	RequireExecutionBlockHashValid
 	RequireEnvelopeSlotAboveFinalized
 	RequireEnvelopeSlotMatchesBlock
 	RequireBuilderSignatureValid

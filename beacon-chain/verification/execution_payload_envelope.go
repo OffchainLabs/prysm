@@ -7,6 +7,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -31,6 +32,7 @@ type ExecutionPayloadEnvelopeVerifier interface {
 	VerifyExecutionRequestsLimits() error
 	VerifyWithdrawalsLimit() error
 	VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit uint64, parentKnown bool) error
+	VerifyExecutionBlockHash() error
 	VerifySignature(context.Context, state.ReadOnlyBeaconState) error
 	VerifySignatureWithPubkey(pubkey [fieldparams.BLSPubkeyLength]byte, genesisValidatorsRoot [32]byte) error
 	SatisfyRequirement(Requirement)
@@ -53,6 +55,7 @@ var ExecutionPayloadEnvelopeGossipRequirements = []Requirement{
 	RequireExecutionRequestsLimitsValid,
 	RequireWithdrawalsLimitValid,
 	RequireTransactionsLimitValid,
+	RequireExecutionBlockHashValid,
 	RequireBuilderSignatureValid,
 }
 
@@ -69,6 +72,7 @@ var (
 	ErrIncorrectExecutionRequestsRoot = errors.New("execution requests root does not match committed bid")
 	ErrTooManyWithdrawals             = errors.New("too many withdrawals in payload")
 	ErrTooManyTransactions            = errors.New("too many transactions in payload")
+	ErrEnvelopeExecutionBlockHash     = errors.New("computed execution block hash does not match payload")
 )
 
 var _ ExecutionPayloadEnvelopeVerifier = &EnvelopeVerifier{}
@@ -249,6 +253,27 @@ func (v *EnvelopeVerifier) VerifyTransactionsLimit(bid interfaces.ROExecutionPay
 	limit := maxGasLimit / params.BeaconConfig().MinTransactionGas
 	if count > limit {
 		return fmt.Errorf("%w: %d > %d", ErrTooManyTransactions, count, limit)
+	}
+	return nil
+}
+
+// VerifyExecutionBlockHash checks that the payload block hash matches the one computed from the payload contents.
+func (v *EnvelopeVerifier) VerifyExecutionBlockHash() (err error) {
+	defer v.record(RequireExecutionBlockHashValid, &err)
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	if env.IsBlinded() {
+		return nil
+	}
+	payload, err := env.Execution()
+	if err != nil {
+		return errors.Wrap(err, "failed to get execution payload")
+	}
+	root := env.ParentBeaconBlockRoot()
+	if err := blockhash.Verify(payload, &root, env.ExecutionRequests()); err != nil {
+		return fmt.Errorf("%w: %w", ErrEnvelopeExecutionBlockHash, err)
 	}
 	return nil
 }

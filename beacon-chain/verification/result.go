@@ -69,6 +69,8 @@ func (r Requirement) String() string {
 		return "RequireWithdrawalsLimitValid"
 	case RequireTransactionsLimitValid:
 		return "RequireTransactionsLimitValid"
+	case RequireExecutionBlockHashValid:
+		return "RequireExecutionBlockHashValid"
 	case RequireEnvelopeSlotAboveFinalized:
 		return "RequireEnvelopeSlotAboveFinalized"
 	case RequireEnvelopeSlotMatchesBlock:

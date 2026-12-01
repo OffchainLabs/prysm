@@ -7,8 +7,10 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
@@ -161,6 +163,11 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	if err := v.VerifySignatureWithPubkey(pubkey, s.cfg.clock.GenesisValidatorsRoot()); err != nil {
 		return pubsub.ValidationReject, err
 	}
+	if features.Get().DisableGossipBlockHashCheck {
+		v.SatisfyRequirement(verification.RequireExecutionBlockHashValid)
+	} else if err := v.VerifyExecutionBlockHash(); err != nil {
+		return blockHashResult(err), err
+	}
 	s.setSeenPayloadEnvelope(root, env.BuilderIndex())
 	msg.ValidatorData = signedEnvelope
 	startTime, err := slots.StartTime(s.cfg.clock.GenesisTime(), env.Slot())
@@ -262,6 +269,11 @@ func (s *Service) queuePendingPayloadEnvelope(
 		log.Debug("Ignoring payload envelope from self-build outside of the Lookahead window")
 		return pubsub.ValidationIgnore, nil
 	}
+	if !features.Get().DisableGossipBlockHashCheck {
+		if err := v.VerifyExecutionBlockHash(); err != nil {
+			return blockHashResult(err), err
+		}
+	}
 	if !rootExists {
 		inner = make(map[uint64]*ethpb.SignedExecutionPayloadEnvelope)
 		s.pendingPayloadEnvelopes[root] = inner
@@ -341,4 +353,11 @@ func (s *Service) setSeenPayloadEnvelope(root [32]byte, builderIdx primitives.Bu
 
 	b := append(bytesutil.Bytes32(uint64(builderIdx)), root[:]...)
 	s.seenPayloadEnvelopeCache.Add(string(b), true)
+}
+
+func blockHashResult(err error) pubsub.ValidationResult {
+	if errors.Is(err, blockhash.ErrMismatch) {
+		return pubsub.ValidationReject
+	}
+	return pubsub.ValidationIgnore
 }
