@@ -6,6 +6,7 @@ import (
 	"time"
 	"weak"
 
+	"github.com/OffchainLabs/prysm/v7/monitoring/telemetry"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	otellog "go.opentelemetry.io/otel/log"
 )
@@ -126,10 +127,16 @@ func Receive(topic string, gossipID []byte, compressed int) *Attempt {
 	key := topic + "|" + a.gossipID
 	r.mu.Lock()
 	first, seen := r.receipts.get(key)
-	if !seen {
+	forgotten := !seen && r.forgotten.has(key)
+	if !seen && !forgotten {
 		r.receipts.put(key, id)
 	}
 	r.mu.Unlock()
+	if forgotten {
+		// Its first receipt was sent and then forgotten, another one would count the delivery twice.
+		telemetry.CountEvictions(telemetry.FamilyPQ, "redelivery", 1)
+		return nil
+	}
 	if seen {
 		a.receiptID = first
 		return a

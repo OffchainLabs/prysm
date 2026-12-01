@@ -3,6 +3,7 @@ package pqtel
 
 import (
 	"encoding/hex"
+	"hash/maphash"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -16,10 +17,11 @@ const (
 	InstrumentationRevision = "prysm-pq-telemetry/1"
 	contextID               = "ctx-1"
 
-	heldLimit     = 2048
-	receiptLimit  = 8192
-	sequenceLimit = 512
-	proposalLimit = 64
+	heldLimit      = 2048
+	receiptLimit   = 8192
+	forgottenLimit = 1 << 16
+	sequenceLimit  = 512
+	proposalLimit  = 64
 )
 
 const (
@@ -60,6 +62,7 @@ type recorder struct {
 	sequences *bounded[int]
 	// First receipts by topic and gossip ID, gossipsub forgets a message sooner than this does.
 	receipts  *bounded[string]
+	forgotten *fingerprints
 	proposals map[uint64]*ProposalDuty
 	// Publish calls in flight, by the first byte of their payload.
 	publishing map[*byte]*Publish
@@ -82,9 +85,11 @@ func Start(em *telemetry.Emitter, c Context) {
 		deferred:   newBounded[*Attempt](heldLimit, "summary"),
 		sequences:  newBounded[int](sequenceLimit, ""),
 		receipts:   newBounded[string](receiptLimit, "receipt"),
+		forgotten:  newFingerprints(forgottenLimit),
 		proposals:  make(map[uint64]*ProposalDuty),
 		publishing: make(map[*byte]*Publish),
 	}
+	r.receipts.evicted = func(key any) { r.forgotten.add(key.(string)) }
 	r.emitContext(c)
 	joinedTopics.Lock()
 	r.traffic = newTraffic(r)
@@ -177,7 +182,7 @@ func (r *recorder) emitContext(c Context) {
 			otellog.String("backend_finish", "beacon-chain/core/pq leanVM.aggregate, when leanpq.AggregateSignatures returns"),
 			otellog.String("backend_scope", "One synchronous cgo call of leanpq.AggregateSignatures in leanvm.org/go, with the native conversion and internal waiting it does. Signature and claim conversion in Go and the Go prover lock are before started. A merge of more than 16 proofs makes several calls, each is its own operation of one plan. A merge of one proof makes no call and is reported as reuse. No prover queue counters are exposed, so no concurrency snapshot is sent"),
 			otellog.String("caller_scope", "Not exposed: proving is synchronous on the calling goroutine and has no async adapter"),
-			otellog.String("proof_verify_scope", "caller: pq.VerifyAggregateAndProof elapsed, which builds the statements, verifies the aggregator XMSS signature and verifies the aggregate proof with leanVM. Not CPU time"),
+			otellog.String("proof_verify_scope", "caller: elapsed in the proof verifier call inside pq.VerifyAggregateAndProof, which decodes the aggregate proof and verifies it with leanVM. The statement building and the aggregator XMSS signature check run before it and are not included, an attempt that ends in them has no value. Not CPU time"),
 			otellog.String("validation_batching", "individual"),
 			otellog.String("validation_batch", "Not applicable: every PQ aggregate is validated by its own verifier call"),
 		),
@@ -201,9 +206,10 @@ func (r *recorder) emitContext(c Context) {
 type bounded[V any] struct {
 	limit int
 	// The kind an eviction is counted under as measurement loss, empty for state whose loss costs nothing.
-	loss  string
-	items map[any]V
-	order []any
+	loss    string
+	evicted func(key any)
+	items   map[any]V
+	order   []any
 }
 
 func newBounded[V any](limit int, loss string) *bounded[V] {
@@ -222,6 +228,9 @@ func (b *bounded[V]) put(key any, v V) {
 			delete(b.items, oldest)
 			if b.loss != "" {
 				telemetry.CountEvictions(telemetry.FamilyPQ, b.loss, 1)
+			}
+			if b.evicted != nil {
+				b.evicted(oldest)
 			}
 		}
 	}
@@ -250,4 +259,36 @@ func (b *bounded[V]) take(key any) (V, bool) {
 		delete(b.items, key)
 	}
 	return v, ok
+}
+
+// Hashes of the first receipts that were forgotten, so a later delivery of one is not taken for a first.
+type fingerprints struct {
+	seed  maphash.Seed
+	known map[uint64]struct{}
+	ring  []uint64
+	next  int
+}
+
+func newFingerprints(limit int) *fingerprints {
+	return &fingerprints{seed: maphash.MakeSeed(), known: make(map[uint64]struct{}, limit), ring: make([]uint64, 0, limit)}
+}
+
+func (f *fingerprints) add(key string) {
+	h := maphash.String(f.seed, key)
+	if _, ok := f.known[h]; ok {
+		return
+	}
+	if len(f.ring) < cap(f.ring) {
+		f.ring = append(f.ring, h)
+	} else {
+		delete(f.known, f.ring[f.next])
+		f.ring[f.next] = h
+		f.next = (f.next + 1) % len(f.ring)
+	}
+	f.known[h] = struct{}{}
+}
+
+func (f *fingerprints) has(key string) bool {
+	_, ok := f.known[maphash.String(f.seed, key)]
+	return ok
 }

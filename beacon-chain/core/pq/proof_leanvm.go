@@ -76,16 +76,8 @@ func (l *leanVM) aggregate(children []*leanpq.Aggregate, signed []leanpq.XmssSig
 		return nil, errors.Wrap(err, "could not start the leanVM prover")
 	}
 	started, finished := observe.call(len(children), len(signed), messages)
-	// leanVM proves one job at a time, the lock keeps waiting time out of the logged duration.
-	queued := time.Now()
-	l.proveLock.Lock()
-	defer l.proveLock.Unlock()
-	start := time.Now()
-	proverQueueWait.Observe(start.Sub(queued).Seconds())
-	started()
-	proven, err := leanpq.AggregateSignatures(children, signed, nil)
-	// Read before the size is, which serializes the proof and is not part of the backend call.
-	returned := time.Now()
+	proven, start, returned, err := l.locked(children, signed, started)
+	// Sizing serializes the proof, so it runs after the backend call and outside the prover lock.
 	size := 0
 	if err == nil && intermediate && observe != nil {
 		if encoded, err := proven.Bytes(); err == nil {
@@ -100,14 +92,26 @@ func (l *leanVM) aggregate(children []*leanpq.Aggregate, signed []leanpq.XmssSig
 	if len(children) > 0 {
 		op, inputs = "merge", len(children)
 	}
-	proverDuration.WithLabelValues(op).Observe(time.Since(start).Seconds())
+	proverDuration.WithLabelValues(op).Observe(returned.Sub(start).Seconds())
 	proverInputs.WithLabelValues(op).Observe(float64(inputs))
 	log.WithFields(logrus.Fields{
 		"children":   len(children),
 		"signatures": len(signed),
-		"duration":   time.Since(start),
+		"duration":   returned.Sub(start),
 	}).Debug("Proved with leanVM")
 	return proven, nil
+}
+
+// leanVM proves one job at a time, the lock keeps waiting time out of the logged duration.
+func (l *leanVM) locked(children []*leanpq.Aggregate, signed []leanpq.XmssSignedMessage, started func()) (*leanpq.Aggregate, time.Time, time.Time, error) {
+	queued := time.Now()
+	l.proveLock.Lock()
+	defer l.proveLock.Unlock()
+	start := time.Now()
+	proverQueueWait.Observe(start.Sub(queued).Seconds())
+	started()
+	proven, err := leanpq.AggregateSignatures(children, signed, nil)
+	return proven, start, time.Now(), err
 }
 
 func (l *leanVM) Prove(statements []Statement, signatures [][][]byte) ([]byte, error) {

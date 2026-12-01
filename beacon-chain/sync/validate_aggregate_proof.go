@@ -252,9 +252,10 @@ func (s *Service) validateAggregatedAtt(ctx context.Context, signed ethpb.Signed
 	}
 
 	if signedPQ, ok := signed.(*ethpb.SignedAggregateAttestationAndProofPQ); ok {
-		verifyStart := prysmTime.Now()
-		err := pq.VerifyAggregateAndProof(ctx, bs, signedPQ)
-		attempt.ProofVerified(prysmTime.Since(verifyStart))
+		verify, err := pq.VerifyAggregateAndProof(ctx, bs, signedPQ)
+		if verify > 0 {
+			attempt.ProofVerified(verify)
+		}
 		if err != nil {
 			tracing.AnnotateError(span, err)
 			if errors.Is(err, pq.ErrProofBackendUnavailable) {

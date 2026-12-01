@@ -4,6 +4,7 @@ package telemetry
 import (
 	"context"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -199,7 +200,7 @@ func (e *Emitter) Shutdown(ctx context.Context) error {
 type processor struct {
 	exporter sdklog.Exporter
 	queue    chan sdklog.Record
-	flush    chan chan struct{}
+	flush    chan chan error
 	stop     chan struct{}
 	done     chan struct{}
 	// Cancelled when a shutdown runs out of time, the timeout of an export is the exporter's own.
@@ -215,7 +216,7 @@ func newProcessor(exporter sdklog.Exporter) *processor {
 	p := &processor{
 		exporter: exporter,
 		queue:    make(chan sdklog.Record, queueSize),
-		flush:    make(chan chan struct{}),
+		flush:    make(chan chan error),
 		stop:     make(chan struct{}),
 		done:     make(chan struct{}),
 		ctx:      ctx,
@@ -254,52 +255,73 @@ func (p *processor) run() {
 		case r := <-p.queue:
 			batch = append(batch, r)
 			if len(batch) >= maxBatch {
-				batch = p.export(batch)
+				batch, _ = p.export(batch)
 			}
 		case <-ticker.C:
-			batch = p.export(batch)
+			batch, _ = p.export(batch)
 		case ack := <-p.flush:
-			batch = p.export(p.drain(batch))
-			close(ack)
+			var err error
+			batch, err = p.drain(batch)
+			ack <- err
 		case <-p.stop:
-			p.export(p.drain(batch))
+			unsent, _ := p.drain(batch)
+			for i := range unsent {
+				eventsExportFailed.WithLabelValues(family(unsent[i].EventName())).Inc()
+			}
 			return
 		}
 	}
 }
 
-func (p *processor) drain(batch []sdklog.Record) []sdklog.Record {
+func (p *processor) drain(batch []sdklog.Record) ([]sdklog.Record, error) {
+	var first error
+	export := func() {
+		var err error
+		if batch, err = p.export(batch); first == nil {
+			first = err
+		}
+	}
 	for {
 		select {
 		case r := <-p.queue:
 			batch = append(batch, r)
 			if len(batch) >= maxBatch {
-				batch = p.export(batch)
+				export()
 			}
 		default:
-			return batch
+			export()
+			return batch, first
 		}
 	}
 }
 
-func (p *processor) export(batch []sdklog.Record) []sdklog.Record {
+func (p *processor) export(batch []sdklog.Record) ([]sdklog.Record, error) {
 	if len(batch) == 0 {
-		return batch
+		return batch, nil
 	}
 	err := p.exporter.Export(p.ctx, batch)
-	counter := eventsExported
-	if err != nil {
-		counter = eventsExportFailed
-		log.WithError(err).WithField("events", len(batch)).Debug("Could not export telemetry events")
+	if err == nil {
+		for i := range batch {
+			eventsExported.WithLabelValues(family(batch[i].EventName())).Inc()
+		}
+		return batch[:0], nil
 	}
+	log.WithError(err).WithField("events", len(batch)).Debug("Could not export telemetry events")
+	kept := batch[:0]
 	for i := range batch {
-		counter.WithLabelValues(family(batch[i].EventName())).Inc()
+		// Every later event refers to its context record, so that one stays in the batch until a collector takes it.
+		if strings.HasSuffix(batch[i].EventName(), ".context") {
+			kept = append(kept, batch[i])
+			continue
+		}
+		eventsExportFailed.WithLabelValues(family(batch[i].EventName())).Inc()
 	}
-	return batch[:0]
+	return kept, err
 }
 
 func (p *processor) ForceFlush(ctx context.Context) error {
-	ack := make(chan struct{})
+	// Buffered so the export loop never waits on a caller that gave up.
+	ack := make(chan error, 1)
 	select {
 	case p.flush <- ack:
 	case <-p.done:
@@ -308,7 +330,10 @@ func (p *processor) ForceFlush(ctx context.Context) error {
 		return ctx.Err()
 	}
 	select {
-	case <-ack:
+	case err := <-ack:
+		if err != nil {
+			return errors.Wrap(err, "telemetry events were not exported")
+		}
 	case <-ctx.Done():
 		return ctx.Err()
 	}

@@ -66,14 +66,14 @@ func (vs *Server) SubmitSignedAggregateAndProofPQ(ctx context.Context, signed *e
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get target state: %v", err)
 	}
-	if err := pq.VerifyAggregateAndProof(ctx, targetState, signed); err != nil {
+	if _, err := pq.VerifyAggregateAndProof(ctx, targetState, signed); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "Invalid aggregate: %v", err)
 	}
 	root, err := data.HashTreeRoot()
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get attestation root: %v", err)
 	}
-	link, origin := vs.submittedAggregatePQ(signed)
+	link, origin := vs.submittedAggregatePQ(signed, root)
 	vs.pqAggregates.submit.Lock()
 	defer vs.pqAggregates.submit.Unlock()
 	// Spec: should_broadcast_aggregate

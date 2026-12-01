@@ -39,7 +39,11 @@ type CommitteeDuty struct {
 	// What the precomputation ended with when it produced nothing, the duty may still be served another proof.
 	unserved       string
 	unservedReason string
+	// The signer count of the aggregate the validator client signed, kept apart from the counts of the local precomputation.
+	submitted      int
 	signersKnown   bool
+	submittedKnown bool
+	sameVote       bool
 	publishOK      bool
 	done           bool
 }
@@ -82,6 +86,16 @@ func (d *CommitteeDuty) Signers(available, selected int) {
 	}
 	d.mu.Lock()
 	d.signersKnown, d.available, d.selected = true, available, selected
+	d.mu.Unlock()
+}
+
+// Submitted is called with the aggregate the validator client signed, which can come from another position or node.
+func (d *CommitteeDuty) Submitted(signers int, sameVote bool) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.submitted, d.submittedKnown, d.sameVote = signers, true, sameVote
 	d.mu.Unlock()
 }
 
@@ -177,7 +191,14 @@ func (d *CommitteeDuty) Complete(outcome, reason string) {
 		otellog.Bool("pq.late", published && d.publishedAt.After(d.schedule.Broadcast)),
 		r.pointOr("pq.collection_closed", d.closed, "not_reached"),
 	}
-	if d.signersKnown {
+	switch {
+	case d.submittedKnown:
+		// The local count describes the submitted aggregate only if both are for the same vote.
+		if d.signersKnown && d.sameVote && d.submitted <= d.available {
+			attrs = append(attrs, otellog.Int("pq.available_signers", d.available))
+		}
+		attrs = append(attrs, otellog.Int("pq.selected_signers", d.submitted))
+	case d.signersKnown:
 		attrs = append(attrs, otellog.Int("pq.available_signers", d.available), otellog.Int("pq.selected_signers", d.selected))
 	}
 	if d.publication != "" {
@@ -320,6 +341,9 @@ func (d *ProposalDuty) Select(s Selection) {
 	s.at = time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.done {
+		return
+	}
 	if len(d.candidates) >= candidateLimit {
 		d.candidates = d.candidates[1:]
 	}
@@ -337,6 +361,8 @@ func (d *ProposalDuty) Published(p *Publish, parentRoot [32]byte, proof []byte) 
 		return
 	}
 	d.done = true
+	// The candidates hold whole proofs, which a closed duty has no more use for.
+	defer func() { d.candidates = nil }()
 	var chosen *Selection
 	for i := len(d.candidates) - 1; i >= 0; i-- {
 		if c := &d.candidates[i]; c.ParentRoot == parentRoot && bytes.Equal(c.Proof, proof) {

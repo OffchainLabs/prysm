@@ -48,7 +48,7 @@ beacon-chain --telemetry-events=pq ...
 | `telemetry_events_generated_total` | Events generated, by family. |
 | `telemetry_events_dropped_total` | Events dropped before export, by family and reason (`queue_full`, `shutdown`). |
 | `telemetry_events_exported_total` | Events in batches the exporter accepted. |
-| `telemetry_events_export_failed_total` | Events in batches the exporter returned an error for, delivery unconfirmed. |
-| `telemetry_summary_evictions_total` | Retained state evicted before its event, by kind: `summary` (a held or deferred aggregate), `receipt` (first-receipt lookup), `traffic` (windows) and `duty`. |
+| `telemetry_events_export_failed_total` | Events in batches the exporter returned an error for, delivery unconfirmed. A context record is counted only if it is still unsent at shutdown. |
+| `telemetry_summary_evictions_total` | Retained state evicted before its event, by kind: `summary` (a held or deferred aggregate), `receipt` (first-receipt lookup), `redelivery` (a message delivered again after its lookup was evicted, which gets no events), `traffic` (windows) and `duty`. |
 
-Events wait in a queue of 8192 and are exported in batches of at most 512, once a second. A full queue drops the new event, the caller never waits. A shutdown drains the queue for at most five seconds.
+Events wait in a queue of 8192 and are exported in batches of at most 512, once a second. A full queue drops the new event, the caller never waits. A shutdown drains the queue for at most five seconds. A failed batch is not retried, except for the `pq.context` record, which is sent again with the same sequence number until an export succeeds.

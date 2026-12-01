@@ -3,6 +3,7 @@ package pq
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -31,32 +32,35 @@ func AggregatorPosition(st state.ReadOnlyBeaconState, slot primitives.Slot, inde
 }
 
 // Spec: validate_beacon_aggregate_and_proof_gossip, the aggregator, signature and proof checks
-func VerifyAggregateAndProof(ctx context.Context, st state.ReadOnlyBeaconState, signed *ethpb.SignedAggregateAttestationAndProofPQ) error {
+func VerifyAggregateAndProof(ctx context.Context, st state.ReadOnlyBeaconState, signed *ethpb.SignedAggregateAttestationAndProofPQ) (time.Duration, error) {
 	message := signed.Message
 	aggregate := message.Aggregate
 	data := aggregate.Data
 	ok, err := IsAggregator(st, data.Slot, aggregate.GetCommitteeIndex(), message.AggregatorIndex)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !ok {
-		return ErrNotAggregator
+		return 0, ErrNotAggregator
 	}
 	domain, err := signing.Domain(st.Fork(), data.Target.Epoch, params.BeaconConfig().DomainAggregateAndProof, st.GenesisValidatorsRoot())
 	if err != nil {
-		return err
+		return 0, err
 	}
 	root, err := message.HashTreeRoot()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	pubkey := st.PubkeyAtIndex(message.AggregatorIndex)
 	if err := VerifySlotMessage(pubkey[:], signingprotection.AggregateAndProof, data.Slot, root, domain, signed.Signature); err != nil {
-		return errors.Wrap(err, "aggregator signature")
+		return 0, errors.Wrap(err, "aggregator signature")
 	}
 	statements, err := AttestationStatements(ctx, st, aggregate)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return verifyProof("aggregate", statements, message.Proof)
+	// Timed alone so a caller can report the proof verification without the checks above.
+	start := time.Now()
+	err = verifyProof("aggregate", statements, message.Proof)
+	return time.Since(start), err
 }

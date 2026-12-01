@@ -31,6 +31,9 @@ type pqAggregateEntry struct {
 	// The validator that registered the position, nil for an entry made to serve an unregistered request.
 	owner *primitives.ValidatorIndex
 	duty  *pqtel.CommitteeDuty
+	// Why the precomputation produced nothing, kept for a duty that is attached after it ran.
+	unserved       string
+	unservedReason string
 }
 
 type pqAggregateCache struct {
@@ -77,31 +80,55 @@ func (vs *Server) registerAggregationPositionPQ(slot primitives.Slot, index prim
 		}
 	}
 	at, ok := slices.BinarySearchFunc(c.entries[key], position, func(e *pqAggregateEntry, p uint64) int { return cmp.Compare(e.position, p) })
+	var entry *pqAggregateEntry
 	if ok {
-		c.mu.Unlock()
+		entry = c.entries[key][at]
+		// An entry made for an unregistered request has no duty until the aggregator of its position registers.
+		if entry.owner != nil || owner == nil {
+			c.mu.Unlock()
+			return
+		}
+		entry.owner = owner
+	} else {
+		entry = &pqAggregateEntry{position: position, done: make(chan struct{}), owner: owner}
+		c.entries[key] = slices.Insert(c.entries[key], at, entry)
+	}
+	c.mu.Unlock()
+	if owner != nil {
+		if scheduled := vs.scheduleCommitteeDutyPQ(slot, index, position); scheduled != nil {
+			c.mu.Lock()
+			entry.duty = scheduled
+			outcome, reason := entry.unserved, entry.unservedReason
+			c.mu.Unlock()
+			if outcome != "" {
+				scheduled.Unserved(outcome, reason)
+			}
+		}
+	}
+	if ok {
 		return
 	}
-	entry := &pqAggregateEntry{position: position, done: make(chan struct{}), owner: owner}
-	c.entries[key] = slices.Insert(c.entries[key], at, entry)
-	c.mu.Unlock()
-	// Only a registered aggregator has a duty, an entry made for an unregistered request has none.
-	var duty *pqtel.CommitteeDuty
-	if owner != nil {
-		if duty = vs.scheduleCommitteeDutyPQ(slot, index, position); duty != nil {
-			c.mu.Lock()
-			entry.duty = duty
-			c.mu.Unlock()
-		}
+	duty := func() *pqtel.CommitteeDuty {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return entry.duty
+	}
+	unserved := func(outcome, reason string) {
+		c.mu.Lock()
+		entry.unserved, entry.unservedReason = outcome, reason
+		current := entry.duty
+		c.mu.Unlock()
+		current.Unserved(outcome, reason)
 	}
 
 	go func() {
 		// Runs after the entry is done, which is when a request can fetch the proof.
-		defer duty.Installed()
+		defer func() { duty().Installed() }()
 		defer close(entry.done)
 		start, err := slots.StartTime(vs.TimeFetcher.GenesisTime(), slot)
 		if err != nil {
 			entry.err = err
-			duty.Unserved("failed", pqtel.ReasonOther)
+			unserved("failed", pqtel.ReasonOther)
 			return
 		}
 		cutoff := start.Add(params.BeaconConfig().AggregationCutoffPQ(position))
@@ -111,13 +138,13 @@ func (vs *Server) registerAggregationPositionPQ(slot primitives.Slot, index prim
 		case <-time.After(time.Until(cutoff)):
 		case <-vs.Ctx.Done():
 			entry.err = vs.Ctx.Err()
-			duty.Complete("cancelled", pqtel.ReasonShutdown)
+			duty().Complete("cancelled", pqtel.ReasonShutdown)
 			return
 		}
 		st, err := vs.HeadFetcher.HeadStateReadOnly(vs.Ctx)
 		if err != nil {
 			entry.err = err
-			duty.Unserved("failed", pqtel.ReasonMissingState)
+			unserved("failed", pqtel.ReasonMissingState)
 			return
 		}
 		// Subscriptions come in any order, so the earlier positions are read at the cutoff.
@@ -126,10 +153,11 @@ func (vs *Server) registerAggregationPositionPQ(slot primitives.Slot, index prim
 		if at := slices.Index(c.entries[key], entry); at > 0 {
 			previous = c.entries[key][at-1]
 		}
+		building := entry.duty
 		c.mu.Unlock()
-		duty.CollectionClosed()
+		building.CollectionClosed()
 		singles := vs.PQAttPool.All()
-		entry.aggregate, entry.err = pqpool.BuildAggregate(pqtel.WithCommitteeDuty(vs.Ctx, duty), st, singles, slot, index, func(att *ethpb.AttestationPQ) (*pqpool.Aggregate, error) {
+		entry.aggregate, entry.err = pqpool.BuildAggregate(pqtel.WithCommitteeDuty(vs.Ctx, building), st, singles, slot, index, func(att *ethpb.AttestationPQ) (*pqpool.Aggregate, error) {
 			// An earlier local aggregator with the same attesters has the proof already, or is building it.
 			if previous != nil {
 				select {
@@ -145,9 +173,9 @@ func (vs *Server) registerAggregationPositionPQ(slot primitives.Slot, index prim
 		})
 		if entry.err != nil {
 			log.WithError(entry.err).WithField("slot", slot).Error("Could not build PQ aggregate ahead of time")
-			duty.Unserved("failed", pqtel.ReasonBackendError)
+			unserved("failed", pqtel.ReasonBackendError)
 		} else if entry.aggregate == nil {
-			duty.Unserved("no_inputs", pqtel.ReasonNoInputs)
+			unserved("no_inputs", pqtel.ReasonNoInputs)
 		}
 		if entry.aggregate != nil && !stale {
 			margin := time.Until(start.Add(params.BeaconConfig().AggregateDuePQ(position)))
@@ -186,14 +214,14 @@ func (vs *Server) scheduleCommitteeDutyPQ(slot primitives.Slot, index primitives
 		CommitteeIndex:    uint64(index),
 		Position:          position,
 		Members:           uint64(len(committee)),
-		CommitteesPerSlot: helpers.SlotCommitteeCount(active),
+		CommitteesPerSlot: helpers.SlotCommitteeCountAtEpoch(active, slots.ToEpoch(slot)),
 		Collection:        start.Add(cfg.AggregationCutoffPQ(position)),
 		Broadcast:         start.Add(cfg.AggregateDuePQ(position)),
 	})
 }
 
 // The duty is the one the signing aggregator registered, if it did. The proof may come from another position or another node, so its origin is found by the proof itself.
-func (vs *Server) submittedAggregatePQ(signed *ethpb.SignedAggregateAttestationAndProofPQ) (pqtel.PublishLink, pqtel.Origin) {
+func (vs *Server) submittedAggregatePQ(signed *ethpb.SignedAggregateAttestationAndProofPQ, dataRoot [32]byte) (pqtel.PublishLink, pqtel.Origin) {
 	if !pqtel.Enabled() {
 		return pqtel.PublishLink{}, pqtel.Origin{}
 	}
@@ -201,14 +229,28 @@ func (vs *Server) submittedAggregatePQ(signed *ethpb.SignedAggregateAttestationA
 	slot, index := aggregate.Data.Slot, aggregate.GetCommitteeIndex()
 	var link pqtel.PublishLink
 	var origin pqtel.Origin
+	var own *pqAggregateEntry
 	vs.pqAggregates.mu.Lock()
 	entries := slices.Clone(vs.pqAggregates.entries[pqAggregateKey{slot: slot, index: index}])
 	for _, e := range entries {
 		if e.owner != nil && *e.owner == signed.Message.AggregatorIndex {
-			link.Duty = e.duty
+			own, link.Duty = e, e.duty
 		}
 	}
 	vs.pqAggregates.mu.Unlock()
+	if link.Duty != nil {
+		// The count of local signers only describes this aggregate if the precomputation chose the same vote.
+		sameVote := false
+		select {
+		case <-own.done:
+			if own.aggregate != nil {
+				root, err := own.aggregate.Att.Data.HashTreeRoot()
+				sameVote = err == nil && root == dataRoot
+			}
+		default:
+		}
+		link.Duty.Submitted(int(aggregate.AggregationBits.Count()), sameVote) // lint:ignore uintcast -- a committee size
+	}
 	for _, e := range entries {
 		select {
 		case <-e.done:
