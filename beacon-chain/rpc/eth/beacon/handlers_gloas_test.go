@@ -71,7 +71,10 @@ func (m *mockEnvelopeVerifier) VerifyExecutionRequestsRoot(_ interfaces.ROExecut
 }
 func (*mockEnvelopeVerifier) VerifyExecutionRequestsLimits() error { return nil }
 func (*mockEnvelopeVerifier) VerifyWithdrawalsLimit() error        { return nil }
-func (*mockEnvelopeVerifier) VerifyExecutionBlockHash() error      { return nil }
+func (*mockEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ uint64, _ bool) error {
+	return nil
+}
+func (*mockEnvelopeVerifier) VerifyExecutionBlockHash() error { return nil }
 func (m *mockEnvelopeVerifier) VerifySignature(_ context.Context, _ state.ReadOnlyBeaconState) error {
 	return m.errSignature
 }
@@ -101,6 +104,9 @@ func wireEnvelopeGossipDeps(t *testing.T, s *Server) {
 	}
 	if s.HeadFetcher == nil {
 		s.HeadFetcher = chain
+	}
+	if s.ForkchoiceFetcher == nil {
+		s.ForkchoiceFetcher = chain
 	}
 	if s.SyncChecker == nil {
 		s.SyncChecker = &mockSync.Sync{IsSyncing: false}
@@ -785,6 +791,7 @@ func TestPublishExecutionPayloadEnvelope_GossipValidation(t *testing.T) {
 			s := &Server{
 				Blocker:                 tc.blocker,
 				HeadFetcher:             chainSvc,
+				ForkchoiceFetcher:       chainSvc,
 				SyncChecker:             &mockSync.Sync{IsSyncing: false},
 				PayloadEnvelopeVerifier: verification.NewEnvelopeVerifier,
 			}

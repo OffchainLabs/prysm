@@ -133,6 +133,12 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	if err := v.VerifyWithdrawalsLimit(); err != nil {
 		return pubsub.ValidationReject, err
 	}
+	// [REJECT] The number of transactions is within the limit implied by the parent payload's gas limit.
+	parentGasLimit, err := s.cfg.chain.GasLimit(block.Block().ParentRoot(), bid.ParentBlockHash())
+	if err := v.VerifyTransactionsLimit(bid, parentGasLimit, err == nil); err != nil {
+		return pubsub.ValidationReject, err
+	}
+
 	var pubkey [fieldparams.BLSPubkeyLength]byte
 	if env.BuilderIndex() == params.BeaconConfig().BuilderIndexSelfBuild {
 		pubkey, err = s.cfg.chain.HeadValidatorIndexToPublicKey(ctx, block.Block().ProposerIndex())

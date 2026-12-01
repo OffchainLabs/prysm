@@ -14,6 +14,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
@@ -30,6 +31,7 @@ type ExecutionPayloadEnvelopeVerifier interface {
 	VerifyExecutionRequestsRoot(interfaces.ROExecutionPayloadBid) error
 	VerifyExecutionRequestsLimits() error
 	VerifyWithdrawalsLimit() error
+	VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit uint64, parentKnown bool) error
 	VerifyExecutionBlockHash() error
 	VerifySignature(context.Context, state.ReadOnlyBeaconState) error
 	VerifySignatureWithPubkey(pubkey [fieldparams.BLSPubkeyLength]byte, genesisValidatorsRoot [32]byte) error
@@ -52,6 +54,7 @@ var ExecutionPayloadEnvelopeGossipRequirements = []Requirement{
 	RequireExecutionRequestsRootValid,
 	RequireExecutionRequestsLimitsValid,
 	RequireWithdrawalsLimitValid,
+	RequireTransactionsLimitValid,
 	RequireExecutionBlockHashValid,
 	RequireBuilderSignatureValid,
 }
@@ -68,6 +71,7 @@ var (
 	ErrIncorrectEnvelopeBlockHash     = errors.New("block hash does not match committed header")
 	ErrIncorrectExecutionRequestsRoot = errors.New("execution requests root does not match committed bid")
 	ErrTooManyWithdrawals             = errors.New("too many withdrawals in payload")
+	ErrTooManyTransactions            = errors.New("too many transactions in payload")
 	ErrEnvelopeExecutionBlockHash     = errors.New("computed execution block hash does not match payload")
 )
 
@@ -220,6 +224,35 @@ func (v *EnvelopeVerifier) VerifyWithdrawalsLimit() (err error) {
 	limit := params.BeaconConfig().MaxWithdrawalsPerPayload
 	if uint64(len(withdrawals)) > limit {
 		return fmt.Errorf("%w: %d > %d", ErrTooManyWithdrawals, len(withdrawals), limit)
+	}
+	return nil
+}
+
+func (v *EnvelopeVerifier) VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit uint64, parentKnown bool) (err error) {
+	defer v.record(RequireTransactionsLimitValid, &err)
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	if env.IsBlinded() {
+		return nil
+	}
+	payload, err := env.Execution()
+	if err != nil {
+		return errors.Wrap(err, "failed to get execution payload")
+	}
+	p, ok := payload.Proto().(*enginev1.ExecutionPayloadGloas)
+	if !ok {
+		return errors.New("unexpected execution payload type")
+	}
+	count := uint64(p.Transactions.Len())
+	maxGasLimit := bid.GasLimit()
+	if parentKnown {
+		maxGasLimit = parentGasLimit + max(parentGasLimit/1024, 1) - 1
+	}
+	limit := maxGasLimit / params.BeaconConfig().MinTransactionGas
+	if count > limit {
+		return fmt.Errorf("%w: %d > %d", ErrTooManyTransactions, count, limit)
 	}
 	return nil
 }
