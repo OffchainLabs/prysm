@@ -848,6 +848,18 @@ func (s *Store) dependentRoot(epoch primitives.Epoch) ([32]byte, error) {
 	return s.dependentRootForEpoch(headRoot, epoch)
 }
 
+func (s *Store) sharesHeadShuffling(root [32]byte, epoch primitives.Epoch) (bool, error) {
+	depRoot, err := s.dependentRootForEpoch(root, epoch)
+	if err != nil {
+		return false, errors.Wrap(err, "could not get block dependent root")
+	}
+	headDepRoot, err := s.dependentRoot(epoch)
+	if err != nil {
+		return false, errors.Wrap(err, "could not get head dependent root")
+	}
+	return depRoot == headDepRoot, nil
+}
+
 func (s *Store) dependentRootForEpoch(root [32]byte, epoch primitives.Epoch) ([32]byte, error) {
 	tr, err := s.targetRootForEpoch(root, epoch)
 	if err != nil {

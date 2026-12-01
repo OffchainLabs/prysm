@@ -206,15 +206,14 @@ func (s *Store) insert(ctx context.Context,
 			if depEpoch > 0 {
 				depEpoch--
 			}
-			depRoot, err := s.dependentRootForEpoch(root, depEpoch)
+			sameShuffling, err := s.sharesHeadShuffling(root, depEpoch)
 			if err != nil {
-				return nil, errors.Wrap(err, "could not get block dependent root.")
+				log.WithError(err).WithFields(logrus.Fields{
+					"slot": slot,
+					"root": fmt.Sprintf("%#x", root),
+				}).Debug("Skipping proposer boost")
 			}
-			headDepRoot, err := s.dependentRoot(depEpoch)
-			if err != nil {
-				return nil, errors.Wrap(err, "could not get head dependent root.")
-			}
-			if depRoot == headDepRoot {
+			if sameShuffling {
 				s.proposerBoostRoot = root
 			}
 		}
