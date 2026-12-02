@@ -22,6 +22,7 @@ go_test(
         "heze__epoch_processing__sync_committee_updates_test.go",
         "heze__finality__finality_test.go",
         "heze__fork__upgrade_to_heze_test.go",
+        "heze__forkchoice__forkchoice_test.go",
         "heze__operations__attestation_test.go",
         "heze__operations__attester_slashing_test.go",
         "heze__operations__block_header_test.go",
@@ -52,6 +53,8 @@ go_test(
         "spectest",
     ],
     deps = [
+        "//runtime/version:go_default_library",
+        "//testing/spectest/shared/common/forkchoice:go_default_library",
         "//testing/spectest/shared/heze/epoch_processing:go_default_library",
         "//testing/spectest/shared/heze/finality:go_default_library",
         "//testing/spectest/shared/heze/fork:go_default_library",

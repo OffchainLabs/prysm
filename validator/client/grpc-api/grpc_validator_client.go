@@ -504,19 +504,30 @@ func (c *grpcValidatorClient) SubmitPayloadAttestation(ctx context.Context, in *
 	return c.getClient().SubmitPayloadAttestation(ctx, in)
 }
 
-var errInclusionListsNotSupported = errors.New("inclusion lists are not supported over gRPC, use the beacon API")
+// errHezeNotSupported is returned for every Heze duty: the gRPC validator client supports forks up to Gloas only.
+var errHezeNotSupported = errors.New("heze is not supported over gRPC, use the beacon API")
 
-// ProduceInclusionList is not supported over gRPC. Inclusion lists use the beacon API only.
+// ProduceInclusionList is not supported over gRPC. Heze uses the beacon API only.
 func (*grpcValidatorClient) ProduceInclusionList(context.Context, primitives.Slot) ([][]byte, error) {
-	return nil, errInclusionListsNotSupported
+	return nil, errHezeNotSupported
 }
 
-// SubmitInclusionList is not supported over gRPC. Inclusion lists use the beacon API only.
+// SubmitInclusionList is not supported over gRPC. Heze uses the beacon API only.
 func (*grpcValidatorClient) SubmitInclusionList(context.Context, *ethpb.SignedInclusionList) error {
-	return errInclusionListsNotSupported
+	return errHezeNotSupported
 }
 
-// InclusionListDuties is not supported over gRPC. Inclusion lists use the beacon API only.
+// GetExecutionPayloadEnvelopeHeze is not supported over gRPC. Heze uses the beacon API only.
+func (*grpcValidatorClient) GetExecutionPayloadEnvelopeHeze(context.Context, primitives.Slot, [32]byte) (*ethpb.ExecutionPayloadEnvelopeHeze, error) {
+	return nil, errHezeNotSupported
+}
+
+// PublishExecutionPayloadEnvelopeHeze is not supported over gRPC. Heze uses the beacon API only.
+func (*grpcValidatorClient) PublishExecutionPayloadEnvelopeHeze(context.Context, *ethpb.SignedExecutionPayloadEnvelopeHeze) (*empty.Empty, error) {
+	return nil, errHezeNotSupported
+}
+
+// InclusionListDuties is not supported over gRPC. Heze uses the beacon API only.
 func (*grpcValidatorClient) InclusionListDuties(context.Context, primitives.Epoch, []primitives.ValidatorIndex) (*iface.InclusionListDutiesResponse, error) {
-	return nil, errInclusionListsNotSupported
+	return nil, errHezeNotSupported
 }

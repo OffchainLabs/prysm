@@ -484,3 +484,21 @@ func (c *beaconApiValidatorClient) InclusionListDuties(ctx context.Context, epoc
 		return c.inclusionListDuties(ctx, epoch, validatorIndices)
 	})
 }
+
+func (c *beaconApiValidatorClient) GetExecutionPayloadEnvelopeHeze(ctx context.Context, slot primitives.Slot, beaconBlockRoot [32]byte) (*ethpb.ExecutionPayloadEnvelopeHeze, error) {
+	ctx, span := trace.StartSpan(ctx, "beacon-api.GetExecutionPayloadEnvelopeHeze")
+	defer span.End()
+
+	return wrapInMetrics[*ethpb.ExecutionPayloadEnvelopeHeze]("GetExecutionPayloadEnvelopeHeze", func() (*ethpb.ExecutionPayloadEnvelopeHeze, error) {
+		return c.getExecutionPayloadEnvelopeHeze(ctx, slot, beaconBlockRoot)
+	})
+}
+
+func (c *beaconApiValidatorClient) PublishExecutionPayloadEnvelopeHeze(ctx context.Context, in *ethpb.SignedExecutionPayloadEnvelopeHeze) (*empty.Empty, error) {
+	ctx, span := trace.StartSpan(ctx, "beacon-api.PublishExecutionPayloadEnvelopeHeze")
+	defer span.End()
+
+	return wrapInMetrics[*empty.Empty]("PublishExecutionPayloadEnvelopeHeze", func() (*empty.Empty, error) {
+		return c.publishExecutionPayloadEnvelopeHeze(ctx, in)
+	})
+}

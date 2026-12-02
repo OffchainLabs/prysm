@@ -121,7 +121,7 @@ func (m *engineMock) NewPayload(context.Context, interfaces.ExecutionData, []com
 	return m.latestValidHash, m.payloadStatus
 }
 
-func (m *engineMock) NewPayloadWithInclusionList(context.Context, interfaces.ExecutionData, []common.Hash, *common.Hash, pb.ExecutionRequester, [][]byte) ([]byte, *bool, error) {
+func (m *engineMock) NewPayloadWithInclusionList(context.Context, interfaces.ExecutionData, []common.Hash, *common.Hash, pb.ExecutionRequester, [][][]byte, []*pb.OmissionClaim) ([]byte, *bool, error) {
 	return m.latestValidHash, nil, m.payloadStatus
 }
 

@@ -148,7 +148,7 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 					if step.PayloadStatus != nil {
 						require.NoError(t, builder.SetPayloadStatus(step.PayloadStatus))
 					}
-					runExecutionPayloadStep(t, step, folder, testsFolderPath, builder)
+					runExecutionPayloadStep(t, step, fork, folder, testsFolderPath, builder)
 					runPayloadAttestationStep(t, step, folder, testsFolderPath, builder)
 					runPowBlockStep(t, step, folder, testsFolderPath, builder)
 					builder.Check(t, step.Check)
@@ -192,7 +192,7 @@ func runAttestationStep(t *testing.T, step Step, fork int, folder os.DirEntry, t
 	builder.Attestation(t, att)
 }
 
-func runExecutionPayloadStep(t *testing.T, step Step, folder os.DirEntry, testsFolderPath string, builder *Builder) {
+func runExecutionPayloadStep(t *testing.T, step Step, fork int, folder os.DirEntry, testsFolderPath string, builder *Builder) {
 	if step.ExecutionPayload == nil {
 		return
 	}
@@ -200,8 +200,17 @@ func runExecutionPayloadStep(t *testing.T, step Step, folder os.DirEntry, testsF
 	require.NoError(t, err)
 	envSSZ, err := snappy.Decode(nil /* dst */, envFile)
 	require.NoError(t, err)
-	signed := &ethpb.SignedExecutionPayloadEnvelope{}
-	require.NoError(t, signed.UnmarshalSSZ(envSSZ), "Failed to unmarshal signed envelope")
+	var signed interfaces.ROSignedExecutionPayloadEnvelope
+	if fork >= version.Heze {
+		pb := &ethpb.SignedExecutionPayloadEnvelopeHeze{}
+		require.NoError(t, pb.UnmarshalSSZ(envSSZ), "Failed to unmarshal signed envelope")
+		signed, err = blocks.WrappedROSignedExecutionPayloadEnvelopeHeze(pb)
+	} else {
+		pb := &ethpb.SignedExecutionPayloadEnvelope{}
+		require.NoError(t, pb.UnmarshalSSZ(envSSZ), "Failed to unmarshal signed envelope")
+		signed, err = blocks.WrappedROSignedExecutionPayloadEnvelope(pb)
+	}
+	require.NoError(t, err)
 	expectValid := step.Valid == nil || *step.Valid
 	builder.ExecutionPayloadEnvelope(t, signed, expectValid)
 }
@@ -248,6 +257,8 @@ func unmarshalAnchor(t *testing.T, fork int, stateSSZ, blockSSZ []byte) (state.B
 		return unmarshalState(t, stateSSZ, &ethpb.BeaconStateFulu{}), unmarshalFuluBlock(t, blockSSZ)
 	case version.Gloas:
 		return unmarshalState(t, stateSSZ, &ethpb.BeaconStateGloas{}), unmarshalGloasBlock(t, blockSSZ)
+	case version.Heze:
+		return unmarshalState(t, stateSSZ, &ethpb.BeaconStateHeze{}), unmarshalHezeBlock(t, blockSSZ)
 	default:
 		t.Fatalf("unknown fork version: %v", fork)
 		return nil, nil
@@ -272,6 +283,8 @@ func unmarshalSignedBlock(t *testing.T, fork int, blockSSZ []byte) interfaces.Re
 		return unmarshalSignedFuluBlock(t, blockSSZ)
 	case version.Gloas:
 		return unmarshalSignedGloasBlock(t, blockSSZ)
+	case version.Heze:
+		return unmarshalSignedHezeBlock(t, blockSSZ)
 	default:
 		t.Fatalf("unknown fork version: %v", fork)
 		return nil
@@ -709,6 +722,26 @@ func unmarshalGloasBlock(t *testing.T, raw []byte) interfaces.SignedBeaconBlock 
 
 func unmarshalSignedGloasBlock(t *testing.T, raw []byte) interfaces.SignedBeaconBlock {
 	base := &ethpb.SignedBeaconBlockGloas{}
+	require.NoError(t, base.UnmarshalSSZ(raw))
+	blk, err := blocks.NewSignedBeaconBlock(base)
+	require.NoError(t, err)
+	return blk
+}
+
+// ----------------------------------------------------------------------------
+// Heze
+// ----------------------------------------------------------------------------
+
+func unmarshalHezeBlock(t *testing.T, raw []byte) interfaces.SignedBeaconBlock {
+	base := &ethpb.BeaconBlockHeze{}
+	require.NoError(t, base.UnmarshalSSZ(raw))
+	blk, err := blocks.NewSignedBeaconBlock(&ethpb.SignedBeaconBlockHeze{Block: base, Signature: make([]byte, fieldparams.BLSSignatureLength)})
+	require.NoError(t, err)
+	return blk
+}
+
+func unmarshalSignedHezeBlock(t *testing.T, raw []byte) interfaces.SignedBeaconBlock {
+	base := &ethpb.SignedBeaconBlockHeze{}
 	require.NoError(t, base.UnmarshalSSZ(raw))
 	blk, err := blocks.NewSignedBeaconBlock(base)
 	require.NoError(t, err)

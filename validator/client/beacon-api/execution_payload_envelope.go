@@ -109,3 +109,60 @@ func envelopeHeaders(blobDataIncluded bool) map[string]string {
 		api.BlobDataIncludedHeader: strconv.FormatBool(blobDataIncluded),
 	}
 }
+
+// getExecutionPayloadEnvelopeHeze fetches the Heze envelope, with the omission claims, from the BN.
+func (c *beaconApiValidatorClient) getExecutionPayloadEnvelopeHeze(
+	ctx context.Context,
+	slot primitives.Slot,
+	beaconBlockRoot [32]byte,
+) (*ethpb.ExecutionPayloadEnvelopeHeze, error) {
+	endpoint := fmt.Sprintf("/eth/v1/validator/execution_payload_envelopes/%d/%s", slot, hexutil.Encode(beaconBlockRoot[:]))
+	body, header, err := c.handler.GetSSZ(ctx, endpoint)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get execution payload envelope")
+	}
+	if v := header.Get(api.VersionHeader); v != version.String(version.Heze) {
+		return nil, errors.Errorf("unexpected execution payload envelope version %q", v)
+	}
+	if strings.Contains(header.Get("Content-Type"), api.OctetStreamMediaType) {
+		envelope := &ethpb.ExecutionPayloadEnvelopeHeze{}
+		if err := envelope.UnmarshalSSZ(body); err != nil {
+			return nil, errors.Wrap(err, "could not unmarshal envelope SSZ")
+		}
+		return envelope, nil
+	}
+	var resp structs.GetValidatorExecutionPayloadEnvelopeHezeResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, errors.Wrap(err, "could not decode envelope JSON")
+	}
+	if resp.Data == nil {
+		return nil, errors.New("execution payload envelope data is nil")
+	}
+	envelope, err := resp.Data.ToConsensus()
+	if err != nil {
+		return nil, errors.Wrap(err, "could not convert envelope")
+	}
+	return envelope, nil
+}
+
+// publishExecutionPayloadEnvelopeHeze posts the bare signed Heze envelope; the BN attaches its cached blobs and proofs.
+func (c *beaconApiValidatorClient) publishExecutionPayloadEnvelopeHeze(ctx context.Context, envelope *ethpb.SignedExecutionPayloadEnvelopeHeze) (*empty.Empty, error) {
+	if envelope == nil || envelope.Message == nil || envelope.Message.Payload == nil {
+		return nil, errors.New("nil signed envelope or payload")
+	}
+	jsonFn := func() ([]byte, error) {
+		j, err := structs.SignedExecutionPayloadEnvelopeHezeFromConsensus(envelope)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(j)
+	}
+	headers := map[string]string{
+		api.VersionHeader:          version.String(version.Heze),
+		api.BlobDataIncludedHeader: strconv.FormatBool(false),
+	}
+	if err := c.handler.PostSSZWithFallback(ctx, "/eth/v1/beacon/execution_payload_envelopes", headers, envelope.MarshalSSZ, jsonFn); err != nil {
+		return nil, errors.Wrap(err, "could not publish execution payload envelope")
+	}
+	return &empty.Empty{}, nil
+}

@@ -175,4 +175,6 @@ type ValidatorClient interface {
 	ProduceInclusionList(ctx context.Context, slot primitives.Slot) ([][]byte, error)
 	SubmitInclusionList(ctx context.Context, in *ethpb.SignedInclusionList) error
 	InclusionListDuties(ctx context.Context, epoch primitives.Epoch, validatorIndices []primitives.ValidatorIndex) (*InclusionListDutiesResponse, error)
+	GetExecutionPayloadEnvelopeHeze(ctx context.Context, slot primitives.Slot, beaconBlockRoot [32]byte) (*ethpb.ExecutionPayloadEnvelopeHeze, error)
+	PublishExecutionPayloadEnvelopeHeze(ctx context.Context, in *ethpb.SignedExecutionPayloadEnvelopeHeze) (*empty.Empty, error)
 }

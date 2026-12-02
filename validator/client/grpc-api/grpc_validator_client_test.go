@@ -551,3 +551,12 @@ func TestDomainData(t *testing.T) {
 		require.NoError(t, err)
 	})
 }
+
+func TestExecutionPayloadEnvelopeHeze_NotSupported(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	vc := newTestGrpcValidatorClient(t, mock2.NewMockBeaconNodeValidatorClient(ctrl), false)
+	_, err := vc.GetExecutionPayloadEnvelopeHeze(t.Context(), 1, [32]byte{})
+	require.ErrorIs(t, err, errHezeNotSupported)
+	_, err = vc.PublishExecutionPayloadEnvelopeHeze(t.Context(), &eth.SignedExecutionPayloadEnvelopeHeze{})
+	require.ErrorIs(t, err, errHezeNotSupported)
+}

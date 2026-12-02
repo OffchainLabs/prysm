@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -27,6 +28,28 @@ func (v *validator) signExecutionPayloadEnvelope(
 	slot primitives.Slot,
 	envelope *ethpb.ExecutionPayloadEnvelope,
 ) (*ethpb.SignedExecutionPayloadEnvelope, error) {
+	sig, err := v.signEnvelope(ctx, pubKey, slot, envelope, &validatorpb.SignRequest{
+		Object: &validatorpb.SignRequest_ExecutionPayloadEnvelope{
+			ExecutionPayloadEnvelope: envelope,
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &ethpb.SignedExecutionPayloadEnvelope{
+		Message:   envelope,
+		Signature: sig,
+	}, nil
+}
+
+// signEnvelope fills req with the signing root of envelope under DomainBeaconBuilder and signs it.
+func (v *validator) signEnvelope(
+	ctx context.Context,
+	pubKey [fieldparams.BLSPubkeyLength]byte,
+	slot primitives.Slot,
+	envelope ssz.HashRoot,
+	req *validatorpb.SignRequest,
+) ([]byte, error) {
 	ctx, span := trace.StartSpan(ctx, "validator.signExecutionPayloadEnvelope")
 	defer span.End()
 
@@ -45,23 +68,15 @@ func (v *validator) signExecutionPayloadEnvelope(
 		return nil, errors.Wrap(err, "could not compute signing root")
 	}
 
-	sig, err := v.km.Sign(ctx, &validatorpb.SignRequest{
-		PublicKey:       pubKey[:],
-		SigningRoot:     signingRoot[:],
-		SignatureDomain: domain.SignatureDomain,
-		Object: &validatorpb.SignRequest_ExecutionPayloadEnvelope{
-			ExecutionPayloadEnvelope: envelope,
-		},
-		SigningSlot: slot,
-	})
+	req.PublicKey = pubKey[:]
+	req.SigningRoot = signingRoot[:]
+	req.SignatureDomain = domain.SignatureDomain
+	req.SigningSlot = slot
+	sig, err := v.km.Sign(ctx, req)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not sign execution payload envelope")
 	}
-
-	return &ethpb.SignedExecutionPayloadEnvelope{
-		Message:   envelope,
-		Signature: sig.Marshal(),
-	}, nil
+	return sig.Marshal(), nil
 }
 
 func (v *validator) proposeSelfBuildEnvelope(
@@ -86,6 +101,15 @@ func (v *validator) proposeSelfBuildEnvelope(
 	blockRoot, err := blk.Block().HashTreeRoot()
 	if err != nil {
 		return errors.Wrap(err, "could not compute beacon block root")
+	}
+
+	if blk.Version() >= version.Heze {
+		if err := v.publishSelfBuildEnvelopeHeze(ctx, slot, pubKey, blockRoot); err != nil {
+			validatorSelfBuildEnvelopeSubmissionTotal.WithLabelValues("failed").Inc()
+			return err
+		}
+		validatorSelfBuildEnvelopeSubmissionTotal.WithLabelValues("success").Inc()
+		return nil
 	}
 
 	envelope, err := v.validatorClient.GetExecutionPayloadEnvelope(ctx, slot, blockRoot)
