@@ -63,6 +63,7 @@ go_library(
         "execution_engine.go",
         "fulu.go",
         "gloas.go",
+        "heze.go",
         "json_marshal_unmarshal.go",
         "transaction_list.go",
         ":methodical_engine",  # keep

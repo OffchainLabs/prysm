@@ -19,6 +19,9 @@ type GetPayloadResponse struct {
 	Bid                    primitives.Wei
 	ExecutionRequests      *pb.ExecutionRequests
 	ExecutionRequestsGloas *pb.ExecutionRequestsGloas
+
+	// OmissionClaims are the omission claims of a Heze payload, from engine_getPayloadV7.
+	OmissionClaims []*pb.OmissionClaim
 }
 
 // bundleGetter is an interface satisfied by get payload responses that have a blobs bundle.
@@ -76,6 +79,13 @@ func NewGetPayloadResponse(msg proto.Message) (*GetPayloadResponse, error) {
 		return nil, errors.Wrap(err, "new wrapped execution data")
 	}
 	r.ExecutionData = ed
+
+	if h, ok := msg.(*pb.ExecutionBundleHeze); ok {
+		r.OmissionClaims = h.GetOmissionClaims()
+		if r.OmissionClaims == nil {
+			r.OmissionClaims = []*pb.OmissionClaim{}
+		}
+	}
 
 	switch g := msg.(type) {
 	case executionRequestsGloasGetter:

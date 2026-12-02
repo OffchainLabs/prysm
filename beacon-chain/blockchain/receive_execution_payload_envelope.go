@@ -18,7 +18,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/ethereum/go-ethereum/common"
@@ -294,7 +293,8 @@ func (s *Service) callNewPayload(
 	parentRoot common.Hash,
 	requests *enginev1.ExecutionRequestsGloas,
 	slot primitives.Slot,
-	ilTxs [][]byte,
+	inclusionLists [][][]byte,
+	omissionClaims []*enginev1.OmissionClaim,
 ) (bool, bool, error) {
 	var (
 		err         error
@@ -303,10 +303,10 @@ func (s *Service) callNewPayload(
 
 	isHeze := slots.ToEpoch(slot) >= params.BeaconConfig().HezeForkEpoch
 	if isHeze {
-		if ilTxs == nil {
-			ilTxs = [][]byte{}
+		if inclusionLists == nil {
+			inclusionLists = emptyInclusionLists()
 		}
-		_, ilSatisfied, err = s.cfg.ExecutionEngineCaller.NewPayloadWithInclusionList(ctx, payload, versionedHashes, &parentRoot, requests, ilTxs)
+		_, ilSatisfied, err = s.cfg.ExecutionEngineCaller.NewPayloadWithInclusionList(ctx, payload, versionedHashes, &parentRoot, requests, inclusionLists, omissionClaims)
 	} else {
 		_, err = s.cfg.ExecutionEngineCaller.NewPayload(ctx, payload, versionedHashes, &parentRoot, requests)
 	}
@@ -355,13 +355,13 @@ func (s *Service) notifyNewEnvelopeFromBlock(ctx context.Context, b blocks.ROBlo
 	for i, c := range commitments {
 		versionedHashes[i] = primitives.ConvertKzgCommitmentToVersionedHash(c)
 	}
-	isValid, _, err := s.callNewPayload(ctx, payload, versionedHashes, common.Hash(envelope.ParentBeaconBlockRoot()), envelope.ExecutionRequests(), envelope.Slot(), nil)
+	isValid, _, err := s.callNewPayload(ctx, payload, versionedHashes, common.Hash(envelope.ParentBeaconBlockRoot()), envelope.ExecutionRequests(), envelope.Slot(), nil, envelope.OmissionClaims())
 	return isValid, err
 }
 
 // The returned booleans are the payload validity (false when accepted as syncing)
-// and the inclusion list satisfaction to record. The engine client only reads ilTxs.
-func (s *Service) notifyNewEnvelope(ctx context.Context, st state.BeaconState, envelope interfaces.ROExecutionPayloadEnvelope, ilTxs [][]byte) (bool, bool, error) {
+// and the inclusion list satisfaction to record. The engine client only reads inclusionLists.
+func (s *Service) notifyNewEnvelope(ctx context.Context, st state.BeaconState, envelope interfaces.ROExecutionPayloadEnvelope, inclusionLists [][][]byte) (bool, bool, error) {
 	ctx, span := trace.StartSpan(ctx, "blockChain.notifyNewEnvelope")
 	defer span.End()
 
@@ -381,19 +381,19 @@ func (s *Service) notifyNewEnvelope(ctx context.Context, st state.BeaconState, e
 			versionedHashes[i] = primitives.ConvertKzgCommitmentToVersionedHash(c)
 		}
 	}
-	return s.callNewPayload(ctx, payload, versionedHashes, common.Hash(envelope.ParentBeaconBlockRoot()), envelope.ExecutionRequests(), envelope.Slot(), ilTxs)
+	return s.callNewPayload(ctx, payload, versionedHashes, common.Hash(envelope.ParentBeaconBlockRoot()), envelope.ExecutionRequests(), envelope.Slot(), inclusionLists, envelope.OmissionClaims())
 }
 
 // validateExecutionOnEnvelope validates the execution payload on the given envelope,
 // and returns two boolean values indicating whether the payload is valid and whether the inclusion list is satisfied.
 // This should run without the forkchoice lock.
 func (s *Service) validateExecutionOnEnvelope(ctx context.Context, st state.BeaconState, envelope interfaces.ROExecutionPayloadEnvelope) (bool, bool, error) {
-	var ilTxs [][]byte
+	var inclusionLists [][][]byte
 	if slots.ToEpoch(envelope.Slot()) >= params.BeaconConfig().HezeForkEpoch {
-		ilTxs = s.inclusionListTransactions(envelope.BeaconBlockRoot(), envelope.Slot())
+		inclusionLists = s.envelopeInclusionLists(ctx, st, envelope.BeaconBlockRoot(), envelope.Slot())
 	}
 
-	isValid, ilSatisfied, err := s.notifyNewEnvelope(ctx, st, envelope, ilTxs)
+	isValid, ilSatisfied, err := s.notifyNewEnvelope(ctx, st, envelope, inclusionLists)
 	if err == nil {
 		return isValid, ilSatisfied, nil
 	}
@@ -415,11 +415,7 @@ func (s *Service) savePostPayload(ctx context.Context, signed interfaces.ROSigne
 	ctx, span := trace.StartSpan(ctx, "blockChain.savePostPayload")
 	defer span.End()
 
-	protoEnv, ok := signed.Proto().(*ethpb.SignedExecutionPayloadEnvelope)
-	if !ok {
-		return errors.New("could not type assert signed envelope to proto")
-	}
-	return s.cfg.BeaconDB.SaveExecutionPayloadEnvelope(ctx, protoEnv)
+	return s.cfg.BeaconDB.SaveExecutionPayloadEnvelope(ctx, signed)
 }
 
 func (s *Service) recordPayloadArrival(root [32]byte, slot primitives.Slot, arrivedAt time.Time) {

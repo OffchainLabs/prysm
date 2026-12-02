@@ -108,6 +108,47 @@ func TestInclusionListStore_Transactions(t *testing.T) {
 	})
 }
 
+func TestInclusionListStore_InclusionLists(t *testing.T) {
+	s := NewInclusionListStore()
+	require.Equal(t, true, s.Process(testInclusionList(t, 1, 3, "a", "b"), true))
+	require.Equal(t, true, s.Process(testInclusionList(t, 1, 5, "late"), false))
+	require.Equal(t, true, s.Process(testInclusionList(t, 1, 7, "c"), true))
+	require.Equal(t, false, s.Process(testInclusionList(t, 1, 7, "d"), true))
+	// Committee order differs from validator index order, member 3 sits at two positions, and member 9 sent no list.
+	committee := []primitives.ValidatorIndex{5, 9, 3, 7, 3}
+
+	for _, tt := range []struct {
+		name       string
+		onlyTimely bool
+		want       [][]string
+	}{
+		{name: "only timely", onlyTimely: true, want: [][]string{{}, {}, {"a", "b"}, {}, {"a", "b"}}},
+		{name: "with late lists", onlyTimely: false, want: [][]string{{"late"}, {}, {"a", "b"}, {}, {"a", "b"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			lists := s.InclusionLists(committee, 1, testDependentRoot, tt.onlyTimely)
+			require.Equal(t, len(committee), len(lists))
+			for i, l := range lists {
+				require.NotNil(t, l, "position %d", i)
+				require.DeepEqual(t, tt.want[i], txStrings(l), "position %d", i)
+			}
+		})
+	}
+
+	t.Run("unknown slot or dependent root gives empty lists", func(t *testing.T) {
+		for _, lists := range [][][][]byte{
+			s.InclusionLists(committee, 2, testDependentRoot, false),
+			s.InclusionLists(committee, 1, [32]byte{'x'}, false),
+		} {
+			require.Equal(t, len(committee), len(lists))
+			for _, l := range lists {
+				require.NotNil(t, l)
+				require.Equal(t, 0, len(l))
+			}
+		}
+	})
+}
+
 func TestInclusionListStore_Bits(t *testing.T) {
 	s := NewInclusionListStore()
 	s.Process(testInclusionList(t, 1, 10, "a"), true)

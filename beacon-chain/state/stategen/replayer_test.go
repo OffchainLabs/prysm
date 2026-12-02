@@ -22,7 +22,7 @@ type envelopeCountingHistory struct {
 	envelopeCalls int
 }
 
-func (h *envelopeCountingHistory) ExecutionPayloadEnvelope(_ context.Context, _ [32]byte) (*ethpb.SignedBlindedExecutionPayloadEnvelope, error) {
+func (h *envelopeCountingHistory) ExecutionPayloadEnvelope(_ context.Context, _ [32]byte) (interfaces.ROSignedBlindedExecutionPayloadEnvelope, error) {
 	h.envelopeCalls++
 	return nil, nil
 }

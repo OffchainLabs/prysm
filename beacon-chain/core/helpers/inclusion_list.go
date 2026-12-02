@@ -137,16 +137,21 @@ func NewProposalInclusionLists(ctx context.Context, db GenesisBlockRootReader, s
 	return &ProposalInclusionLists{store: store, st: st, slot: slot - 1, dependentRoot: dependentRoot}, nil
 }
 
-// Transactions returns get_inclusion_list_transactions for the payload attributes.
-func (p *ProposalInclusionLists) Transactions() [][]byte {
+// InclusionLists returns get_inclusion_lists with only_timely=False for the payload attributes, in committee order.
+// Before the first Heze inclusion list slot, every list is empty.
+func (p *ProposalInclusionLists) InclusionLists(ctx context.Context) ([][][]byte, error) {
 	if p == nil {
-		return [][]byte{}
+		lists := make([][][]byte, fieldparams.InclusionListCommitteeSize)
+		for i := range lists {
+			lists[i] = [][]byte{}
+		}
+		return lists, nil
 	}
-	txs := p.store.Transactions(p.slot, p.dependentRoot, false)
-	if txs == nil {
-		return [][]byte{}
+	committee, err := InclusionListCommittee(ctx, p.st, p.slot)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get inclusion list committee")
 	}
-	return txs
+	return p.store.InclusionLists(committee, p.slot, p.dependentRoot, false), nil
 }
 
 // Bits returns get_inclusion_list_bits for the self-build bid.

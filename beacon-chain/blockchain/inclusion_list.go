@@ -148,32 +148,42 @@ func (s *Service) OnInclusionList(ctx context.Context, signed *ethpb.SignedInclu
 	return nil
 }
 
-// inclusionListTransactions returns the timely inclusion list transactions for the payload of the block at blockRoot and slot.
-func (s *Service) inclusionListTransactions(blockRoot [32]byte, slot primitives.Slot) [][]byte {
+// envelopeInclusionLists returns the timely inclusion lists for the payload of the block at blockRoot and slot, in committee order,
+// as on_execution_payload_envelope passes them to record_payload_inclusion_list_satisfaction. st is the post-state of the block.
+func (s *Service) envelopeInclusionLists(ctx context.Context, st state.ReadOnlyBeaconState, blockRoot [32]byte, slot primitives.Slot) [][][]byte {
 	if slot == 0 {
-		return [][]byte{}
+		return emptyInclusionLists()
 	}
+
 	ilSlot := slot - 1
+	log := log.WithField("blockRoot", fmt.Sprintf("%#x", blockRoot))
+
 	dependentRoot, err := s.DependentRootForEpoch(blockRoot, slots.ShufflingLookaheadEpoch(slots.ToEpoch(ilSlot)))
 	if err != nil {
-		log.WithError(err).WithField("blockRoot", fmt.Sprintf("%#x", blockRoot)).Debug("Could not get the inclusion list dependent root")
-		return [][]byte{}
+		log.WithError(err).Debug("Could not get the inclusion list dependent root")
+		return emptyInclusionLists()
 	}
-	txs := s.cfg.InclusionListStore.Transactions(ilSlot, dependentRoot, true)
-	if txs == nil {
-		return [][]byte{}
+	committee, err := helpers.InclusionListCommittee(ctx, st, ilSlot)
+	if err != nil {
+		log.WithError(err).Debug("Could not get the inclusion list committee")
+		return emptyInclusionLists()
 	}
-	return txs
+	return s.cfg.InclusionListStore.InclusionLists(committee, ilSlot, dependentRoot, true)
 }
 
-// proposalInclusionListTransactions returns the inclusion list transactions for the payload attributes of a proposal at slot.
-func (s *Service) proposalInclusionListTransactions(ctx context.Context, st state.ReadOnlyBeaconState, slot primitives.Slot) [][]byte {
+// proposalInclusionLists returns the inclusion lists for the payload attributes of a proposal at slot, in committee order.
+func (s *Service) proposalInclusionLists(ctx context.Context, st state.ReadOnlyBeaconState, slot primitives.Slot) [][][]byte {
 	ils, err := helpers.NewProposalInclusionLists(ctx, s.cfg.BeaconDB, s.cfg.InclusionListStore, st, slot)
 	if err != nil {
 		log.WithError(err).WithField("slot", slot).Error("Could not get the inclusion list dependent root for payload attributes")
-		return [][]byte{}
+		return emptyInclusionLists()
 	}
-	return ils.Transactions()
+	lists, err := ils.InclusionLists(ctx)
+	if err != nil {
+		log.WithError(err).WithField("slot", slot).Error("Could not get the inclusion lists for payload attributes")
+		return emptyInclusionLists()
+	}
+	return lists
 }
 
 // recordForkchoiceInclusionListSatisfaction records the flag of a VALID forkchoice update for the optimistic Heze payload with blockHash, found from headRoot or its ancestors.
@@ -211,4 +221,13 @@ func (s *Service) recordForkchoiceInclusionListSatisfaction(headRoot, blockHash 
 		}
 		root = parent
 	}
+}
+
+// emptyInclusionLists returns one empty list per committee position.
+func emptyInclusionLists() [][][]byte {
+	lists := make([][][]byte, fieldparams.InclusionListCommitteeSize)
+	for i := range lists {
+		lists[i] = [][]byte{}
+	}
+	return lists
 }

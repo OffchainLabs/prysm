@@ -45,14 +45,14 @@ type Reconstructor interface {
 	ReconstructBlobSidecars(ctx context.Context, block interfaces.ReadOnlySignedBeaconBlock, blockRoot [fieldparams.RootLength]byte, hi func(uint64) bool) ([]blocks.VerifiedROBlob, error)
 	ConstructDataColumnSidecars(ctx context.Context, populator peerdas.ConstructionPopulator) ([]blocks.VerifiedRODataColumn, []blocks.PartialDataColumn, error)
 	ConstructPartialDataColumnSidecarsFromHasBlobs(ctx context.Context, populator peerdas.ConstructionPopulator) ([]blocks.PartialDataColumn, bool, error)
-	ReconstructExecutionPayloadEnvelope(ctx context.Context, envelope *ethpb.SignedBlindedExecutionPayloadEnvelope) (*ethpb.SignedExecutionPayloadEnvelope, error)
+	ReconstructExecutionPayloadEnvelope(ctx context.Context, envelope interfaces.ROSignedBlindedExecutionPayloadEnvelope) (interfaces.ROSignedExecutionPayloadEnvelope, error)
 }
 
 // EngineCaller defines a client that can interact with an Ethereum
 // execution node's engine service via JSON-RPC.
 type EngineCaller interface {
 	NewPayload(ctx context.Context, payload interfaces.ExecutionData, versionedHashes []common.Hash, parentBlockRoot *common.Hash, executionRequests pb.ExecutionRequester) ([]byte, error)
-	NewPayloadWithInclusionList(ctx context.Context, payload interfaces.ExecutionData, versionedHashes []common.Hash, parentBlockRoot *common.Hash, executionRequests pb.ExecutionRequester, inclusionListTransactions [][]byte) ([]byte, *bool, error)
+	NewPayloadWithInclusionList(ctx context.Context, payload interfaces.ExecutionData, versionedHashes []common.Hash, parentBlockRoot *common.Hash, executionRequests pb.ExecutionRequester, inclusionLists [][][]byte, omissionClaims []*pb.OmissionClaim) ([]byte, *bool, error)
 	ForkchoiceUpdated(
 		ctx context.Context, state *pb.ForkchoiceState, attrs payloadattribute.Attributer,
 	) (*pb.PayloadIDBytes, []byte, *bool, error)
@@ -92,14 +92,18 @@ func (s *Service) ReconstructFullBellatrixBlockBatch(
 	return unb, nil
 }
 
-// ReconstructExecutionPayloadEnvelope reconstructs a full Gloas envelope from a blinded envelope.
+// ReconstructExecutionPayloadEnvelope reconstructs a full envelope of the blinded envelope fork.
 func (s *Service) ReconstructExecutionPayloadEnvelope(
-	ctx context.Context, envelope *ethpb.SignedBlindedExecutionPayloadEnvelope,
-) (*ethpb.SignedExecutionPayloadEnvelope, error) {
-	if envelope == nil || envelope.Message == nil {
+	ctx context.Context, envelope interfaces.ROSignedBlindedExecutionPayloadEnvelope,
+) (interfaces.ROSignedExecutionPayloadEnvelope, error) {
+	if envelope == nil || envelope.IsNil() {
 		return nil, errors.New("nil blinded execution payload envelope")
 	}
-	blockHash := bytesutil.ToBytes32(envelope.Message.BlockHash)
+	env, err := envelope.Envelope()
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get envelope from blinded envelope")
+	}
+	blockHash := env.BlockHash()
 	payloads, err := s.ReconstructFullGloasExecutionPayloadsByHash(ctx, [][32]byte{blockHash})
 	if err != nil {
 		return nil, errors.Wrap(err, "could not reconstruct execution payload")
@@ -108,16 +112,7 @@ func (s *Service) ReconstructExecutionPayloadEnvelope(
 	if !ok || payload == nil {
 		return nil, errors.New("execution payload not found")
 	}
-	return &ethpb.SignedExecutionPayloadEnvelope{
-		Message: &ethpb.ExecutionPayloadEnvelope{
-			Payload:               payload,
-			ExecutionRequests:     envelope.Message.ExecutionRequests,
-			BuilderIndex:          envelope.Message.BuilderIndex,
-			BeaconBlockRoot:       envelope.Message.BeaconBlockRoot,
-			ParentBeaconBlockRoot: envelope.Message.ParentBeaconBlockRoot,
-		},
-		Signature: envelope.Signature,
-	}, nil
+	return blocks.UnblindExecutionPayloadEnvelope(envelope, payload)
 }
 
 // ReconstructFullGloasExecutionPayloadsByHash reconstructs full Gloas payloads from EL data.

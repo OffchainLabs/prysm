@@ -14,7 +14,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	pb "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
@@ -51,7 +50,8 @@ type EngineClient struct {
 	ErrorClientVersion               error
 	FetchedAttributes                payloadattribute.Attributer
 	InclusionListSatisfied           *bool
-	RecordedInclusionListTxs         [][]byte
+	RecordedInclusionLists           [][][]byte
+	RecordedOmissionClaims           []*pb.OmissionClaim
 	InclusionList                    [][]byte
 	ErrGetInclusionList              error
 	ForkchoiceInclusionListSatisfied *bool
@@ -68,8 +68,9 @@ func (e *EngineClient) NewPayload(_ context.Context, _ interfaces.ExecutionData,
 }
 
 // NewPayloadWithInclusionList --
-func (e *EngineClient) NewPayloadWithInclusionList(_ context.Context, _ interfaces.ExecutionData, _ []common.Hash, _ *common.Hash, _ pb.ExecutionRequester, txs [][]byte) ([]byte, *bool, error) {
-	e.RecordedInclusionListTxs = txs
+func (e *EngineClient) NewPayloadWithInclusionList(_ context.Context, _ interfaces.ExecutionData, _ []common.Hash, _ *common.Hash, _ pb.ExecutionRequester, inclusionLists [][][]byte, omissionClaims []*pb.OmissionClaim) ([]byte, *bool, error) {
+	e.RecordedInclusionLists = inclusionLists
+	e.RecordedOmissionClaims = omissionClaims
 	if e.ErrNewPayload != nil {
 		return e.NewPayloadResp, nil, e.ErrNewPayload
 	}
@@ -211,12 +212,16 @@ func (e *EngineClient) ConstructPartialDataColumnSidecarsFromHasBlobs(context.Co
 
 // ReconstructExecutionPayloadEnvelope --
 func (e *EngineClient) ReconstructExecutionPayloadEnvelope(
-	_ context.Context, envelope *ethpb.SignedBlindedExecutionPayloadEnvelope,
-) (*ethpb.SignedExecutionPayloadEnvelope, error) {
+	_ context.Context, envelope interfaces.ROSignedBlindedExecutionPayloadEnvelope,
+) (interfaces.ROSignedExecutionPayloadEnvelope, error) {
 	if e.Err != nil {
 		return nil, e.Err
 	}
-	payload, ok := e.ExecutionPayloadByBlockHash[bytesutil.ToBytes32(envelope.Message.BlockHash)]
+	env, err := envelope.Envelope()
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get envelope from signed envelope")
+	}
+	payload, ok := e.ExecutionPayloadByBlockHash[env.BlockHash()]
 	if !ok {
 		return nil, errors.New("execution payload not found for block hash")
 	}
@@ -224,16 +229,8 @@ func (e *EngineClient) ReconstructExecutionPayloadEnvelope(
 	if err != nil {
 		return nil, err
 	}
-	p.SlotNumber = envelope.Message.Slot
-	return &ethpb.SignedExecutionPayloadEnvelope{
-		Message: &ethpb.ExecutionPayloadEnvelope{
-			Payload:           p,
-			ExecutionRequests: envelope.Message.ExecutionRequests,
-			BuilderIndex:      envelope.Message.BuilderIndex,
-			BeaconBlockRoot:   envelope.Message.BeaconBlockRoot,
-		},
-		Signature: envelope.Signature,
-	}, nil
+	p.SlotNumber = env.Slot()
+	return blocks.UnblindExecutionPayloadEnvelope(envelope, p)
 }
 
 func payloadToPayloadGloas(p *pb.ExecutionPayload) (*pb.ExecutionPayloadGloas, error) {

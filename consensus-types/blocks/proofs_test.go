@@ -214,7 +214,7 @@ func TestExecutionPayloadBidFieldRoots_Heze(t *testing.T) {
 
 	roots, err := executionPayloadBidFieldRoots(version.Heze, wrapped)
 	require.NoError(t, err)
-	require.Equal(t, 13, len(roots))
+	require.Equal(t, 14, len(roots))
 
 	rootChunks := make([][32]byte, len(roots))
 	activeFields := make([]bool, len(roots))
@@ -226,7 +226,7 @@ func TestExecutionPayloadBidFieldRoots_Heze(t *testing.T) {
 	require.NoError(t, err)
 	expected, err := bid.HashTreeRoot()
 	require.NoError(t, err)
-	require.DeepEqual(t, expected, computed)
+	require.Equal(t, expected, computed)
 }
 
 func TestPayloadProof(t *testing.T) {
@@ -283,7 +283,7 @@ func TestProgressiveContainerActiveFields(t *testing.T) {
 
 	t.Run("heze", func(t *testing.T) {
 		for container, want := range map[progressiveContainerType][32]byte{
-			executionPayloadBidProgressiveContainer: {0xff, 0x1f},
+			executionPayloadBidProgressiveContainer: {0xff, 0x3f},
 			beaconBlockBodyProgressiveContainer:     {0xbd, 0x1f},
 		} {
 			activeFields, err := progressiveContainerActiveFields(version.Heze, container)

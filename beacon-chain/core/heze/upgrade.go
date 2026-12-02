@@ -6,6 +6,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/pkg/errors"
 )
@@ -19,6 +20,10 @@ func UpgradeToHeze(beaconState state.BeaconState) (state.BeaconState, error) {
 	bid := pre.LatestExecutionPayloadBid
 	if bid == nil {
 		return nil, errors.New("nil latest execution payload bid")
+	}
+	emptyOmissionClaimsRoot, err := blocks.OmissionClaimsRoot(nil)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not compute empty omission claims root")
 	}
 
 	s := &ethpb.BeaconStateHeze{
@@ -79,6 +84,7 @@ func UpgradeToHeze(beaconState state.BeaconState) (state.BeaconState, error) {
 			BlobKzgCommitments:    bid.BlobKzgCommitments,
 			ExecutionRequestsRoot: bid.ExecutionRequestsRoot,
 			InclusionListBits:     bitfield.NewBitvector16(),
+			OmissionClaimsRoot:    emptyOmissionClaimsRoot[:],
 		},
 		PayloadExpectedWithdrawals: pre.PayloadExpectedWithdrawals,
 		PtcWindow:                  pre.PtcWindow,

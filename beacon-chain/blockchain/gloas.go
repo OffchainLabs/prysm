@@ -135,7 +135,11 @@ func (s *Service) computePayloadWithdrawals(ctx context.Context, st state.Beacon
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get parent execution payload envelope")
 	}
-	if err := coregloas.ApplyParentExecutionPayload(ctx, st, envelope.Message.ExecutionRequests); err != nil {
+	env, err := envelope.Envelope()
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get parent execution payload envelope")
+	}
+	if err := coregloas.ApplyParentExecutionPayload(ctx, st, env.ExecutionRequests()); err != nil {
 		return nil, errors.Wrap(err, "could not apply parent execution payload")
 	}
 	result, err := st.ExpectedWithdrawalsGloas()
@@ -186,8 +190,8 @@ func (s *Service) getLatePayloadAttribute(ctx context.Context, st state.ReadOnly
 	parentGasLimit := helpers.ParentTargetGasLimit(st)
 
 	if st.Version() >= version.Heze {
-		ilTxs := s.proposalInclusionListTransactions(ctx, st, slot)
-		return payloadAttributesHeze(uint64(t.Unix()), prevRando, feeRecipient[:], headRoot, withdrawals, slot, val.GasLimitOr(parentGasLimit), ilTxs)
+		ils := s.proposalInclusionLists(ctx, st, slot)
+		return payloadAttributesHeze(uint64(t.Unix()), prevRando, feeRecipient[:], headRoot, withdrawals, slot, val.GasLimitOr(parentGasLimit), ils)
 	}
 	return payloadAttributesGloas(uint64(t.Unix()), prevRando, feeRecipient[:], headRoot, withdrawals, slot, val.GasLimitOr(parentGasLimit))
 }

@@ -24,7 +24,7 @@ type data struct {
 	parentBeaconBlockRoot []byte
 	slotNumber            uint64
 	targetGasLimit        uint64
-	inclusionListTxs      [][]byte
+	inclusionLists        [][][]byte
 }
 
 var (
@@ -124,6 +124,13 @@ func initPayloadAttributeFromV5(a *enginev1.PayloadAttributesV5) (Attributer, er
 		return nil, errNilPayloadAttribute
 	}
 
+	var inclusionLists [][][]byte
+	if a.InclusionLists != nil {
+		inclusionLists = make([][][]byte, len(a.InclusionLists))
+		for i, il := range a.InclusionLists {
+			inclusionLists[i] = il.GetTransactions()
+		}
+	}
 	return &data{
 		version:               version.Heze,
 		prevRandao:            a.PrevRandao,
@@ -133,7 +140,7 @@ func initPayloadAttributeFromV5(a *enginev1.PayloadAttributesV5) (Attributer, er
 		parentBeaconBlockRoot: a.ParentBeaconBlockRoot,
 		slotNumber:            a.SlotNumber,
 		targetGasLimit:        a.TargetGasLimit,
-		inclusionListTxs:      a.InclusionListTransactions,
+		inclusionLists:        inclusionLists,
 	}, nil
 }
 

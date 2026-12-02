@@ -5,12 +5,14 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -111,6 +113,9 @@ func VerifyExecutionPayloadEnvelopeWithDeferredSig(
 // validatePayloadConsistency checks that the envelope and payload are consistent
 // with the beacon block header, the committed bid, and the current state.
 func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envelope interfaces.ROExecutionPayloadEnvelope) error {
+	if (envelope.Version() >= version.Heze) != (st.Version() >= version.Heze) {
+		return fmt.Errorf("%s envelope for a %s state", version.String(envelope.Version()), version.String(st.Version()))
+	}
 	header := st.LatestBlockHeader()
 	if header == nil {
 		return errors.New("latest block header is nil")
@@ -143,6 +148,12 @@ func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envel
 	bidExecutionRequestsRoot := latestBid.ExecutionRequestsRoot()
 	if executionRequestsRoot != bidExecutionRequestsRoot {
 		return errors.Errorf("execution requests root mismatch: envelope=%#x, bid=%#x", executionRequestsRoot, bidExecutionRequestsRoot)
+	}
+
+	if st.Version() >= version.Heze {
+		if err := heze.VerifyOmissionClaimsRoot(envelope, latestBid); err != nil {
+			return fmt.Errorf("could not verify omission claims root: %w", err)
+		}
 	}
 
 	payload, err := envelope.Execution()

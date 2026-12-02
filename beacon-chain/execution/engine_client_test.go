@@ -41,6 +41,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	logTest "github.com/sirupsen/logrus/hooks/test"
+	"google.golang.org/protobuf/proto"
 )
 
 var (
@@ -58,6 +59,21 @@ func TestGetPayloadTimeout(t *testing.T) {
 
 	require.Equal(t, defaultEngineTimeout, getPayloadTimeout(cfg.SlotsPerEpoch))
 	require.Equal(t, gloasGetPayloadTimeout, getPayloadTimeout(2*cfg.SlotsPerEpoch))
+}
+
+func TestGetPayloadMethodAndMessage_Heze(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 1
+	cfg.HezeForkEpoch = 2
+	params.OverrideBeaconConfig(cfg)
+
+	method, msg := getPayloadMethodAndMessage(2*cfg.SlotsPerEpoch - 1)
+	require.Equal(t, GetPayloadMethodV6, method)
+	require.Equal(t, true, proto.Equal(msg, &pb.ExecutionBundleGloas{}))
+	method, msg = getPayloadMethodAndMessage(2 * cfg.SlotsPerEpoch)
+	require.Equal(t, GetPayloadMethodV7, method)
+	require.Equal(t, true, proto.Equal(msg, &pb.ExecutionBundleHeze{}))
 }
 
 type RPCClientBad struct {

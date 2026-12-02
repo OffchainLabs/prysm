@@ -206,7 +206,12 @@ func TestProposalInclusionLists(t *testing.T) {
 				setHezeForkEpoch(t, tt.hezeEpoch)
 				view := newView(t, cache.NewInclusionListStore(), tt.slot)
 				require.Equal(t, true, view == nil)
-				require.DeepEqual(t, [][]byte{}, view.Transactions())
+				lists, err := view.InclusionLists(t.Context())
+				require.NoError(t, err)
+				require.Equal(t, fieldparams.InclusionListCommitteeSize, len(lists))
+				for _, l := range lists {
+					require.DeepEqual(t, [][]byte{}, l)
+				}
 				bits, err := view.Bits(t.Context())
 				require.NoError(t, err)
 				require.DeepEqual(t, bitfield.NewBitvector16(), bits)
@@ -249,11 +254,16 @@ func TestProposalInclusionLists(t *testing.T) {
 		require.NotNil(t, view)
 
 		// The late list counts, and the list of another dependent root does not.
-		want := [][]byte{{0}, {1}}
-		if committee[1] < committee[0] {
-			want[0], want[1] = want[1], want[0]
+		// The lists are in committee order, with an empty list for each member without a valid list.
+		want := make([][][]byte, len(committee))
+		for i := range want {
+			want[i] = [][]byte{}
 		}
-		require.DeepEqual(t, want, view.Transactions())
+		want[0] = [][]byte{{0}}
+		want[1] = [][]byte{{1}}
+		lists, err := view.InclusionLists(t.Context())
+		require.NoError(t, err)
+		require.DeepEqual(t, want, lists)
 
 		bits, err := view.Bits(t.Context())
 		require.NoError(t, err)

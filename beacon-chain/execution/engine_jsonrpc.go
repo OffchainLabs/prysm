@@ -60,6 +60,7 @@ var (
 
 	hezeEngineEndpoints = []string{
 		NewPayloadMethodV6,
+		GetPayloadMethodV7,
 		ForkchoiceUpdatedMethodV5,
 		GetInclusionListV1,
 	}
@@ -95,6 +96,8 @@ const (
 	GetPayloadMethodV5 = "engine_getPayloadV5"
 	// GetPayloadMethodV6 is the get payload method added for gloas/amsterdam.
 	GetPayloadMethodV6 = "engine_getPayloadV6"
+	// GetPayloadMethodV7 is the get payload method added for heze/bogota. It returns the omission claims.
+	GetPayloadMethodV7 = "engine_getPayloadV7"
 	// ForkchoiceUpdatedMethodV4 is the forkchoice updated method added for gloas/amsterdam.
 	ForkchoiceUpdatedMethodV4 = "engine_forkchoiceUpdatedV4"
 	// ForkchoiceUpdatedMethodV5 is the forkchoice updated method added for heze/bogota.
@@ -194,7 +197,8 @@ func (s *Service) NewPayloadWithInclusionList(
 	versionedHashes []common.Hash,
 	parentBlockRoot *common.Hash,
 	executionRequests pb.ExecutionRequester,
-	inclusionListTransactions [][]byte,
+	inclusionLists [][][]byte,
+	omissionClaims []*pb.OmissionClaim,
 ) ([]byte, *bool, error) {
 	ctx, span := trace.StartSpan(ctx, "powchain.engine-api-client.NewPayloadWithInclusionList")
 	defer span.End()
@@ -217,12 +221,18 @@ func (s *Service) NewPayloadWithInclusionList(
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "failed to encode execution requests")
 	}
-	ilTxs := make([]hexutil.Bytes, len(inclusionListTransactions))
-	for i, tx := range inclusionListTransactions {
-		ilTxs[i] = tx
+	ils := make([][]hexutil.Bytes, len(inclusionLists))
+	for i, il := range inclusionLists {
+		ils[i] = make([]hexutil.Bytes, len(il))
+		for j, tx := range il {
+			ils[i][j] = tx
+		}
+	}
+	if omissionClaims == nil {
+		omissionClaims = []*pb.OmissionClaim{}
 	}
 	result := &pb.PayloadStatus{}
-	if err := s.rpcClient.CallContext(ctx, result, NewPayloadMethodV6, payloadPb, versionedHashes, parentBlockRoot, flattenedRequests, ilTxs); err != nil {
+	if err := s.rpcClient.CallContext(ctx, result, NewPayloadMethodV6, payloadPb, versionedHashes, parentBlockRoot, flattenedRequests, ils, omissionClaims); err != nil {
 		return nil, nil, handleRPCError(err)
 	}
 	lvh, err := newPayloadStatusResult(result, parentBlockRoot)
@@ -353,6 +363,9 @@ func (s *Service) ForkchoiceUpdated(
 
 func getPayloadMethodAndMessage(slot primitives.Slot) (string, proto.Message) {
 	epoch := slots.ToEpoch(slot)
+	if epoch >= params.BeaconConfig().HezeForkEpoch {
+		return GetPayloadMethodV7, &pb.ExecutionBundleHeze{}
+	}
 	if epoch >= params.BeaconConfig().GloasForkEpoch {
 		return GetPayloadMethodV6, &pb.ExecutionBundleGloas{}
 	}

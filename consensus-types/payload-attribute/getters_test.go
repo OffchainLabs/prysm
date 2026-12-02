@@ -276,20 +276,24 @@ func TestIsEmpty(t *testing.T) {
 
 func TestHeze(t *testing.T) {
 	v5 := &enginev1.PayloadAttributesV5{
-		Timestamp:                 1,
-		PrevRandao:                []byte{2},
-		SuggestedFeeRecipient:     []byte{3},
-		Withdrawals:               []*enginev1.Withdrawal{{Index: 4}},
-		ParentBeaconBlockRoot:     []byte{5},
-		SlotNumber:                6,
-		TargetGasLimit:            7,
-		InclusionListTransactions: [][]byte{{8}, {9, 10}},
+		Timestamp:             1,
+		PrevRandao:            []byte{2},
+		SuggestedFeeRecipient: []byte{3},
+		Withdrawals:           []*enginev1.Withdrawal{{Index: 4}},
+		ParentBeaconBlockRoot: []byte{5},
+		SlotNumber:            6,
+		TargetGasLimit:        7,
+		InclusionLists: []*enginev1.InclusionListTransactions{
+			{Transactions: [][]byte{{8}, {9, 10}}},
+			{Transactions: [][]byte{}},
+			{Transactions: [][]byte{{11}}},
+		},
 	}
 	t.Run("New", func(t *testing.T) {
 		a, err := New(v5)
 		require.NoError(t, err)
 		require.Equal(t, version.Heze, a.Version())
-		require.DeepEqual(t, v5.InclusionListTransactions, a.InclusionListTransactions())
+		require.DeepEqual(t, [][][]byte{{{8}, {9, 10}}, {}, {{11}}}, a.InclusionLists())
 	})
 	t.Run("PbV5", func(t *testing.T) {
 		a, err := New(v5)
@@ -309,11 +313,19 @@ func TestHeze(t *testing.T) {
 		_, err := EmptyWithVersion(version.Gloas).PbV5()
 		require.ErrorContains(t, "PbV5 is not supported for gloas", err)
 	})
-	t.Run("InclusionListTransactions is a copy", func(t *testing.T) {
+	t.Run("InclusionLists is a copy", func(t *testing.T) {
 		a, err := New(v5)
 		require.NoError(t, err)
-		a.InclusionListTransactions()[0][0] = 0xff
-		require.Equal(t, byte(8), a.InclusionListTransactions()[0][0])
+		a.InclusionLists()[0][0][0] = 0xff
+		require.Equal(t, byte(8), a.InclusionLists()[0][0][0])
+	})
+	t.Run("PbV5 copies the inclusion lists", func(t *testing.T) {
+		a, err := New(v5)
+		require.NoError(t, err)
+		got, err := a.PbV5()
+		require.NoError(t, err)
+		got.InclusionLists[0].Transactions[0][0] = 0xff
+		require.Equal(t, byte(8), a.InclusionLists()[0][0][0])
 	})
 	t.Run("EmptyWithVersion", func(t *testing.T) {
 		a := EmptyWithVersion(version.Heze)
@@ -322,6 +334,6 @@ func TestHeze(t *testing.T) {
 		got, err := a.PbV5()
 		require.NoError(t, err)
 		require.Equal(t, true, got == nil)
-		require.Equal(t, 0, len(a.InclusionListTransactions()))
+		require.Equal(t, 0, len(a.InclusionLists()))
 	})
 }

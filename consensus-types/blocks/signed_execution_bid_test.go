@@ -153,6 +153,7 @@ func validExecutionPayloadBidHeze() *ethpb.ExecutionPayloadBidHeze {
 		FeeRecipient:          g.FeeRecipient,
 		ExecutionRequestsRoot: g.ExecutionRequestsRoot,
 		InclusionListBits:     []byte{0x05, 0x80},
+		OmissionClaimsRoot:    bytes.Repeat([]byte{0x0e}, 32),
 	}
 }
 
@@ -160,6 +161,16 @@ func TestWrappedROSignedExecutionPayloadBidHeze(t *testing.T) {
 	t.Run("returns error for invalid inclusion list bits length", func(t *testing.T) {
 		bid := validExecutionPayloadBidHeze()
 		bid.InclusionListBits = []byte{0x01}
+		_, err := blocks.WrappedROSignedExecutionPayloadBidHeze(&ethpb.SignedExecutionPayloadBidHeze{
+			Message:   bid,
+			Signature: bytes.Repeat([]byte{0xAB}, 96),
+		})
+		require.Equal(t, consensus_types.ErrNilObjectWrapped, err)
+	})
+
+	t.Run("returns error for invalid omission claims root length", func(t *testing.T) {
+		bid := validExecutionPayloadBidHeze()
+		bid.OmissionClaimsRoot = make([]byte, 31)
 		_, err := blocks.WrappedROSignedExecutionPayloadBidHeze(&ethpb.SignedExecutionPayloadBidHeze{
 			Message:   bid,
 			Signature: bytes.Repeat([]byte{0xAB}, 96),
@@ -182,6 +193,7 @@ func TestWrappedROSignedExecutionPayloadBidHeze(t *testing.T) {
 
 		bid := wrapped.Bid()
 		assert.DeepEqual(t, bitfield.Bitvector16{0x05, 0x80}, bid.InclusionListBits())
+		require.Equal(t, [32]byte(bytes.Repeat([]byte{0x0e}, 32)), bid.OmissionClaimsRoot())
 		require.Equal(t, primitives.Gwei(8), bid.ExecutionPayment())
 
 		wantRoot, err := signed.HashTreeRoot()
@@ -197,7 +209,7 @@ func TestWrappedROSignedExecutionPayloadBidHeze(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, wantSigningRoot, gotSigningRoot)
 
-		// The 13-field Heze bid must not hash like its 12-field Gloas projection.
+		// The 14-field Heze bid must not hash like its 12-field Gloas projection.
 		gloasRoot, err := validExecutionPayloadBid().HashTreeRoot()
 		require.NoError(t, err)
 		hezeRoot, err := signed.Message.HashTreeRoot()
@@ -209,5 +221,16 @@ func TestWrappedROSignedExecutionPayloadBidHeze(t *testing.T) {
 		bid, err := blocks.WrappedROExecutionPayloadBid(validExecutionPayloadBid())
 		require.NoError(t, err)
 		require.IsNil(t, bid.InclusionListBits())
+		require.Equal(t, [32]byte{}, bid.OmissionClaimsRoot())
+	})
+
+	t.Run("ExecutionPayloadBidHezeProto copies the omission claims root", func(t *testing.T) {
+		g, err := blocks.WrappedROExecutionPayloadBid(validExecutionPayloadBid())
+		require.NoError(t, err)
+		root := [32]byte{0x0f}
+		pb := blocks.ExecutionPayloadBidHezeProto(g, bitfield.NewBitvector16(), root)
+		require.DeepEqual(t, root[:], pb.OmissionClaimsRoot)
+		_, err = blocks.WrappedROExecutionPayloadBidHeze(pb)
+		require.NoError(t, err)
 	})
 }

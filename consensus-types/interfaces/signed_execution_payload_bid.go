@@ -29,5 +29,6 @@ type ROExecutionPayloadBid interface {
 	FeeRecipient() [20]byte
 	ExecutionRequestsRoot() [32]byte
 	InclusionListBits() bitfield.Bitvector16
+	OmissionClaimsRoot() [32]byte
 	IsNil() bool
 }

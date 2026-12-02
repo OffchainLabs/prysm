@@ -12,6 +12,7 @@ import (
 // time so the publish hot path skips the KZG cell extension.
 type ExecutionPayloadContents struct {
 	Envelope       *ethpb.ExecutionPayloadEnvelope
+	EnvelopeHeze   *ethpb.ExecutionPayloadEnvelopeHeze
 	DataColumns    []consensusblocks.RODataColumn
 	PartialColumns []consensusblocks.PartialDataColumn
 }
@@ -28,9 +29,12 @@ func NewExecutionPayloadEnvelopeCache() *ExecutionPayloadEnvelopeCache {
 }
 
 // Set replaces the cached contents. No-op on nil receiver/contents/envelope so
-// readers can treat Envelope and Envelope.Payload as non-nil on a hit.
+// readers can treat the set envelope and its payload as non-nil on a hit.
 func (c *ExecutionPayloadEnvelopeCache) Set(contents *ExecutionPayloadContents) {
-	if c == nil || contents == nil || contents.Envelope == nil || contents.Envelope.Payload == nil {
+	if c == nil || contents == nil {
+		return
+	}
+	if contents.Envelope.GetPayload() == nil && contents.EnvelopeHeze.GetPayload() == nil {
 		return
 	}
 	c.mu.Lock()

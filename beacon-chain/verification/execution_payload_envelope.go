@@ -6,6 +6,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -16,6 +17,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -29,6 +31,7 @@ type ExecutionPayloadEnvelopeVerifier interface {
 	VerifyBuilderValid(interfaces.ROExecutionPayloadBid) error
 	VerifyPayloadHash(interfaces.ROExecutionPayloadBid) error
 	VerifyExecutionRequestsRoot(interfaces.ROExecutionPayloadBid) error
+	VerifyOmissionClaimsRoot(interfaces.ROExecutionPayloadBid) error
 	VerifyExecutionRequestsLimits() error
 	VerifyWithdrawalsLimit() error
 	VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit uint64, parentKnown bool) error
@@ -52,6 +55,7 @@ var ExecutionPayloadEnvelopeGossipRequirements = []Requirement{
 	RequireBuilderValid,
 	RequirePayloadHashValid,
 	RequireExecutionRequestsRootValid,
+	RequireOmissionClaimsRootValid,
 	RequireExecutionRequestsLimitsValid,
 	RequireWithdrawalsLimitValid,
 	RequireTransactionsLimitValid,
@@ -70,6 +74,7 @@ var (
 	ErrIncorrectEnvelopeBuilder       = errors.New("builder index does not match committed header")
 	ErrIncorrectEnvelopeBlockHash     = errors.New("block hash does not match committed header")
 	ErrIncorrectExecutionRequestsRoot = errors.New("execution requests root does not match committed bid")
+	ErrIncorrectOmissionClaimsRoot    = errors.New("omission claims root does not match committed bid")
 	ErrTooManyWithdrawals             = errors.New("too many withdrawals in payload")
 	ErrTooManyTransactions            = errors.New("too many transactions in payload")
 	ErrEnvelopeExecutionBlockHash     = errors.New("computed execution block hash does not match payload")
@@ -189,6 +194,23 @@ func (v *EnvelopeVerifier) VerifyExecutionRequestsRoot(bid interfaces.ROExecutio
 	bidRoot := bid.ExecutionRequestsRoot()
 	if requestsRoot != bidRoot {
 		return fmt.Errorf("%w: envelope=%#x bid=%#x", ErrIncorrectExecutionRequestsRoot, requestsRoot, bidRoot)
+	}
+	return nil
+}
+
+// VerifyOmissionClaimsRoot checks that hash_tree_root(envelope.omission_claims) == bid.omission_claims_root for a Heze envelope.
+// A Gloas envelope has no omission claims, so it satisfies the requirement.
+func (v *EnvelopeVerifier) VerifyOmissionClaimsRoot(bid interfaces.ROExecutionPayloadBid) (err error) {
+	defer v.record(RequireOmissionClaimsRootValid, &err)
+	if v.e.Version() < version.Heze {
+		return nil
+	}
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	if err := heze.VerifyOmissionClaimsRoot(env, bid); err != nil {
+		return fmt.Errorf("%w: %w", ErrIncorrectOmissionClaimsRoot, err)
 	}
 	return nil
 }

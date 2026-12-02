@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -47,6 +48,9 @@ func TestUpgradeToHeze(t *testing.T) {
 		require.DeepEqual(t, container.PtcWindow, got.PtcWindow)
 
 		preBid := container.LatestExecutionPayloadBid
+
+		emptyClaimsRoot, err := blocks.OmissionClaimsRoot(nil)
+		require.NoError(t, err)
 		require.DeepEqual(t, &ethpb.ExecutionPayloadBidHeze{
 			ParentBlockHash:       preBid.ParentBlockHash,
 			ParentBlockRoot:       preBid.ParentBlockRoot,
@@ -61,6 +65,7 @@ func TestUpgradeToHeze(t *testing.T) {
 			BlobKzgCommitments:    preBid.BlobKzgCommitments,
 			ExecutionRequestsRoot: preBid.ExecutionRequestsRoot,
 			InclusionListBits:     bitfield.NewBitvector16(),
+			OmissionClaimsRoot:    emptyClaimsRoot[:],
 		}, got.LatestExecutionPayloadBid)
 
 		// The upgraded state must hash like the generated SSZ of the same Heze state.

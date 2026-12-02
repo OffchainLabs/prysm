@@ -193,7 +193,9 @@ func Test_resolveChainPayloadStatus(t *testing.T) {
 		service, tr := minimalTestService(t)
 		ctx := tr.ctx
 		chain := newGloasChain(t)
-		require.NoError(t, service.cfg.BeaconDB.SaveExecutionPayloadEnvelope(ctx, gloasEnvelope(chain[1].Block.Root(), hashB)))
+		env, err := consensusblocks.WrappedROSignedExecutionPayloadEnvelope(gloasEnvelope(chain[1].Block.Root(), hashB))
+		require.NoError(t, err)
+		require.NoError(t, service.cfg.BeaconDB.SaveExecutionPayloadEnvelope(ctx, env))
 		service.resolveChainPayloadStatus(ctx, chain)
 		require.Equal(t, true, chain[0].HasPayload)
 		require.Equal(t, true, chain[1].HasPayload)

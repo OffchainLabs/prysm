@@ -10,6 +10,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -86,6 +87,11 @@ func (s signedExecutionPayloadEnvelope) Proto() proto.Message {
 	return s.s
 }
 
+// Version returns the Gloas version.
+func (s signedExecutionPayloadEnvelope) Version() int {
+	return version.Gloas
+}
+
 // IsNil reports whether the envelope or its required fields are invalid.
 func (p *executionPayloadEnvelope) IsNil() bool {
 	if p.p == nil {
@@ -106,6 +112,16 @@ func (p *executionPayloadEnvelope) IsNil() bool {
 // IsBlinded reports whether the envelope contains a blinded payload.
 func (p *executionPayloadEnvelope) IsBlinded() bool {
 	return false
+}
+
+// Version returns the Gloas version.
+func (p *executionPayloadEnvelope) Version() int {
+	return version.Gloas
+}
+
+// OmissionClaims returns nil because a Gloas envelope has no omission claims.
+func (p *executionPayloadEnvelope) OmissionClaims() []*enginev1.OmissionClaim {
+	return nil
 }
 
 // Execution returns the execution payload as a read-only interface.
@@ -176,6 +192,16 @@ func (p *blindedExecutionPayloadEnvelope) IsBlinded() bool {
 	return true
 }
 
+// Version returns the Gloas version.
+func (p *blindedExecutionPayloadEnvelope) Version() int {
+	return version.Gloas
+}
+
+// OmissionClaims returns nil because a Gloas envelope has no omission claims.
+func (p *blindedExecutionPayloadEnvelope) OmissionClaims() []*enginev1.OmissionClaim {
+	return nil
+}
+
 func (p *blindedExecutionPayloadEnvelope) ExecutionRequests() *enginev1.ExecutionRequestsGloas {
 	return ethpb.CopyExecutionRequestsGloas(p.p.ExecutionRequests)
 }
@@ -232,4 +258,172 @@ func BlockBuiltOnParentEnvelope(env interfaces.ROSignedExecutionPayloadEnvelope,
 		return false, err
 	}
 	return bytes.Equal(ex.BlockHash(), ph[:]), nil
+}
+
+type signedExecutionPayloadEnvelopeHeze struct {
+	s *ethpb.SignedExecutionPayloadEnvelopeHeze
+}
+
+// executionPayloadEnvelopeHeze reuses the Gloas getters through a Gloas view that shares the Heze fields.
+type executionPayloadEnvelopeHeze struct {
+	executionPayloadEnvelope
+	claims []*enginev1.OmissionClaim
+}
+
+// WrappedROSignedExecutionPayloadEnvelopeHeze wraps a signed Heze execution payload envelope proto in a read-only interface.
+func WrappedROSignedExecutionPayloadEnvelopeHeze(s *ethpb.SignedExecutionPayloadEnvelopeHeze) (interfaces.ROSignedExecutionPayloadEnvelope, error) {
+	w := signedExecutionPayloadEnvelopeHeze{s: s}
+	if w.IsNil() {
+		return nil, consensus_types.ErrNilObjectWrapped
+	}
+	return w, nil
+}
+
+// WrappedROExecutionPayloadEnvelopeHeze wraps a Heze execution payload envelope proto in a read-only interface.
+func WrappedROExecutionPayloadEnvelopeHeze(p *ethpb.ExecutionPayloadEnvelopeHeze) (interfaces.ROExecutionPayloadEnvelope, error) {
+	if p == nil {
+		return nil, consensus_types.ErrNilObjectWrapped
+	}
+	w := &executionPayloadEnvelopeHeze{
+		executionPayloadEnvelope: executionPayloadEnvelope{p: &ethpb.ExecutionPayloadEnvelope{
+			Payload:               p.Payload,
+			ExecutionRequests:     p.ExecutionRequests,
+			BuilderIndex:          p.BuilderIndex,
+			BeaconBlockRoot:       p.BeaconBlockRoot,
+			ParentBeaconBlockRoot: p.ParentBeaconBlockRoot,
+		}},
+		claims: p.OmissionClaims,
+	}
+	if w.IsNil() {
+		return nil, consensus_types.ErrNilObjectWrapped
+	}
+	return w, nil
+}
+
+// WrappedROSignedExecutionPayloadEnvelopeForVersion wraps a signed envelope proto of either fork.
+func WrappedROSignedExecutionPayloadEnvelopeForVersion(m any) (interfaces.ROSignedExecutionPayloadEnvelope, error) {
+	switch e := m.(type) {
+	case *ethpb.SignedExecutionPayloadEnvelope:
+		return WrappedROSignedExecutionPayloadEnvelope(e)
+	case *ethpb.SignedExecutionPayloadEnvelopeHeze:
+		return WrappedROSignedExecutionPayloadEnvelopeHeze(e)
+	default:
+		return nil, consensus_types.ErrNilObjectWrapped
+	}
+}
+
+// Envelope returns the Heze execution payload envelope as a read-only interface.
+func (s signedExecutionPayloadEnvelopeHeze) Envelope() (interfaces.ROExecutionPayloadEnvelope, error) {
+	return WrappedROExecutionPayloadEnvelopeHeze(s.s.Message)
+}
+
+// Signature returns the BLS signature as a 96-byte array.
+func (s signedExecutionPayloadEnvelopeHeze) Signature() [field_params.BLSSignatureLength]byte {
+	return [field_params.BLSSignatureLength]byte(s.s.Signature)
+}
+
+// IsNil reports whether the signed envelope or its contents are invalid.
+func (s signedExecutionPayloadEnvelopeHeze) IsNil() bool {
+	if s.s == nil || len(s.s.Signature) != field_params.BLSSignatureLength || s.s.Message == nil || s.s.Message.ExecutionRequests == nil {
+		return true
+	}
+	_, err := WrappedROExecutionPayloadEnvelopeHeze(s.s.Message)
+	return err != nil
+}
+
+// SigningRoot computes the signing root of the Heze envelope with the provided domain.
+func (s signedExecutionPayloadEnvelopeHeze) SigningRoot(domain []byte) (root [32]byte, err error) {
+	return signing.ComputeSigningRoot(s.s.Message, domain)
+}
+
+// Proto returns the underlying protobuf message.
+func (s signedExecutionPayloadEnvelopeHeze) Proto() proto.Message {
+	return s.s
+}
+
+// Version returns the Heze version.
+func (s signedExecutionPayloadEnvelopeHeze) Version() int {
+	return version.Heze
+}
+
+// Version returns the Heze version.
+func (p *executionPayloadEnvelopeHeze) Version() int {
+	return version.Heze
+}
+
+// OmissionClaims returns a copy of the omission claims of the envelope.
+func (p *executionPayloadEnvelopeHeze) OmissionClaims() []*enginev1.OmissionClaim {
+	return copyOmissionClaims(p.claims)
+}
+
+func copyOmissionClaims(claims []*enginev1.OmissionClaim) []*enginev1.OmissionClaim {
+	if claims == nil {
+		return nil
+	}
+	out := make([]*enginev1.OmissionClaim, len(claims))
+	for i, c := range claims {
+		out[i] = proto.Clone(c).(*enginev1.OmissionClaim)
+	}
+	return out
+}
+
+// UnblindExecutionPayloadEnvelope rebuilds the signed envelope of the blinded envelope's fork with the given payload.
+// From Heze, the envelope carries the stored omission claims.
+func UnblindExecutionPayloadEnvelope(blinded interfaces.ROSignedBlindedExecutionPayloadEnvelope, payload *enginev1.ExecutionPayloadGloas) (interfaces.ROSignedExecutionPayloadEnvelope, error) {
+	if blinded == nil || blinded.IsNil() {
+		return nil, consensus_types.ErrNilObjectWrapped
+	}
+	env, err := blinded.Envelope()
+	if err != nil {
+		return nil, err
+	}
+	blockRoot := env.BeaconBlockRoot()
+	parentRoot := env.ParentBeaconBlockRoot()
+	sig := blinded.Signature()
+	if blinded.Version() >= version.Heze {
+		claims := env.OmissionClaims()
+		if claims == nil {
+			claims = []*enginev1.OmissionClaim{}
+		}
+		return WrappedROSignedExecutionPayloadEnvelopeHeze(&ethpb.SignedExecutionPayloadEnvelopeHeze{
+			Message: &ethpb.ExecutionPayloadEnvelopeHeze{
+				Payload:               payload,
+				ExecutionRequests:     env.ExecutionRequests(),
+				BuilderIndex:          env.BuilderIndex(),
+				BeaconBlockRoot:       blockRoot[:],
+				ParentBeaconBlockRoot: parentRoot[:],
+				OmissionClaims:        claims,
+			},
+			Signature: sig[:],
+		})
+	}
+	return WrappedROSignedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelope{
+		Message: &ethpb.ExecutionPayloadEnvelope{
+			Payload:               payload,
+			ExecutionRequests:     env.ExecutionRequests(),
+			BuilderIndex:          env.BuilderIndex(),
+			BeaconBlockRoot:       blockRoot[:],
+			ParentBeaconBlockRoot: parentRoot[:],
+		},
+		Signature: sig[:],
+	})
+}
+
+// ExecutionPayloadEnvelopeHezeFromGloas returns the Heze envelope with the fields of the Gloas envelope and the omission claims.
+// The result shares the fields of e.
+func ExecutionPayloadEnvelopeHezeFromGloas(e *ethpb.ExecutionPayloadEnvelope, claims []*enginev1.OmissionClaim) *ethpb.ExecutionPayloadEnvelopeHeze {
+	if e == nil {
+		return nil
+	}
+	if claims == nil {
+		claims = []*enginev1.OmissionClaim{}
+	}
+	return &ethpb.ExecutionPayloadEnvelopeHeze{
+		Payload:               e.Payload,
+		ExecutionRequests:     e.ExecutionRequests,
+		BuilderIndex:          e.BuilderIndex,
+		BeaconBlockRoot:       e.BeaconBlockRoot,
+		ParentBeaconBlockRoot: e.ParentBeaconBlockRoot,
+		OmissionClaims:        claims,
+	}
 }

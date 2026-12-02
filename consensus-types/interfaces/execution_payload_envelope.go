@@ -8,6 +8,7 @@ import (
 )
 
 type ROSignedExecutionPayloadEnvelope interface {
+	Version() int
 	Envelope() (ROExecutionPayloadEnvelope, error)
 	Signature() [field_params.BLSSignatureLength]byte
 	SigningRoot([]byte) ([32]byte, error)
@@ -15,9 +16,18 @@ type ROSignedExecutionPayloadEnvelope interface {
 	Proto() proto.Message
 }
 
+type ROSignedBlindedExecutionPayloadEnvelope interface {
+	Version() int
+	Envelope() (ROBlindedExecutionPayloadEnvelope, error)
+	Signature() [field_params.BLSSignatureLength]byte
+	IsNil() bool
+	Proto() proto.Message
+}
+
 // ROBlindedExecutionPayloadEnvelope contains the fields common to both
 // full and blinded execution payload envelopes.
 type ROBlindedExecutionPayloadEnvelope interface {
+	Version() int
 	ExecutionRequests() *enginev1.ExecutionRequestsGloas
 	BuilderIndex() primitives.BuilderIndex
 	BeaconBlockRoot() [field_params.RootLength]byte
@@ -25,6 +35,7 @@ type ROBlindedExecutionPayloadEnvelope interface {
 	Slot() primitives.Slot
 	BlockHash() [field_params.RootLength]byte
 	IsBlinded() bool
+	OmissionClaims() []*enginev1.OmissionClaim
 	IsNil() bool
 }
 

@@ -11,9 +11,11 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"google.golang.org/protobuf/proto"
 )
 
 func validExecutionPayloadEnvelope() *ethpb.ExecutionPayloadEnvelope {
@@ -188,4 +190,205 @@ func TestBlockBuiltOnParentEnvelope(t *testing.T) {
 			require.Equal(t, test.wantBuiltOn, builtOn)
 		})
 	}
+}
+
+func TestUnblindExecutionPayloadEnvelope(t *testing.T) {
+	env := validExecutionPayloadEnvelope()
+	sig := bytes.Repeat([]byte{0xdd}, 96)
+	claims := []*enginev1.OmissionClaim{{TransactionHash: bytes.Repeat([]byte{0x0c}, 32), EvaluationIndex: 4}}
+	gloas := &ethpb.SignedBlindedExecutionPayloadEnvelope{
+		Message: &ethpb.BlindedExecutionPayloadEnvelope{
+			BlockHash:             env.Payload.BlockHash,
+			ExecutionRequests:     env.ExecutionRequests,
+			BuilderIndex:          env.BuilderIndex,
+			BeaconBlockRoot:       env.BeaconBlockRoot,
+			Slot:                  primitives.Slot(env.Payload.SlotNumber),
+			ParentBlockHash:       env.Payload.ParentHash,
+			ParentBeaconBlockRoot: env.ParentBeaconBlockRoot,
+		},
+		Signature: sig,
+	}
+	heze := func(claims []*enginev1.OmissionClaim) *ethpb.SignedBlindedExecutionPayloadEnvelopeHeze {
+		m := gloas.Message
+		return &ethpb.SignedBlindedExecutionPayloadEnvelopeHeze{
+			Message: &ethpb.BlindedExecutionPayloadEnvelopeHeze{
+				BlockHash:             m.BlockHash,
+				ExecutionRequests:     m.ExecutionRequests,
+				BuilderIndex:          m.BuilderIndex,
+				BeaconBlockRoot:       m.BeaconBlockRoot,
+				Slot:                  m.Slot,
+				ParentBlockHash:       m.ParentBlockHash,
+				ParentBeaconBlockRoot: m.ParentBeaconBlockRoot,
+				OmissionClaims:        claims,
+			},
+			Signature: sig,
+		}
+	}
+	wrap := func(t *testing.T, m proto.Message) interfaces.ROSignedBlindedExecutionPayloadEnvelope {
+		w, err := blocks.WrappedROSignedBlindedExecutionPayloadEnvelope(m)
+		require.NoError(t, err)
+		return w
+	}
+
+	t.Run("Gloas blinded envelope gives a Gloas envelope", func(t *testing.T) {
+		got, err := blocks.UnblindExecutionPayloadEnvelope(wrap(t, gloas), env.Payload)
+		require.NoError(t, err)
+		require.Equal(t, version.Gloas, got.Version())
+		pb, ok := got.Proto().(*ethpb.SignedExecutionPayloadEnvelope)
+		require.Equal(t, true, ok)
+		require.DeepEqual(t, env, pb.Message)
+	})
+
+	t.Run("Heze blinded envelope gives a Heze envelope with the claims", func(t *testing.T) {
+		got, err := blocks.UnblindExecutionPayloadEnvelope(wrap(t, heze(claims)), env.Payload)
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, got.Version())
+		pb, ok := got.Proto().(*ethpb.SignedExecutionPayloadEnvelopeHeze)
+		require.Equal(t, true, ok)
+		require.DeepEqual(t, blocks.ExecutionPayloadEnvelopeHezeFromGloas(env, claims), pb.Message)
+		e, err := got.Envelope()
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, e.Version())
+		require.DeepSSZEqual(t, claims, e.OmissionClaims())
+	})
+
+	t.Run("Heze envelope without stored claims has an empty list", func(t *testing.T) {
+		got, err := blocks.UnblindExecutionPayloadEnvelope(wrap(t, heze(nil)), env.Payload)
+		require.NoError(t, err)
+		pb, ok := got.Proto().(*ethpb.SignedExecutionPayloadEnvelopeHeze)
+		require.Equal(t, true, ok)
+		require.NotNil(t, pb.Message.OmissionClaims)
+		require.Equal(t, 0, len(pb.Message.OmissionClaims))
+	})
+
+	t.Run("nil blinded envelope", func(t *testing.T) {
+		_, err := blocks.UnblindExecutionPayloadEnvelope(nil, env.Payload)
+		require.ErrorIs(t, err, consensus_types.ErrNilObjectWrapped)
+	})
+}
+
+func TestWrappedROSignedBlindedExecutionPayloadEnvelope(t *testing.T) {
+	env := validExecutionPayloadEnvelope()
+	sig := bytes.Repeat([]byte{0xdd}, 96)
+	claims := []*enginev1.OmissionClaim{{TransactionHash: bytes.Repeat([]byte{0x0c}, 32), EvaluationIndex: 4}}
+	heze := &ethpb.SignedBlindedExecutionPayloadEnvelopeHeze{
+		Message: &ethpb.BlindedExecutionPayloadEnvelopeHeze{
+			BlockHash:             env.Payload.BlockHash,
+			ExecutionRequests:     env.ExecutionRequests,
+			BuilderIndex:          env.BuilderIndex,
+			BeaconBlockRoot:       env.BeaconBlockRoot,
+			Slot:                  9,
+			ParentBlockHash:       env.Payload.ParentHash,
+			ParentBeaconBlockRoot: env.ParentBeaconBlockRoot,
+			OmissionClaims:        claims,
+		},
+		Signature: sig,
+	}
+
+	t.Run("Heze getters", func(t *testing.T) {
+		w, err := blocks.WrappedROSignedBlindedExecutionPayloadEnvelope(heze)
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, w.Version())
+		require.Equal(t, [96]byte(sig), w.Signature())
+		e, err := w.Envelope()
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, e.Version())
+		require.Equal(t, true, e.IsBlinded())
+		require.Equal(t, primitives.Slot(9), e.Slot())
+		require.Equal(t, primitives.BuilderIndex(10), e.BuilderIndex())
+		require.Equal(t, [32]byte(env.Payload.BlockHash), e.BlockHash())
+		require.DeepSSZEqual(t, claims, e.OmissionClaims())
+		// OmissionClaims returns a copy.
+		e.OmissionClaims()[0].EvaluationIndex = 99
+		require.Equal(t, uint64(4), e.OmissionClaims()[0].EvaluationIndex)
+	})
+
+	t.Run("Gloas envelope has no claims", func(t *testing.T) {
+		w, err := blocks.WrappedROSignedBlindedExecutionPayloadEnvelope(&ethpb.SignedBlindedExecutionPayloadEnvelope{
+			Message: &ethpb.BlindedExecutionPayloadEnvelope{
+				BlockHash:             env.Payload.BlockHash,
+				BeaconBlockRoot:       env.BeaconBlockRoot,
+				ParentBeaconBlockRoot: env.ParentBeaconBlockRoot,
+			},
+			Signature: sig,
+		})
+		require.NoError(t, err)
+		require.Equal(t, version.Gloas, w.Version())
+		e, err := w.Envelope()
+		require.NoError(t, err)
+		require.Equal(t, version.Gloas, e.Version())
+		require.Equal(t, 0, len(e.OmissionClaims()))
+	})
+
+	t.Run("invalid input", func(t *testing.T) {
+		for _, m := range []proto.Message{
+			nil,
+			(*ethpb.SignedBlindedExecutionPayloadEnvelopeHeze)(nil),
+			&ethpb.SignedBlindedExecutionPayloadEnvelopeHeze{Signature: sig},
+			&ethpb.SignedBlindedExecutionPayloadEnvelopeHeze{Message: heze.Message},
+			&ethpb.SignedBlindedExecutionPayloadEnvelope{Signature: sig},
+			&ethpb.BeaconBlock{},
+		} {
+			_, err := blocks.WrappedROSignedBlindedExecutionPayloadEnvelope(m)
+			require.ErrorIs(t, err, consensus_types.ErrNilObjectWrapped)
+		}
+	})
+}
+
+func TestWrappedROSignedExecutionPayloadEnvelopeHeze(t *testing.T) {
+	claims := []*enginev1.OmissionClaim{{TransactionHash: bytes.Repeat([]byte{0x0c}, 32), EvaluationIndex: 4}}
+	signed := &ethpb.SignedExecutionPayloadEnvelopeHeze{
+		Message:   blocks.ExecutionPayloadEnvelopeHezeFromGloas(validExecutionPayloadEnvelope(), claims),
+		Signature: bytes.Repeat([]byte{0xdd}, 96),
+	}
+
+	t.Run("getters", func(t *testing.T) {
+		w, err := blocks.WrappedROSignedExecutionPayloadEnvelopeHeze(signed)
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, w.Version())
+		e, err := w.Envelope()
+		require.NoError(t, err)
+		require.Equal(t, primitives.BuilderIndex(10), e.BuilderIndex())
+		require.Equal(t, primitives.Slot(9), e.Slot())
+		require.DeepSSZEqual(t, claims, e.OmissionClaims())
+		// OmissionClaims returns a copy.
+		e.OmissionClaims()[0].EvaluationIndex = 99
+		require.Equal(t, uint64(4), e.OmissionClaims()[0].EvaluationIndex)
+	})
+
+	t.Run("signing root covers the omission claims", func(t *testing.T) {
+		w, err := blocks.WrappedROSignedExecutionPayloadEnvelopeHeze(signed)
+		require.NoError(t, err)
+		g, err := blocks.WrappedROSignedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelope{Message: validExecutionPayloadEnvelope(), Signature: signed.Signature})
+		require.NoError(t, err)
+		domain := make([]byte, 32)
+		hezeRoot, err := w.SigningRoot(domain)
+		require.NoError(t, err)
+		gloasRoot, err := g.SigningRoot(domain)
+		require.NoError(t, err)
+		require.NotEqual(t, gloasRoot, hezeRoot)
+	})
+
+	t.Run("ForVersion dispatches by type", func(t *testing.T) {
+		w, err := blocks.WrappedROSignedExecutionPayloadEnvelopeForVersion(signed)
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, w.Version())
+		w, err = blocks.WrappedROSignedExecutionPayloadEnvelopeForVersion(&ethpb.SignedExecutionPayloadEnvelope{Message: validExecutionPayloadEnvelope(), Signature: signed.Signature})
+		require.NoError(t, err)
+		require.Equal(t, version.Gloas, w.Version())
+		_, err = blocks.WrappedROSignedExecutionPayloadEnvelopeForVersion(&ethpb.BeaconBlock{})
+		require.NotNil(t, err)
+	})
+
+	t.Run("nil message", func(t *testing.T) {
+		_, err := blocks.WrappedROSignedExecutionPayloadEnvelopeHeze(&ethpb.SignedExecutionPayloadEnvelopeHeze{Signature: signed.Signature})
+		require.ErrorIs(t, err, consensus_types.ErrNilObjectWrapped)
+	})
+
+	t.Run("HezeFromGloas with nil claims has an empty list", func(t *testing.T) {
+		h := blocks.ExecutionPayloadEnvelopeHezeFromGloas(validExecutionPayloadEnvelope(), nil)
+		require.NotNil(t, h.OmissionClaims)
+		require.Equal(t, 0, len(h.OmissionClaims))
+		require.Equal(t, true, blocks.ExecutionPayloadEnvelopeHezeFromGloas(nil, claims) == nil)
+	})
 }

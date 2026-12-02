@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	statefeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
@@ -363,13 +365,15 @@ func TestCallNewPayload_HezeDispatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			engine := &mockExecution.EngineClient{InclusionListSatisfied: &notSatisfied}
 			s := &Service{cfg: &config{ExecutionEngineCaller: engine}}
-			valid, ilSatisfied, err := s.callNewPayload(t.Context(), payload, nil, [32]byte{}, &enginev1.ExecutionRequestsGloas{}, tc.slot, nil)
+			claims := []*enginev1.OmissionClaim{{TransactionHash: make([]byte, 32), EvaluationIndex: 1}}
+			valid, ilSatisfied, err := s.callNewPayload(t.Context(), payload, nil, [32]byte{}, &enginev1.ExecutionRequestsGloas{}, tc.slot, nil, claims)
 			require.NoError(t, err)
 			require.Equal(t, true, valid)
 			require.Equal(t, !tc.wantV6, ilSatisfied)
-			require.Equal(t, tc.wantV6, engine.RecordedInclusionListTxs != nil)
+			require.Equal(t, tc.wantV6, engine.RecordedInclusionLists != nil)
 			if tc.wantV6 {
-				require.Equal(t, 0, len(engine.RecordedInclusionListTxs))
+				require.DeepEqual(t, emptyInclusionLists(), engine.RecordedInclusionLists)
+				require.Equal(t, claims[0], engine.RecordedOmissionClaims[0])
 			}
 		})
 	}
@@ -381,17 +385,37 @@ func receiveHezeEnvelope(t *testing.T, engine *mockExecution.EngineClient) (*Ser
 	s, _ := setupGloasService(t, engine)
 	blockRoot := bytesutil.ToBytes32([]byte("envelope-root"))
 	base, blk, signedProto := gloasEnvelopeFixture(t, blockRoot)
+	for range 64 {
+		base.Validators = append(base.Validators, &ethpb.Validator{
+			PublicKey:             make([]byte, 48),
+			WithdrawalCredentials: make([]byte, 32),
+			EffectiveBalance:      params.BeaconConfig().MaxEffectiveBalance,
+			ExitEpoch:             params.BeaconConfig().FarFutureEpoch,
+			WithdrawableEpoch:     params.BeaconConfig().FarFutureEpoch,
+		})
+		base.Balances = append(base.Balances, params.BeaconConfig().MaxEffectiveBalance)
+	}
 	insertGloasBlock(t, s, base, blk, blockRoot)
 
 	// The IL slot is in epoch 0, so its dependent root is the origin block root.
+	st, err := state_native.NewUnsafe(base)
+	require.NoError(t, err)
+	committee, err := helpers.InclusionListCommittee(t.Context(), st, 4)
+	require.NoError(t, err)
 	for i, tx := range []string{"timely-tx", "late-tx"} {
-		il := &ethpb.InclusionList{Slot: 4, ValidatorIndex: primitives.ValidatorIndex(i), DependentRoot: s.originBlockRoot[:], Transactions: ilTransactions(t, []byte(tx))}
+		il := &ethpb.InclusionList{Slot: 4, ValidatorIndex: committee[i], DependentRoot: s.originBlockRoot[:], Transactions: ilTransactions(t, []byte(tx))}
 		s.InclusionListStore().Process(&ethpb.SignedInclusionList{Message: il, Signature: make([]byte, 96)}, i == 0)
 	}
 	signed, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signedProto)
 	require.NoError(t, err)
 	require.NoError(t, s.ReceiveExecutionPayloadEnvelope(t.Context(), signed))
-	require.DeepEqual(t, [][]byte{[]byte("timely-tx")}, engine.RecordedInclusionListTxs)
+	want := emptyInclusionLists()
+	for i, idx := range committee {
+		if idx == committee[0] {
+			want[i] = [][]byte{[]byte("timely-tx")}
+		}
+	}
+	require.DeepEqual(t, want, engine.RecordedInclusionLists)
 	return s, blockRoot, bytesutil.ToBytes32(signedProto.Message.Payload.BlockHash)
 }
 
@@ -514,8 +538,7 @@ func TestNotifyNewEnvelopeFromBlock_HezeUnderForkchoiceLock(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("notifyNewEnvelopeFromBlock blocked on the forkchoice lock")
 	}
-	require.NotNil(t, engine.RecordedInclusionListTxs)
-	require.Equal(t, 0, len(engine.RecordedInclusionListTxs))
+	require.DeepEqual(t, emptyInclusionLists(), engine.RecordedInclusionLists)
 }
 
 func TestNotifyForkchoiceUpdateGloas_NilAttributesVersion(t *testing.T) {

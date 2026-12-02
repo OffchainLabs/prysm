@@ -356,3 +356,31 @@ func TestVerifyExecutionPayloadEnvelopeSignature(t *testing.T) {
 		})
 	})
 }
+
+func TestValidatePayloadConsistency_EnvelopeForkMustMatchState(t *testing.T) {
+	gloasEnv, err := blocks.WrappedROExecutionPayloadEnvelope(&ethpb.ExecutionPayloadEnvelope{
+		Payload:               &enginev1.ExecutionPayloadGloas{},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
+		BeaconBlockRoot:       make([]byte, 32),
+		ParentBeaconBlockRoot: make([]byte, 32),
+	})
+	require.NoError(t, err)
+	hezeEnv, err := blocks.WrappedROExecutionPayloadEnvelopeHeze(&ethpb.ExecutionPayloadEnvelopeHeze{
+		Payload:               &enginev1.ExecutionPayloadGloas{},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
+		BeaconBlockRoot:       make([]byte, 32),
+		ParentBeaconBlockRoot: make([]byte, 32),
+	})
+	require.NoError(t, err)
+	hezeState, err := state_native.NewUnsafe(&ethpb.BeaconStateHeze{})
+	require.NoError(t, err)
+	gloasState, err := state_native.NewUnsafe(&ethpb.BeaconStateGloas{})
+	require.NoError(t, err)
+
+	t.Run("gloas envelope for a heze state", func(t *testing.T) {
+		require.ErrorContains(t, "gloas envelope for a heze state", validatePayloadConsistency(t.Context(), hezeState, gloasEnv))
+	})
+	t.Run("heze envelope for a gloas state", func(t *testing.T) {
+		require.ErrorContains(t, "heze envelope for a gloas state", validatePayloadConsistency(t.Context(), gloasState, hezeEnv))
+	})
+}

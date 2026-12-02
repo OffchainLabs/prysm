@@ -107,6 +107,7 @@ func diffLatestExecutionPayloadBid(diff *stateDiff, target state.ReadOnlyBeaconS
 	feeRecipient := bid.FeeRecipient()
 	executionRequestsRoot := bid.ExecutionRequestsRoot()
 	if target.Version() >= version.Heze {
+		omissionClaimsRoot := bid.OmissionClaimsRoot()
 		diff.latestExecutionPayloadBidHeze = &ethpb.ExecutionPayloadBidHeze{
 			ParentBlockHash:       parentBlockHash[:],
 			ParentBlockRoot:       parentBlockRoot[:],
@@ -121,6 +122,7 @@ func diffLatestExecutionPayloadBid(diff *stateDiff, target state.ReadOnlyBeaconS
 			FeeRecipient:          feeRecipient[:],
 			ExecutionRequestsRoot: executionRequestsRoot[:],
 			InclusionListBits:     bid.InclusionListBits(),
+			OmissionClaimsRoot:    omissionClaimsRoot[:],
 		}
 		return nil
 	}

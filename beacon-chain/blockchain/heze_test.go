@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	mockExecution "github.com/OffchainLabs/prysm/v7/beacon-chain/execution/testing"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
@@ -54,6 +56,8 @@ func TestRefreshInclusionListPayload(t *testing.T) {
 
 		// The build that started when the head was set saw none of the inclusion lists below.
 		service.cfg.PayloadIDCache.Set(nextSlot, headRoot, false, oldPid)
+		committee, err := helpers.InclusionListCommittee(tr.ctx, st, headSlot)
+		require.NoError(t, err)
 		for i, l := range []struct {
 			tx     string
 			timely bool
@@ -61,7 +65,7 @@ func TestRefreshInclusionListPayload(t *testing.T) {
 			{tx: "timely-tx", timely: true},
 			{tx: "late-tx", timely: false},
 		} {
-			il := &ethpb.InclusionList{Slot: headSlot, ValidatorIndex: primitives.ValidatorIndex(i), DependentRoot: dependentRoot[:], Transactions: ilTransactions(t, []byte(l.tx))}
+			il := &ethpb.InclusionList{Slot: headSlot, ValidatorIndex: committee[i], DependentRoot: dependentRoot[:], Transactions: ilTransactions(t, []byte(l.tx))}
 			service.InclusionListStore().Process(&ethpb.SignedInclusionList{Message: il, Signature: make([]byte, 96)}, l.timely)
 		}
 
@@ -70,7 +74,15 @@ func TestRefreshInclusionListPayload(t *testing.T) {
 		require.Equal(t, version.Heze, engine.FetchedAttributes.Version())
 		v5, err := engine.FetchedAttributes.PbV5()
 		require.NoError(t, err)
-		require.DeepEqual(t, [][]byte{[]byte("timely-tx"), []byte("late-tx")}, v5.InclusionListTransactions)
+		want := map[primitives.ValidatorIndex][][]byte{committee[0]: {[]byte("timely-tx")}, committee[1]: {[]byte("late-tx")}}
+		require.Equal(t, len(committee), len(v5.InclusionLists))
+		for i, il := range v5.InclusionLists {
+			w := want[committee[i]]
+			require.Equal(t, len(w), len(il.Transactions))
+			if len(w) > 0 {
+				require.DeepEqual(t, w, il.Transactions)
+			}
+		}
 		cachedPid, has := service.cfg.PayloadIDCache.PayloadID(nextSlot, headRoot, false)
 		require.Equal(t, true, has)
 		require.Equal(t, primitives.PayloadID(newPid[:]), cachedPid)

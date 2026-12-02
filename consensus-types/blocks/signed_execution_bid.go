@@ -170,6 +170,11 @@ func (h executionPayloadBidGloas) InclusionListBits() bitfield.Bitvector16 {
 	return nil
 }
 
+// OmissionClaimsRoot returns the zero root because the Gloas bid has no omission claims root.
+func (h executionPayloadBidGloas) OmissionClaimsRoot() [32]byte {
+	return [32]byte{}
+}
+
 // signedExecutionPayloadBidHeze wraps the protobuf signed execution payload bid for Heze fork
 // and implements the ROSignedExecutionPayloadBid interface.
 type signedExecutionPayloadBidHeze struct {
@@ -207,7 +212,8 @@ func (h executionPayloadBidHeze) IsNil() bool {
 		len(h.payload.PrevRandao) != 32 ||
 		len(h.payload.FeeRecipient) != 20 ||
 		len(h.payload.ExecutionRequestsRoot) != 32 ||
-		len(h.payload.InclusionListBits) != (fieldparams.InclusionListCommitteeSize+7)/8 {
+		len(h.payload.InclusionListBits) != (fieldparams.InclusionListCommitteeSize+7)/8 ||
+		len(h.payload.OmissionClaimsRoot) != 32 {
 		return true
 	}
 
@@ -330,8 +336,13 @@ func (h executionPayloadBidHeze) InclusionListBits() bitfield.Bitvector16 {
 	return bytesutil.SafeCopyBytes(h.payload.InclusionListBits)
 }
 
+// OmissionClaimsRoot returns the hash tree root of the omission claims of the payload.
+func (h executionPayloadBidHeze) OmissionClaimsRoot() [32]byte {
+	return [32]byte(h.payload.OmissionClaimsRoot)
+}
+
 // ExecutionPayloadBidHezeProto copies bid into a Heze bid protobuf with the given inclusion list bits.
-func ExecutionPayloadBidHezeProto(bid interfaces.ROExecutionPayloadBid, inclusionListBits bitfield.Bitvector16) *ethpb.ExecutionPayloadBidHeze {
+func ExecutionPayloadBidHezeProto(bid interfaces.ROExecutionPayloadBid, inclusionListBits bitfield.Bitvector16, omissionClaimsRoot [32]byte) *ethpb.ExecutionPayloadBidHeze {
 	parentBlockHash := bid.ParentBlockHash()
 	parentBlockRoot := bid.ParentBlockRoot()
 	blockHash := bid.BlockHash()
@@ -352,5 +363,6 @@ func ExecutionPayloadBidHezeProto(bid interfaces.ROExecutionPayloadBid, inclusio
 		FeeRecipient:          feeRecipient[:],
 		ExecutionRequestsRoot: executionRequestsRoot[:],
 		InclusionListBits:     inclusionListBits,
+		OmissionClaimsRoot:    omissionClaimsRoot[:],
 	}
 }

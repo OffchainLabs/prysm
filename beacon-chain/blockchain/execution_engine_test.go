@@ -1108,12 +1108,14 @@ func TestPayloadAttributesHeze(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(slot), v5.SlotNumber)
 	require.Equal(t, uint64(2), v5.TargetGasLimit)
-	require.NotNil(t, v5.InclusionListTransactions)
-	require.Equal(t, 0, len(v5.InclusionListTransactions))
+	require.NotNil(t, v5.InclusionLists)
+	require.Equal(t, 0, len(v5.InclusionLists))
 
-	withTxs, err := payloadAttributesHeze(1, make([]byte, 32), make([]byte, 20), make([]byte, 32), nil, slot, 2, [][]byte{[]byte("tx")}).PbV5()
+	withTxs, err := payloadAttributesHeze(1, make([]byte, 32), make([]byte, 20), make([]byte, 32), nil, slot, 2, [][][]byte{{[]byte("tx")}, {}}).PbV5()
 	require.NoError(t, err)
-	require.DeepEqual(t, [][]byte{[]byte("tx")}, withTxs.InclusionListTransactions)
+	require.Equal(t, 2, len(withTxs.InclusionLists))
+	require.DeepEqual(t, [][]byte{[]byte("tx")}, withTxs.InclusionLists[0].Transactions)
+	require.Equal(t, 0, len(withTxs.InclusionLists[1].Transactions))
 }
 
 func Test_GetPayloadAttribute_HezeInclusionListTransactions(t *testing.T) {
@@ -1132,6 +1134,8 @@ func Test_GetPayloadAttribute_HezeInclusionListTransactions(t *testing.T) {
 
 	service, tr := minimalTestService(t)
 	ctx := tr.ctx
+	committee, err := helpers.InclusionListCommittee(ctx, st, slot-1)
+	require.NoError(t, err)
 	for i, l := range []struct {
 		tx     string
 		root   [32]byte
@@ -1141,7 +1145,7 @@ func Test_GetPayloadAttribute_HezeInclusionListTransactions(t *testing.T) {
 		{tx: "late-tx", root: dependentRoot, timely: false},
 		{tx: "other-root-tx", root: [32]byte{'o'}, timely: true},
 	} {
-		il := &ethpb.InclusionList{Slot: slot - 1, ValidatorIndex: primitives.ValidatorIndex(i), DependentRoot: l.root[:], Transactions: ilTransactions(t, []byte(l.tx))}
+		il := &ethpb.InclusionList{Slot: slot - 1, ValidatorIndex: committee[i], DependentRoot: l.root[:], Transactions: ilTransactions(t, []byte(l.tx))}
 		service.InclusionListStore().Process(&ethpb.SignedInclusionList{Message: il, Signature: make([]byte, 96)}, l.timely)
 	}
 	proposerIdx, err := helpers.BeaconProposerIndexAtSlot(ctx, st, slot)
@@ -1153,7 +1157,15 @@ func Test_GetPayloadAttribute_HezeInclusionListTransactions(t *testing.T) {
 	require.Equal(t, version.Heze, attr.Version())
 	v5, err := attr.PbV5()
 	require.NoError(t, err)
-	// The proposer uses only_timely=False, so the late list counts and the list of another dependent root does not.
-	require.DeepEqual(t, [][]byte{[]byte("timely-tx"), []byte("late-tx")}, v5.InclusionListTransactions)
-	require.DeepEqual(t, [][]byte{}, service.proposalInclusionListTransactions(ctx, st, 0))
+	// One list per committee position: late lists count (only_timely=False), other dependent roots and missing lists are empty.
+	want := map[primitives.ValidatorIndex][][]byte{committee[0]: {[]byte("timely-tx")}, committee[1]: {[]byte("late-tx")}}
+	require.Equal(t, len(committee), len(v5.InclusionLists))
+	for i, il := range v5.InclusionLists {
+		w := want[committee[i]]
+		require.Equal(t, len(w), len(il.Transactions))
+		if len(w) > 0 {
+			require.DeepEqual(t, w, il.Transactions)
+		}
+	}
+	require.DeepEqual(t, emptyInclusionLists(), service.proposalInclusionLists(ctx, st, 0))
 }

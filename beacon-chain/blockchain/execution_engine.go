@@ -386,8 +386,8 @@ func (s *Service) getPayloadAttribute(ctx context.Context, st state.BeaconState,
 			return emptyAttri
 		}
 		parentGasLimit := helpers.ParentTargetGasLimit(st)
-		ilTxs := s.proposalInclusionListTransactions(ctx, st, slot)
-		return payloadAttributesHeze(uint64(t.Unix()), prevRando, feeRecipient[:], headRoot, withdrawals, slot, pref.GasLimitOr(parentGasLimit), ilTxs)
+		ils := s.proposalInclusionLists(ctx, st, slot)
+		return payloadAttributesHeze(uint64(t.Unix()), prevRando, feeRecipient[:], headRoot, withdrawals, slot, pref.GasLimitOr(parentGasLimit), ils)
 	case v >= version.Gloas:
 		withdrawals, err := s.computePayloadWithdrawals(ctx, st, bytesutil.ToBytes32(headRoot), headFull)
 		if err != nil {
@@ -425,19 +425,20 @@ func payloadAttributesGloas(timestamp uint64, prevRandao, feeRecipient, parentBe
 	return attr
 }
 
-func payloadAttributesHeze(timestamp uint64, prevRandao, feeRecipient, parentBeaconBlockRoot []byte, withdrawals []*enginev1.Withdrawal, slot primitives.Slot, targetGasLimit uint64, ilTxs [][]byte) payloadattribute.Attributer {
-	if ilTxs == nil {
-		ilTxs = [][]byte{}
+func payloadAttributesHeze(timestamp uint64, prevRandao, feeRecipient, parentBeaconBlockRoot []byte, withdrawals []*enginev1.Withdrawal, slot primitives.Slot, targetGasLimit uint64, inclusionLists [][][]byte) payloadattribute.Attributer {
+	ils := make([]*enginev1.InclusionListTransactions, len(inclusionLists))
+	for i, txs := range inclusionLists {
+		ils[i] = &enginev1.InclusionListTransactions{Transactions: txs}
 	}
 	attr, err := payloadattribute.New(&enginev1.PayloadAttributesV5{
-		Timestamp:                 timestamp,
-		PrevRandao:                prevRandao,
-		SuggestedFeeRecipient:     feeRecipient,
-		Withdrawals:               withdrawals,
-		ParentBeaconBlockRoot:     parentBeaconBlockRoot,
-		SlotNumber:                uint64(slot),
-		TargetGasLimit:            targetGasLimit,
-		InclusionListTransactions: ilTxs,
+		Timestamp:             timestamp,
+		PrevRandao:            prevRandao,
+		SuggestedFeeRecipient: feeRecipient,
+		Withdrawals:           withdrawals,
+		ParentBeaconBlockRoot: parentBeaconBlockRoot,
+		SlotNumber:            uint64(slot),
+		TargetGasLimit:        targetGasLimit,
+		InclusionLists:        ils,
 	})
 	if err != nil {
 		log.WithError(err).Error("Could not get payload attribute")

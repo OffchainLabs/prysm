@@ -179,6 +179,7 @@ func testWrappedBidHeze(t *testing.T, slot primitives.Slot, parentHash, parentRo
 			ExecutionPayment:      10,
 			ExecutionRequestsRoot: make([]byte, 32),
 			InclusionListBits:     bitfield.NewBitvector16(),
+			OmissionClaimsRoot:    make([]byte, 32),
 		},
 		Signature: bytes.Repeat([]byte{0x06}, 96),
 	})

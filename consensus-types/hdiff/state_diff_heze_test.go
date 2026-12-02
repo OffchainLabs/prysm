@@ -29,6 +29,7 @@ func TestHezeDiff(t *testing.T) {
 			FeeRecipient:          make([]byte, 20),
 			ExecutionRequestsRoot: make([]byte, 32),
 			InclusionListBits:     []byte{0x03, 0x80},
+			OmissionClaimsRoot:    make([]byte, 32),
 		}
 		wrapped, err := blocks.WrappedROExecutionPayloadBidHeze(bid)
 		require.NoError(t, err)

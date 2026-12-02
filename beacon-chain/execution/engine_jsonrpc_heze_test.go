@@ -86,7 +86,9 @@ func TestNewPayloadWithInclusionList(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var got capturedRPC
 			s := hezeEngineService(t, tc.result, tc.errCode, &got)
-			gotLVH, satisfied, err := s.NewPayloadWithInclusionList(t.Context(), payload, []common.Hash{}, &common.Hash{'b'}, &pb.ExecutionRequestsGloas{}, [][]byte{{0x01, 0x02}})
+			ils := [][][]byte{{{0x01, 0x02}}, {}, {{0x03}, {0x04, 0x05}}}
+			claims := []*pb.OmissionClaim{{TransactionHash: bytes.Repeat([]byte{0x0c}, 32), EvaluationIndex: 2}}
+			gotLVH, satisfied, err := s.NewPayloadWithInclusionList(t.Context(), payload, []common.Hash{}, &common.Hash{'b'}, &pb.ExecutionRequestsGloas{}, ils, claims)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 			} else {
@@ -95,17 +97,19 @@ func TestNewPayloadWithInclusionList(t *testing.T) {
 			require.DeepEqual(t, tc.wantLVH, gotLVH)
 			require.DeepEqual(t, tc.wantSatisfied, satisfied)
 			require.Equal(t, NewPayloadMethodV6, got.Method)
-			require.Equal(t, 5, len(got.Params))
-			require.Equal(t, `["0x0102"]`, string(got.Params[4]))
+			require.Equal(t, 6, len(got.Params))
+			require.Equal(t, `[["0x0102"],[],["0x03","0x0405"]]`, string(got.Params[4]))
+			require.Equal(t, `[{"transactionHash":"0x`+strings.Repeat("0c", 32)+`","evaluationIndex":"0x2"}]`, string(got.Params[5]))
 		})
 	}
 
-	t.Run("nil inclusion list is sent as an empty array", func(t *testing.T) {
+	t.Run("nil inclusion lists and omission claims are sent as empty arrays", func(t *testing.T) {
 		var got capturedRPC
 		s := hezeEngineService(t, status("VALID", true), 0, &got)
-		_, _, err := s.NewPayloadWithInclusionList(t.Context(), payload, []common.Hash{}, &common.Hash{'b'}, &pb.ExecutionRequestsGloas{}, nil)
+		_, _, err := s.NewPayloadWithInclusionList(t.Context(), payload, []common.Hash{}, &common.Hash{'b'}, &pb.ExecutionRequestsGloas{}, nil, nil)
 		require.NoError(t, err)
 		require.Equal(t, `[]`, string(got.Params[4]))
+		require.Equal(t, `[]`, string(got.Params[5]))
 	})
 
 	t.Run("blob hashes, parent root, and requests are on the wire", func(t *testing.T) {
@@ -124,9 +128,9 @@ func TestNewPayloadWithInclusionList(t *testing.T) {
 			}},
 		}
 		hashes := []common.Hash{{0x01, 0x02}, {0x03}}
-		_, _, err := s.NewPayloadWithInclusionList(t.Context(), payload, hashes, &common.Hash{'b'}, requests, nil)
+		_, _, err := s.NewPayloadWithInclusionList(t.Context(), payload, hashes, &common.Hash{'b'}, requests, nil, nil)
 		require.NoError(t, err)
-		require.Equal(t, 5, len(got.Params))
+		require.Equal(t, 6, len(got.Params))
 
 		wantHashes := `["0x0102` + strings.Repeat("00", 30) + `","0x03` + strings.Repeat("00", 31) + `"]`
 		require.Equal(t, wantHashes, string(got.Params[1]))
@@ -145,14 +149,17 @@ func TestForkchoiceUpdated_Heze(t *testing.T) {
 		"payloadId":     "0x0000000000000001",
 	}
 	v5 := &pb.PayloadAttributesV5{
-		Timestamp:                 1,
-		PrevRandao:                make([]byte, 32),
-		SuggestedFeeRecipient:     make([]byte, 20),
-		Withdrawals:               []*pb.Withdrawal{},
-		ParentBeaconBlockRoot:     make([]byte, 32),
-		SlotNumber:                2,
-		TargetGasLimit:            3,
-		InclusionListTransactions: [][]byte{{0x01}},
+		Timestamp:             1,
+		PrevRandao:            make([]byte, 32),
+		SuggestedFeeRecipient: make([]byte, 20),
+		Withdrawals:           []*pb.Withdrawal{},
+		ParentBeaconBlockRoot: make([]byte, 32),
+		SlotNumber:            2,
+		TargetGasLimit:        3,
+		InclusionLists: []*pb.InclusionListTransactions{
+			{Transactions: [][]byte{{0x01}}},
+			{Transactions: [][]byte{}},
+		},
 	}
 
 	t.Run("Heze attributes use V5", func(t *testing.T) {

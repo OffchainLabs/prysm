@@ -32,6 +32,7 @@ type testExecutionPayloadBid struct {
 	value              primitives.Gwei
 	executionPayment   primitives.Gwei
 	inclusionListBits  []byte
+	omissionClaimsRoot [32]byte
 }
 
 func (t testExecutionPayloadBid) ParentBlockHash() [32]byte { return t.parentBlockHash }
@@ -54,6 +55,7 @@ func (t testExecutionPayloadBid) BlobKzgCommitmentCount() uint64 {
 func (t testExecutionPayloadBid) FeeRecipient() [20]byte                  { return t.feeRecipient }
 func (t testExecutionPayloadBid) ExecutionRequestsRoot() [32]byte         { return [32]byte{} }
 func (t testExecutionPayloadBid) InclusionListBits() bitfield.Bitvector16 { return t.inclusionListBits }
+func (t testExecutionPayloadBid) OmissionClaimsRoot() [32]byte            { return t.omissionClaimsRoot }
 func (t testExecutionPayloadBid) IsNil() bool                             { return false }
 
 func TestSetExecutionPayloadBid(t *testing.T) {
@@ -124,6 +126,16 @@ func TestSetExecutionPayloadBid(t *testing.T) {
 		require.DeepEqual(t, bitfield.Bitvector16{0x01, 0x80}, st.latestExecutionPayloadBidHeze.InclusionListBits)
 		require.Equal(t, primitives.Gwei(5), st.latestExecutionPayloadBidHeze.Value)
 		require.Equal(t, true, st.dirtyFields[types.LatestExecutionPayloadBidHeze])
+	})
+
+	t.Run("heze stores the omission claims root", func(t *testing.T) {
+		st := &BeaconState{version: version.Heze, dirtyFields: make(map[types.FieldIndex]bool)}
+		root := [32]byte{0x0c}
+		require.NoError(t, st.SetExecutionPayloadBid(testExecutionPayloadBid{inclusionListBits: []byte{0x00, 0x00}, omissionClaimsRoot: root}))
+		require.DeepEqual(t, root[:], st.latestExecutionPayloadBidHeze.OmissionClaimsRoot)
+		got, err := st.LatestExecutionPayloadBid()
+		require.NoError(t, err)
+		require.Equal(t, root, got.OmissionClaimsRoot())
 	})
 }
 

@@ -35,6 +35,7 @@ const (
 	RequireBuilderValid
 	RequirePayloadHashValid
 	RequireExecutionRequestsRootValid
+	RequireOmissionClaimsRootValid
 	RequireExecutionRequestsLimitsValid
 	RequireWithdrawalsLimitValid
 	RequireTransactionsLimitValid

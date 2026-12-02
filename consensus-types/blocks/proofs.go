@@ -23,7 +23,7 @@ const (
 	signedExecutionPayloadBidFieldIndex = 10
 	parentBlockHashFieldIndex           = 0
 	executionPayloadBidFieldCount       = 12
-	executionPayloadBidFieldCountHeze   = 13
+	executionPayloadBidFieldCountHeze   = 14
 	beaconBlockBodyFieldCount           = 13
 )
 
@@ -389,6 +389,8 @@ func executionPayloadBidFieldRoots(v int, bid interfaces.ROExecutionPayloadBid) 
 			return nil, err
 		}
 		fieldRoots[12] = root[:]
+		omissionClaimsRoot := bid.OmissionClaimsRoot()
+		fieldRoots[13] = omissionClaimsRoot[:]
 	}
 	return fieldRoots, nil
 }

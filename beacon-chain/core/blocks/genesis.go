@@ -267,6 +267,7 @@ func hezeGenesisBlock(root [fieldparams.RootLength]byte, latestBid *ethpb.Execut
 			BlobKzgCommitments:    make([][]byte, 0),
 			ExecutionRequestsRoot: make([]byte, 32),
 			InclusionListBits:     bitfield.NewBitvector16(),
+			OmissionClaimsRoot:    make([]byte, 32),
 		}
 	}
 	return &ethpb.BeaconBlockHeze{

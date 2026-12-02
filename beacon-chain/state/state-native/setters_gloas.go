@@ -111,6 +111,7 @@ func (b *BeaconState) SetExecutionPayloadBid(h interfaces.ROExecutionPayloadBid)
 
 	if b.version >= version.Heze {
 		inclusionListBits := h.InclusionListBits()
+		omissionClaimsRoot := h.OmissionClaimsRoot()
 		if len(inclusionListBits) != (fieldparams.InclusionListCommitteeSize+7)/8 {
 			return fmt.Errorf("invalid inclusion list bits length %d for a Heze state", len(inclusionListBits))
 		}
@@ -128,6 +129,7 @@ func (b *BeaconState) SetExecutionPayloadBid(h interfaces.ROExecutionPayloadBid)
 			FeeRecipient:          feeRecipient[:],
 			ExecutionRequestsRoot: executionRequestsRoot[:],
 			InclusionListBits:     inclusionListBits,
+			OmissionClaimsRoot:    omissionClaimsRoot[:],
 		}
 		b.markFieldAsDirty(types.LatestExecutionPayloadBidHeze)
 		return nil

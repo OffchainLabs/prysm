@@ -97,6 +97,31 @@ func (s *InclusionListStore) Transactions(slot primitives.Slot, dependentRoot [3
 	return txs
 }
 
+// InclusionLists returns one transaction list per committee position, as in get_inclusion_lists.
+// A missing, equivocating or (with onlyTimely) untimely list is empty. The caller must not change the returned transactions.
+func (s *InclusionListStore) InclusionLists(committee []primitives.ValidatorIndex, slot primitives.Slot, dependentRoot [32]byte, onlyTimely bool) [][][]byte {
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+
+	key := inclusionListKey{slot: slot, dependentRoot: dependentRoot}
+	lists := make([][][]byte, len(committee))
+	for i, idx := range committee {
+		lists[i] = [][]byte{}
+		entry, ok := s.lists[key][idx]
+		if !ok {
+			continue
+		}
+		if _, equivocated := s.equivocators[key][idx]; equivocated {
+			continue
+		}
+		if onlyTimely && !entry.timely {
+			continue
+		}
+		lists[i] = entry.signed.Message.Transactions.Slice()
+	}
+	return lists
+}
+
 // Bits returns one bit per committee position, set when that member has a valid list, as in get_inclusion_list_bits.
 func (s *InclusionListStore) Bits(committee []primitives.ValidatorIndex, slot primitives.Slot, dependentRoot [32]byte, onlyTimely bool) bitfield.Bitvector16 {
 	s.lock.RLock()

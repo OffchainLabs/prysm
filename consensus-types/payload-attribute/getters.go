@@ -139,24 +139,32 @@ func (a *data) PbV5() (*enginev1.PayloadAttributesV5, error) {
 	if a.timeStamp == 0 && len(a.prevRandao) == 0 && len(a.parentBeaconBlockRoot) == 0 {
 		return nil, nil
 	}
+	inclusionLists := make([]*enginev1.InclusionListTransactions, len(a.inclusionLists))
+	for i, il := range a.inclusionLists {
+		inclusionLists[i] = &enginev1.InclusionListTransactions{Transactions: bytesutil.SafeCopy2dBytes(il)}
+	}
 	return &enginev1.PayloadAttributesV5{
-		Timestamp:                 a.timeStamp,
-		PrevRandao:                a.prevRandao,
-		SuggestedFeeRecipient:     a.suggestedFeeRecipient,
-		Withdrawals:               a.withdrawals,
-		ParentBeaconBlockRoot:     a.parentBeaconBlockRoot,
-		SlotNumber:                a.slotNumber,
-		TargetGasLimit:            a.targetGasLimit,
-		InclusionListTransactions: a.InclusionListTransactions(),
+		Timestamp:             a.timeStamp,
+		PrevRandao:            a.prevRandao,
+		SuggestedFeeRecipient: a.suggestedFeeRecipient,
+		Withdrawals:           a.withdrawals,
+		ParentBeaconBlockRoot: a.parentBeaconBlockRoot,
+		SlotNumber:            a.slotNumber,
+		TargetGasLimit:        a.targetGasLimit,
+		InclusionLists:        inclusionLists,
 	}, nil
 }
 
-// InclusionListTransactions returns a copy of the inclusion list transactions of the payload attribute.
-func (a *data) InclusionListTransactions() [][]byte {
-	if a == nil {
+// InclusionLists returns a copy of the committee inclusion lists of the payload attribute, in committee order.
+func (a *data) InclusionLists() [][][]byte {
+	if a == nil || a.inclusionLists == nil {
 		return nil
 	}
-	return bytesutil.SafeCopy2dBytes(a.inclusionListTxs)
+	out := make([][][]byte, len(a.inclusionLists))
+	for i, il := range a.inclusionLists {
+		out[i] = bytesutil.SafeCopy2dBytes(il)
+	}
+	return out
 }
 
 // IsEmpty returns whether the given payload attribute is empty

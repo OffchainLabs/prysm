@@ -175,5 +175,8 @@ func HydrateExecutionPayloadBidHeze(b *ethpb.ExecutionPayloadBidHeze) *ethpb.Exe
 	if b.InclusionListBits == nil {
 		b.InclusionListBits = bitfield.NewBitvector16()
 	}
+	if b.OmissionClaimsRoot == nil {
+		b.OmissionClaimsRoot = make([]byte, fieldparams.RootLength)
+	}
 	return b
 }

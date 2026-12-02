@@ -32,7 +32,7 @@ type envelopeLookupDB struct {
 	calls       int
 }
 
-func (d *envelopeLookupDB) ExecutionPayloadEnvelope(_ context.Context, _ [32]byte) (*ethpb.SignedBlindedExecutionPayloadEnvelope, error) {
+func (d *envelopeLookupDB) ExecutionPayloadEnvelope(_ context.Context, _ [32]byte) (interfaces.ROSignedBlindedExecutionPayloadEnvelope, error) {
 	d.calls++
 	return nil, d.envelopeErr
 }

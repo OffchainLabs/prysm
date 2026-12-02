@@ -775,6 +775,7 @@ func hydrateBeaconBlockBodyHeze() *eth.BeaconBlockBodyHeze {
 				BlobKzgCommitments:    [][]byte{make([]byte, fieldparams.BLSPubkeyLength)},
 				ExecutionRequestsRoot: make([]byte, fieldparams.RootLength),
 				InclusionListBits:     []byte{0x01, 0x80},
+				OmissionClaimsRoot:    make([]byte, fieldparams.RootLength),
 			},
 			Signature: make([]byte, fieldparams.BLSSignatureLength),
 		},

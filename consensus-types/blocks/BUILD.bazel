@@ -5,11 +5,13 @@ go_library(
     srcs = [
         "execution.go",
         "execution_payload_envelope.go",
+        "execution_payload_envelope_blinded.go",
         "factory.go",
         "get_payload.go",
         "getters.go",
         "kzg.go",
         "log.go",
+        "omission_claims.go",
         "partialdatacolumn.go",
         "proofs.go",
         "proto.go",
@@ -58,6 +60,7 @@ go_test(
         "factory_test.go",
         "getters_test.go",
         "kzg_test.go",
+        "omission_claims_test.go",
         "partialdatacolumn_mutation_test.go",
         "partialdatacolumn_test.go",
         "proofs_test.go",
@@ -92,5 +95,6 @@ go_test(
         "@com_github_offchainlabs_methodical_ssz//ssz:go_default_library",
         "@com_github_pkg_errors//:go_default_library",
         "@com_github_prysmaticlabs_go_bitfield//:go_default_library",
+        "@org_golang_google_protobuf//proto:go_default_library",
     ],
 )

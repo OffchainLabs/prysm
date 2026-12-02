@@ -63,6 +63,8 @@ func (r Requirement) String() string {
 		return "RequirePayloadHashValid"
 	case RequireExecutionRequestsRootValid:
 		return "RequireExecutionRequestsRootValid"
+	case RequireOmissionClaimsRootValid:
+		return "RequireOmissionClaimsRootValid"
 	case RequireExecutionRequestsLimitsValid:
 		return "RequireExecutionRequestsLimitsValid"
 	case RequireWithdrawalsLimitValid:
