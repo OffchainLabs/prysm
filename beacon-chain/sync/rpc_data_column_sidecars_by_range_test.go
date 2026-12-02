@@ -255,7 +255,7 @@ func TestDataColumnSidecarsByRangeRPCHandler(t *testing.T) {
 		msg := &pb.DataColumnSidecarsByRangeRequest{
 			StartSlot: 5,
 			Count:     50,
-			Columns:   []uint64{1, 2, 3, 4, 6, 7, 8, 9, 10},
+			Columns:   []uint64{1, 2, 3, 4, 6, 7, 8, 9, 10, 2}, // The duplicate index must be served once.
 		}
 
 		err = service.dataColumnSidecarsByRangeRPCHandler(ctx, msg, stream)
