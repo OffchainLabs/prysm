@@ -152,7 +152,7 @@ func TestInclusionListStore_Bits(t *testing.T) {
 }
 
 func TestInclusionListStore_Prune(t *testing.T) {
-	retain := primitives.Slot(params.BeaconConfig().MinSlotsForInclusionListsRequests)
+	retain := primitives.Slot(params.BeaconConfig().MinSlotsForInclusionListsRequests + 1)
 	s := NewInclusionListStore()
 	for slot := primitives.Slot(10); slot <= 12; slot++ {
 		s.Process(testInclusionList(t, slot, 1, "a"), true)
@@ -168,6 +168,13 @@ func TestInclusionListStore_Prune(t *testing.T) {
 		require.Equal(t, true, ok)
 		require.Equal(t, true, s.IsEquivocator(slot, testDependentRoot, 1))
 	}
+
+	// The lists of slot N are still read during slot N + MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS + 1.
+	kept := NewInclusionListStore()
+	kept.Process(testInclusionList(t, 10, 1, "a"), true)
+	kept.Prune(10 + retain)
+	_, _, ok = kept.Get(10, testDependentRoot, 1)
+	require.Equal(t, true, ok)
 	require.Equal(t, 2, len(s.lists))
 	require.Equal(t, 2, len(s.equivocators))
 }

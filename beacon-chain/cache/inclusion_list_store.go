@@ -141,9 +141,10 @@ func (s *InclusionListStore) IsEquivocator(slot primitives.Slot, dependentRoot [
 	return ok
 }
 
-// Prune removes the entries whose slot is more than MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS slots before the current slot.
+// Prune removes the entries whose slot is more than MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS + 1 slots before the current slot.
+// The lists of slot N are read when the payload of slot N + 1 is processed, which can happen during slot N + 2.
 func (s *InclusionListStore) Prune(currentSlot primitives.Slot) {
-	retain := primitives.Slot(params.BeaconConfig().MinSlotsForInclusionListsRequests)
+	retain := primitives.Slot(params.BeaconConfig().MinSlotsForInclusionListsRequests + 1)
 
 	s.lock.Lock()
 	defer s.lock.Unlock()
