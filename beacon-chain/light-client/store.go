@@ -115,9 +115,15 @@ func (s *Store) SaveLCData(ctx context.Context,
 	}
 
 	// if in the same period, compare updates
-	isUpdateBetter, err := IsBetterUpdate(update, parentItem.bestUpdate)
-	if err != nil {
-		return errors.Wrapf(err, "could not compare light client updates")
+	// An update is only considered when its signature slot is in the period of its attested header.
+	// https://github.com/ethereum/consensus-specs/blob/v1.6.1/specs/altair/light-client/full-node.md#create_light_client_update
+	isUpdateBetter := false
+	signaturePeriod := slots.SyncCommitteePeriod(slots.ToEpoch(update.SignatureSlot()))
+	if signaturePeriod == period {
+		isUpdateBetter, err = IsBetterUpdate(update, parentItem.bestUpdate)
+		if err != nil {
+			return errors.Wrapf(err, "could not compare light client updates")
+		}
 	}
 	if isUpdateBetter {
 		newCacheItem.bestUpdate = update

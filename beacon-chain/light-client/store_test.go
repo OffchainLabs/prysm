@@ -356,6 +356,40 @@ func TestLightClientStore_SaveLCData(t *testing.T) {
 	})
 }
 
+func TestLightClientStore_SaveLCData_SignatureSlotInNextPeriod(t *testing.T) {
+	db := testDB.SetupDB(t)
+	s := NewLightClientStore(&p2pTesting.FakeP2P{}, new(event.Feed), db)
+	require.NotNil(t, s)
+
+	l := util.NewTestLightClient(t, version.Altair)
+	slotsPerPeriod := uint64(params.BeaconConfig().EpochsPerSyncCommitteePeriod) * uint64(params.BeaconConfig().SlotsPerEpoch)
+	// The update of l2 would be better, but its signature slot is in the next period.
+	l2 := util.NewTestLightClient(t, version.Altair, util.WithIncreasedAttestedSlot(1), util.WithSupermajority(0), util.WithIncreasedSignatureSlot(slotsPerPeriod))
+
+	period := slots.SyncCommitteePeriod(slots.ToEpoch(l.AttestedBlock.Block().Slot()))
+	require.Equal(t, period, slots.SyncCommitteePeriod(slots.ToEpoch(l2.AttestedBlock.Block().Slot())))
+	require.Equal(t, period+1, slots.SyncCommitteePeriod(slots.ToEpoch(l2.Block.Block().Slot())))
+
+	update, err := NewLightClientUpdateFromBeaconState(l.Ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock)
+	require.NoError(t, err)
+	finalityUpdate, err := NewLightClientFinalityUpdateFromBeaconState(l.Ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock)
+	require.NoError(t, err)
+	item := &cacheItem{
+		period:             period,
+		bestUpdate:         update,
+		bestFinalityUpdate: finalityUpdate,
+	}
+	s.cache.items[l2.AttestedBlock.Block().ParentRoot()] = item
+
+	blkRoot, err := l2.Block.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, s.SaveLCData(l2.Ctx, l2.State, l2.Block, l2.AttestedState, l2.AttestedBlock, l2.FinalizedBlock, blkRoot), "Failed to save light client data")
+
+	attestedBlkRoot, err := l2.AttestedBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.Equal(t, l.Block.Block().Slot(), s.cache.items[attestedBlkRoot].bestUpdate.SignatureSlot(), "Expected to keep the update whose signature slot is in its attested period")
+}
+
 func TestLightClientStore_MigrateToCold(t *testing.T) {
 	// This tests the scenario where chain advances but the cache is empty.
 	// It should see that there is nothing in the cache to migrate and just update the tail to the new finalized root.
