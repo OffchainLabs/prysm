@@ -348,3 +348,28 @@ func TestGetAdversarialWeight_EpochCrossing(t *testing.T) {
 	// adversarial = 10,000 * 25 / 100 = 2,500
 	require.Equal(t, uint64(2500), w2)
 }
+
+func TestComputeSafetyThreshold_DiscountExceedsMaximumSupport(t *testing.T) {
+	spe := primitives.Slot(params.BeaconConfig().SlotsPerEpoch)
+	root0 := [32]byte{0x10}
+	root1 := [32]byte{1}
+
+	// The empty slots 1 to 2*spe cover epoch 1, so the maximum support is the total active balance.
+	fc := &safetyTestFC{
+		testForkchoiceReader: testForkchoiceReader{
+			parents: map[[32]byte][32]byte{root1: root0},
+		},
+		slotsByRoot: map[[32]byte]primitives.Slot{
+			root0: 0,
+			root1: 2*spe + 1,
+		},
+		optimistic: map[[32]byte]bool{},
+	}
+
+	sm := NewSupportMap()
+	addTestSupport(sm, spe, root0, 10*eth)
+	rebuildTotalSupportFromSlotRoot(sm, fc)
+
+	_, err := ComputeSafetyThreshold(fc, sm, eth, root1, 2*spe+2, zeroEquivScorer)
+	require.ErrorContains(t, "exceeds maximum support", err)
+}
