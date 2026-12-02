@@ -542,6 +542,7 @@ exceptions:
     - is_pending_validator#gloas
     - process_ptc_window#gloas
     - compute_balance_weighted_selection#gloas
+    - compute_empty_slot_support_discount#gloas
     - compute_fork_version#gloas
     - compute_proposer_indices#gloas
     - get_ancestor#gloas
