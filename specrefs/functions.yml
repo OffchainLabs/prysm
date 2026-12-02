@@ -89,19 +89,6 @@
         set_or_append_list(state.inactivity_scores, index, Uint64(0))
     </spec>
 
-- name: adjust_committee_weight_estimate_to_ensure_safety#phase0
-  sources: []
-  spec: |
-    <spec fn="adjust_committee_weight_estimate_to_ensure_safety" fork="phase0" hash="fc740ba6">
-    def adjust_committee_weight_estimate_to_ensure_safety(estimate: Gwei) -> Gwei:
-        """
-        Return adjusted ``estimate`` of the weight of a committee for a sequence of slots
-        spanning an epoch boundary that does not cover any full epoch.
-        """
-        ceil = (estimate + 999) // 1000
-        return ceil * (1000 + COMMITTEE_WEIGHT_ESTIMATION_ADJUSTMENT_FACTOR)
-    </spec>
-
 - name: apply_deposit#phase0
   sources:
     - file: beacon-chain/core/altair/deposit.go
@@ -560,7 +547,7 @@
 - name: compute_adversarial_weight#phase0
   sources: []
   spec: |
-    <spec fn="compute_adversarial_weight" fork="phase0" hash="8906f02f">
+    <spec fn="compute_adversarial_weight" fork="phase0" hash="b903cc21">
     def compute_adversarial_weight(
         store: Store,
         balance_source: BeaconState,
@@ -571,9 +558,8 @@
         Return maximum possible adversarial weight in the committees of the slots
         between ``start_slot`` and ``end_slot`` (inclusive of both).
         """
-        total_active_balance = get_total_active_balance(balance_source)
-        maximum_weight = estimate_committee_weight_between_slots(
-            total_active_balance, start_slot, end_slot
+        maximum_weight = compute_committee_weight_between_slots(
+            store, balance_source, start_slot, end_slot
         )
         max_adversarial_weight = maximum_weight // 100 * CONFIRMATION_BYZANTINE_THRESHOLD
 
@@ -1178,7 +1164,7 @@
 - name: compute_honest_ffg_support_for_current_target#phase0
   sources: []
   spec: |
-    <spec fn="compute_honest_ffg_support_for_current_target" fork="phase0" hash="1c4b3540">
+    <spec fn="compute_honest_ffg_support_for_current_target" fork="phase0" hash="58338862">
     def compute_honest_ffg_support_for_current_target(store: Store) -> Gwei:
         """
         Compute honest FFG support of the current epoch target.
@@ -1192,8 +1178,8 @@
         ffg_support_for_checkpoint = get_current_target_score(store)
 
         # Compute the total FFG weight up to, but excluding, the current slot
-        ffg_weight_till_now = estimate_committee_weight_between_slots(
-            total_active_balance, compute_start_slot_at_epoch(current_epoch), current_slot - 1
+        ffg_weight_till_now = compute_committee_weight_between_slots(
+            store, balance_source, compute_start_slot_at_epoch(current_epoch), current_slot - 1
         )
 
         # Compute remaining honest FFG weight
@@ -2183,56 +2169,6 @@
         Decrease the validator balance at index ``index`` by ``delta``.
         """
         state.balances[index] = saturating_sub(state.balances[index], delta)
-    </spec>
-
-- name: estimate_committee_weight_between_slots#phase0
-  sources: []
-  spec: |
-    <spec fn="estimate_committee_weight_between_slots" fork="phase0" hash="802eaa0b">
-    def estimate_committee_weight_between_slots(
-        total_active_balance: Gwei, start_slot: Slot, end_slot: Slot
-    ) -> Gwei:
-        """
-        Return estimate of the total weight of committees
-        between ``start_slot`` and ``end_slot`` (inclusive of both).
-        """
-
-        # Sanity check
-        if start_slot > end_slot:
-            return Gwei(0)
-
-        # If an entire epoch is covered by the range, return the total active balance
-        if is_full_validator_set_covered(start_slot, end_slot):
-            return total_active_balance
-
-        start_epoch = compute_epoch_at_slot(start_slot)
-        end_epoch = compute_epoch_at_slot(end_slot)
-        committee_weight = total_active_balance // Uint64(SLOTS_PER_EPOCH)
-        if start_epoch == end_epoch:
-            return committee_weight * Uint64(end_slot - start_slot + 1)
-        else:
-            # First, calculate the number of committees in the end epoch
-            num_slots_in_end_epoch = Uint64(compute_slots_since_epoch_start(end_slot) + 1)
-            # Next, calculate the number of slots remaining in the end epoch
-            remaining_slots_in_end_epoch = Uint64(SLOTS_PER_EPOCH) - num_slots_in_end_epoch
-            # Then, calculate the number of slots in the start epoch
-            num_slots_in_start_epoch = Uint64(
-                SLOTS_PER_EPOCH - compute_slots_since_epoch_start(start_slot)
-            )
-
-            start_epoch_weight = committee_weight * num_slots_in_start_epoch
-            end_epoch_weight = committee_weight * num_slots_in_end_epoch
-
-            # A range that spans an epoch boundary, but does not span any full epoch
-            # needs pro-rata calculation, see https://gist.github.com/saltiniroberto/9ee53d29c33878d79417abb2b4468c20
-            # start_epoch_weight_pro_rated = start_epoch_weight * (1 - num_slots_in_end_epoch / SLOTS_PER_EPOCH)
-            start_epoch_weight_pro_rated = (
-                start_epoch_weight // Uint64(SLOTS_PER_EPOCH) * remaining_slots_in_end_epoch
-            )
-
-            return adjust_committee_weight_estimate_to_ensure_safety(
-                start_epoch_weight_pro_rated + end_epoch_weight
-            )
     </spec>
 
 - name: eth_aggregate_pubkeys#altair
