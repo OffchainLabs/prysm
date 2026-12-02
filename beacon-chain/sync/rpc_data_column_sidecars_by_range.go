@@ -216,6 +216,10 @@ func validateDataColumnsByRange(request *pb.DataColumnSidecarsByRangeRequest, cu
 		return nil, errors.Wrap(p2ptypes.ErrInvalidRequest, "invalid request count parameter")
 	}
 
+	if err := validateColumnIndices(request.Columns); err != nil {
+		return nil, err
+	}
+
 	endSlot, err := request.StartSlot.SafeAdd(count - 1)
 	if err != nil {
 		return nil, errors.Wrap(p2ptypes.ErrInvalidRequest, "overflow start + count -1")

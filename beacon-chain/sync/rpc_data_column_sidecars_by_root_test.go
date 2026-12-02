@@ -227,12 +227,24 @@ func TestValidateDataColumnsByRootRequest(t *testing.T) {
 	params.OverrideBeaconConfig(cfg)
 
 	t.Run("invalid", func(t *testing.T) {
-		err := validateDataColumnsByRootRequest(max + 1)
+		err := validateDataColumnsByRootRequest(nil, max+1)
 		require.ErrorIs(t, err, types.ErrMaxDataColumnReqExceeded)
 	})
 
+	t.Run("column index too large", func(t *testing.T) {
+		idents := types.DataColumnsByRootIdentifiers{
+			{Columns: []uint64{1, 2}},
+			{Columns: []uint64{3, fieldparams.NumberOfColumns}},
+		}
+		err := validateDataColumnsByRootRequest(idents, 4)
+		require.ErrorIs(t, err, types.ErrInvalidRequest)
+	})
+
 	t.Run("valid", func(t *testing.T) {
-		err := validateDataColumnsByRootRequest(max)
+		idents := types.DataColumnsByRootIdentifiers{
+			{Columns: []uint64{0, fieldparams.NumberOfColumns - 1}},
+		}
+		err := validateDataColumnsByRootRequest(idents, max)
 		require.NoError(t, err)
 	})
 }
