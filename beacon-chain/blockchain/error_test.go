@@ -48,3 +48,15 @@ func TestInvalidRecognition(t *testing.T) {
 	err := invalidBlock{error: errors.New("test"), root: [32]byte{}}
 	require.Equal(t, true, errors.Is(err, verification.ErrInvalid))
 }
+
+func TestIsInvalidPayload(t *testing.T) {
+	require.Equal(t, true, IsInvalidPayload(ErrInvalidPayload))
+	err := invalidBlock{error: ErrInvalidPayload, root: [32]byte{'a'}}
+	require.Equal(t, true, IsInvalidPayload(err))
+	require.Equal(t, true, IsInvalidPayload(errors.Wrap(err, "wrap me")))
+
+	require.Equal(t, false, IsInvalidPayload(nil))
+	require.Equal(t, false, IsInvalidPayload(invalidBlock{error: errors.New("test")}))
+	require.Equal(t, false, IsInvalidPayload(invalidBlock{error: ErrNotDescendantOfFinalized}))
+	require.Equal(t, false, IsInvalidPayload(ErrUndefinedExecutionEngineError))
+}

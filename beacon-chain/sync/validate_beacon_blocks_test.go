@@ -1528,6 +1528,9 @@ func TestValidateBeaconBlockPubSub_RejectBlocksFromBadParent(t *testing.T) {
 	defer opSub.Unsubscribe()
 
 	r.setBadBlock(ctx, bytesutil.ToBytes32(msg.Block.ParentRoot))
+	parentRoot := bytesutil.ToBytes32(msg.Block.ParentRoot)
+	blockRoot, err := msg.Block.HashTreeRoot()
+	require.NoError(t, err)
 
 	buf := new(bytes.Buffer)
 	_, err = p.Encoding().EncodeGossip(buf, msg)
@@ -1544,6 +1547,17 @@ func TestValidateBeaconBlockPubSub_RejectBlocksFromBadParent(t *testing.T) {
 	res, err := r.validateBeaconBlockPubSub(ctx, "", m)
 	assert.ErrorContains(t, "invalid parent", err)
 	assert.Equal(t, res, pubsub.ValidationReject)
+	require.Equal(t, true, r.hasBadBlock(blockRoot))
+	require.Equal(t, false, r.hasInvalidPayloadBlock(blockRoot))
+
+	// A parent whose execution payload was found INVALID makes the block ignored, not rejected.
+	r.setInvalidPayloadBlock(ctx, parentRoot)
+	r.badBlockCache.Remove(string(blockRoot[:]))
+	res, err = r.validateBeaconBlockPubSub(ctx, "", m)
+	assert.ErrorContains(t, "invalid execution payload", err)
+	assert.Equal(t, res, pubsub.ValidationIgnore)
+	require.Equal(t, true, r.hasBadBlock(blockRoot))
+	require.Equal(t, true, r.hasInvalidPayloadBlock(blockRoot))
 
 	select {
 	case event := <-opChannel:
