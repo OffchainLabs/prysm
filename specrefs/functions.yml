@@ -1576,7 +1576,7 @@
 - name: compute_safety_threshold#phase0
   sources: []
   spec: |
-    <spec fn="compute_safety_threshold" fork="phase0" hash="b370d0de">
+    <spec fn="compute_safety_threshold" fork="phase0" hash="ac7baca1">
     def compute_safety_threshold(store: Store, block_root: Root, balance_source: BeaconState) -> Gwei:
         """
         Compute the LMD-GHOST safety threshold for ``block_root``.
@@ -1585,20 +1585,19 @@
         block = store.blocks[block_root]
         parent_block = store.blocks[block.parent_root]
 
-        total_active_balance = get_total_active_balance(balance_source)
         proposer_score = compute_proposer_score(balance_source)
-        maximum_support = estimate_committee_weight_between_slots(
-            total_active_balance, parent_block.slot + 1, current_slot - 1
+        maximum_support = compute_committee_weight_between_slots(
+            store, balance_source, parent_block.slot + 1, current_slot - 1
         )
         support_discount = get_support_discount(store, balance_source, block_root)
         adversarial_weight = get_adversarial_weight(store, balance_source, block_root)
 
+        # With precise committee weight computation
+        # support_discount must never exceed maximum_support
+        assert support_discount <= maximum_support
+
         # Return (maximum_support + proposer_score - support_discount) // 2 + adversarial_weight
-        # with an underflow guard
-        if support_discount < maximum_support + proposer_score + 2 * adversarial_weight:
-            return (maximum_support + proposer_score + 2 * adversarial_weight - support_discount) // 2
-        else:
-            return Gwei(0)
+        return (maximum_support + proposer_score + 2 * adversarial_weight - support_discount) // 2
     </spec>
 
 - name: compute_shuffled_index#phase0

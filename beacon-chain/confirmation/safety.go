@@ -136,10 +136,8 @@ func ComputeEmptySlotSupportDiscount(
 //	    store, balance_source, parent_block.slot + 1, current_slot - 1)
 //	support_discount = get_support_discount(store, balance_source, block_root)
 //	adversarial_weight = get_adversarial_weight(store, balance_source, block_root)
-//	if support_discount < maximum_support + proposer_score + 2 * adversarial_weight:
-//	    return (maximum_support + proposer_score + 2 * adversarial_weight - support_discount) // 2
-//	else:
-//	    return Gwei(0)
+//	assert support_discount <= maximum_support
+//	return (maximum_support + proposer_score + 2 * adversarial_weight - support_discount) // 2
 //	</spec>
 func ComputeSafetyThreshold(
 	fc ForkchoiceReader,
@@ -170,11 +168,10 @@ func ComputeSafetyThreshold(
 		return 0, err
 	}
 
-	numerator := maximumSupport + proposerScore + 2*adversarialWeight
-	if supportDiscount < numerator {
-		return (numerator - supportDiscount) / 2, nil
+	if supportDiscount > maximumSupport {
+		return 0, fmt.Errorf("support discount %d exceeds maximum support %d", supportDiscount, maximumSupport)
 	}
-	return 0, nil
+	return (maximumSupport + proposerScore + 2*adversarialWeight - supportDiscount) / 2, nil
 }
 
 // IsOneConfirmed returns true if the block is LMD-GHOST safe: its attestation
