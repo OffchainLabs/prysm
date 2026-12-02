@@ -157,7 +157,7 @@ func TestComputeHonestFFGSupport_CurrentSlotZero(t *testing.T) {
 	}
 	target := forkchoicetypes.Checkpoint{Epoch: 0, Root: root0}
 
-	result := ComputeHonestFFGSupport(context.Background(), fc, ffg, votes, nil, target, 0, zeroEquivScorer)
+	result := ComputeHonestFFGSupport(context.Background(), fc, ffg, perSlotWeigher(ffg.TotalActiveBalance), votes, nil, target, 0, zeroEquivScorer)
 	require.Equal(t, uint64(0), result)
 }
 
@@ -195,7 +195,7 @@ func TestWillCurrentTargetBeJustified(t *testing.T) {
 		Balances:           []uint64{100, 100, 100},
 	}
 	honest := func() (uint64, uint64) {
-		return ComputeHonestFFGSupport(context.Background(), fc, ffg, votes, nil, target, 2, zeroEquivScorer), ffg.TotalActiveBalance
+		return ComputeHonestFFGSupport(context.Background(), fc, ffg, perSlotWeigher(ffg.TotalActiveBalance), votes, nil, target, 2, zeroEquivScorer), ffg.TotalActiveBalance
 	}
 	result := WillCurrentTargetBeJustified(honest)
 	require.Equal(t, true, result)
@@ -208,7 +208,7 @@ func TestWillCurrentTargetBeJustified(t *testing.T) {
 	}
 	lastSlot := spe - 1
 	honestLate := func() (uint64, uint64) {
-		return ComputeHonestFFGSupport(context.Background(), fc, ffgLate, votes, nil, target, lastSlot, zeroEquivScorer), ffgLate.TotalActiveBalance
+		return ComputeHonestFFGSupport(context.Background(), fc, ffgLate, perSlotWeigher(ffgLate.TotalActiveBalance), votes, nil, target, lastSlot, zeroEquivScorer), ffgLate.TotalActiveBalance
 	}
 	result = WillCurrentTargetBeJustified(honestLate)
 	require.Equal(t, false, result)
