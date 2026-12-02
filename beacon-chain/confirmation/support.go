@@ -280,6 +280,7 @@ func (s *SupportMap) Accumulate(fc ForkchoiceReader) {
 // NodeSupportBetweenSlots implements get_node_support_between_slots.
 // The spec sums over a participant set union, so a validator sitting in committees
 // of several slots in the range counts once.
+// From Gloas, the nodes are the pending node of the block and its full or empty node.
 //
 //	<spec fn="get_node_support_between_slots" fork="phase0">
 //
@@ -287,7 +288,7 @@ func (s *SupportMap) Accumulate(fc ForkchoiceReader) {
 //	for slot in range(start_slot, end_slot + 1):
 //	    participants.update(get_slot_committee(store, slot))
 //	return sum(balance[i] for i in participants
-//	    if get_supported_node(store, latest_messages[i]) == node
+//	    if get_supported_node(store, latest_messages[i]) in nodes
 //	    and i not in equivocating_indices)
 //	</spec>
 func (s *SupportMap) NodeSupportBetweenSlots(root [32]byte, rootSlot primitives.Slot, full bool, startSlot, endSlot primitives.Slot) uint64 {
@@ -301,8 +302,8 @@ func (s *SupportMap) NodeSupportBetweenSlots(root [32]byte, rootSlot primitives.
 		if vote.Root != root {
 			continue
 		}
-		// Gloas votes support the full or empty variant only when cast after the block's slot.
-		if gloas && (vote.Slot <= rootSlot || vote.PayloadStatus != full) {
+		// Gloas votes cast in the block's slot support the pending node, later votes support the full or empty node.
+		if gloas && vote.Slot > rootSlot && vote.PayloadStatus != full {
 			continue
 		}
 		if i >= len(s.balances) || s.balances[i] == 0 {
