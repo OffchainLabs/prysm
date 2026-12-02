@@ -386,7 +386,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	MaxBuilderExitRequestsPerPayload:     16, // 2**4 (= 16)
 
 	// Values related to heze
-	InclusionListDueBPS:                  primitives.BP(6667),
+	InclusionListDueBPS:                  primitives.BP(7500),
 	MaxRequestInclusionList:              16,
 	MinSlotsForInclusionListsRequests:    1,
 	MaxTransactionsBytesPerInclusionList: 8192,
