@@ -692,7 +692,9 @@ func TestAttestationRewards(t *testing.T) {
 		require.NoError(t, st.SetValidators(validators))
 		inactivityScores, err := st.InactivityScores()
 		require.NoError(t, err)
-		inactivityScores[63] = 10
+		// process_inactivity_updates adds 4 for the missed target, then removes 16 outside a leak,
+		// so the penalty uses a score of 18
+		inactivityScores[63] = 30
 		require.NoError(t, st.SetInactivityScores(inactivityScores))
 
 		s := &Server{
@@ -721,7 +723,7 @@ func TestAttestationRewards(t *testing.T) {
 		assert.Equal(t, http.StatusOK, writer.Code)
 		resp := &structs.AttestationRewardsResponse{}
 		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), resp))
-		assert.Equal(t, "-4768", resp.Data.TotalRewards[0].Inactivity)
+		assert.Equal(t, "-8583", resp.Data.TotalRewards[0].Inactivity)
 	})
 	t.Run("invalid validator index/pubkey", func(t *testing.T) {
 		url := "http://only.the.epoch.number.at.the.end.is.important/1"
@@ -944,6 +946,91 @@ func TestAttestationRewards(t *testing.T) {
 		assert.Equal(t, false, resp.ExecutionOptimistic)
 		assert.Equal(t, blkRoot, nonOptMock.OptimisticCheckRootReceived)
 	})
+}
+
+func TestAttestationRewards_MatchEpochProcessing(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig()
+	cfg.AltairForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+	helpers.ClearCache()
+
+	valCount := 64
+	st, err := util.NewBeaconStateCapella()
+	require.NoError(t, err)
+	require.NoError(t, st.SetSlot(params.BeaconConfig().SlotsPerEpoch*3-1))
+	validators := make([]*eth.Validator, 0, valCount)
+	balances := make([]uint64, 0, valCount)
+	for range valCount {
+		blsKey, err := bls.RandKey()
+		require.NoError(t, err)
+		validators = append(validators, &eth.Validator{
+			PublicKey:         blsKey.PublicKey().Marshal(),
+			ExitEpoch:         params.BeaconConfig().FarFutureEpoch,
+			WithdrawableEpoch: params.BeaconConfig().FarFutureEpoch,
+			EffectiveBalance:  params.BeaconConfig().MaxEffectiveBalance,
+		})
+		balances = append(balances, params.BeaconConfig().MaxEffectiveBalance)
+	}
+	require.NoError(t, st.SetValidators(validators))
+	require.NoError(t, st.SetBalances(balances))
+	// Validator 0 misses every duty and starts the epoch with an inactivity score, which
+	// process_inactivity_updates changes before the rewards are computed.
+	scores := make([]uint64, valCount)
+	scores[0] = 100
+	require.NoError(t, st.SetInactivityScores(scores))
+	participation := make([]byte, valCount)
+	for i := 1; i < valCount; i++ {
+		participation[i] = 0b111
+	}
+	require.NoError(t, st.SetCurrentParticipationBits(participation))
+	require.NoError(t, st.SetPreviousParticipationBits(participation))
+
+	blkRoot, err := st.LatestBlockHeader().HashTreeRoot()
+	require.NoError(t, err)
+	currentSlot := params.BeaconConfig().SlotsPerEpoch * 3
+	headRoot := [32]byte{'h'}
+	mockChainService := &mock.ChainService{
+		Slot:      &currentSlot,
+		Root:      headRoot[:],
+		Ancestors: map[[32]byte][32]byte{headRoot: blkRoot},
+	}
+	s := &Server{
+		Stater: &testutil.MockStater{StatesBySlot: map[primitives.Slot]state.BeaconState{
+			params.BeaconConfig().SlotsPerEpoch*3 - 1: st,
+		}},
+		TimeFetcher:           mockChainService,
+		OptimisticModeFetcher: mockChainService,
+		FinalizationFetcher:   mockChainService,
+		HeadFetcher:           mockChainService,
+		ForkchoiceFetcher:     mockChainService,
+	}
+
+	request := httptest.NewRequest("POST", "http://only.the.epoch.number.at.the.end.is.important/1", strings.NewReader(`["0"]`))
+	request.SetPathValue("epoch", "1")
+	writer := httptest.NewRecorder()
+	writer.Body = &bytes.Buffer{}
+	s.AttestationRewards(writer, request)
+	require.Equal(t, http.StatusOK, writer.Code)
+	resp := &structs.AttestationRewardsResponse{}
+	require.NoError(t, json.Unmarshal(writer.Body.Bytes(), resp))
+	require.Equal(t, 1, len(resp.Data.TotalRewards))
+	reward := resp.Data.TotalRewards[0]
+	total := int64(0)
+	for _, value := range []string{reward.Head, reward.Source, reward.Target, reward.Inactivity} {
+		v, err := strconv.ParseInt(value, 10, 64)
+		require.NoError(t, err)
+		total += v
+	}
+
+	// The rewards equal the balance change that epoch processing applies.
+	post := st.Copy()
+	require.NoError(t, altair.ProcessEpoch(t.Context(), post))
+	before, err := st.BalanceAtIndex(0)
+	require.NoError(t, err)
+	after, err := post.BalanceAtIndex(0)
+	require.NoError(t, err)
+	assert.Equal(t, int64(after)-int64(before), total)
 }
 
 func TestAttestationRewards_IdealRewardsIncludesCompoundingValidatorEffectiveBalance(t *testing.T) {
