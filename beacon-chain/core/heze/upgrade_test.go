@@ -81,14 +81,15 @@ func TestUpgradeToHeze(t *testing.T) {
 		require.ErrorContains(t, "nil latest execution payload bid", err)
 	})
 
-	t.Run("rejects an active eth1 deposit mechanism", func(t *testing.T) {
+	t.Run("accepts an unfinished eth1 bridge", func(t *testing.T) {
 		pre, err := util.NewBeaconStateGloas(func(s *ethpb.BeaconStateGloas) error {
 			s.Eth1DepositIndex = 3
 			s.DepositRequestsStartIndex = 7
 			return nil
 		})
 		require.NoError(t, err)
-		_, err = heze.UpgradeToHeze(pre)
-		require.ErrorContains(t, "eth1 deposit index 3 does not equal deposit requests start index 7", err)
+		post, err := heze.UpgradeToHeze(pre)
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, post.Version())
 	})
 }

@@ -14,7 +14,6 @@ import (
 func TestHezeDiff(t *testing.T) {
 	gloasSource, err := gloasState(t, 64)
 	require.NoError(t, err)
-	require.NoError(t, gloasSource.SetDepositRequestsStartIndex(gloasSource.Eth1DepositIndex()))
 	hezeSource, err := heze.UpgradeToHeze(gloasSource.Copy())
 	require.NoError(t, err)
 	require.Equal(t, version.Heze, hezeSource.Version())
