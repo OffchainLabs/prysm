@@ -9,18 +9,21 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/shared"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
-	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -59,10 +62,15 @@ func (s *Server) GetExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	w.Header().Set(api.VersionHeader, version.String(version.Gloas))
+	w.Header().Set(api.VersionHeader, version.String(full.Version()))
 
 	if httputil.RespondWithSsz(r) {
-		sszBytes, err := full.MarshalSSZ()
+		m, ok := full.Proto().(ssz.Marshaler)
+		if !ok {
+			httputil.HandleError(w, "unexpected envelope type", http.StatusInternalServerError)
+			return
+		}
+		sszBytes, err := m.MarshalSSZ()
 		if err != nil {
 			httputil.HandleError(w, "could not marshal envelope to SSZ: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -78,13 +86,21 @@ func (s *Server) GetExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Requ
 	}
 	finalized := s.FinalizationFetcher.IsFinalized(ctx, root)
 
-	jsonEnvelope, err := structs.SignedExecutionPayloadEnvelopeFromConsensus(full)
+	var jsonEnvelope any
+	switch m := full.Proto().(type) {
+	case *eth.SignedExecutionPayloadEnvelopeHeze:
+		jsonEnvelope, err = structs.SignedExecutionPayloadEnvelopeHezeFromConsensus(m)
+	case *eth.SignedExecutionPayloadEnvelope:
+		jsonEnvelope, err = structs.SignedExecutionPayloadEnvelopeFromConsensus(m)
+	default:
+		err = errors.Errorf("unexpected envelope type %T", m)
+	}
 	if err != nil {
 		httputil.HandleError(w, "could not convert envelope to JSON: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	httputil.WriteJson(w, &structs.GetExecutionPayloadEnvelopeResponse{
-		Version:             version.String(version.Gloas),
+		Version:             version.String(full.Version()),
 		ExecutionOptimistic: isOptimistic,
 		Finalized:           finalized,
 		Data:                jsonEnvelope,
@@ -136,6 +152,10 @@ func (s *Server) PublishExecutionPayloadEnvelope(w http.ResponseWriter, r *http.
 // publishBareEnvelope handles the stateful flow (header=false): the body carries only the signed
 // envelope and the BN attaches the blobs and KZG proofs cached at block production.
 func (s *Server) publishBareEnvelope(ctx context.Context, w http.ResponseWriter, r *http.Request, body []byte) {
+	if v, err := version.FromString(r.Header.Get(api.VersionHeader)); err == nil && v >= version.Heze {
+		s.publishBareEnvelopeHeze(ctx, w, r, body)
+		return
+	}
 	signed := &eth.SignedExecutionPayloadEnvelope{}
 	if httputil.IsRequestSsz(r) {
 		if err := signed.UnmarshalSSZ(body); err != nil {
@@ -155,12 +175,13 @@ func (s *Server) publishBareEnvelope(ctx context.Context, w http.ResponseWriter,
 		}
 		signed = consensus
 	}
-	if signed.Message == nil || signed.Message.Payload == nil {
+	roSigned, err := consensusblocks.WrappedROSignedExecutionPayloadEnvelope(signed)
+	if err != nil {
 		httputil.HandleError(w, "envelope message or payload is nil", http.StatusBadRequest)
 		return
 	}
 
-	if !s.validateEnvelopeBroadcast(ctx, w, r, signed) {
+	if !s.validateEnvelopeBroadcast(ctx, w, r, roSigned) {
 		return
 	}
 
@@ -232,7 +253,12 @@ func (s *Server) publishExecutionPayloadEnvelopeContentsSSZ(ctx context.Context,
 // processEnvelopeContents delegates the signed envelope + blobs/proofs to the v1alpha1 publish path,
 // which verifies the blobs, broadcasts the data column sidecars, and publishes the envelope.
 func (s *Server) processEnvelopeContents(ctx context.Context, w http.ResponseWriter, r *http.Request, signed *eth.SignedExecutionPayloadEnvelope, kzgProofs, blobs [][]byte) {
-	if !s.validateEnvelopeBroadcast(ctx, w, r, signed) {
+	roSigned, err := consensusblocks.WrappedROSignedExecutionPayloadEnvelope(signed)
+	if err != nil {
+		httputil.HandleError(w, "invalid signed envelope: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if !s.validateEnvelopeBroadcast(ctx, w, r, roSigned) {
 		return
 	}
 
@@ -262,19 +288,28 @@ func (s *Server) processEnvelopeContents(ctx context.Context, w http.ResponseWri
 //     path requires envRoot to equal head.
 //   - consensus_and_equivocation: consensus + reject if a different beacon
 //     block at the envelope's slot has already been received.
-func (s *Server) validateEnvelopeBroadcast(ctx context.Context, w http.ResponseWriter, r *http.Request, signed *eth.SignedExecutionPayloadEnvelope) bool {
+func (s *Server) validateEnvelopeBroadcast(ctx context.Context, w http.ResponseWriter, r *http.Request, roSigned interfaces.ROSignedExecutionPayloadEnvelope) bool {
+	msg, err := roSigned.Envelope()
+	if err != nil {
+		httputil.HandleError(w, "invalid signed envelope: "+err.Error(), http.StatusBadRequest)
+		return false
+	}
+	if (roSigned.Version() >= version.Heze) != (slots.ToEpoch(msg.Slot()) >= params.BeaconConfig().HezeForkEpoch) {
+		httputil.HandleError(w, fmt.Sprintf("%s envelope does not match the fork of slot %d", version.String(roSigned.Version()), msg.Slot()), http.StatusBadRequest)
+		return false
+	}
 	level := r.URL.Query().Get(broadcastValidationQueryParam)
 	switch level {
 	case "", broadcastValidationGossip:
-		return s.validateEnvelopeGossip(ctx, w, signed)
+		return s.validateEnvelopeGossip(ctx, w, roSigned)
 	case broadcastValidationConsensus, broadcastValidationConsensusAndEquivocation:
 	default:
 		httputil.HandleError(w, fmt.Sprintf("invalid %s value: %q", broadcastValidationQueryParam, level), http.StatusBadRequest)
 		return false
 	}
 
-	envSlot := signed.Message.Payload.SlotNumber
-	envRoot := bytesutil.ToBytes32(signed.Message.BeaconBlockRoot)
+	envSlot := msg.Slot()
+	envRoot := msg.BeaconBlockRoot()
 
 	if level == broadcastValidationConsensusAndEquivocation {
 		// CanonicalNodeAtSlot's bool means "payload full", not "node found" — at the
@@ -302,11 +337,6 @@ func (s *Server) validateEnvelopeBroadcast(ctx context.Context, w http.ResponseW
 		httputil.HandleError(w, "could not get head state: "+err.Error(), http.StatusInternalServerError)
 		return false
 	}
-	roSigned, err := consensusblocks.WrappedROSignedExecutionPayloadEnvelope(signed)
-	if err != nil {
-		httputil.HandleError(w, "could not wrap signed envelope: "+err.Error(), http.StatusInternalServerError)
-		return false
-	}
 	if err := gloas.VerifyExecutionPayloadEnvelope(ctx, st, roSigned); err != nil {
 		httputil.HandleError(w, "consensus validation failed: "+err.Error(), http.StatusBadRequest)
 		return false
@@ -316,15 +346,16 @@ func (s *Server) validateEnvelopeBroadcast(ctx context.Context, w http.ResponseW
 
 // validateEnvelopeGossip runs the REJECT-class gossip checks; p2p-only IGNORE checks are skipped.
 // TODO: share orchestration with sync.validateExecutionPayloadEnvelope so check inputs can't drift.
-func (s *Server) validateEnvelopeGossip(ctx context.Context, w http.ResponseWriter, signed *eth.SignedExecutionPayloadEnvelope) bool {
-	roSigned, err := consensusblocks.WrappedROSignedExecutionPayloadEnvelope(signed)
+func (s *Server) validateEnvelopeGossip(ctx context.Context, w http.ResponseWriter, roSigned interfaces.ROSignedExecutionPayloadEnvelope) bool {
+	msg, err := roSigned.Envelope()
 	if err != nil {
 		httputil.HandleError(w, "invalid signed envelope: "+err.Error(), http.StatusBadRequest)
 		return false
 	}
 	v := s.PayloadEnvelopeVerifier(roSigned, verification.GossipExecutionPayloadEnvelopeRequirements)
 
-	blk, err := s.Blocker.Block(ctx, signed.Message.BeaconBlockRoot)
+	envRoot := msg.BeaconBlockRoot()
+	blk, err := s.Blocker.Block(ctx, envRoot[:])
 	if err != nil || blk == nil {
 		httputil.HandleError(w, "gossip validation failed: envelope beacon block root is unknown", http.StatusBadRequest)
 		return false
@@ -352,6 +383,10 @@ func (s *Server) validateEnvelopeGossip(ctx context.Context, w http.ResponseWrit
 		httputil.HandleError(w, "gossip validation failed: "+err.Error(), http.StatusBadRequest)
 		return false
 	}
+	if err := v.VerifyOmissionClaimsRoot(bid); err != nil {
+		httputil.HandleError(w, "gossip validation failed: "+err.Error(), http.StatusBadRequest)
+		return false
+	}
 	if err := v.VerifyExecutionRequestsLimits(); err != nil {
 		httputil.HandleError(w, "gossip validation failed: "+err.Error(), http.StatusBadRequest)
 		return false
@@ -373,7 +408,7 @@ func (s *Server) validateEnvelopeGossip(ctx context.Context, w http.ResponseWrit
 		httputil.HandleError(w, "could not get head root: "+err.Error(), http.StatusInternalServerError)
 		return false
 	}
-	if !bytes.Equal(headRoot, signed.Message.BeaconBlockRoot) {
+	if !bytes.Equal(headRoot, envRoot[:]) {
 		httputil.HandleError(w, "gossip validation failed: envelope beacon block root is not canonical head", http.StatusBadRequest)
 		return false
 	}
@@ -457,4 +492,40 @@ func (s *Server) PublishSignedExecutionPayloadBid(w http.ResponseWriter, r *http
 		}
 		httputil.HandleError(w, "Could not submit execution payload bid: "+err.Error(), http.StatusInternalServerError)
 	}
+}
+
+// publishBareEnvelopeHeze is publishBareEnvelope for the Heze envelope, which carries the omission claims.
+func (s *Server) publishBareEnvelopeHeze(ctx context.Context, w http.ResponseWriter, r *http.Request, body []byte) {
+	signed := &eth.SignedExecutionPayloadEnvelopeHeze{}
+	if httputil.IsRequestSsz(r) {
+		if err := signed.UnmarshalSSZ(body); err != nil {
+			httputil.HandleError(w, "could not decode SSZ envelope: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+	} else {
+		var jsonEnvelope structs.SignedExecutionPayloadEnvelopeHeze
+		if err := json.Unmarshal(body, &jsonEnvelope); err != nil {
+			httputil.HandleError(w, "could not decode JSON envelope: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		consensus, err := jsonEnvelope.ToConsensus()
+		if err != nil {
+			httputil.HandleError(w, "invalid signed envelope: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		signed = consensus
+	}
+	roSigned, err := consensusblocks.WrappedROSignedExecutionPayloadEnvelopeHeze(signed)
+	if err != nil {
+		httputil.HandleError(w, "envelope message or payload is nil", http.StatusBadRequest)
+		return
+	}
+	if !s.validateEnvelopeBroadcast(ctx, w, r, roSigned) {
+		return
+	}
+	if err := s.EnvelopePublisher.PublishBareExecutionPayloadEnvelope(ctx, roSigned); err != nil {
+		writeEnvelopePublishError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
 }

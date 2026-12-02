@@ -1,13 +1,12 @@
 package backfill
 
 import (
-	"bytes"
 	"context"
 	"maps"
 	"slices"
 	"time"
 
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/das"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/iface"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/kv"
@@ -19,6 +18,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/logging"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -52,7 +52,7 @@ var (
 )
 
 // envelopeFetcher requests execution payload envelopes by range from the given peer.
-type envelopeFetcher func(ctx context.Context, pid peer.ID, req *ethpb.ExecutionPayloadEnvelopesByRangeRequest) ([]*ethpb.SignedExecutionPayloadEnvelope, error)
+type envelopeFetcher func(ctx context.Context, pid peer.ID, req *ethpb.ExecutionPayloadEnvelopesByRangeRequest) ([]interfaces.ROSignedExecutionPayloadEnvelope, error)
 
 // envelopeVerifier verifies backfilled envelope signatures statelessly, using key material
 // snapshotted from the checkpoint origin state.
@@ -123,17 +123,18 @@ func (v *envelopeVerifier) expectation(b blocks.ROBlock) (*envelopeExpectation, 
 }
 
 // signatureBatch builds the aggregate verification entry for one envelope over DOMAIN_BEACON_BUILDER.
-func (v *envelopeVerifier) signatureBatch(env *ethpb.SignedExecutionPayloadEnvelope, exp *envelopeExpectation) (*bls.SignatureBatch, error) {
+func (v *envelopeVerifier) signatureBatch(env interfaces.ROSignedExecutionPayloadEnvelope, exp *envelopeExpectation) (*bls.SignatureBatch, error) {
 	dom, err := v.domain.forEpoch(slots.ToEpoch(exp.block.Block().Slot()))
 	if err != nil {
 		return nil, err
 	}
-	root, err := signing.ComputeSigningRoot(env.Message, dom)
+	root, err := env.SigningRoot(dom)
 	if err != nil {
 		return nil, err
 	}
+	sig := env.Signature()
 	return &bls.SignatureBatch{
-		Signatures:   [][]byte{env.Signature},
+		Signatures:   [][]byte{sig[:]},
 		PublicKeys:   []bls.PublicKey{exp.pubkey},
 		Messages:     [][32]byte{root},
 		Descriptions: []string{"backfill execution payload envelope signature"},
@@ -141,29 +142,26 @@ func (v *envelopeVerifier) signatureBatch(env *ethpb.SignedExecutionPayloadEnvel
 }
 
 // bindEnvelope checks the envelope against the expected block and its signed bid.
-func bindEnvelope(env *ethpb.SignedExecutionPayloadEnvelope, exp *envelopeExpectation) error {
-	m := env.Message
-	root := exp.block.Root()
-	if !bytes.Equal(m.BeaconBlockRoot, root[:]) {
-		return errors.Wrapf(errInvalidEnvelopeResponse, "beacon_block_root=%#x does not match block root=%#x", m.BeaconBlockRoot, root)
+func bindEnvelope(m interfaces.ROExecutionPayloadEnvelope, exp *envelopeExpectation) error {
+	if root, blockRoot := m.BeaconBlockRoot(), exp.block.Root(); root != blockRoot {
+		return errors.Wrapf(errInvalidEnvelopeResponse, "beacon_block_root=%#x does not match block root=%#x", root, blockRoot)
 	}
-	parentRoot := exp.block.Block().ParentRoot()
-	if !bytes.Equal(m.ParentBeaconBlockRoot, parentRoot[:]) {
-		return errors.Wrapf(errInvalidEnvelopeResponse, "parent_beacon_block_root=%#x does not match block parent root=%#x", m.ParentBeaconBlockRoot, parentRoot)
+	if parentRoot, blockParentRoot := m.ParentBeaconBlockRoot(), exp.block.Block().ParentRoot(); parentRoot != blockParentRoot {
+		return errors.Wrapf(errInvalidEnvelopeResponse, "parent_beacon_block_root=%#x does not match block parent root=%#x", parentRoot, blockParentRoot)
 	}
-	if primitives.Slot(m.Payload.SlotNumber) != exp.block.Block().Slot() {
-		return errors.Wrapf(errInvalidEnvelopeResponse, "payload slot=%d does not match block slot=%d", m.Payload.SlotNumber, exp.block.Block().Slot())
+	if m.Slot() != exp.block.Block().Slot() {
+		return errors.Wrapf(errInvalidEnvelopeResponse, "payload slot=%d does not match block slot=%d", m.Slot(), exp.block.Block().Slot())
 	}
-	if m.BuilderIndex != exp.bid.BuilderIndex() {
-		return errors.Wrapf(errInvalidEnvelopeResponse, "builder_index=%d does not match bid builder_index=%d", m.BuilderIndex, exp.bid.BuilderIndex())
+	if m.BuilderIndex() != exp.bid.BuilderIndex() {
+		return errors.Wrapf(errInvalidEnvelopeResponse, "builder_index=%d does not match bid builder_index=%d", m.BuilderIndex(), exp.bid.BuilderIndex())
 	}
-	if bytesutil.ToBytes32(m.Payload.BlockHash) != exp.bid.BlockHash() {
-		return errors.Wrapf(errInvalidEnvelopeResponse, "payload block_hash=%#x does not match bid block_hash=%#x", m.Payload.BlockHash, exp.bid.BlockHash())
+	if m.BlockHash() != exp.bid.BlockHash() {
+		return errors.Wrapf(errInvalidEnvelopeResponse, "payload block_hash=%#x does not match bid block_hash=%#x", m.BlockHash(), exp.bid.BlockHash())
 	}
-	if bytesutil.ToBytes32(m.Payload.ParentHash) != exp.bid.ParentBlockHash() {
-		return errors.Wrapf(errInvalidEnvelopeResponse, "payload parent_hash=%#x does not match bid parent_block_hash=%#x", m.Payload.ParentHash, exp.bid.ParentBlockHash())
+	if m.ParentBlockHash() != exp.bid.ParentBlockHash() {
+		return errors.Wrapf(errInvalidEnvelopeResponse, "payload parent_hash=%#x does not match bid parent_block_hash=%#x", m.ParentBlockHash(), exp.bid.ParentBlockHash())
 	}
-	reqRoot, err := m.ExecutionRequests.HashTreeRoot()
+	reqRoot, err := m.ExecutionRequests().HashTreeRoot()
 	if err != nil {
 		return errors.Wrapf(errInvalidEnvelopeResponse, "execution_requests hash tree root: %v", err)
 	}
@@ -187,7 +185,7 @@ type envelopeSync struct {
 	cfg     *envelopeSyncCfg
 	peer    peer.ID
 	pending map[primitives.Slot]*envelopeExpectation
-	held    map[primitives.Slot]*ethpb.SignedBlindedExecutionPayloadEnvelope
+	held    map[primitives.Slot]interfaces.ROSignedBlindedExecutionPayloadEnvelope
 	// tail is the batch-tail expectation while its payload fullness is unclassified.
 	tail      *envelopeExpectation
 	pages     []*envelopePage
@@ -236,7 +234,7 @@ func newEnvelopeSync(ctx context.Context, vbs verifiedROBlocks, cfg *envelopeSyn
 	es := &envelopeSync{
 		cfg:     cfg,
 		pending: make(map[primitives.Slot]*envelopeExpectation),
-		held:    make(map[primitives.Slot]*ethpb.SignedBlindedExecutionPayloadEnvelope),
+		held:    make(map[primitives.Slot]interfaces.ROSignedBlindedExecutionPayloadEnvelope),
 		skips:   make(map[string][]primitives.Slot),
 		now:     time.Now,
 	}
@@ -474,25 +472,36 @@ func (es *envelopeSync) expireExhaustedPages() {
 
 // processResponse verifies expected envelopes (block/bid binding, aggregate BLS, local block
 // hash against the bid) and holds them blinded for persistence at import.
-func (es *envelopeSync) processResponse(pid peer.ID, envs []*ethpb.SignedExecutionPayloadEnvelope) {
+func (es *envelopeSync) processResponse(pid peer.ID, envs []interfaces.ROSignedExecutionPayloadEnvelope) {
 	type candidate struct {
-		env  *ethpb.SignedExecutionPayloadEnvelope
-		exp  *envelopeExpectation
-		slot primitives.Slot
+		signed  interfaces.ROSignedExecutionPayloadEnvelope
+		env     interfaces.ROExecutionPayloadEnvelope
+		payload *enginev1.ExecutionPayloadGloas
+		exp     *envelopeExpectation
+		slot    primitives.Slot
 	}
 	cands := make([]candidate, 0, len(envs))
-	for _, env := range envs {
+	for _, signed := range envs {
 		// The RPC helper rejects structurally invalid envelopes before they get here.
-		if env == nil || env.Message == nil || env.Message.Payload == nil || env.Message.ExecutionRequests == nil {
+		env, err := signed.Envelope()
+		if err != nil {
 			continue
 		}
-		slot := env.Message.Payload.SlotNumber
+		ex, err := env.Execution()
+		if err != nil {
+			continue
+		}
+		payload, ok := ex.Proto().(*enginev1.ExecutionPayloadGloas)
+		if !ok {
+			continue
+		}
+		slot := env.Slot()
 		exp, ok := es.pending[slot]
 		if !ok {
 			// Peers legitimately serve every canonical envelope in range; ignore unexpected slots.
 			continue
 		}
-		cands = append(cands, candidate{env: env, exp: exp, slot: slot})
+		cands = append(cands, candidate{signed: signed, env: env, payload: payload, exp: exp, slot: slot})
 	}
 	if len(cands) == 0 {
 		return
@@ -504,7 +513,13 @@ func (es *envelopeSync) processResponse(pid peer.ID, envs []*ethpb.SignedExecuti
 			es.cfg.downscore(pid, "invalid ExecutionPayloadEnvelope batch rpc response", err)
 			return
 		}
-		sb, err := es.cfg.verifier.signatureBatch(c.env, c.exp)
+		if c.signed.Version() >= version.Heze {
+			if err := heze.VerifyOmissionClaimsRoot(c.env, c.exp.bid); err != nil {
+				es.cfg.downscore(pid, "invalid ExecutionPayloadEnvelope batch rpc response", errors.Wrap(errInvalidEnvelopeResponse, err.Error()))
+				return
+			}
+		}
+		sb, err := es.cfg.verifier.signatureBatch(c.signed, c.exp)
 		if err != nil {
 			// A domain/signing-root failure is local, not a peer offense.
 			log.WithError(err).WithField("slot", c.slot).Debug("Could not build envelope signature batch")
@@ -524,7 +539,7 @@ func (es *envelopeSync) processResponse(pid peer.ID, envs []*ethpb.SignedExecuti
 
 	for _, c := range cands {
 		parentRoot := c.exp.block.Block().ParentRoot()
-		computed, err := executionBlockHashGloas(c.env.Message.Payload, c.env.Message.ExecutionRequests, parentRoot)
+		computed, err := executionBlockHashGloas(c.payload, c.env.ExecutionRequests(), parentRoot)
 		if err != nil {
 			// A decode failure or a mismatch below is a peer offense; the slot stays unresolved.
 			es.cfg.downscore(pid, "undecodable ExecutionPayloadEnvelope payload", errors.Wrap(errInvalidEnvelopeResponse, err.Error()))
@@ -535,8 +550,13 @@ func (es *envelopeSync) processResponse(pid peer.ID, envs []*ethpb.SignedExecuti
 				"computed block hash=%#x, bid block hash=%#x", computed, c.exp.bid.BlockHash()))
 			continue
 		}
+		blinded, err := kv.BlindEnvelope(c.signed)
+		if err != nil {
+			log.WithError(err).WithField("slot", c.slot).Debug("Could not blind backfilled envelope")
+			continue
+		}
 		delete(es.pending, c.slot)
-		es.held[c.slot] = kv.BlindEnvelope(c.env)
+		es.held[c.slot] = blinded
 		envelopeVerifiedCount.Inc()
 	}
 }
@@ -587,7 +607,11 @@ func (es *envelopeSync) finalize(ctx context.Context, db BeaconDB, lowRoot [32]b
 		if outcome == iface.EnvelopeSaveConflict {
 			// The stored envelope came from an already verified save path; keep it.
 			envelopeConflictsKept.Inc()
-			envelopeSkipLogger.WithField("slot", slot).WithField("blockRoot", bytesutil.Trunc(h.Message.BeaconBlockRoot)).
+			var blockRoot [32]byte
+			if e, err := h.Envelope(); err == nil {
+				blockRoot = e.BeaconBlockRoot()
+			}
+			envelopeSkipLogger.WithField("slot", slot).WithField("blockRoot", bytesutil.Trunc(blockRoot[:])).
 				Warn("Backfilled envelope conflicts with stored envelope; kept existing")
 		}
 	}
@@ -621,7 +645,7 @@ func (es *envelopeSync) boundaryChildWithRetries(ctx context.Context, db BeaconD
 	return nil
 }
 
-func (es *envelopeSync) saveWithRetries(ctx context.Context, db BeaconDB, env *ethpb.SignedBlindedExecutionPayloadEnvelope) (iface.EnvelopeSaveOutcome, error) {
+func (es *envelopeSync) saveWithRetries(ctx context.Context, db BeaconDB, env interfaces.ROSignedBlindedExecutionPayloadEnvelope) (iface.EnvelopeSaveOutcome, error) {
 	var outcome iface.EnvelopeSaveOutcome
 	var err error
 	for i := 0; i < envelopeLocalRetries; i++ {

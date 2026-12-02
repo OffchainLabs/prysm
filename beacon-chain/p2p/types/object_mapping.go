@@ -48,6 +48,8 @@ var (
 	DataColumnSidecarMap map[[4]byte]func() (ssz.Unmarshaler, error)
 	// ExecutionPayloadBidMap maps the fork-version to the underlying signed execution payload bid type.
 	ExecutionPayloadBidMap map[[4]byte]func() (ssz.Unmarshaler, error)
+	// ExecutionPayloadEnvelopeMap maps the fork-version to the underlying signed execution payload envelope type.
+	ExecutionPayloadEnvelopeMap map[[4]byte]func() (ssz.Unmarshaler, error)
 )
 
 // InitializeDataMaps initializes all the relevant object maps. This function is called to
@@ -300,6 +302,14 @@ func InitializeDataMaps() {
 		},
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (ssz.Unmarshaler, error) {
 			return &ethpb.SignedExecutionPayloadBidHeze{}, nil
+		},
+	}
+	ExecutionPayloadEnvelopeMap = map[[4]byte]func() (ssz.Unmarshaler, error){
+		bytesutil.ToBytes4(params.BeaconConfig().GloasForkVersion): func() (ssz.Unmarshaler, error) {
+			return &ethpb.SignedExecutionPayloadEnvelope{}, nil
+		},
+		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (ssz.Unmarshaler, error) {
+			return &ethpb.SignedExecutionPayloadEnvelopeHeze{}, nil
 		},
 	}
 }

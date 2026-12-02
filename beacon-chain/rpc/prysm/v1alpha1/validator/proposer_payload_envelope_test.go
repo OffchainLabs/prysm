@@ -147,9 +147,8 @@ func TestPublishExecutionPayloadEnvelope_PreFork(t *testing.T) {
 		Envelope: &ethpb.GenericSignedExecutionPayloadEnvelope_Contents{
 			Contents: &ethpb.SignedExecutionPayloadEnvelopeContents{
 				SignedExecutionPayloadEnvelope: &ethpb.SignedExecutionPayloadEnvelope{
-					Message: &ethpb.ExecutionPayloadEnvelope{
-						Payload: &enginev1.ExecutionPayloadGloas{SlotNumber: 0}, // epoch 0, before GloasForkEpoch 10
-					},
+					Message:   testEnvelope(0), // epoch 0, before GloasForkEpoch 10
+					Signature: make([]byte, 96),
 				},
 			},
 		},
@@ -185,12 +184,7 @@ func TestPublishExecutionPayloadEnvelope_StatelessContents_RejectsBadProofs(t *t
 	flatProofs[0] = bytes.Repeat([]byte{0xff}, 48)
 
 	signed := &ethpb.SignedExecutionPayloadEnvelope{
-		Message: &ethpb.ExecutionPayloadEnvelope{
-			Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: 1},
-			ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
-			BeaconBlockRoot:       make([]byte, 32),
-			ParentBeaconBlockRoot: make([]byte, 32),
-		},
+		Message:   testEnvelope(1),
 		Signature: make([]byte, 96),
 	}
 
@@ -341,6 +335,67 @@ func TestPublishExecutionPayloadEnvelope_SignedEnvelopeArm(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, resp)
 		require.Equal(t, true, broadcaster.BroadcastCalled.Load())
+		waitForEnvelopeImport(t, receiver)
+		require.Equal(t, int32(1), receiver.calls.Load())
+	})
+}
+
+func TestExecutionPayloadEnvelope_Heze(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	cfg.HezeForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	envelope := testEnvelope(1)
+	claims := []*enginev1.OmissionClaim{{TransactionHash: bytes.Repeat([]byte{0x0c}, 32), EvaluationIndex: 3}}
+	hezeEnvelope := consensusblocks.ExecutionPayloadEnvelopeHezeFromGloas(envelope, claims)
+	signed, err := consensusblocks.WrappedROSignedExecutionPayloadEnvelopeHeze(&ethpb.SignedExecutionPayloadEnvelopeHeze{
+		Message:   hezeEnvelope,
+		Signature: make([]byte, 96),
+	})
+	require.NoError(t, err)
+
+	t.Run("gRPC get rejects Heze", func(t *testing.T) {
+		vs := &Server{ExecutionPayloadEnvelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+		vs.ExecutionPayloadEnvelopeCache.Set(&cache.ExecutionPayloadContents{EnvelopeHeze: hezeEnvelope})
+		_, err := vs.GetExecutionPayloadEnvelopeV2(t.Context(), &ethpb.ExecutionPayloadEnvelopeRequest{Slot: 1})
+		require.ErrorIs(t, err, errHezeEnvelopeNotSupported)
+	})
+
+	t.Run("gRPC publish rejects Heze", func(t *testing.T) {
+		vs := &Server{ExecutionPayloadEnvelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+		vs.ExecutionPayloadEnvelopeCache.Set(&cache.ExecutionPayloadContents{EnvelopeHeze: hezeEnvelope})
+		_, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), &ethpb.GenericSignedExecutionPayloadEnvelope{
+			Envelope: &ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelope{SignedEnvelope: &ethpb.SignedExecutionPayloadEnvelope{Message: envelope, Signature: make([]byte, 96)}},
+		})
+		require.ErrorIs(t, err, errHezeEnvelopeNotSupported)
+	})
+
+	t.Run("bare publish rejects other omission claims", func(t *testing.T) {
+		vs := &Server{ExecutionPayloadEnvelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+		vs.ExecutionPayloadEnvelopeCache.Set(&cache.ExecutionPayloadContents{
+			EnvelopeHeze: consensusblocks.ExecutionPayloadEnvelopeHezeFromGloas(envelope, nil),
+		})
+		err := vs.PublishBareExecutionPayloadEnvelope(t.Context(), signed)
+		require.ErrorContains(t, "does not match submitted envelope", err)
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
+	})
+
+	t.Run("bare publish broadcasts the Heze envelope", func(t *testing.T) {
+		broadcaster := &mockp2p.MockBroadcaster{}
+		receiver := &mockExecutionPayloadEnvelopeReceiver{done: make(chan struct{})}
+		vs := &Server{
+			Ctx:                              t.Context(),
+			P2P:                              broadcaster,
+			ExecutionPayloadEnvelopeReceiver: receiver,
+			ExecutionPayloadEnvelopeCache:    cache.NewExecutionPayloadEnvelopeCache(),
+		}
+		vs.ExecutionPayloadEnvelopeCache.Set(&cache.ExecutionPayloadContents{EnvelopeHeze: hezeEnvelope})
+		require.NoError(t, vs.PublishBareExecutionPayloadEnvelope(t.Context(), signed))
+		require.Equal(t, 1, len(broadcaster.BroadcastMessages))
+		_, ok := broadcaster.BroadcastMessages[0].(*ethpb.SignedExecutionPayloadEnvelopeHeze)
+		require.Equal(t, true, ok)
 		waitForEnvelopeImport(t, receiver)
 		require.Equal(t, int32(1), receiver.calls.Load())
 	})

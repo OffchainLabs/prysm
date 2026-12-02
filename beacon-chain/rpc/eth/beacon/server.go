@@ -4,6 +4,8 @@
 package beacon
 
 import (
+	"context"
+
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	blockfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/block"
@@ -21,6 +23,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/sync"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 )
 
@@ -59,4 +62,7 @@ type Server struct {
 	AttestationStateFetcher    blockchain.AttestationStateFetcher
 	// PayloadEnvelopeVerifier runs gossip-level checks on published envelopes.
 	PayloadEnvelopeVerifier verification.NewExecutionPayloadEnvelopeVerifier
+	EnvelopePublisher       interface {
+		PublishBareExecutionPayloadEnvelope(context.Context, interfaces.ROSignedExecutionPayloadEnvelope) error
+	}
 }

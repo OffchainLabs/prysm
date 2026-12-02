@@ -84,6 +84,7 @@ func ExecutionPayloadBidHezeFromConsensus(b *eth.ExecutionPayloadBidHeze) *Execu
 		BlobKzgCommitments:    blobKzgCommitments,
 		ExecutionRequestsRoot: hexutil.Encode(b.ExecutionRequestsRoot),
 		InclusionListBits:     hexutil.Encode(b.InclusionListBits),
+		OmissionClaimsRoot:    hexutil.Encode(b.OmissionClaimsRoot),
 	}
 }
 
@@ -103,6 +104,7 @@ func ROExecutionPayloadBidHezeFromConsensus(b interfaces.ROExecutionPayloadBid) 
 		blobKzgCommitments = append(blobKzgCommitments, hexutil.Encode(commitment))
 	}
 	erRoot := b.ExecutionRequestsRoot()
+	omissionClaimsRoot := b.OmissionClaimsRoot()
 	return &ExecutionPayloadBidHeze{
 		ParentBlockHash:       hexutil.Encode(pbh[:]),
 		ParentBlockRoot:       hexutil.Encode(pbr[:]),
@@ -117,6 +119,7 @@ func ROExecutionPayloadBidHezeFromConsensus(b interfaces.ROExecutionPayloadBid) 
 		BlobKzgCommitments:    blobKzgCommitments,
 		ExecutionRequestsRoot: hexutil.Encode(erRoot[:]),
 		InclusionListBits:     hexutil.Encode(b.InclusionListBits()),
+		OmissionClaimsRoot:    hexutil.Encode(omissionClaimsRoot[:]),
 	}
 }
 
@@ -393,6 +396,10 @@ func (b *ExecutionPayloadBidHeze) ToConsensus() (*eth.ExecutionPayloadBidHeze, e
 	if err != nil {
 		return nil, server.NewDecodeError(err, "InclusionListBits")
 	}
+	omissionClaimsRoot, err := bytesutil.DecodeHexWithLength(b.OmissionClaimsRoot, fieldparams.RootLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "OmissionClaimsRoot")
+	}
 	return &eth.ExecutionPayloadBidHeze{
 		ParentBlockHash:       parentBlockHash,
 		ParentBlockRoot:       parentBlockRoot,
@@ -407,5 +414,6 @@ func (b *ExecutionPayloadBidHeze) ToConsensus() (*eth.ExecutionPayloadBidHeze, e
 		BlobKzgCommitments:    blobKzgCommitments,
 		ExecutionRequestsRoot: executionRequestsRoot,
 		InclusionListBits:     inclusionListBits,
+		OmissionClaimsRoot:    omissionClaimsRoot,
 	}, nil
 }

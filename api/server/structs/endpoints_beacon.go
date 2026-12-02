@@ -338,10 +338,11 @@ type GetBlobsResponse struct {
 }
 
 type GetExecutionPayloadEnvelopeResponse struct {
-	Version             string                          `json:"version"`
-	ExecutionOptimistic bool                            `json:"execution_optimistic"`
-	Finalized           bool                            `json:"finalized"`
-	Data                *SignedExecutionPayloadEnvelope `json:"data"`
+	Version             string `json:"version"`
+	ExecutionOptimistic bool   `json:"execution_optimistic"`
+	Finalized           bool   `json:"finalized"`
+	// Data = *SignedExecutionPayloadEnvelope OR *SignedExecutionPayloadEnvelopeHeze.
+	Data any `json:"data"`
 }
 
 type SSZQueryRequest struct {

@@ -16,6 +16,7 @@ type ExecutionPayloadBidHeze struct {
 	BlobKzgCommitments    []string `json:"blob_kzg_commitments"`
 	ExecutionRequestsRoot string   `json:"execution_requests_root"`
 	InclusionListBits     string   `json:"inclusion_list_bits"`
+	OmissionClaimsRoot    string   `json:"omission_claims_root"`
 }
 
 type SignedExecutionPayloadBidHeze struct {
@@ -155,4 +156,28 @@ type PublishInclusionListRequest struct {
 type InclusionListEvent struct {
 	Version string               `json:"version"`
 	Data    *SignedInclusionList `json:"data"`
+}
+
+// OmissionClaim is the JSON form of an omission claim (EIP-7805).
+type OmissionClaim struct {
+	TransactionHash string `json:"transaction_hash"`
+	EvaluationIndex string `json:"evaluation_index"`
+}
+
+// ExecutionPayloadEnvelopeHeze is the Heze envelope: the Gloas envelope fields and the omission claims.
+type ExecutionPayloadEnvelopeHeze struct {
+	ExecutionPayloadEnvelope
+	OmissionClaims []*OmissionClaim `json:"omission_claims"`
+}
+
+// SignedExecutionPayloadEnvelopeHeze is a signed Heze envelope.
+type SignedExecutionPayloadEnvelopeHeze struct {
+	Message   *ExecutionPayloadEnvelopeHeze `json:"message"`
+	Signature string                        `json:"signature"`
+}
+
+// GetValidatorExecutionPayloadEnvelopeHezeResponse is the validator envelope response from Heze.
+type GetValidatorExecutionPayloadEnvelopeHezeResponse struct {
+	Version string                        `json:"version"`
+	Data    *ExecutionPayloadEnvelopeHeze `json:"data"`
 }

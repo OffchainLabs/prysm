@@ -12,10 +12,12 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	blockchainTesting "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	rewardtesting "github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/rewards/testing"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
@@ -336,14 +338,10 @@ func TestExecutionPayloadEnvelope_SSZ(t *testing.T) {
 	cfg.GloasForkEpoch = 0
 	params.OverrideBeaconConfig(cfg)
 
-	ctrl := gomock.NewController(t)
 	envelope := testEnvelope()
-	v1alpha1Server := mock2.NewMockBeaconNodeValidatorServer(ctrl)
-	v1alpha1Server.EXPECT().GetExecutionPayloadEnvelopeV2(gomock.Any(), gomock.Any()).Return(
-		&eth.ExecutionPayloadEnvelopeResponse{Envelope: envelope}, nil,
-	)
-
-	server := &Server{V1Alpha1Server: v1alpha1Server}
+	envelopeCache := cache.NewExecutionPayloadEnvelopeCache()
+	envelopeCache.Set(&cache.ExecutionPayloadContents{Envelope: envelope})
+	server := &Server{ExecutionPayloadEnvelopeCache: envelopeCache}
 	bbrHex := hexutil.Encode(envelope.BeaconBlockRoot)
 	request := httptest.NewRequest(http.MethodGet, "http://foo.example/eth/v1/validator/execution_payload_envelope/1/"+bbrHex, nil)
 	request.SetPathValue("slot", "1")
@@ -371,14 +369,10 @@ func TestExecutionPayloadEnvelope_BeaconBlockRootMismatch(t *testing.T) {
 	cfg.GloasForkEpoch = 0
 	params.OverrideBeaconConfig(cfg)
 
-	ctrl := gomock.NewController(t)
 	envelope := testEnvelope()
-	v1alpha1Server := mock2.NewMockBeaconNodeValidatorServer(ctrl)
-	v1alpha1Server.EXPECT().GetExecutionPayloadEnvelopeV2(gomock.Any(), gomock.Any()).Return(
-		&eth.ExecutionPayloadEnvelopeResponse{Envelope: envelope}, nil,
-	)
-
-	server := &Server{V1Alpha1Server: v1alpha1Server}
+	envelopeCache := cache.NewExecutionPayloadEnvelopeCache()
+	envelopeCache.Set(&cache.ExecutionPayloadContents{Envelope: envelope})
+	server := &Server{ExecutionPayloadEnvelopeCache: envelopeCache}
 	requested := make([]byte, 32)
 	requested[0] = 1 // differs from the cached envelope's zero root
 	bbrHex := hexutil.Encode(requested)
@@ -390,6 +384,53 @@ func TestExecutionPayloadEnvelope_BeaconBlockRootMismatch(t *testing.T) {
 	server.ExecutionPayloadEnvelope(writer, request)
 	assert.Equal(t, http.StatusNotFound, writer.Code)
 	assert.StringContains(t, "does not match", writer.Body.String())
+}
+
+func TestExecutionPayloadEnvelope_Heze(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	cfg.HezeForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	envelope := consensusblocks.ExecutionPayloadEnvelopeHezeFromGloas(testEnvelope(), []*enginev1.OmissionClaim{
+		{TransactionHash: bytes.Repeat([]byte{0x0c}, 32), EvaluationIndex: 3},
+	})
+	envelopeCache := cache.NewExecutionPayloadEnvelopeCache()
+	envelopeCache.Set(&cache.ExecutionPayloadContents{EnvelopeHeze: envelope})
+	server := &Server{ExecutionPayloadEnvelopeCache: envelopeCache}
+	get := func(root []byte) *httptest.ResponseRecorder {
+		bbrHex := hexutil.Encode(root)
+		request := httptest.NewRequest(http.MethodGet, "http://foo.example/eth/v1/validator/execution_payload_envelope/1/"+bbrHex, nil)
+		request.SetPathValue("slot", "1")
+		request.SetPathValue("beacon_block_root", bbrHex)
+		request.Header.Set("Accept", "application/octet-stream")
+		writer := httptest.NewRecorder()
+		writer.Body = &bytes.Buffer{}
+		server.ExecutionPayloadEnvelope(writer, request)
+		return writer
+	}
+
+	t.Run("cached envelope", func(t *testing.T) {
+		writer := get(envelope.BeaconBlockRoot)
+		require.Equal(t, http.StatusOK, writer.Code)
+		assert.Equal(t, version.String(version.Heze), writer.Header().Get("Eth-Consensus-Version"))
+		decoded := &eth.ExecutionPayloadEnvelopeHeze{}
+		require.NoError(t, decoded.UnmarshalSSZ(writer.Body.Bytes()))
+		wantHTR, err := envelope.HashTreeRoot()
+		require.NoError(t, err)
+		gotHTR, err := decoded.HashTreeRoot()
+		require.NoError(t, err)
+		assert.Equal(t, wantHTR, gotHTR)
+	})
+
+	t.Run("beacon block root mismatch", func(t *testing.T) {
+		requested := make([]byte, 32)
+		requested[0] = 1
+		writer := get(requested)
+		assert.Equal(t, http.StatusNotFound, writer.Code)
+		assert.StringContains(t, "does not match", writer.Body.String())
+	})
 }
 
 func TestProduceBlockV4_SSZ_IncludePayloadFalse(t *testing.T) {

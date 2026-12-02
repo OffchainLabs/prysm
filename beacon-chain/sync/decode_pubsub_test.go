@@ -16,6 +16,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/wrapper"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -331,4 +332,30 @@ func TestExtractDataTypeFromTypeMapInvalid(t *testing.T) {
 	require.ErrorIs(t, err, errInvalidDigest)
 	_, err = extractDataTypeFromTypeMap(types.AttestationMap, []byte{0x00, 0x01}, chain)
 	require.ErrorIs(t, err, errInvalidDigest)
+}
+
+func TestExtractValidDataTypeFromTopic_ExecutionPayloadEnvelope(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.FuluForkEpoch, cfg.GloasForkEpoch, cfg.HezeForkEpoch = 0, 1, 2
+	cfg.InitializeForkSchedule()
+	params.OverrideBeaconConfig(cfg)
+	types.InitializeDataMaps()
+	clock := startup.NewClock(time.Now(), [32]byte{})
+
+	for _, tc := range []struct {
+		name  string
+		epoch primitives.Epoch
+		want  any
+	}{
+		{name: "gloas", epoch: 1, want: &ethpb.SignedExecutionPayloadEnvelope{}},
+		{name: "heze", epoch: 2, want: &ethpb.SignedExecutionPayloadEnvelopeHeze{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			digest := params.ForkDigest(tc.epoch)
+			got, err := extractValidDataTypeFromTopic(p2p.ExecutionPayloadEnvelopeTopicFormat, digest[:], clock)
+			require.NoError(t, err)
+			require.Equal(t, reflect.TypeOf(tc.want), reflect.TypeOf(got))
+		})
+	}
 }

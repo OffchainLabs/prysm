@@ -159,6 +159,10 @@ func (p *executionPayloadEnvelope) BlockHash() [field_params.RootLength]byte {
 	return [field_params.RootLength]byte(p.p.Payload.BlockHash)
 }
 
+func (p *executionPayloadEnvelope) ParentBlockHash() [field_params.RootLength]byte {
+	return [field_params.RootLength]byte(p.p.Payload.ParentHash)
+}
+
 type blindedExecutionPayloadEnvelope struct {
 	p *ethpb.BlindedExecutionPayloadEnvelope
 }
@@ -224,6 +228,10 @@ func (p *blindedExecutionPayloadEnvelope) Slot() primitives.Slot {
 
 func (p *blindedExecutionPayloadEnvelope) BlockHash() [field_params.RootLength]byte {
 	return [field_params.RootLength]byte(p.p.BlockHash)
+}
+
+func (p *blindedExecutionPayloadEnvelope) ParentBlockHash() [field_params.RootLength]byte {
+	return [field_params.RootLength]byte(p.p.ParentBlockHash)
 }
 
 // Parent slot fullness is committed by the child bid, not recorded in the parent itself.

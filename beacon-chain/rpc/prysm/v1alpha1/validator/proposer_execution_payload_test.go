@@ -358,11 +358,19 @@ func TestServer_getLocalPayloadFromEngine_HezeInclusionListTransactions(t *testi
 	v5, err := engine.FetchedAttributes.PbV5()
 	require.NoError(t, err)
 	// only_timely=False keeps the late list, and the list of another dependent root is not used.
-	want := [][]byte{{byte(p.committee[0]), 1}, {byte(p.committee[1]), 1}}
-	if p.committee[1] < p.committee[0] {
-		want[0], want[1] = want[1], want[0]
+	// The lists are in committee order, and a member can fill more than one committee position.
+	want := map[primitives.ValidatorIndex][][]byte{
+		p.committee[0]: {{byte(p.committee[0]), 1}},
+		p.committee[1]: {{byte(p.committee[1]), 1}},
 	}
-	require.DeepEqual(t, want, v5.InclusionListTransactions)
+	require.Equal(t, len(p.committee), len(v5.InclusionLists))
+	for i, il := range v5.InclusionLists {
+		w := want[p.committee[i]]
+		require.Equal(t, len(w), len(il.Transactions))
+		if len(w) > 0 {
+			require.DeepEqual(t, w, il.Transactions)
+		}
+	}
 }
 
 func TestServer_applyParentExecutionPayloadToHead_PreGloas(t *testing.T) {

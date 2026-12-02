@@ -69,6 +69,10 @@ func (m *mockEnvelopeVerifier) VerifyPayloadHash(_ interfaces.ROExecutionPayload
 func (m *mockEnvelopeVerifier) VerifyExecutionRequestsRoot(_ interfaces.ROExecutionPayloadBid) error {
 	return m.errExecutionRequests
 }
+
+func (m *mockEnvelopeVerifier) VerifyOmissionClaimsRoot(_ interfaces.ROExecutionPayloadBid) error {
+	return nil
+}
 func (*mockEnvelopeVerifier) VerifyExecutionRequestsLimits() error { return nil }
 func (*mockEnvelopeVerifier) VerifyWithdrawalsLimit() error        { return nil }
 func (*mockEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ uint64, _ bool) error {
@@ -154,7 +158,9 @@ func TestGetExecutionPayloadEnvelope_AcceptsSlotID(t *testing.T) {
 		},
 		Signature: bytesutil.PadTo([]byte("sig"), 96),
 	}
-	require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(ctx, env))
+	wrapped, err := consensusblocks.WrappedROSignedExecutionPayloadEnvelope(env)
+	require.NoError(t, err)
+	require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(ctx, wrapped))
 
 	reconstructor := &executiontesting.EngineClient{
 		ExecutionPayloadByBlockHash: map[[32]byte]*enginev1.ExecutionPayload{

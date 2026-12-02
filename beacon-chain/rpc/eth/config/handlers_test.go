@@ -248,7 +248,7 @@ func TestGetSpec(t *testing.T) {
 	require.NoError(t, json.Unmarshal(writer.Body.Bytes(), &resp))
 	data, ok := resp.Data.(map[string]any)
 	require.Equal(t, true, ok)
-	assert.Equal(t, 227, len(data))
+	assert.Equal(t, 228, len(data))
 	for k, v := range data {
 		t.Run(k, func(t *testing.T) {
 			switch k {
@@ -727,9 +727,11 @@ func TestGetSpec(t *testing.T) {
 			case "INCLUSION_LIST_COMMITTEE_SIZE":
 				assert.Equal(t, "16", v)
 			case "MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE":
-				assert.Equal(t, "196934", v)
+				assert.Equal(t, "196966", v)
 			case "MAX_SIGNED_INCLUSION_LIST_SIZE":
 				assert.Equal(t, "41112", v)
+			case "MAX_OMISSION_CLAIMS":
+				assert.Equal(t, "4096", v)
 			default:
 				t.Errorf("Incorrect key: %s", k)
 			}

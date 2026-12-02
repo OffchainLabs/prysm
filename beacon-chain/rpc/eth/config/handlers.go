@@ -203,6 +203,7 @@ func prepareConfigSpec() (map[string]any, error) {
 	// Heze presets from fieldparams.
 	data["INCLUSION_LIST_COMMITTEE_SIZE"] = convertValueForJSON(reflect.ValueOf(uint64(fieldparams.InclusionListCommitteeSize)), "INCLUSION_LIST_COMMITTEE_SIZE")
 	data["MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE"] = convertValueForJSON(reflect.ValueOf(uint64(fieldparams.MaxSignedExecutionPayloadBidSizeHeze)), "MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE")
+	data["MAX_OMISSION_CLAIMS"] = convertValueForJSON(reflect.ValueOf(uint64(fieldparams.MaxOmissionClaims)), "MAX_OMISSION_CLAIMS")
 	data["MAX_SIGNED_INCLUSION_LIST_SIZE"] = convertValueForJSON(reflect.ValueOf(uint64(fieldparams.MaxSignedInclusionListSize)), "MAX_SIGNED_INCLUSION_LIST_SIZE")
 
 	return data, nil

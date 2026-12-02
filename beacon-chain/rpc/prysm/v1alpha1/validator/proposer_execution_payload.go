@@ -149,15 +149,23 @@ func (vs *Server) getLocalPayloadFromEngine(
 		if err != nil {
 			return nil, err
 		}
+		lists, err := ils.InclusionLists(ctx)
+		if err != nil {
+			return nil, err
+		}
+		inclusionLists := make([]*enginev1.InclusionListTransactions, len(lists))
+		for i, txs := range lists {
+			inclusionLists[i] = &enginev1.InclusionListTransactions{Transactions: txs}
+		}
 		attr, err = payloadattribute.New(&enginev1.PayloadAttributesV5{
-			Timestamp:                 uint64(t.Unix()),
-			PrevRandao:                random,
-			SuggestedFeeRecipient:     val.FeeRecipient[:],
-			Withdrawals:               withdrawals,
-			ParentBeaconBlockRoot:     parentRoot[:],
-			SlotNumber:                uint64(slot),
-			TargetGasLimit:            val.GasLimitOr(parentGasLimit),
-			InclusionListTransactions: ils.Transactions(),
+			Timestamp:             uint64(t.Unix()),
+			PrevRandao:            random,
+			SuggestedFeeRecipient: val.FeeRecipient[:],
+			Withdrawals:           withdrawals,
+			ParentBeaconBlockRoot: parentRoot[:],
+			SlotNumber:            uint64(slot),
+			TargetGasLimit:        val.GasLimitOr(parentGasLimit),
+			InclusionLists:        inclusionLists,
 		})
 		if err != nil {
 			return nil, err
@@ -334,7 +342,11 @@ func (vs *Server) applyParentExecutionPayloadToHead(ctx context.Context, head st
 	if err != nil {
 		return errors.Wrap(err, "could not get parent execution payload envelope")
 	}
-	if err := coregloas.ApplyParentExecutionPayload(ctx, head, envelope.Message.ExecutionRequests); err != nil {
+	env, err := envelope.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "could not get parent execution payload envelope")
+	}
+	if err := coregloas.ApplyParentExecutionPayload(ctx, head, env.ExecutionRequests()); err != nil {
 		return errors.Wrap(err, "could not apply parent execution payload")
 	}
 	return nil

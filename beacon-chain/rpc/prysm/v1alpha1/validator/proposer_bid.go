@@ -25,6 +25,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/io/logs"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
@@ -90,7 +91,7 @@ func (vs *Server) setExecutionPayloadBid(
 		return bidSourceSelfBuild, errors.Wrap(err, "could not create execution payload bid")
 	}
 
-	ro, err := vs.signedSelfBuildBid(ctx, head, bid)
+	ro, err := vs.signedSelfBuildBid(ctx, head, bid, local.OmissionClaims)
 	if err != nil {
 		return bidSourceSelfBuild, errors.Wrap(err, "could not wrap signed execution payload bid")
 	}
@@ -603,8 +604,9 @@ func (vs *Server) cachedP2PBid(ctx context.Context, head state.ReadOnlyBeaconSta
 	return cached
 }
 
-// signedSelfBuildBid signs the self-build bid with the G2 point at infinity; at Heze it is a Heze bid with the local inclusion list bits.
-func (vs *Server) signedSelfBuildBid(ctx context.Context, head state.ReadOnlyBeaconState, bid *ethpb.ExecutionPayloadBid) (interfaces.ROSignedExecutionPayloadBid, error) {
+// signedSelfBuildBid signs the self-build bid with the G2 point at infinity. At Heze it is a Heze bid with the local inclusion list bits
+// and the root of the omission claims from engine_getPayloadV7.
+func (vs *Server) signedSelfBuildBid(ctx context.Context, head state.ReadOnlyBeaconState, bid *ethpb.ExecutionPayloadBid, omissionClaims []*enginev1.OmissionClaim) (interfaces.ROSignedExecutionPayloadBid, error) {
 	if slots.ToEpoch(bid.Slot) < params.BeaconConfig().HezeForkEpoch {
 		return consensusblocks.WrappedROSignedExecutionPayloadBid(&ethpb.SignedExecutionPayloadBid{
 			Message:   bid,
@@ -623,8 +625,12 @@ func (vs *Server) signedSelfBuildBid(ctx context.Context, head state.ReadOnlyBea
 	if err != nil {
 		return nil, err
 	}
+	omissionClaimsRoot, err := consensusblocks.OmissionClaimsRoot(omissionClaims)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not compute omission claims root")
+	}
 	return consensusblocks.WrappedROSignedExecutionPayloadBidHeze(&ethpb.SignedExecutionPayloadBidHeze{
-		Message:   consensusblocks.ExecutionPayloadBidHezeProto(ro, bits),
+		Message:   consensusblocks.ExecutionPayloadBidHezeProto(ro, bits, omissionClaimsRoot),
 		Signature: common.InfiniteSignature[:],
 	})
 }

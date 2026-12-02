@@ -105,6 +105,12 @@ func TestValidateExecutionPayloadEnvelope_ErrorPathsWithMock(t *testing.T) {
 			wantError: true,
 		},
 		{
+			name:      "omission claims root mismatch",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errOmissionClaimsRoot: errors.New("omission claims root mismatch")},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
 			name:      "execution requests over limit",
 			verifier:  mockExecutionPayloadEnvelopeVerifier{errExecutionRequestsLimits: errors.New("too many builder deposit requests")},
 			result:    pubsub.ValidationReject,
@@ -247,7 +253,7 @@ func TestValidateExecutionPayloadEnvelope_GossipEvent(t *testing.T) {
 func TestExecutionPayloadEnvelopeSubscriber_WrongMessage(t *testing.T) {
 	s := &Service{cfg: &config{}}
 	err := s.executionPayloadEnvelopeSubscriber(context.Background(), &ethpb.BeaconBlock{})
-	require.ErrorIs(t, errWrongMessage, err)
+	require.ErrorContains(t, "could not wrap signed execution payload envelope", err)
 }
 
 func TestExecutionPayloadEnvelopeSubscriber_HappyPath(t *testing.T) {
@@ -271,6 +277,7 @@ type mockExecutionPayloadEnvelopeVerifier struct {
 	errBuilderValid            error
 	errPayloadHash             error
 	errExecutionRequestsLimits error
+	errOmissionClaimsRoot      error
 	errWithdrawalsLimit        error
 	errTransactionsLimit       error
 	errExecutionBlockHash      error
@@ -305,6 +312,10 @@ func (m *mockExecutionPayloadEnvelopeVerifier) VerifyPayloadHash(_ interfaces.RO
 
 func (m *mockExecutionPayloadEnvelopeVerifier) VerifyExecutionRequestsRoot(_ interfaces.ROExecutionPayloadBid) error {
 	return nil
+}
+
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyOmissionClaimsRoot(_ interfaces.ROExecutionPayloadBid) error {
+	return m.errOmissionClaimsRoot
 }
 
 func (m *mockExecutionPayloadEnvelopeVerifier) VerifyExecutionRequestsLimits() error {
@@ -374,6 +385,11 @@ func (r *recordingEnvelopeVerifier) VerifyExecutionRequestsRoot(_ interfaces.ROE
 	return nil
 }
 
+func (r *recordingEnvelopeVerifier) VerifyOmissionClaimsRoot(_ interfaces.ROExecutionPayloadBid) error {
+	r.recorded[verification.RequireOmissionClaimsRootValid] = true
+	return nil
+}
+
 func (r *recordingEnvelopeVerifier) VerifyExecutionRequestsLimits() error {
 	r.recorded[verification.RequireExecutionRequestsLimitsValid] = true
 	return nil
@@ -440,6 +456,12 @@ func setupExecutionPayloadEnvelopeService(t *testing.T, envelopeSlot, blockSlot 
 func newEnvelopeServiceForTest(t *testing.T, envelopeSlot, blockSlot primitives.Slot, saveBlockToDB bool) (*Service, *pubsub.Message, primitives.BuilderIndex, [32]byte) {
 	t.Helper()
 
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.FuluForkEpoch = 0
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
 	ctx := context.Background()
 	db := dbtest.SetupDB(t)
 	p := p2ptest.NewTestP2P(t)
@@ -451,7 +473,7 @@ func newEnvelopeServiceForTest(t *testing.T, envelopeSlot, blockSlot primitives.
 	stateGen := stategen.New(db, doublylinkedtree.New())
 	s := &Service{
 		seenPayloadEnvelopeCache: lruwrpr.New(10),
-		pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope),
+		pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope),
 		cfg: &config{
 			p2p:               p,
 			initialSync:       &mockSync.Sync{},
@@ -508,6 +530,11 @@ func envelopeToPubsub(t *testing.T, s *Service, p p2p.P2P, env *ethpb.SignedExec
 }
 
 func TestQueuePendingPayloadEnvelope_SelfBuildInvalidSignature(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.FuluForkEpoch = 0
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
 	ctx := context.Background()
 	tests := []struct {
 		name       string
@@ -540,7 +567,7 @@ func TestQueuePendingPayloadEnvelope_SelfBuildInvalidSignature(t *testing.T) {
 
 			s := &Service{
 				seenPayloadEnvelopeCache: lruwrpr.New(10),
-				pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope),
+				pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope),
 				cfg: &config{
 					p2p:         p,
 					initialSync: &mockSync.Sync{},

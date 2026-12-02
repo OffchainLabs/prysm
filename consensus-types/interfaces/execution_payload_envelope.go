@@ -34,6 +34,7 @@ type ROBlindedExecutionPayloadEnvelope interface {
 	ParentBeaconBlockRoot() [field_params.RootLength]byte
 	Slot() primitives.Slot
 	BlockHash() [field_params.RootLength]byte
+	ParentBlockHash() [field_params.RootLength]byte
 	IsBlinded() bool
 	OmissionClaims() []*enginev1.OmissionClaim
 	IsNil() bool

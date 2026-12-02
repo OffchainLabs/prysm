@@ -284,6 +284,7 @@ func TestFetchPayloadEnvelope_ReceiveHasDeadline(t *testing.T) {
 				BlockHash:     make([]byte, fieldparams.RootLength),
 				SlotNumber:    1,
 			},
+			ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 			BeaconBlockRoot:       root[:],
 			ParentBeaconBlockRoot: make([]byte, fieldparams.RootLength),
 		},
@@ -294,7 +295,7 @@ func TestFetchPayloadEnvelope_ReceiveHasDeadline(t *testing.T) {
 	p2.SetStreamHandler(protocol, func(stream network.Stream) {
 		req := new(p2ptypes.ExecutionPayloadEnvelopesByRootReq)
 		require.NoError(t, p2.Encoding().DecodeWithMaxLength(stream, req))
-		require.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), envelope))
+		require.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), wrapTestEnvelope(t, envelope)))
 		require.NoError(t, stream.CloseWrite())
 	})
 

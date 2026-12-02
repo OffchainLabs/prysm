@@ -14,7 +14,6 @@ import (
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/io/logs"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
@@ -73,11 +72,16 @@ func (vs *Server) storeExecutionPayloadEnvelope(
 		}
 	}
 
-	vs.ExecutionPayloadEnvelopeCache.Set(&cache.ExecutionPayloadContents{
-		Envelope:       envelope,
+	contents := &cache.ExecutionPayloadContents{
 		DataColumns:    roSidecars,
 		PartialColumns: partialColumns,
-	})
+	}
+	if slots.ToEpoch(sBlk.Block().Slot()) >= params.BeaconConfig().HezeForkEpoch {
+		contents.EnvelopeHeze = consensusblocks.ExecutionPayloadEnvelopeHezeFromGloas(envelope, local.OmissionClaims)
+	} else {
+		contents.Envelope = envelope
+	}
+	vs.ExecutionPayloadEnvelopeCache.Set(contents)
 	return envelope, nil
 }
 
@@ -99,6 +103,10 @@ func extractExecutionPayloadGloas(local *consensusblocks.GetPayloadResponse) *en
 var errEnvelopeClientTooOld = status.Error(codes.FailedPrecondition,
 	"validator client is too old for this beacon node: Gloas execution payload envelopes require "+
 		"GetExecutionPayloadEnvelopeV2/PublishExecutionPayloadEnvelopeV2; upgrade the validator client")
+
+// errHezeEnvelopeNotSupported is returned for a Heze envelope: gRPC serves envelopes up to Gloas only.
+var errHezeEnvelopeNotSupported = status.Error(codes.Unimplemented,
+	"Heze execution payload envelopes are not supported over gRPC, use the beacon API")
 
 // GetExecutionPayloadEnvelope is the pre-ProgressiveTransactionList form of
 // GetExecutionPayloadEnvelopeV2 and always fails; see errEnvelopeClientTooOld.
@@ -128,8 +136,12 @@ func (vs *Server) GetExecutionPayloadEnvelopeV2(
 			"execution payload envelopes are not supported before Gloas fork (slot %d)", req.Slot)
 	}
 
+	if slots.ToEpoch(req.Slot) >= params.BeaconConfig().HezeForkEpoch {
+		return nil, errHezeEnvelopeNotSupported
+	}
+
 	contents, ok := vs.ExecutionPayloadEnvelopeCache.Contents()
-	if !ok || contents.Envelope.Payload.SlotNumber != req.Slot {
+	if !ok || contents.Envelope == nil || contents.Envelope.Payload.SlotNumber != req.Slot {
 		return nil, status.Errorf(codes.NotFound,
 			"execution payload envelope not found for slot %d", req.Slot)
 	}
@@ -156,29 +168,55 @@ func (vs *Server) PublishExecutionPayloadEnvelopeV2(
 ) (*emptypb.Empty, error) {
 	ctx, span := trace.StartSpan(ctx, "ProposerServer.PublishExecutionPayloadEnvelopeV2")
 	defer span.End()
-	start := time.Now()
 
-	signed, blobs, kzgProofs, err := vs.resolveEnvelopeToPublish(req)
+	roSigned, blobs, kzgProofs, err := vs.resolveEnvelopeToPublish(req)
 	if err != nil {
 		return nil, err
 	}
+	if err := vs.publishEnvelope(ctx, roSigned, blobs, kzgProofs); err != nil {
+		return nil, err
+	}
+	return &emptypb.Empty{}, nil
+}
 
-	envSlot := primitives.Slot(signed.Message.Payload.SlotNumber)
+// PublishBareExecutionPayloadEnvelope publishes a signed envelope that must match the cached one, whose
+// precomputed data columns it broadcasts. The beacon API uses it for the Heze envelope, which gRPC does not carry.
+func (vs *Server) PublishBareExecutionPayloadEnvelope(ctx context.Context, signed interfaces.ROSignedExecutionPayloadEnvelope) error {
+	ctx, span := trace.StartSpan(ctx, "ProposerServer.PublishBareExecutionPayloadEnvelope")
+	defer span.End()
+
+	if err := vs.matchCachedEnvelope(signed); err != nil {
+		return err
+	}
+	return vs.publishEnvelope(ctx, signed, nil, nil)
+}
+
+// publishEnvelope builds or reuses the data column sidecars, broadcasts them and the envelope, and imports both.
+func (vs *Server) publishEnvelope(ctx context.Context, roSigned interfaces.ROSignedExecutionPayloadEnvelope, blobs, kzgProofs [][]byte) error {
+	span := trace.FromContext(ctx)
+	start := time.Now()
+
+	msg, err := roSigned.Envelope()
+	if err != nil {
+		return status.Errorf(codes.InvalidArgument, "invalid execution payload envelope: %v", err)
+	}
+
+	envSlot := msg.Slot()
 	if slots.ToEpoch(envSlot) < params.BeaconConfig().GloasForkEpoch {
-		return nil, status.Errorf(codes.InvalidArgument,
+		return status.Errorf(codes.InvalidArgument,
 			"execution payload envelopes are not supported before Gloas fork (slot %d)", envSlot)
 	}
 
-	beaconBlockRoot := bytesutil.ToBytes32(signed.Message.BeaconBlockRoot)
+	beaconBlockRoot := msg.BeaconBlockRoot()
 	span.SetAttributes(
 		trace.StringAttribute("slot", fmt.Sprintf("%d", envSlot)),
-		trace.StringAttribute("builderIndex", fmt.Sprintf("%d", signed.Message.BuilderIndex)),
+		trace.StringAttribute("builderIndex", fmt.Sprintf("%d", msg.BuilderIndex())),
 		trace.StringAttribute("beaconBlockRoot", fmt.Sprintf("%#x", beaconBlockRoot[:8])),
 	)
 
 	log := log.WithFields(logrus.Fields{
 		"slot":            envSlot,
-		"builderIndex":    logs.BuilderIndexLabel(signed.Message.BuilderIndex),
+		"builderIndex":    logs.BuilderIndexLabel(msg.BuilderIndex()),
 		"beaconBlockRoot": fmt.Sprintf("%#x", beaconBlockRoot[:8]),
 	})
 	log.Debug("Publishing execution payload envelope")
@@ -187,19 +225,18 @@ func (vs *Server) PublishExecutionPayloadEnvelopeV2(
 	// the columns were built locally from the engine's own bundle, so verification is skipped.
 	var sidecars []consensusblocks.RODataColumn
 	var partialColumns []consensusblocks.PartialDataColumn
-	if cachedSidecars, cachedPartials, ok := vs.cachedDataColumns(signed.Message); ok {
+	envelopeRoot, err := envelopeMessageRoot(roSigned)
+	if err != nil {
+		return status.Errorf(codes.Internal, "could not hash submitted envelope: %v", err)
+	}
+	if cachedSidecars, cachedPartials, ok := vs.cachedDataColumns(envelopeRoot); ok {
 		sidecars = cachedSidecars
 		partialColumns = cachedPartials
 	} else if len(blobs) > 0 {
 		sidecars, partialColumns, err = vs.sidecarsFromContents(blobs, kzgProofs, envSlot, beaconBlockRoot)
 		if err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, "invalid execution payload envelope contents: %v", err)
+			return status.Errorf(codes.InvalidArgument, "invalid execution payload envelope contents: %v", err)
 		}
-	}
-
-	roSigned, err := consensusblocks.WrappedROSignedExecutionPayloadEnvelope(signed)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "could not wrap signed envelope: %v", err)
 	}
 
 	// Locally built or verified above, safe to upgrade.
@@ -217,8 +254,8 @@ func (vs *Server) PublishExecutionPayloadEnvelopeV2(
 		}
 	}
 
-	if err := vs.P2P.Broadcast(ctx, signed); err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to broadcast execution payload envelope: %v", err)
+	if err := vs.P2P.Broadcast(ctx, roSigned.Proto()); err != nil {
+		return status.Errorf(codes.Internal, "failed to broadcast execution payload envelope: %v", err)
 	}
 
 	// Import in the background so the reveal is not delayed past the PTC deadline.
@@ -226,7 +263,7 @@ func (vs *Server) PublishExecutionPayloadEnvelopeV2(
 
 	log.WithField("duration", time.Since(start)).Info("Published execution payload envelope")
 
-	return &emptypb.Empty{}, nil
+	return nil
 }
 
 // Sidecars first, the DA check needs them.
@@ -246,16 +283,12 @@ func (vs *Server) importPublishedEnvelope(log *logrus.Entry, sidecars []consensu
 
 // cachedDataColumns returns the precomputed data columns and partial columns when the published
 // envelope is the cached one, matched by envelope root so a same-slot candidate's columns are never reused.
-func (vs *Server) cachedDataColumns(envelope *ethpb.ExecutionPayloadEnvelope) ([]consensusblocks.RODataColumn, []consensusblocks.PartialDataColumn, bool) {
+func (vs *Server) cachedDataColumns(submittedRoot [32]byte) ([]consensusblocks.RODataColumn, []consensusblocks.PartialDataColumn, bool) {
 	cached, ok := vs.ExecutionPayloadEnvelopeCache.Contents()
-	if !ok || cached.Envelope == nil {
+	if !ok {
 		return nil, nil, false
 	}
-	cachedRoot, err := cached.Envelope.HashTreeRoot()
-	if err != nil {
-		return nil, nil, false
-	}
-	submittedRoot, err := envelope.HashTreeRoot()
+	cachedRoot, err := cachedEnvelopeRoot(cached)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -265,40 +298,80 @@ func (vs *Server) cachedDataColumns(envelope *ethpb.ExecutionPayloadEnvelope) ([
 	return cached.DataColumns, cached.PartialColumns, true
 }
 
-// resolveEnvelopeToPublish extracts the signed envelope plus any caller-supplied blobs. The stateful
+// resolveEnvelopeToPublish extracts the Gloas signed envelope plus any caller-supplied blobs. The stateful
 // signed_envelope arm must match the cached envelope so its precomputed data columns apply.
-func (vs *Server) resolveEnvelopeToPublish(req *ethpb.GenericSignedExecutionPayloadEnvelope) (*ethpb.SignedExecutionPayloadEnvelope, [][]byte, [][]byte, error) {
+func (vs *Server) resolveEnvelopeToPublish(req *ethpb.GenericSignedExecutionPayloadEnvelope) (interfaces.ROSignedExecutionPayloadEnvelope, [][]byte, [][]byte, error) {
+	var (
+		signed           interfaces.ROSignedExecutionPayloadEnvelope
+		blobs, kzgProofs [][]byte
+		err              error
+	)
+
 	switch {
 	case req.GetContents() != nil:
 		c := req.GetContents()
-		if c.SignedExecutionPayloadEnvelope == nil || c.SignedExecutionPayloadEnvelope.Message == nil ||
-			c.SignedExecutionPayloadEnvelope.Message.Payload == nil {
-			return nil, nil, nil, status.Error(codes.InvalidArgument, "signed envelope or payload cannot be nil")
-		}
-		return c.SignedExecutionPayloadEnvelope, c.Blobs, c.KzgProofs, nil
+		signed, err = consensusblocks.WrappedROSignedExecutionPayloadEnvelope(c.SignedExecutionPayloadEnvelope)
+		blobs, kzgProofs = c.Blobs, c.KzgProofs
 	case req.GetSignedEnvelope() != nil:
-		signed := req.GetSignedEnvelope()
-		if signed.Message == nil || signed.Message.Payload == nil {
-			return nil, nil, nil, status.Error(codes.InvalidArgument, "signed envelope or payload cannot be nil")
-		}
-		cached, ok := vs.ExecutionPayloadEnvelopeCache.Contents()
-		if !ok || cached.Envelope == nil {
-			return nil, nil, nil, status.Error(codes.FailedPrecondition, "envelope without blob data was submitted but the beacon node has no cached blobs and KZG proofs")
-		}
-		cachedRoot, err := cached.Envelope.HashTreeRoot()
-		if err != nil {
-			return nil, nil, nil, status.Errorf(codes.Internal, "could not hash cached envelope: %v", err)
-		}
-		submittedRoot, err := signed.Message.HashTreeRoot()
-		if err != nil {
-			return nil, nil, nil, status.Errorf(codes.Internal, "could not hash submitted envelope: %v", err)
-		}
-		if cachedRoot != submittedRoot {
-			return nil, nil, nil, status.Error(codes.InvalidArgument, "cached execution payload envelope does not match submitted envelope")
-		}
-		return signed, nil, nil, nil
+		signed, err = consensusblocks.WrappedROSignedExecutionPayloadEnvelope(req.GetSignedEnvelope())
 	default:
 		return nil, nil, nil, status.Error(codes.InvalidArgument, "generic signed execution payload envelope must set contents or signed_envelope")
+	}
+	if err != nil {
+		return nil, nil, nil, status.Error(codes.InvalidArgument, "signed envelope or payload cannot be nil")
+	}
+	env, err := signed.Envelope()
+	if err != nil {
+		return nil, nil, nil, status.Errorf(codes.InvalidArgument, "invalid execution payload envelope: %v", err)
+	}
+	if slots.ToEpoch(env.Slot()) >= params.BeaconConfig().HezeForkEpoch {
+		return nil, nil, nil, errHezeEnvelopeNotSupported
+	}
+	if req.GetSignedEnvelope() != nil {
+		if err := vs.matchCachedEnvelope(signed); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	return signed, blobs, kzgProofs, nil
+}
+
+// matchCachedEnvelope checks that the signed envelope is the cached one, so the cached blob data applies.
+func (vs *Server) matchCachedEnvelope(signed interfaces.ROSignedExecutionPayloadEnvelope) error {
+	cached, ok := vs.ExecutionPayloadEnvelopeCache.Contents()
+	if !ok {
+		return status.Error(codes.FailedPrecondition, "envelope without blob data was submitted but the beacon node has no cached blobs and KZG proofs")
+	}
+	cachedRoot, err := cachedEnvelopeRoot(cached)
+	if err != nil {
+		return status.Errorf(codes.Internal, "could not hash cached envelope: %v", err)
+	}
+	submittedRoot, err := envelopeMessageRoot(signed)
+	if err != nil {
+		return status.Errorf(codes.Internal, "could not hash submitted envelope: %v", err)
+	}
+	if cachedRoot != submittedRoot {
+		return status.Error(codes.InvalidArgument, "cached execution payload envelope does not match submitted envelope")
+	}
+	return nil
+}
+
+// cachedEnvelopeRoot returns the hash tree root of the cached envelope of either fork.
+func cachedEnvelopeRoot(cached *cache.ExecutionPayloadContents) ([32]byte, error) {
+	if cached.EnvelopeHeze != nil {
+		return cached.EnvelopeHeze.HashTreeRoot()
+	}
+	return cached.Envelope.HashTreeRoot()
+}
+
+// envelopeMessageRoot returns the hash tree root of the envelope message of either fork.
+func envelopeMessageRoot(signed interfaces.ROSignedExecutionPayloadEnvelope) ([32]byte, error) {
+	switch m := signed.Proto().(type) {
+	case *ethpb.SignedExecutionPayloadEnvelope:
+		return m.Message.HashTreeRoot()
+	case *ethpb.SignedExecutionPayloadEnvelopeHeze:
+		return m.Message.HashTreeRoot()
+	default:
+		return [32]byte{}, errors.Errorf("unexpected envelope type %T", m)
 	}
 }
 
@@ -385,5 +458,9 @@ func (vs *Server) setParentExecutionRequests(ctx context.Context, sBlk interface
 	if err != nil {
 		return errors.Wrap(err, "could not get parent execution payload envelope")
 	}
-	return sBlk.SetParentExecutionRequests(signedEnvelope.Message.ExecutionRequests)
+	env, err := signedEnvelope.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "could not get parent execution payload envelope")
+	}
+	return sBlk.SetParentExecutionRequests(env.ExecutionRequests())
 }

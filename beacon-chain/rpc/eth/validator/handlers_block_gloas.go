@@ -19,12 +19,11 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // ProduceBlockV4 requests a beacon node to produce a valid Gloas block.
@@ -229,7 +228,7 @@ func decodeBuilderConfig(w http.ResponseWriter, r *http.Request) (*eth.BuilderCo
 // ExecutionPayloadEnvelope returns the cached execution payload envelope for the VC to sign and
 // publish. Endpoint: GET /eth/v1/validator/execution_payload_envelopes/{slot}/{beacon_block_root}
 func (s *Server) ExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Request) {
-	ctx, span := trace.StartSpan(r.Context(), "validator.ExecutionPayloadEnvelope")
+	_, span := trace.StartSpan(r.Context(), "validator.ExecutionPayloadEnvelope")
 	defer span.End()
 
 	rawSlot := r.PathValue("slot")
@@ -253,35 +252,38 @@ func (s *Server) ExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	resp, err := s.V1Alpha1Server.GetExecutionPayloadEnvelopeV2(ctx, &eth.ExecutionPayloadEnvelopeRequest{
-		Slot: primitives.Slot(slot),
-	})
-	if err != nil {
-		if st, ok := status.FromError(err); ok {
-			switch st.Code() {
-			case codes.NotFound:
-				httputil.HandleError(w, st.Message(), http.StatusNotFound)
-			case codes.InvalidArgument:
-				httputil.HandleError(w, st.Message(), http.StatusBadRequest)
-			default:
-				httputil.HandleError(w, st.Message(), http.StatusInternalServerError)
-			}
-			return
+	if slots.ToEpoch(primitives.Slot(slot)) < params.BeaconConfig().GloasForkEpoch {
+		httputil.HandleError(w, fmt.Sprintf("execution payload envelopes are not supported before Gloas fork (slot %d)", slot), http.StatusBadRequest)
+		return
+	}
+
+	// The envelope of the slot's fork, from the cache the proposer filled at block production.
+	var envelope interface {
+		MarshalSSZ() ([]byte, error)
+		GetPayload() *enginev1.ExecutionPayloadGloas
+		GetBeaconBlockRoot() []byte
+	}
+	v := version.Gloas
+	if slots.ToEpoch(primitives.Slot(slot)) >= params.BeaconConfig().HezeForkEpoch {
+		v = version.Heze
+	}
+	if contents, ok := s.ExecutionPayloadEnvelopeCache.Contents(); ok {
+		if v >= version.Heze && contents.EnvelopeHeze != nil {
+			envelope = contents.EnvelopeHeze
+		} else if v < version.Heze && contents.Envelope != nil {
+			envelope = contents.Envelope
 		}
-		httputil.HandleError(w, "could not get execution payload envelope: "+err.Error(), http.StatusInternalServerError)
+	}
+	if envelope == nil || envelope.GetPayload().GetSlotNumber() != primitives.Slot(slot) {
+		httputil.HandleError(w, fmt.Sprintf("execution payload envelope not found for slot %d", slot), http.StatusNotFound)
 		return
 	}
-	if resp.Envelope == nil {
-		httputil.HandleError(w, "execution payload envelope not found", http.StatusNotFound)
-		return
-	}
-	if !bytes.Equal(resp.Envelope.BeaconBlockRoot, beaconBlockRoot) {
+	if !bytes.Equal(envelope.GetBeaconBlockRoot(), beaconBlockRoot) {
 		httputil.HandleError(w, "cached envelope beacon_block_root does not match request", http.StatusNotFound)
 		return
 	}
-	envelope := resp.Envelope
 
-	w.Header().Set(api.VersionHeader, version.String(version.Gloas))
+	w.Header().Set(api.VersionHeader, version.String(v))
 
 	if httputil.RespondWithSsz(r) {
 		sszBytes, err := envelope.MarshalSSZ()
@@ -293,13 +295,20 @@ func (s *Server) ExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	jsonEnvelope, err := structs.ExecutionPayloadEnvelopeFromConsensus(envelope)
-	if err != nil {
-		httputil.HandleError(w, "could not convert envelope to JSON: "+err.Error(), http.StatusInternalServerError)
-		return
+	switch e := envelope.(type) {
+	case *eth.ExecutionPayloadEnvelopeHeze:
+		data, err := structs.ExecutionPayloadEnvelopeHezeFromConsensus(e)
+		if err != nil {
+			httputil.HandleError(w, "could not convert envelope to JSON: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		httputil.WriteJson(w, &structs.GetValidatorExecutionPayloadEnvelopeHezeResponse{Version: version.String(v), Data: data})
+	case *eth.ExecutionPayloadEnvelope:
+		data, err := structs.ExecutionPayloadEnvelopeFromConsensus(e)
+		if err != nil {
+			httputil.HandleError(w, "could not convert envelope to JSON: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		httputil.WriteJson(w, &structs.GetValidatorExecutionPayloadEnvelopeResponse{Version: version.String(v), Data: data})
 	}
-	httputil.WriteJson(w, &structs.GetValidatorExecutionPayloadEnvelopeResponse{
-		Version: version.String(version.Gloas),
-		Data:    jsonEnvelope,
-	})
 }

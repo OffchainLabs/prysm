@@ -532,6 +532,7 @@ func hezeBidFromGloas(g *ethpb.SignedExecutionPayloadBid) *ethpb.SignedExecution
 			BlobKzgCommitments:    m.BlobKzgCommitments,
 			ExecutionRequestsRoot: m.ExecutionRequestsRoot,
 			InclusionListBits:     bitfield.NewBitvector16(),
+			OmissionClaimsRoot:    make([]byte, 32),
 		},
 		Signature: g.Signature,
 	}

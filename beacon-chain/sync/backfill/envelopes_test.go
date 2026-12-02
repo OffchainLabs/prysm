@@ -177,18 +177,36 @@ type scriptedFetcher struct {
 	errs      []error
 }
 
-func (f *scriptedFetcher) fetch(_ context.Context, _ peer.ID, req *ethpb.ExecutionPayloadEnvelopesByRangeRequest) ([]*ethpb.SignedExecutionPayloadEnvelope, error) {
+// fetch wraps the scripted responses at call time, so a test can change an envelope after it scripts the response.
+func (f *scriptedFetcher) fetch(_ context.Context, _ peer.ID, req *ethpb.ExecutionPayloadEnvelopesByRangeRequest) ([]interfaces.ROSignedExecutionPayloadEnvelope, error) {
 	i := len(f.reqs)
 	f.reqs = append(f.reqs, req)
 	var err error
 	if i < len(f.errs) {
 		err = f.errs[i]
 	}
-	var resp []*ethpb.SignedExecutionPayloadEnvelope
-	if i < len(f.responses) {
-		resp = f.responses[i]
+	if i >= len(f.responses) || f.responses[i] == nil {
+		return nil, err
+	}
+	resp := make([]interfaces.ROSignedExecutionPayloadEnvelope, 0, len(f.responses[i]))
+	for _, env := range f.responses[i] {
+		w, wrapErr := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+		if wrapErr != nil {
+			return nil, wrapErr
+		}
+		resp = append(resp, w)
 	}
 	return resp, err
+}
+
+// blindEnvelope blinds a signed Gloas envelope.
+func blindEnvelope(t *testing.T, env *ethpb.SignedExecutionPayloadEnvelope) interfaces.ROSignedBlindedExecutionPayloadEnvelope {
+	t.Helper()
+	w, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+	require.NoError(t, err)
+	blinded, err := kv.BlindEnvelope(w)
+	require.NoError(t, err)
+	return blinded
 }
 
 func wideEnvWindow() das.CurrentNeeds {
@@ -402,8 +420,10 @@ func TestEnvelopeFetchAndVerify(t *testing.T) {
 		sb, err := c.blks[0].Block().Body().SignedExecutionPayloadBid()
 		require.NoError(t, err)
 		blockHash := sb.Bid().BlockHash()
-		require.DeepEqual(t, blockHash[:], es.held[10].Message.BlockHash)
-		require.Equal(t, primitives.Slot(10), es.held[10].Message.Slot)
+		held, err := es.held[10].Envelope()
+		require.NoError(t, err)
+		require.Equal(t, blockHash, held.BlockHash())
+		require.Equal(t, primitives.Slot(10), held.Slot())
 	})
 	t.Run("self-build signed by a different validator key fails and rotates", func(t *testing.T) {
 		// The signer stands in for the snapshot state's latest proposer: verification must use
@@ -657,7 +677,7 @@ func TestFillBackEnvelopeOutcomes(t *testing.T) {
 	t.Run("envelope db failure takes bounded retries then db_failed while blocks still import", func(t *testing.T) {
 		c, st, mdb, es := setup(t)
 		saves := 0
-		mdb.saveBlindedEnvelope = func(context.Context, *ethpb.SignedBlindedExecutionPayloadEnvelope) (iface.EnvelopeSaveOutcome, error) {
+		mdb.saveBlindedEnvelope = func(context.Context, interfaces.ROSignedBlindedExecutionPayloadEnvelope) (iface.EnvelopeSaveOutcome, error) {
 			saves++
 			return iface.EnvelopeSaveUnknown, errors.New("disk full")
 		}
@@ -679,17 +699,18 @@ func TestFillBackEnvelopeOutcomes(t *testing.T) {
 	t.Run("duplicate save is a byte-identical no-op and conflicting stored envelope is kept", func(t *testing.T) {
 		c, st, mdb, es := setup(t)
 		// Pre-store a conflicting envelope for slot 10 and a byte-identical one for slot 11.
-		conflicting := kv.BlindEnvelope(c.envelope(t, 0, nil))
-		conflicting.Message.BuilderIndex = 7
+		conflicting := blindEnvelope(t, c.envelope(t, 0, nil))
+		conflicting.Proto().(*ethpb.SignedBlindedExecutionPayloadEnvelope).Message.BuilderIndex = 7
 		_, err := mdb.SaveBlindedExecutionPayloadEnvelope(ctx, conflicting)
 		require.NoError(t, err)
-		_, err = mdb.SaveBlindedExecutionPayloadEnvelope(ctx, kv.BlindEnvelope(c.envelope(t, 1, nil)))
+		_, err = mdb.SaveBlindedExecutionPayloadEnvelope(ctx, blindEnvelope(t, c.envelope(t, 1, nil)))
 		require.NoError(t, err)
 		_, err = st.fillBack(ctx, 20, c.blks[:3], &das.MockAvailabilityStore{}, es)
 		require.NoError(t, err)
 		// The conflicting entry was kept, the fetched copy dropped.
-		stored := mdb.envelopes[c.blks[0].Root()]
-		require.Equal(t, primitives.BuilderIndex(7), stored.Message.BuilderIndex)
+		stored, err := mdb.envelopes[c.blks[0].Root()].Envelope()
+		require.NoError(t, err)
+		require.Equal(t, primitives.BuilderIndex(7), stored.BuilderIndex())
 		// All three slots have envelopes and no skips were recorded.
 		require.Equal(t, 3, len(mdb.envelopes))
 		require.Equal(t, 0, len(es.skips[envSkipDBFailed]))

@@ -3,6 +3,7 @@
 package validator
 
 import (
+	"bytes"
 	"fmt"
 	"math/big"
 	"slices"
@@ -640,6 +641,7 @@ func (p *hezeProposal) p2pBid(bits bitfield.Bitvector16) *ethpb.SignedExecutionP
 			BlobKzgCommitments:    [][]byte{},
 			ExecutionRequestsRoot: make([]byte, 32),
 			InclusionListBits:     bits,
+			OmissionClaimsRoot:    make([]byte, 32),
 		},
 		Signature: make([]byte, 96),
 	}
@@ -733,6 +735,24 @@ func TestSetExecutionPayloadBid_Heze(t *testing.T) {
 		require.Equal(t, p.slot, got.Message.Slot)
 		require.DeepEqual(t, p.parentRoot[:], got.Message.ParentBlockRoot)
 		require.DeepEqual(t, p.bitsOf(p.committee[0], p.committee[1]), got.Message.InclusionListBits)
+		emptyRoot, err := consensusblocks.OmissionClaimsRoot(nil)
+		require.NoError(t, err)
+		require.DeepEqual(t, emptyRoot[:], got.Message.OmissionClaimsRoot)
+	})
+	t.Run("the self-build bid commits to the local omission claims", func(t *testing.T) {
+		p := newHezeProposal(t)
+		local := p.local(t)
+		local.OmissionClaims = []*enginev1.OmissionClaim{
+			{TransactionHash: bytes.Repeat([]byte{0x01}, 32), EvaluationIndex: 2},
+			{TransactionHash: bytes.Repeat([]byte{0x02}, 32), EvaluationIndex: 5},
+		}
+		sBlk := p.block(t)
+		src, err := p.server(t, nil).setExecutionPayloadBid(t.Context(), sBlk, p.head, local, nil, nil, false)
+		require.NoError(t, err)
+		require.Equal(t, bidSourceSelfBuild, src)
+		wantRoot, err := consensusblocks.OmissionClaimsRoot(local.OmissionClaims)
+		require.NoError(t, err)
+		require.DeepEqual(t, wantRoot[:], hezeBidProto(t, sBlk).Message.OmissionClaimsRoot)
 	})
 	t.Run("the fallback without a local payload skips a non-inclusive bid", func(t *testing.T) {
 		p := newHezeProposal(t)

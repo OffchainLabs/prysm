@@ -97,6 +97,8 @@ func extractValidDataTypeFromTopic(topic string, digest []byte, clock *startup.C
 		return extractDataTypeFromTypeMap(types.DataColumnSidecarMap, digest, clock)
 	case p2p.ExecutionPayloadBidTopicFormat:
 		return extractDataTypeFromTypeMap(types.ExecutionPayloadBidMap, digest, clock)
+	case p2p.ExecutionPayloadEnvelopeTopicFormat:
+		return extractDataTypeFromTypeMap(types.ExecutionPayloadEnvelopeMap, digest, clock)
 	}
 	return nil, nil
 }
