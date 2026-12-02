@@ -1063,6 +1063,22 @@ func TestSubmitSyncCommitteeSubscription(t *testing.T) {
 		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), e))
 		assert.Equal(t, http.StatusBadRequest, e.Code)
 	})
+	t.Run("sync committee index out of range", func(t *testing.T) {
+		cache.SyncSubnetIDs.EmptyAllCaches()
+
+		body := fmt.Sprintf(`[{"validator_index": "1", "sync_committee_indices": ["0", "%d"], "until_epoch": "1"}]`, params.BeaconConfig().SyncCommitteeSize)
+		request := httptest.NewRequest(http.MethodPost, "http://example.com", strings.NewReader(body))
+		writer := httptest.NewRecorder()
+		writer.Body = &bytes.Buffer{}
+
+		s.SubmitSyncCommitteeSubscription(writer, request)
+		assert.Equal(t, http.StatusBadRequest, writer.Code)
+		e := &httputil.DefaultJsonError{}
+		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), e))
+		assert.StringContains(t, "out of range", e.Message)
+		subnets, _, _, _ := cache.SyncSubnetIDs.GetSyncCommitteeSubnets(pubkeys[1], 0)
+		assert.Equal(t, 0, len(subnets))
+	})
 	t.Run("epoch in the past", func(t *testing.T) {
 		var body bytes.Buffer
 		_, err := body.WriteString(singleSyncCommitteeSubscription2)
