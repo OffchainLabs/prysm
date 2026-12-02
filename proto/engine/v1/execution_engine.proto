@@ -251,8 +251,11 @@ message PayloadAttributesV5 {
   bytes parent_beacon_block_root = 5 [ (ethereum.eth.ext.ssz_size) = "32" ];
   uint64 slot_number = 6;
   uint64 target_gas_limit = 7;
-  repeated bytes inclusion_list_transactions = 8;
+  repeated InclusionListTransactions inclusion_lists = 8;
 }
+
+// InclusionListTransactions holds the transactions of one inclusion list.
+message InclusionListTransactions { repeated bytes transactions = 1; }
 
 message PayloadStatus {
   Status status = 1;

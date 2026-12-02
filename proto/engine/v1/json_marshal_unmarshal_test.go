@@ -1,9 +1,11 @@
 package enginev1_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"strings"
 	"testing"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -87,18 +89,22 @@ func TestJsonMarshalUnmarshal(t *testing.T) {
 		feeRecipient := bytesutil.PadTo([]byte("feeRecipient"), fieldparams.FeeRecipientLength)
 		root := bytesutil.PadTo([]byte("root"), fieldparams.RootLength)
 		attrs := &enginev1.PayloadAttributesV5{
-			Timestamp:                 1,
-			PrevRandao:                random,
-			SuggestedFeeRecipient:     feeRecipient,
-			Withdrawals:               []*enginev1.Withdrawal{{Index: 1, ValidatorIndex: 2, Address: feeRecipient, Amount: 3}},
-			ParentBeaconBlockRoot:     root,
-			SlotNumber:                4,
-			TargetGasLimit:            5,
-			InclusionListTransactions: [][]byte{{0x01, 0x02}, {0x03}},
+			Timestamp:             1,
+			PrevRandao:            random,
+			SuggestedFeeRecipient: feeRecipient,
+			Withdrawals:           []*enginev1.Withdrawal{{Index: 1, ValidatorIndex: 2, Address: feeRecipient, Amount: 3}},
+			ParentBeaconBlockRoot: root,
+			SlotNumber:            4,
+			TargetGasLimit:        5,
+			InclusionLists: []*enginev1.InclusionListTransactions{
+				{Transactions: [][]byte{{0x01, 0x02}, {0x03}}},
+				{Transactions: [][]byte{}},
+				{Transactions: [][]byte{{0x04}}},
+			},
 		}
 		enc, err := json.Marshal(attrs)
 		require.NoError(t, err)
-		require.StringContains(t, `"inclusionListTransactions":["0x0102","0x03"]`, string(enc))
+		require.StringContains(t, `"inclusionLists":[["0x0102","0x03"],[],["0x04"]]`, string(enc))
 		dec := &enginev1.PayloadAttributesV5{}
 		require.NoError(t, json.Unmarshal(enc, dec))
 		require.DeepEqual(t, attrs, dec)
@@ -106,7 +112,7 @@ func TestJsonMarshalUnmarshal(t *testing.T) {
 		t.Run("empty list is an array", func(t *testing.T) {
 			enc, err := json.Marshal(&enginev1.PayloadAttributesV5{})
 			require.NoError(t, err)
-			require.StringContains(t, `"inclusionListTransactions":[]`, string(enc))
+			require.StringContains(t, `"inclusionLists":[]`, string(enc))
 			require.StringContains(t, `"withdrawals":[]`, string(enc))
 		})
 	})
@@ -827,4 +833,109 @@ func TestBlsSig(t *testing.T) {
 	um := &testContainer{}
 	require.NoError(t, json.Unmarshal(b, um))
 	require.Equal(t, *tm.V, *um.V)
+}
+
+func TestOmissionClaim_JSON(t *testing.T) {
+	txHash := bytes.Repeat([]byte{0xab}, 32)
+	wantJSON := `{"transactionHash":"0x` + strings.Repeat("ab", 32) + `","evaluationIndex":"0x7"}`
+
+	t.Run("round trip", func(t *testing.T) {
+		claim := &enginev1.OmissionClaim{TransactionHash: txHash, EvaluationIndex: 7}
+		enc, err := json.Marshal(claim)
+		require.NoError(t, err)
+		require.Equal(t, wantJSON, string(enc))
+		dec := &enginev1.OmissionClaim{}
+		require.NoError(t, json.Unmarshal(enc, dec))
+		require.DeepEqual(t, txHash, dec.TransactionHash)
+		require.Equal(t, uint64(7), dec.EvaluationIndex)
+	})
+
+	for _, tc := range []struct {
+		name    string
+		json    string
+		wantErr string
+	}{
+		{name: "missing transactionHash", json: `{"evaluationIndex":"0x7"}`, wantErr: "missing required field 'transactionHash'"},
+		{name: "missing evaluationIndex", json: `{"transactionHash":"0x` + strings.Repeat("ab", 32) + `"}`, wantErr: "missing required field 'evaluationIndex'"},
+		{name: "short transactionHash", json: `{"transactionHash":"0xab","evaluationIndex":"0x7"}`, wantErr: "hex string has length 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.ErrorContains(t, tc.wantErr, json.Unmarshal([]byte(tc.json), &enginev1.OmissionClaim{}))
+		})
+	}
+}
+
+// getPayloadV7Response returns an engine_getPayloadV7 response with the given omissionClaims JSON, or none when it is empty.
+func getPayloadV7Response(omissionClaims string) []byte {
+	hash := `"0x` + strings.Repeat("11", 32) + `"`
+	resp := `{"executionPayload":{` +
+		`"parentHash":` + hash + `,` +
+		`"feeRecipient":"0x` + strings.Repeat("22", 20) + `",` +
+		`"stateRoot":` + hash + `,` +
+		`"receiptsRoot":` + hash + `,` +
+		`"logsBloom":"0x` + strings.Repeat("00", 256) + `",` +
+		`"prevRandao":` + hash + `,` +
+		`"blockNumber":"0x1","gasLimit":"0x2","gasUsed":"0x3","timestamp":"0x4",` +
+		`"extraData":"0x","baseFeePerGas":"0x5",` +
+		`"blobGasUsed":"0x0","excessBlobGas":"0x0",` +
+		`"blockHash":` + hash + `,` +
+		`"transactions":["0x0102"],"withdrawals":[],"blockAccessList":"0x","slotNumber":"0x9"},` +
+		`"blockValue":"0x6",` +
+		`"blobsBundle":{"commitments":[],"proofs":[],"blobs":[]},` +
+		`"shouldOverrideBuilder":true,` +
+		`"executionRequests":["0x00aa"]`
+	if omissionClaims != "" {
+		resp += `,"omissionClaims":` + omissionClaims
+	}
+	return []byte(resp + `}`)
+}
+
+func TestExecutionBundleHeze_UnmarshalJSON(t *testing.T) {
+	t.Run("with omission claims", func(t *testing.T) {
+		claims := `[{"transactionHash":"0x` + strings.Repeat("ab", 32) + `","evaluationIndex":"0x3"}]`
+		bundle := &enginev1.ExecutionBundleHeze{}
+		require.NoError(t, json.Unmarshal(getPayloadV7Response(claims), bundle))
+		require.Equal(t, uint64(9), uint64(bundle.Payload.SlotNumber))
+		require.Equal(t, true, bundle.ShouldOverrideBuilder)
+		require.DeepEqual(t, [][]byte{{0x00, 0xaa}}, bundle.ExecutionRequests)
+		require.NotNil(t, bundle.BlobsBundle)
+		require.Equal(t, 1, len(bundle.OmissionClaims))
+		require.DeepEqual(t, bytes.Repeat([]byte{0xab}, 32), bundle.OmissionClaims[0].TransactionHash)
+		require.Equal(t, uint64(3), bundle.OmissionClaims[0].EvaluationIndex)
+	})
+
+	t.Run("empty omission claims", func(t *testing.T) {
+		bundle := &enginev1.ExecutionBundleHeze{}
+		require.NoError(t, json.Unmarshal(getPayloadV7Response(`[]`), bundle))
+		require.NotNil(t, bundle.OmissionClaims)
+		require.Equal(t, 0, len(bundle.OmissionClaims))
+	})
+
+	t.Run("missing omission claims", func(t *testing.T) {
+		err := json.Unmarshal(getPayloadV7Response(""), &enginev1.ExecutionBundleHeze{})
+		require.ErrorContains(t, "missing required field 'omissionClaims'", err)
+	})
+
+	t.Run("null omission claims", func(t *testing.T) {
+		err := json.Unmarshal(getPayloadV7Response("null"), &enginev1.ExecutionBundleHeze{})
+		require.ErrorContains(t, "missing required field 'omissionClaims'", err)
+	})
+
+	t.Run("too many omission claims", func(t *testing.T) {
+		claim := `{"transactionHash":"0x` + strings.Repeat("ab", 32) + `","evaluationIndex":"0x0"}`
+		claims := "[" + strings.Repeat(claim+",", fieldparams.MaxOmissionClaims) + claim + "]"
+		err := json.Unmarshal(getPayloadV7Response(claims), &enginev1.ExecutionBundleHeze{})
+		require.ErrorContains(t, "more than the limit", err)
+	})
+
+	t.Run("missing payload field", func(t *testing.T) {
+		resp := bytes.Replace(getPayloadV7Response(`[]`), []byte(`"slotNumber":"0x9"`), []byte(`"slotNumber":null`), 1)
+		err := json.Unmarshal(resp, &enginev1.ExecutionBundleHeze{})
+		require.ErrorContains(t, "missing required field 'slotNumber'", err)
+	})
+}
+
+func TestExecutionBundleHeze_UnmarshalJSON_NullClaim(t *testing.T) {
+	err := json.Unmarshal(getPayloadV7Response(`[null]`), &enginev1.ExecutionBundleHeze{})
+	require.NotNil(t, err)
 }

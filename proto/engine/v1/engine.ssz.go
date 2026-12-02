@@ -4074,3 +4074,72 @@ func (c *WithdrawalRequest) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	hh.Merkleize(indx)
 	return nil
 }
+
+func (c *OmissionClaim) SizeSSZ() int {
+	size := 40
+
+	return size
+}
+
+func (c *OmissionClaim) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *OmissionClaim) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: TransactionHash
+	if len(c.TransactionHash) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.TransactionHash...)
+
+	// Field 1: EvaluationIndex
+	dst = binary.LittleEndian.AppendUint64(dst, c.EvaluationIndex)
+
+	return dst, err
+}
+
+func (c *OmissionClaim) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 40 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:32]  // c.TransactionHash
+	sszSlice1 := buf[32:40] // c.EvaluationIndex
+
+	// Field 0: TransactionHash
+	c.TransactionHash = make([]byte, 0, 32)
+	c.TransactionHash = append(c.TransactionHash, sszSlice0...)
+
+	// Field 1: EvaluationIndex
+	c.EvaluationIndex = binary.LittleEndian.Uint64(sszSlice1)
+	return err
+}
+
+func (c *OmissionClaim) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *OmissionClaim) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: TransactionHash
+	if len(c.TransactionHash) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.TransactionHash)
+	// Field 1: EvaluationIndex
+	hh.PutUint64(c.EvaluationIndex)
+	hh.Merkleize(indx)
+	return nil
+}

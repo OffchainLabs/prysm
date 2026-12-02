@@ -39,3 +39,4 @@ types:
       BuilderExits: {type: "ProgressiveList"}
   - name: "Withdrawal"
   - name: "WithdrawalRequest"
+  - name: "OmissionClaim"

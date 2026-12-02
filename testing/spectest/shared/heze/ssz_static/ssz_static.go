@@ -70,9 +70,11 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 	case "BuilderPendingWithdrawal":
 		obj = &ethpb.BuilderPendingWithdrawal{}
 	case "ExecutionPayloadEnvelope":
-		obj = &ethpb.ExecutionPayloadEnvelope{}
+		obj = &ethpb.ExecutionPayloadEnvelopeHeze{}
 	case "SignedExecutionPayloadEnvelope":
-		obj = &ethpb.SignedExecutionPayloadEnvelope{}
+		obj = &ethpb.SignedExecutionPayloadEnvelopeHeze{}
+	case "OmissionClaim":
+		obj = &enginev1.OmissionClaim{}
 	case "ForkChoiceNode":
 		t.Skip("Not a consensus type")
 	case "IndexedPayloadAttestation", "NewPayloadRequest":

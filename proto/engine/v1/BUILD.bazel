@@ -101,7 +101,8 @@ ssz_proto_files(
         "electra.proto",
         "execution_engine.proto",
         "fulu.proto",
-	"gloas.proto",
+        "gloas.proto",
+        "heze.proto",
     ],
     config = select({
         "//conditions:default": "mainnet",

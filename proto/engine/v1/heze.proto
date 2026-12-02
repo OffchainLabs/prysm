@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package ethereum.engine.v1;
+
+import "proto/eth/ext/options.proto";
+import "proto/engine/v1/execution_engine.proto";
+
+option csharp_namespace = "Ethereum.Engine.V1";
+option go_package = "github.com/OffchainLabs/prysm/v7/proto/engine/v1;enginev1";
+option java_multiple_files = true;
+option java_outer_classname = "HezeProto";
+option java_package = "org.ethereum.engine.v1";
+option php_namespace = "Ethereum\\Engine\\v1";
+
+// OmissionClaim names an inclusion list transaction that the execution payload
+// omits, and the payload position at which the omission is evaluated, new in
+// Heze (EIP-7805).
+//
+// Spec:
+// class OmissionClaim(Container):
+//     transaction_hash: Bytes32
+//     evaluation_index: Uint64
+message OmissionClaim {
+  bytes transaction_hash = 1 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  uint64 evaluation_index = 2;
+}
+
+// ExecutionBundleHeze is the engine_getPayloadV7 response: the Gloas bundle
+// with the omission claims of the built payload (EIP-7805).
+message ExecutionBundleHeze {
+  ExecutionPayloadGloas payload = 1;
+  bytes value = 2;
+  BlobsBundleV2 blobs_bundle = 3;
+  bool should_override_builder = 4;
+  repeated bytes execution_requests = 5;
+  repeated OmissionClaim omission_claims = 6;
+}

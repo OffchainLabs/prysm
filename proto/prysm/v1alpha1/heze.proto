@@ -4,6 +4,7 @@ package ethereum.eth.v1alpha1;
 
 import "proto/engine/v1/execution_engine.proto";
 import "proto/engine/v1/gloas.proto";
+import "proto/engine/v1/heze.proto";
 import "proto/eth/ext/options.proto";
 import "proto/prysm/v1alpha1/attestation.proto";
 import "proto/prysm/v1alpha1/withdrawals.proto";
@@ -23,7 +24,7 @@ option go_package = "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1;eth";
 //
 // Spec:
 // class ExecutionPayloadBid(ProgressiveContainer):
-//     ACTIVE_FIELDS = active_fields(width=13)
+//     ACTIVE_FIELDS = active_fields(width=14)
 //
 //     parent_block_hash: Hash32
 //     parent_block_root: Root
@@ -39,6 +40,8 @@ option go_package = "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1;eth";
 //     execution_requests_root: Root
 //     # [New in Heze:EIP7805]
 //     inclusion_list_bits: InclusionListBits
+//     # [New in Heze:EIP7805]
+//     omission_claims_root: Root
 message ExecutionPayloadBidHeze {
   bytes parent_block_hash = 1 [ (ethereum.eth.ext.ssz_size) = "32" ];
   bytes parent_block_root = 2 [ (ethereum.eth.ext.ssz_size) = "32" ];
@@ -70,6 +73,7 @@ message ExecutionPayloadBidHeze {
     (ethereum.eth.ext.ssz_size) = "inclusion_list_bits.size",
     (ethereum.eth.ext.cast_type) = "inclusion_list_bits.type"
   ];
+  bytes omission_claims_root = 14 [ (ethereum.eth.ext.ssz_size) = "32" ];
 }
 
 // SignedExecutionPayloadBidHeze wraps a Heze execution payload bid with a
@@ -193,3 +197,69 @@ message BeaconBlockContentsHeze {
     (ethereum.eth.ext.ssz_max) = "max_blob_commitments.size"
   ];
 }
+
+// ExecutionPayloadEnvelopeHeze is the Gloas execution payload envelope with the
+// omission claims of the payload, new in Heze (EIP-7805).
+//
+// Spec:
+// class ExecutionPayloadEnvelope(ProgressiveContainer):
+//     ACTIVE_FIELDS = active_fields(width=6)
+//
+//     payload: ExecutionPayload
+//     execution_requests: ExecutionRequests
+//     builder_index: BuilderIndex
+//     beacon_block_root: Root
+//     parent_beacon_block_root: Root
+//     # [New in Heze:EIP7805]
+//     omission_claims: OmissionClaims
+message ExecutionPayloadEnvelopeHeze {
+  ethereum.engine.v1.ExecutionPayloadGloas payload = 1;
+  ethereum.engine.v1.ExecutionRequestsGloas execution_requests = 2;
+  uint64 builder_index = 3 [ (ethereum.eth.ext.cast_type) =
+                                 "github.com/OffchainLabs/prysm/v7/"
+                                 "consensus-types/primitives.BuilderIndex" ];
+  bytes beacon_block_root = 4 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes parent_beacon_block_root = 5 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  repeated ethereum.engine.v1.OmissionClaim omission_claims = 6
+      [ (ethereum.eth.ext.ssz_max) = "max_omission_claims.size" ];
+}
+
+// SignedExecutionPayloadEnvelopeHeze wraps a Heze execution payload envelope
+// with the builder signature.
+//
+// Spec:
+// class SignedExecutionPayloadEnvelope(Container):
+//     message: ExecutionPayloadEnvelope
+//     signature: BLSSignature
+message SignedExecutionPayloadEnvelopeHeze {
+  ExecutionPayloadEnvelopeHeze message = 1;
+  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "96" ];
+}
+
+// BlindedExecutionPayloadEnvelopeHeze is the storage form of a Heze execution
+// payload envelope: the Gloas blinded fields plus the omission claims, which
+// the payload body does not carry.
+message BlindedExecutionPayloadEnvelopeHeze {
+  bytes block_hash = 1 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  ethereum.engine.v1.ExecutionRequestsGloas execution_requests = 2;
+  uint64 builder_index = 3 [ (ethereum.eth.ext.cast_type) =
+                                 "github.com/OffchainLabs/prysm/v7/"
+                                 "consensus-types/primitives.BuilderIndex" ];
+  bytes beacon_block_root = 4 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  uint64 slot = 5 [
+    (ethereum.eth.ext.cast_type) =
+        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Slot"
+  ];
+  bytes parent_block_hash = 6 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes parent_beacon_block_root = 7 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  repeated ethereum.engine.v1.OmissionClaim omission_claims = 8
+      [ (ethereum.eth.ext.ssz_max) = "max_omission_claims.size" ];
+}
+
+// SignedBlindedExecutionPayloadEnvelopeHeze wraps a blinded Heze execution
+// payload envelope with a signature.
+message SignedBlindedExecutionPayloadEnvelopeHeze {
+  BlindedExecutionPayloadEnvelopeHeze message = 1;
+  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "96" ];
+}
+

@@ -23,6 +23,7 @@ func (b *ExecutionPayloadBidHeze) Copy() *ExecutionPayloadBidHeze {
 		BlobKzgCommitments:    bytesutil.SafeCopy2dBytes(b.BlobKzgCommitments),
 		ExecutionRequestsRoot: bytesutil.SafeCopyBytes(b.ExecutionRequestsRoot),
 		InclusionListBits:     bytesutil.SafeCopyBytes(b.InclusionListBits),
+		OmissionClaimsRoot:    bytesutil.SafeCopyBytes(b.OmissionClaimsRoot),
 	}
 }
 

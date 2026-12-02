@@ -788,14 +788,14 @@ func (p *PayloadAttributesV4) UnmarshalJSON(enc []byte) error {
 }
 
 type payloadAttributesV5JSON struct {
-	Timestamp                 hexutil.Uint64  `json:"timestamp"`
-	PrevRandao                hexutil.Bytes   `json:"prevRandao"`
-	SuggestedFeeRecipient     hexutil.Bytes   `json:"suggestedFeeRecipient"`
-	Withdrawals               []*Withdrawal   `json:"withdrawals"`
-	ParentBeaconBlockRoot     hexutil.Bytes   `json:"parentBeaconBlockRoot"`
-	SlotNumber                hexutil.Uint64  `json:"slotNumber"`
-	TargetGasLimit            hexutil.Uint64  `json:"targetGasLimit"`
-	InclusionListTransactions []hexutil.Bytes `json:"inclusionListTransactions"`
+	Timestamp             hexutil.Uint64    `json:"timestamp"`
+	PrevRandao            hexutil.Bytes     `json:"prevRandao"`
+	SuggestedFeeRecipient hexutil.Bytes     `json:"suggestedFeeRecipient"`
+	Withdrawals           []*Withdrawal     `json:"withdrawals"`
+	ParentBeaconBlockRoot hexutil.Bytes     `json:"parentBeaconBlockRoot"`
+	SlotNumber            hexutil.Uint64    `json:"slotNumber"`
+	TargetGasLimit        hexutil.Uint64    `json:"targetGasLimit"`
+	InclusionLists        [][]hexutil.Bytes `json:"inclusionLists"`
 }
 
 func (p *PayloadAttributesV5) MarshalJSON() ([]byte, error) {
@@ -803,20 +803,23 @@ func (p *PayloadAttributesV5) MarshalJSON() ([]byte, error) {
 	if withdrawals == nil {
 		withdrawals = make([]*Withdrawal, 0)
 	}
-	ilTxs := make([]hexutil.Bytes, len(p.InclusionListTransactions))
-	for i, tx := range p.InclusionListTransactions {
-		ilTxs[i] = tx
+	ils := make([][]hexutil.Bytes, len(p.InclusionLists))
+	for i, il := range p.InclusionLists {
+		ils[i] = make([]hexutil.Bytes, len(il.GetTransactions()))
+		for j, tx := range il.GetTransactions() {
+			ils[i][j] = tx
+		}
 	}
 
 	return json.Marshal(payloadAttributesV5JSON{
-		Timestamp:                 hexutil.Uint64(p.Timestamp),
-		PrevRandao:                p.PrevRandao,
-		SuggestedFeeRecipient:     p.SuggestedFeeRecipient,
-		Withdrawals:               withdrawals,
-		ParentBeaconBlockRoot:     p.ParentBeaconBlockRoot,
-		SlotNumber:                hexutil.Uint64(p.SlotNumber),
-		TargetGasLimit:            hexutil.Uint64(p.TargetGasLimit),
-		InclusionListTransactions: ilTxs,
+		Timestamp:             hexutil.Uint64(p.Timestamp),
+		PrevRandao:            p.PrevRandao,
+		SuggestedFeeRecipient: p.SuggestedFeeRecipient,
+		Withdrawals:           withdrawals,
+		ParentBeaconBlockRoot: p.ParentBeaconBlockRoot,
+		SlotNumber:            hexutil.Uint64(p.SlotNumber),
+		TargetGasLimit:        hexutil.Uint64(p.TargetGasLimit),
+		InclusionLists:        ils,
 	})
 }
 
@@ -837,9 +840,13 @@ func (p *PayloadAttributesV5) UnmarshalJSON(enc []byte) error {
 	p.ParentBeaconBlockRoot = dec.ParentBeaconBlockRoot
 	p.SlotNumber = uint64(dec.SlotNumber)
 	p.TargetGasLimit = uint64(dec.TargetGasLimit)
-	p.InclusionListTransactions = make([][]byte, len(dec.InclusionListTransactions))
-	for i, tx := range dec.InclusionListTransactions {
-		p.InclusionListTransactions[i] = tx
+	p.InclusionLists = make([]*InclusionListTransactions, len(dec.InclusionLists))
+	for i, il := range dec.InclusionLists {
+		txs := make([][]byte, len(il))
+		for j, tx := range il {
+			txs[j] = tx
+		}
+		p.InclusionLists[i] = &InclusionListTransactions{Transactions: txs}
 	}
 	return nil
 }
@@ -1614,5 +1621,67 @@ func (e *ExecutionBundleGloas) UnmarshalJSON(enc []byte) error {
 	}
 	e.ExecutionRequests = requests
 
+	return nil
+}
+
+type omissionClaimJSON struct {
+	TransactionHash *common.Hash    `json:"transactionHash"`
+	EvaluationIndex *hexutil.Uint64 `json:"evaluationIndex"`
+}
+
+// MarshalJSON encodes the claim to JSON.
+func (o *OmissionClaim) MarshalJSON() ([]byte, error) {
+	h := common.BytesToHash(o.TransactionHash)
+	idx := hexutil.Uint64(o.EvaluationIndex)
+	return json.Marshal(omissionClaimJSON{TransactionHash: &h, EvaluationIndex: &idx})
+}
+
+// UnmarshalJSON decodes the claim from JSON.
+func (o *OmissionClaim) UnmarshalJSON(enc []byte) error {
+	dec := omissionClaimJSON{}
+	if err := json.Unmarshal(enc, &dec); err != nil {
+		return err
+	}
+	if dec.TransactionHash == nil {
+		return errors.New("missing required field 'transactionHash' for OmissionClaim")
+	}
+	if dec.EvaluationIndex == nil {
+		return errors.New("missing required field 'evaluationIndex' for OmissionClaim")
+	}
+	*o = OmissionClaim{TransactionHash: dec.TransactionHash.Bytes(), EvaluationIndex: uint64(*dec.EvaluationIndex)}
+	return nil
+}
+
+// UnmarshalJSON decodes an engine_getPayloadV7 response: the engine_getPayloadV6 fields and the omission claims.
+func (e *ExecutionBundleHeze) UnmarshalJSON(enc []byte) error {
+	gloas := &ExecutionBundleGloas{}
+	if err := gloas.UnmarshalJSON(enc); err != nil {
+		return err
+	}
+	dec := struct {
+		OmissionClaims *[]*OmissionClaim `json:"omissionClaims"`
+	}{}
+	if err := json.Unmarshal(enc, &dec); err != nil {
+		return err
+	}
+	if dec.OmissionClaims == nil {
+		return errors.New("missing required field 'omissionClaims' for ExecutionBundleHeze")
+	}
+	if len(*dec.OmissionClaims) > fieldparams.MaxOmissionClaims {
+		return errors.Errorf("got %d omission claims, more than the limit of %d", len(*dec.OmissionClaims), fieldparams.MaxOmissionClaims)
+	}
+	for i, c := range *dec.OmissionClaims {
+		if c == nil {
+			return errors.Errorf("omission claim %d is null", i)
+		}
+	}
+	*e = ExecutionBundleHeze{
+		Payload:               gloas.Payload,
+		Value:                 gloas.Value,
+		BlobsBundle:           gloas.BlobsBundle,
+		ShouldOverrideBuilder: gloas.ShouldOverrideBuilder,
+		ExecutionRequests:     gloas.ExecutionRequests,
+		OmissionClaims:        *dec.OmissionClaims,
+	}
 	return nil
 }
