@@ -405,20 +405,20 @@ func TestIsConfirmedChainSafe_Passes(t *testing.T) {
 
 	// Build support: every slot from 33-35 has 10,000 voting for root3.
 	// TotalSupport for root1 = 30,000 (all descendants credit up).
-	// committeeWeight = 320,000 / 32 = 10,000
+	// committee weight per slot = 10,000
 	// For root1 (slot 33, parent slot 32):
-	//   maximumSupport = EstimateWeight(320000, 33, 35) = 10000 * 3 = 30,000
+	//   maximumSupport = committee weight of slots 33-35 = 10000 * 3 = 30,000
 	//   proposerScore = 4,000
 	//   adversarial = 30000 * 25/100 = 7,500
 	//   threshold = (30000 + 4000 + 2*7500) / 2 = 24,500
 	//   attestation score for root1 = 30,000 > 24,500 ✓
 	sm := NewSupportMap()
-	addTestSupport(sm, spe+1, root3, 10_000)
-	addTestSupport(sm, spe+2, root3, 10_000)
-	addTestSupport(sm, spe+3, root3, 10_000)
+	addTestSupport(sm, spe+1, root3, 10_000*eth)
+	addTestSupport(sm, spe+2, root3, 10_000*eth)
+	addTestSupport(sm, spe+3, root3, 10_000*eth)
 	rebuildTotalSupportFromSlotRoot(sm, fc)
 
-	totalBalance := uint64(320_000)
+	totalBalance := 320_000 * eth
 	currentSlot := spe + 4 // slot 36
 
 	result := fcr.isConfirmedChainSafe(context.Background(), root3, currentSlot, sm, totalBalance, zeroEquivScorer)
@@ -515,13 +515,13 @@ func TestFindLatestConfirmedDescendant_Pass1(t *testing.T) {
 
 	// High support for all blocks
 	sm := NewSupportMap()
-	addTestSupport(sm, spe-3, root4, 10_000)
-	addTestSupport(sm, spe-2, root4, 10_000)
-	addTestSupport(sm, spe-1, root4, 10_000)
-	addTestSupport(sm, spe, root4, 10_000)
+	addTestSupport(sm, spe-3, root4, 10_000*eth)
+	addTestSupport(sm, spe-2, root4, 10_000*eth)
+	addTestSupport(sm, spe-1, root4, 10_000*eth)
+	addTestSupport(sm, spe, root4, 10_000*eth)
 	rebuildTotalSupportFromSlotRoot(sm, fc)
 
-	totalBalance := uint64(320_000)
+	totalBalance := 320_000 * eth
 
 	result := fcr.findLatestConfirmedDescendant(
 		context.Background(), root0, currentSlot, sm, totalBalance, forkchoicetypes.Checkpoint{}, alwaysJustified, zeroEquivScorer,

@@ -26,7 +26,6 @@ exceptions:
     - DOMAIN_INCLUSION_LIST_COMMITTEE#heze
     # phase0
     - BASIS_POINTS#phase0
-    - COMMITTEE_WEIGHT_ESTIMATION_ADJUSTMENT_FACTOR#phase0
     - ENDIANNESS#phase0
     - MAX_CONCURRENT_REQUESTS#phase0
     - UINT64_MAX#phase0
@@ -302,13 +301,12 @@ exceptions:
     - InclusionListEntry#heze
   functions:
     # phase0
-    - adjust_committee_weight_estimate_to_ensure_safety#phase0
     - compute_adversarial_weight#phase0
+    - compute_committee_weight_between_slots#phase0
     - compute_empty_slot_support_discount#phase0
     - compute_honest_ffg_support_for_current_target#phase0
     - compute_safety_threshold#phase0
     - compute_shuffled_permutation#phase0
-    - estimate_committee_weight_between_slots#phase0
     - find_latest_confirmed_descendant#phase0
     - get_adversarial_weight#phase0
     - get_ancestor_roots#phase0

@@ -190,13 +190,24 @@ func (f *FastConfirmationRule) OnFastConfirmation(ctx context.Context, currentSl
 	// honest() is only reachable at an epoch start once the slot's own block is already head.
 	honestReachable := !slots.IsEpochStart(currentSlot) || headSlot >= currentSlot
 	// The pulled up head state can copy and advance a state, precompute it off the forkchoice lock.
-	if honestReachable && (confirmedSlotErr != nil || confirmedIsAncErr != nil || !confirmedIsAnc || slots.ToEpoch(confirmedSlot) < slots.ToEpoch(currentSlot)) {
+	precomputeFFG := honestReachable && (confirmedSlotErr != nil || confirmedIsAncErr != nil || !confirmedIsAnc || slots.ToEpoch(confirmedSlot) < slots.ToEpoch(currentSlot))
+	if precomputeFFG {
 		getFFG()
 	}
 
 	// Committee assignment tables read the head state, keep it off the forkchoice lock.
 	if err := f.rebuildTables(ctx, currentSlot, len(balances)); err != nil {
 		return
+	}
+
+	// The committee weights of the pulled up head state need the tables of this run.
+	getFFGWeigher := sync.OnceValue(func() CommitteeWeigher {
+		ffg := getFFG()
+		return newCommitteeWeights(ffg.Balances, ffg.SlashedBalances, f.tables).weigher(ffg.TotalActiveBalance)
+	})
+	// The committee weights scan the registry, precompute them off the forkchoice lock.
+	if precomputeFFG {
+		getFFGWeigher()
 	}
 
 	f.fc.RLock()
@@ -237,7 +248,7 @@ func (f *FastConfirmationRule) OnFastConfirmation(ctx context.Context, currentSl
 	}
 	honest := HonestFFGSupport(sync.OnceValues(func() (uint64, uint64) {
 		ffg := getFFG()
-		s := ComputeHonestFFGSupport(ctx, f.fc, ffg, votes, equivocating, currentTarget, currentSlot, equivScorer)
+		s := ComputeHonestFFGSupport(ctx, f.fc, ffg, getFFGWeigher(), votes, equivocating, currentTarget, currentSlot, equivScorer)
 		return s, ffg.TotalActiveBalance
 	}))
 

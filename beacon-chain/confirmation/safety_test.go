@@ -34,7 +34,21 @@ type errMissingRoot string
 
 func (e errMissingRoot) Error() string { return string(e) }
 
+// eth keeps test balances above the one increment floor of get_total_balance.
+const eth = uint64(1_000_000_000)
+
 var zeroEquivScorer EquivocationScorer = func(_, _ primitives.Slot) uint64 { return 0 }
+
+// perSlotWeigher spreads the total balance evenly over the slots of an epoch.
+func perSlotWeigher(total uint64) CommitteeWeigher {
+	return func(startSlot, endSlot primitives.Slot) uint64 {
+		if startSlot > endSlot {
+			return 0
+		}
+		spe := params.BeaconConfig().SlotsPerEpoch
+		return min(total, total/uint64(spe)*uint64(endSlot-startSlot+1))
+	}
+}
 
 // TestIsOneConfirmed_FullParticipation tests that a block is confirmed when
 // all committee members vote for it (high attestation score, low threshold).
@@ -49,7 +63,7 @@ func TestIsOneConfirmed_FullParticipation(t *testing.T) {
 	root1 := [32]byte{1}
 	root2 := [32]byte{2}
 	currentSlot := primitives.Slot(3)
-	totalBalance := uint64(320_000)
+	totalBalance := 320_000 * eth
 
 	fc := &safetyTestFC{
 		testForkchoiceReader: testForkchoiceReader{
@@ -68,22 +82,22 @@ func TestIsOneConfirmed_FullParticipation(t *testing.T) {
 
 	// Build support: committee members in slots 1-2 all voted for root2
 	sm := NewSupportMap()
-	addTestSupport(sm, 1, root2, 10_000)
-	addTestSupport(sm, 2, root2, 10_000)
+	addTestSupport(sm, 1, root2, 10_000*eth)
+	addTestSupport(sm, 2, root2, 10_000*eth)
 	rebuildTotalSupportFromSlotRoot(sm, fc)
 
 	// root2 has attestation score = 20,000 (direct: 10k + 10k, all ancestors credited too)
-	require.Equal(t, uint64(20_000), sm.AttestationScore(root2))
+	require.Equal(t, 20_000*eth, sm.AttestationScore(root2))
 
 	// Threshold for root2: parent is root1 at slot 1
-	// maximum_support = EstimateWeight(totalBalance, slot 2, slot 2) = 10,000
+	// maximum_support = committee weight of slot 2 = 10,000
 	// proposer_score = 10,000 * 40 / 100 = 4,000
-	// adversarial = EstimateWeight(totalBalance, slot 2, slot 2) * 25/100 = 2,500
+	// adversarial = committee weight of slot 2 * 25/100 = 2,500
 	// discount = 0 (no empty slots between root1 and root2)
 	// threshold = (10,000 + 4,000 + 2*2,500 - 0) / 2 = 9,500
 	threshold, err := ComputeSafetyThreshold(fc, sm, totalBalance, root2, currentSlot, zeroEquivScorer)
 	require.NoError(t, err)
-	require.Equal(t, uint64(9500), threshold)
+	require.Equal(t, 9500*eth, threshold)
 
 	// 20,000 > 9,500 → confirmed
 	require.Equal(t, true, IsOneConfirmed(fc, sm, totalBalance, root2, currentSlot, zeroEquivScorer))
@@ -130,7 +144,7 @@ func TestIsOneConfirmed_EmptySlotDiscount(t *testing.T) {
 	// root2 is at slot 4, parent root1 at slot 1 → slots 2, 3 are empty
 	root2 := [32]byte{2}
 	currentSlot := primitives.Slot(5)
-	totalBalance := uint64(320_000)
+	totalBalance := 320_000 * eth
 	spe := params.BeaconConfig().SlotsPerEpoch
 	_ = spe
 
@@ -151,24 +165,26 @@ func TestIsOneConfirmed_EmptySlotDiscount(t *testing.T) {
 
 	// Validators in empty slots 2-3 voted for parent (root1)
 	sm := NewSupportMap()
-	addTestSupport(sm, 2, root1, 10_000)
-	addTestSupport(sm, 3, root1, 10_000)
-	addTestSupport(sm, 4, root2, 10_000)
+	addTestSupport(sm, 2, root1, 10_000*eth)
+	addTestSupport(sm, 3, root1, 10_000*eth)
+	addTestSupport(sm, 4, root2, 10_000*eth)
 	rebuildTotalSupportFromSlotRoot(sm, fc)
 
 	discount := ComputeEmptySlotSupportDiscount(fc, sm, totalBalance, root2, zeroEquivScorer)
 	// parent_support in empty slots 2-3 = 20,000
-	// adversarial in slots 2-3 = EstimateWeight(320k, 2, 3) * 25/100 = 20,000 * 25/100 = 5,000
+	// adversarial in slots 2-3 = committee weight of slots 2-3 * 25/100 = 20,000 * 25/100 = 5,000
 	// discount = 20,000 - 5,000 = 15,000
-	require.Equal(t, uint64(15000), discount)
+	require.Equal(t, 15000*eth, discount)
 
 	// Threshold with discount should be lower than without
 	thresholdWithDiscount, err := ComputeSafetyThreshold(fc, sm, totalBalance, root2, currentSlot, zeroEquivScorer)
 	require.NoError(t, err)
 
-	// Compare: no empty slot support → higher threshold
+	// Compare: the same committees cast no vote in the empty slots → higher threshold
 	sm2 := NewSupportMap()
-	addTestSupport(sm2, 4, root2, 10_000)
+	addTestSupport(sm2, 2, [32]byte{}, 10_000*eth)
+	addTestSupport(sm2, 3, [32]byte{}, 10_000*eth)
+	addTestSupport(sm2, 4, root2, 10_000*eth)
 	rebuildTotalSupportFromSlotRoot(sm2, fc)
 	thresholdWithout, err := ComputeSafetyThreshold(fc, sm2, totalBalance, root2, currentSlot, zeroEquivScorer)
 	require.NoError(t, err)
@@ -228,7 +244,7 @@ func TestGetAdversarialWeight_CurrentSlotZero(t *testing.T) {
 		optimistic: map[[32]byte]bool{},
 	}
 
-	w, err := GetAdversarialWeight(fc, totalBalance, root1, 0, zeroEquivScorer)
+	w, err := GetAdversarialWeight(fc, perSlotWeigher(totalBalance), root1, 0, zeroEquivScorer)
 	require.NoError(t, err)
 	require.Equal(t, uint64(0), w)
 }
@@ -312,12 +328,12 @@ func TestGetAdversarialWeight_EpochCrossing(t *testing.T) {
 		optimistic: map[[32]byte]bool{},
 	}
 
-	w, err := GetAdversarialWeight(fc, totalBalance, root2, currentSlot, zeroEquivScorer)
+	w, err := GetAdversarialWeight(fc, perSlotWeigher(totalBalance), root2, currentSlot, zeroEquivScorer)
 	require.NoError(t, err)
 
 	// Block crosses epoch boundary, so adversarial range starts at epoch 1 start (slot 32)
 	// Range: [32, currentSlot-1=33], 2 slots
-	// estimate = 10,000 * 2 = 20,000
+	// committee weight = 10,000 * 2 = 20,000
 	// adversarial = 20,000 * 25 / 100 = 5,000
 	require.Equal(t, uint64(5000), w)
 
@@ -326,7 +342,7 @@ func TestGetAdversarialWeight_EpochCrossing(t *testing.T) {
 	fc.parents[root3] = root2
 	fc.slotsByRoot[root3] = spe + 1 // slot 33, same epoch as parent (32)
 
-	w2, err := GetAdversarialWeight(fc, totalBalance, root3, currentSlot, zeroEquivScorer)
+	w2, err := GetAdversarialWeight(fc, perSlotWeigher(totalBalance), root3, currentSlot, zeroEquivScorer)
 	require.NoError(t, err)
 	// Range starts at block slot (33), so [33, 33], 1 slot
 	// adversarial = 10,000 * 25 / 100 = 2,500

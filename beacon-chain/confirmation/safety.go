@@ -24,7 +24,7 @@ import (
 //	</spec>
 func GetAdversarialWeight(
 	fc ForkchoiceReader,
-	totalActiveBalance uint64,
+	weigh CommitteeWeigher,
 	blockRoot [32]byte,
 	currentSlot primitives.Slot,
 	equivScorer EquivocationScorer,
@@ -56,7 +56,7 @@ func GetAdversarialWeight(
 	}
 
 	equivScore := equivScorer(startSlot, currentSlot-1)
-	return ComputeAdversarialWeight(totalActiveBalance, equivScore, startSlot, currentSlot-1), nil
+	return ComputeAdversarialWeight(weigh, equivScore, startSlot, currentSlot-1), nil
 }
 
 // ComputeEmptySlotSupportDiscount returns the weight that can be discounted from
@@ -118,7 +118,7 @@ func ComputeEmptySlotSupportDiscount(
 	parentFull := fc.ParentHash(blockRoot) == parentBlockHash
 	parentSupport := support.NodeSupportBetweenSlots(parentRoot, parentSlot, parentFull, emptyStart, emptyEnd)
 	equivScore := equivScorer(emptyStart, emptyEnd)
-	adversarial := ComputeAdversarialWeight(totalActiveBalance, equivScore, emptyStart, emptyEnd)
+	adversarial := ComputeAdversarialWeight(support.CommitteeWeigher(totalActiveBalance), equivScore, emptyStart, emptyEnd)
 
 	if parentSupport > adversarial {
 		return parentSupport - adversarial
@@ -131,10 +131,9 @@ func ComputeEmptySlotSupportDiscount(
 //
 //	<spec fn="compute_safety_threshold" fork="phase0">
 //
-//	total_active_balance = get_total_active_balance(balance_source)
 //	proposer_score = compute_proposer_score(balance_source)
-//	maximum_support = estimate_committee_weight_between_slots(
-//	    total_active_balance, parent_block.slot + 1, current_slot - 1)
+//	maximum_support = compute_committee_weight_between_slots(
+//	    store, balance_source, parent_block.slot + 1, current_slot - 1)
 //	support_discount = get_support_discount(store, balance_source, block_root)
 //	adversarial_weight = get_adversarial_weight(store, balance_source, block_root)
 //	if support_discount < maximum_support + proposer_score + 2 * adversarial_weight:
@@ -162,10 +161,11 @@ func ComputeSafetyThreshold(
 		return 0, err
 	}
 
+	weigh := support.CommitteeWeigher(totalActiveBalance)
 	proposerScore := ComputeProposerScore(totalActiveBalance)
-	maximumSupport := EstimateCommitteeWeightBetweenSlots(totalActiveBalance, parentSlot+1, currentSlot-1)
+	maximumSupport := weigh(parentSlot+1, currentSlot-1)
 	supportDiscount := ComputeEmptySlotSupportDiscount(fc, support, totalActiveBalance, blockRoot, equivScorer)
-	adversarialWeight, err := GetAdversarialWeight(fc, totalActiveBalance, blockRoot, currentSlot, equivScorer)
+	adversarialWeight, err := GetAdversarialWeight(fc, weigh, blockRoot, currentSlot, equivScorer)
 	if err != nil {
 		return 0, err
 	}
