@@ -642,6 +642,16 @@
     MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS: Slot = 1
     </spec>
 
+- name: MIN_TRANSACTION_GAS#gloas
+  sources:
+    - file: config/params/config.go
+      search: MinTransactionGas\s+uint64
+      regex: true
+  spec: |
+    <spec config_var="MIN_TRANSACTION_GAS" fork="gloas" hash="7aee0cb2">
+    MIN_TRANSACTION_GAS: Uint64 = 4096
+    </spec>
+
 - name: MIN_VALIDATOR_WITHDRAWABILITY_DELAY#phase0
   sources:
     - file: config/params/config.go

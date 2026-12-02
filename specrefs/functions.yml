@@ -776,6 +776,70 @@
         return Epoch(slot // SLOTS_PER_EPOCH)
     </spec>
 
+- name: compute_execution_block_hash#gloas
+  sources:
+    - file: beacon-chain/execution/blockhash/blockhash.go
+      search: func Compute(
+  spec: |
+    <spec fn="compute_execution_block_hash" fork="gloas" hash="e706220b">
+    def compute_execution_block_hash(
+        payload: ExecutionPayload,
+        parent_beacon_block_root: Root,
+        execution_requests: ExecutionRequests,
+    ) -> Hash32:
+        """
+        Return the hash of the execution block header described by ``payload``.
+        """
+        ommers_hash = keccak256(rlp_encode([]))
+        transactions_root = compute_ordered_trie_root(payload.transactions)
+        withdrawals_root = compute_ordered_trie_root([
+            rlp_encode([
+                withdrawal.index,
+                withdrawal.validator_index,
+                withdrawal.address,
+                withdrawal.amount,
+            ])
+            for withdrawal in payload.withdrawals
+        ])
+        request_hashes = b""
+        for request in get_execution_requests_list(execution_requests):
+            request_hashes += sha256(request)
+        requests_hash = sha256(request_hashes)
+        block_access_list_hash = keccak256(payload.block_access_list)
+
+        return Hash32(
+            keccak256(
+                rlp_encode([
+                    payload.parent_hash,
+                    ommers_hash,
+                    payload.fee_recipient,
+                    payload.state_root,
+                    transactions_root,
+                    payload.receipts_root,
+                    payload.logs_bloom,
+                    # Difficulty
+                    0,
+                    payload.block_number,
+                    payload.gas_limit,
+                    payload.gas_used,
+                    payload.timestamp,
+                    payload.extra_data,
+                    payload.prev_randao,
+                    # Nonce
+                    Bytes8(),
+                    payload.base_fee_per_gas,
+                    withdrawals_root,
+                    payload.blob_gas_used,
+                    payload.excess_blob_gas,
+                    parent_beacon_block_root,
+                    requests_hash,
+                    block_access_list_hash,
+                    payload.slot_number,
+                ])
+            )
+        )
+    </spec>
+
 - name: compute_exit_epoch_and_update_churn#electra
   sources:
     - file: beacon-chain/state/state-native/setters_churn.go
@@ -1353,6 +1417,23 @@
         )
     </spec>
 
+- name: compute_ordered_trie_root#gloas
+  sources:
+    - file: beacon-chain/execution/blockhash/blockhash.go
+      search: header.TxHash = types.DeriveSha(
+  spec: |
+    <spec fn="compute_ordered_trie_root" fork="gloas" hash="2c58489f">
+    def compute_ordered_trie_root(values: Sequence[Sequence[int]]) -> Bytes32:
+        """
+        Return the root of the Merkle Patricia Trie that maps ``rlp_encode(index)``
+        to the value at each index of ``values``.
+        """
+        trie = HexaryTrie(db={})
+        for index, value in enumerate(values):
+            trie.set(rlp_encode(index), bytes(value))
+        return Bytes32(trie.root_hash)
+    </spec>
+
 - name: compute_proposer_index#phase0
   sources:
     - file: beacon-chain/core/helpers/validators.go
@@ -1734,12 +1815,14 @@
   sources:
     - file: beacon-chain/sync/validate_sync_committee_message.go
       search: func (s *Service) rejectIncorrectSyncCommittee(
+    - file: beacon-chain/blockchain/head_sync_committee_info.go
+      search: func (s *Service) HeadSyncCommitteeIndices(
   spec: |
-    <spec fn="compute_subnets_for_sync_committee" fork="altair" hash="5ae00f3c">
+    <spec fn="compute_subnets_for_sync_committee" fork="altair" hash="ad0d05cc">
     def compute_subnets_for_sync_committee(
-        state: BeaconState, validator_index: ValidatorIndex
+        state: BeaconState, slot: Slot, validator_index: ValidatorIndex
     ) -> set[SubnetID]:
-        next_slot_epoch = compute_epoch_at_slot(state.slot + 1)
+        next_slot_epoch = compute_epoch_at_slot(slot + 1)
         if compute_sync_committee_period(get_current_epoch(state)) == compute_sync_committee_period(
             next_slot_epoch
         ):
@@ -3252,6 +3335,19 @@
         return saturating_sub(state.builders[builder_index].balance, withdrawn)
     </spec>
 
+- name: get_builder_bid_limit#gloas
+  sources: []
+  spec: |
+    <spec fn="get_builder_bid_limit" fork="gloas" hash="a4aadb9b">
+    def get_builder_bid_limit(state: BeaconState, builder_index: BuilderIndex) -> Uint64:
+        """
+        Return the number of bids the builder may submit for each slot and parent.
+        """
+        balance = state.builders[builder_index].balance
+        pending_withdrawals_amount = get_pending_balance_to_withdraw_for_builder(state, builder_index)
+        return Uint64(saturating_sub(balance, pending_withdrawals_amount) // ETH_TO_GWEI)
+    </spec>
+
 - name: get_builder_payment_quorum_threshold#gloas
   sources: []
   spec: |
@@ -3454,10 +3550,10 @@
 - name: get_consolidation_churn_limit#gloas
   sources: []
   spec: |
-    <spec fn="get_consolidation_churn_limit" fork="gloas" hash="1c75d0a1">
+    <spec fn="get_consolidation_churn_limit" fork="gloas" hash="0eea351f">
     def get_consolidation_churn_limit(state: BeaconState) -> Gwei:
         """
-        Per-epoch churn limit reserved for consolidations (EIP-7521).
+        Per-epoch churn limit reserved for consolidations (EIP-7251).
         Derived from total active balance and rounded to
         ``EFFECTIVE_BALANCE_INCREMENT``.
         """
@@ -3659,7 +3755,7 @@
     - file: beacon-chain/core/peerdas/validator.go
       search: func DataColumnSidecars(
   spec: |
-    <spec fn="get_data_column_sidecars" fork="fulu" hash="fbb6a110">
+    <spec fn="get_data_column_sidecars" fork="fulu" hash="2f1901b1">
     def get_data_column_sidecars(
         signed_block_header: SignedBeaconBlockHeader,
         kzg_commitments: BlobKZGCommitments,
@@ -3671,6 +3767,8 @@
         each blob in the block, assemble the sidecars which can be distributed to peers.
         """
         assert len(cells_and_kzg_proofs) == len(kzg_commitments)
+        if len(kzg_commitments) == 0:
+            return []
 
         sidecars = []
         for column_index in range(NUMBER_OF_COLUMNS):
@@ -3695,7 +3793,7 @@
 - name: get_data_column_sidecars#gloas
   sources: []
   spec: |
-    <spec fn="get_data_column_sidecars" fork="gloas" hash="9fff4007">
+    <spec fn="get_data_column_sidecars" fork="gloas" hash="42e40dca">
     def get_data_column_sidecars(
         # [Modified in Gloas:EIP7732]
         # Removed `signed_block_header`
@@ -3714,6 +3812,9 @@
         in the corresponding payload, assemble the sidecars which can be
         distributed to peers.
         """
+        if len(cells_and_kzg_proofs) == 0:
+            return []
+
         sidecars = []
         for column_index in range(NUMBER_OF_COLUMNS):
             column_cells = DataColumn()
@@ -4013,11 +4114,15 @@
 - name: get_execution_payload_bid_signature#gloas
   sources: []
   spec: |
-    <spec fn="get_execution_payload_bid_signature" fork="gloas" hash="c09cbb78">
+    <spec fn="get_execution_payload_bid_signature" fork="gloas" hash="8472c394">
     def get_execution_payload_bid_signature(
         state: BeaconState, bid: ExecutionPayloadBid, privkey: int
     ) -> BLSSignature:
-        domain = get_domain(state, DOMAIN_BEACON_BUILDER, compute_epoch_at_slot(bid.slot))
+        domain = compute_domain(
+            DOMAIN_BEACON_BUILDER,
+            compute_fork_version(compute_epoch_at_slot(bid.slot)),
+            state.genesis_validators_root,
+        )
         signing_root = compute_signing_root(bid, domain)
         return bls.Sign(privkey, signing_root)
     </spec>
@@ -4453,7 +4558,7 @@
 - name: get_forkchoice_store#heze
   sources: []
   spec: |
-    <spec fn="get_forkchoice_store" fork="heze" hash="72744fcb">
+    <spec fn="get_forkchoice_store" fork="heze" hash="1cd913e3">
     def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -> Store:
         assert anchor_block.state_root == hash_tree_root(anchor_state)
         anchor_root = hash_tree_root(anchor_block)
@@ -4480,7 +4585,7 @@
             payload_timeliness_vote={anchor_root: [None] * PTC_SIZE},
             payload_data_availability_vote={anchor_root: [None] * PTC_SIZE},
             # [New in Heze:EIP7805]
-            payload_inclusion_list_satisfaction={},
+            payload_inclusion_list_satisfaction={anchor_root: True},
         )
     </spec>
 
@@ -4682,7 +4787,7 @@
 - name: get_inclusion_list_bits#heze
   sources: []
   spec: |
-    <spec fn="get_inclusion_list_bits" fork="heze" hash="ebdce3b7">
+    <spec fn="get_inclusion_list_bits" fork="heze" hash="06fa667d">
     def get_inclusion_list_bits(
         store: InclusionListStore,
         committee: InclusionListCommittee,
@@ -4691,8 +4796,8 @@
         only_timely: bool = True,
     ) -> InclusionListBits:
         key = (slot, dependent_root)
-        inclusion_lists = store.inclusion_lists[key]
-        equivocators = store.equivocators[key]
+        inclusion_lists = store.inclusion_lists.get(key, {})
+        equivocators = store.equivocators.get(key, set())
 
         validator_indices = []
         for validator_index, inclusion_list in inclusion_lists.items():
@@ -4791,13 +4896,13 @@
 - name: get_inclusion_list_transactions#heze
   sources: []
   spec: |
-    <spec fn="get_inclusion_list_transactions" fork="heze" hash="18378c2a">
+    <spec fn="get_inclusion_list_transactions" fork="heze" hash="787245f5">
     def get_inclusion_list_transactions(
         store: InclusionListStore, slot: Slot, dependent_root: Root, only_timely: bool = True
     ) -> Sequence[Transaction]:
         key = (slot, dependent_root)
-        inclusion_lists = store.inclusion_lists[key]
-        equivocators = store.equivocators[key]
+        inclusion_lists = store.inclusion_lists.get(key, {})
+        equivocators = store.equivocators.get(key, set())
 
         transactions: list[Transaction] = []
         for validator_index, inclusion_list in inclusion_lists.items():
@@ -5132,6 +5237,30 @@
             return MAX_EFFECTIVE_BALANCE_ELECTRA
         else:
             return MIN_ACTIVATION_BALANCE
+    </spec>
+
+- name: get_max_payload_gas_limit#gloas
+  sources:
+    - file: beacon-chain/verification/execution_payload_envelope.go
+      search: maxGasLimit = parentGasLimit + max(parentGasLimit/1024, 1) - 1
+    - file: beacon-chain/forkchoice/doubly-linked-tree/gloas.go
+      search: func (f *ForkChoice) GasLimit(
+  spec: |
+    <spec fn="get_max_payload_gas_limit" fork="gloas" hash="f7050ebe">
+    def get_max_payload_gas_limit(store: Store, block: BeaconBlock) -> Uint64:
+        """
+        Return the highest gas limit the EIP-1559 transition rule allows for the
+        execution payload of ``block``, given the gas limit of the parent payload,
+        i.e. the payload of the closest full ancestor. If no ancestor in the store
+        is full, the parent payload is unknown and the bid's gas limit is the bound.
+        """
+        bid = block.body.signed_execution_payload_bid.message
+        while block.parent_root in store.blocks:
+            if is_parent_node_full(store, block):
+                parent_gas_limit = store.payloads[block.parent_root].payload.gas_limit
+                return parent_gas_limit + saturating_sub(parent_gas_limit // 1024, 1)
+            block = store.blocks[block.parent_root]
+        return bid.gas_limit
     </spec>
 
 - name: get_next_sync_committee#altair
@@ -6103,14 +6232,16 @@
   sources:
     - file: beacon-chain/core/altair/sync_committee.go
       search: func SyncSubCommitteePubkeys(
+    - file: beacon-chain/blockchain/head_sync_committee_info.go
+      search: func (s *Service) HeadSyncCommitteePubKeys(
   spec: |
-    <spec fn="get_sync_subcommittee_pubkeys" fork="altair" hash="033a068e">
+    <spec fn="get_sync_subcommittee_pubkeys" fork="altair" hash="c6792ad2">
     def get_sync_subcommittee_pubkeys(
-        state: BeaconState, subcommittee_index: Uint64
+        state: BeaconState, slot: Slot, subcommittee_index: Uint64
     ) -> Sequence[BLSPubkey]:
-        # Committees assigned to `slot` sign for `slot - 1`
+        # The committee assigned to `slot + 1` signs for `slot`
         # This creates the exceptional logic below when transitioning between sync committee periods
-        next_slot_epoch = compute_epoch_at_slot(state.slot + 1)
+        next_slot_epoch = compute_epoch_at_slot(slot + 1)
         if compute_sync_committee_period(get_current_epoch(state)) == compute_sync_committee_period(
             next_slot_epoch
         ):
@@ -6751,6 +6882,31 @@
         builder.withdrawable_epoch = get_current_epoch(state) + MIN_BUILDER_WITHDRAWABILITY_DELAY
     </spec>
 
+- name: initiate_validator_consolidation#electra
+  sources:
+    - file: beacon-chain/core/requests/consolidations.go
+      search: srcV.WithdrawableEpoch = exitEpoch + minValWithdrawDelay
+  spec: |
+    <spec fn="initiate_validator_consolidation" fork="electra" hash="d27e800c">
+    def initiate_validator_consolidation(
+        state: BeaconState, source_index: ValidatorIndex, target_index: ValidatorIndex
+    ) -> None:
+        """
+        Initiate the consolidation of the validator with index ``source_index`` into
+        the validator with index ``target_index``.
+        """
+        source_validator = state.validators[source_index]
+        source_validator.exit_epoch = compute_consolidation_epoch_and_update_churn(
+            state, source_validator.effective_balance
+        )
+        source_validator.withdrawable_epoch = (
+            source_validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        )
+        state.pending_consolidations.append(
+            PendingConsolidation(source_index=source_index, target_index=target_index)
+        )
+    </spec>
+
 - name: initiate_validator_exit#phase0
   sources:
     - file: beacon-chain/core/validators/validator.go
@@ -6995,7 +7151,7 @@
 - name: is_bid_compatible_with_head#gloas
   sources: []
   spec: |
-    <spec fn="is_bid_compatible_with_head" fork="gloas" hash="8918e061">
+    <spec fn="is_bid_compatible_with_head" fork="gloas" hash="8da07e68">
     def is_bid_compatible_with_head(store: Store, bid: ExecutionPayloadBid) -> bool:
         """
         Check if ``bid`` is compatible with the head branch.
@@ -7008,7 +7164,11 @@
         builds_on_parent_payload = bid.parent_block_hash == head_bid.parent_block_hash
 
         if builds_on_parent_block and builds_on_parent_payload:
-            return True
+            # A proposer only builds on the head's parent to re-org the head
+            bid_slot_ok = head_block.slot + 1 == bid.slot
+            head_late = is_head_late(store, head_node.root)
+            proposer_equivocation = is_proposer_equivocation(store, head_node.root)
+            return bid_slot_ok and (head_late or proposer_equivocation)
 
         if bid.parent_block_root != head_node.root:
             return False
@@ -7553,7 +7713,7 @@
 - name: is_non_strict_superset#phase0
   sources: []
   spec: |
-    <spec fn="is_non_strict_superset" fork="phase0" hash="6076a50e">
+    <spec fn="is_non_strict_superset" fork="phase0" hash="e8801641">
     def is_non_strict_superset(
         seen_bits_set: set[tuple[bool, ...]],
         new_bits: tuple[bool, ...],
@@ -7563,6 +7723,9 @@
         superset of ``new_bits`` (every bit set in new is also set in that prior).
         """
         for prior_bits in seen_bits_set:
+            # A bitset of a different length cannot be a superset
+            if len(prior_bits) != len(new_bits):
+                continue
             is_superset = True
             for prior_bit, new_bit in zip(prior_bits, new_bits, strict=True):
                 if new_bit and not prior_bit:
@@ -7594,6 +7757,17 @@
     <spec fn="is_optimistic" fork="bellatrix" hash="d5afd615">
     def is_optimistic(opt_store: OptimisticStore, block: BeaconBlock) -> bool:
         return hash_tree_root(block) in opt_store.optimistic_roots
+    </spec>
+
+- name: is_optimistic#gloas
+  sources: []
+  spec: |
+    <spec fn="is_optimistic" fork="gloas" hash="bdaf141a">
+    def is_optimistic(opt_store: OptimisticStore, node: ForkChoiceNode) -> bool:
+        bid = opt_store.blocks[node.root].body.signed_execution_payload_bid.message
+        if node.payload_status == PAYLOAD_STATUS_FULL:
+            return bid.block_hash in opt_store.optimistic_payloads
+        return bid.parent_block_hash in opt_store.optimistic_payloads
     </spec>
 
 - name: is_optimistic_candidate_block#bellatrix
@@ -8312,6 +8486,19 @@
         return current_epoch <= ws_state_epoch + ws_period
     </spec>
 
+- name: keccak256#gloas
+  sources:
+    - file: beacon-chain/execution/blockhash/blockhash.go
+      search: crypto.Keccak256Hash(
+  spec: |
+    <spec fn="keccak256" fork="gloas" hash="342f9067">
+    def keccak256(data: Sequence[int]) -> Bytes32:
+        """
+        Return the Keccak-256 hash of ``data``.
+        """
+        return Bytes32(keccak256_hash(bytes(data)))
+    </spec>
+
 - name: kzg_commitment_to_versioned_hash#deneb
   sources:
     - file: consensus-types/primitives/kzg.go
@@ -8332,6 +8519,32 @@
             if not is_optimistic(opt_store, block) or block.parent_root == Root():
                 return block
             block = opt_store.blocks[block.parent_root]
+    </spec>
+
+- name: latest_verified_ancestor#gloas
+  sources: []
+  spec: |
+    <spec fn="latest_verified_ancestor" fork="gloas" hash="396cfc86">
+    def latest_verified_ancestor(opt_store: OptimisticStore, node: ForkChoiceNode) -> ForkChoiceNode:
+        # It is assumed that the `node` parameter is never an INVALIDATED node.
+        while True:
+            if not is_optimistic(opt_store, node):
+                return node
+            block = opt_store.blocks[node.root]
+            if node.payload_status != PAYLOAD_STATUS_PENDING:
+                node = ForkChoiceNode(root=node.root, payload_status=PAYLOAD_STATUS_PENDING)
+            elif block.parent_root == Root():
+                return node
+            else:
+                parent = opt_store.blocks[block.parent_root]
+                parent_block_hash = block.body.signed_execution_payload_bid.message.parent_block_hash
+                message_block_hash = parent.body.signed_execution_payload_bid.message.block_hash
+                parent_status = (
+                    PAYLOAD_STATUS_FULL
+                    if parent_block_hash == message_block_hash
+                    else PAYLOAD_STATUS_EMPTY
+                )
+                node = ForkChoiceNode(root=block.parent_root, payload_status=parent_status)
     </spec>
 
 - name: max_compressed_len#phase0
@@ -8885,7 +9098,7 @@
 - name: on_execution_payload_envelope#heze
   sources: []
   spec: |
-    <spec fn="on_execution_payload_envelope" fork="heze" hash="afd9bdaf">
+    <spec fn="on_execution_payload_envelope" fork="heze" hash="3631d522">
     def on_execution_payload_envelope(
         store: Store, signed_envelope: SignedExecutionPayloadEnvelope
     ) -> None:
@@ -8893,6 +9106,12 @@
         Run ``on_execution_payload_envelope`` upon receiving a new execution payload envelope.
         """
         envelope = signed_envelope.message
+
+        # [New in Heze:EIP7805]
+        # Return early if the payload is already known
+        if is_payload_verified(store, envelope.beacon_block_root):
+            return
+
         # The corresponding beacon block root needs to be known
         assert envelope.beacon_block_root in store.block_states
 
@@ -8928,7 +9147,7 @@
 - name: on_inclusion_list#heze
   sources: []
   spec: |
-    <spec fn="on_inclusion_list" fork="heze" hash="7bb9eff2">
+    <spec fn="on_inclusion_list" fork="heze" hash="bdb8a7e8">
     def on_inclusion_list(store: Store, signed_inclusion_list: SignedInclusionList) -> None:
         """
         Run ``on_inclusion_list`` upon receiving a new inclusion list.
@@ -8936,7 +9155,8 @@
         inclusion_list = signed_inclusion_list.message
         current_slot = get_current_slot(store)
 
-        # The slot must be within the retention window
+        # The slot must be within the retention window. If inclusion lists are in the future,
+        # their consideration must be delayed until their slot starts.
         assert inclusion_list.slot <= current_slot
         assert inclusion_list.slot + MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS >= current_slot
 
@@ -9260,7 +9480,7 @@
 - name: prepare_execution_payload#heze
   sources: []
   spec: |
-    <spec fn="prepare_execution_payload" fork="heze" hash="5c63c4a8">
+    <spec fn="prepare_execution_payload" fork="heze" hash="5dab736d">
     def prepare_execution_payload(
         store: Store,
         head: ForkChoiceNode,
@@ -9272,7 +9492,7 @@
         execution_engine: ExecutionEngine,
     ) -> PayloadId | None:
         parent_bid = state.latest_execution_payload_bid
-        if should_build_on_full(store, head, get_current_slot(store)):
+        if should_build_on_full(store, head, state.slot):
             envelope = store.payloads[head.root]
             # Make a copy of the state to avoid mutability issues
             state = state.copy()
@@ -9894,7 +10114,7 @@
     - file: beacon-chain/core/requests/consolidations.go
       search: func ProcessConsolidationRequests(
   spec: |
-    <spec fn="process_consolidation_request" fork="electra" hash="8524ae3e">
+    <spec fn="process_consolidation_request" fork="electra" hash="17f0f940">
     def process_consolidation_request(
         state: BeaconState, consolidation_request: ConsolidationRequest
     ) -> None:
@@ -9958,16 +10178,7 @@
         if get_pending_balance_to_withdraw(state, source_index) > 0:
             return
 
-        # Initiate source validator exit and append pending consolidation
-        source_validator.exit_epoch = compute_consolidation_epoch_and_update_churn(
-            state, source_validator.effective_balance
-        )
-        source_validator.withdrawable_epoch = (
-            source_validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-        )
-        state.pending_consolidations.append(
-            PendingConsolidation(source_index=source_index, target_index=target_index)
-        )
+        initiate_validator_consolidation(state, source_index, target_index)
     </spec>
 
 - name: process_deposit#phase0
@@ -14022,12 +14233,8 @@
 - name: upgrade_to_heze#heze
   sources: []
   spec: |
-    <spec fn="upgrade_to_heze" fork="heze" hash="f1eba363">
+    <spec fn="upgrade_to_heze" fork="heze" hash="067dc7e0">
     def upgrade_to_heze(pre: gloas.BeaconState) -> BeaconState:
-        # [New in Heze:EIP8015]
-        # Check that the old deposit mechanism has been disabled
-        assert pre.eth1_deposit_index == pre.deposit_requests_start_index
-
         epoch = gloas.get_current_epoch(pre)
         latest_execution_payload_bid = ExecutionPayloadBid(
             parent_block_hash=pre.latest_execution_payload_bid.parent_block_hash,
@@ -16150,7 +16357,7 @@
 - name: validate_execution_payload_bid_gossip#gloas
   sources: []
   spec: |
-    <spec fn="validate_execution_payload_bid_gossip" fork="gloas" hash="07a4a5f0">
+    <spec fn="validate_execution_payload_bid_gossip" fork="gloas" hash="c466743e">
     def validate_execution_payload_bid_gossip(
         seen: Seen,
         store: Store,
@@ -16163,11 +16370,6 @@
         """
         bid = signed_execution_payload_bid.message
 
-        # [IGNORE] This is the first bid for this slot, parent, and builder
-        bid_key = (bid.slot, bid.parent_block_hash, bid.parent_block_root, bid.builder_index)
-        if bid_key in seen.execution_payload_bids:
-            raise GossipIgnore("already seen valid bid for this slot, parent, and builder")
-
         # [IGNORE] This is the highest value bid seen for the slot and parent
         best_bid_key = (bid.slot, bid.parent_block_hash, bid.parent_block_root)
         if best_bid_key in seen.best_execution_payload_bid:
@@ -16177,6 +16379,12 @@
         # [IGNORE] The bid's slot is the current slot or the next slot
         if not is_current_or_next_slot(store, bid.slot, current_time_ms):
             raise GossipIgnore("bid's slot is not the current or next slot")
+
+        # [IGNORE] The bid is received after the payload attestation deadline of the previous slot
+        previous_slot_time_ms = compute_time_at_slot_ms(store.genesis_time_ms, bid.slot - 1)
+        payload_attestation_due_time_ms = previous_slot_time_ms + get_payload_attestation_due_ms()
+        if current_time_ms < payload_attestation_due_time_ms:
+            raise GossipIgnore("bid is received before the payload attestation deadline")
 
         # [REJECT] The bid's execution payment is zero
         if bid.execution_payment != 0:
@@ -16259,6 +16467,12 @@
         # [REJECT] The builder is active
         if not is_active_builder(state, bid.builder_index):
             raise GossipReject("builder is not active")
+
+        # [IGNORE] The builder has not reached its bid limit for this slot and parent
+        bid_key = (bid.slot, bid.parent_block_hash, bid.parent_block_root, bid.builder_index)
+        bid_limit = get_builder_bid_limit(state, bid.builder_index)
+        if seen.execution_payload_bid_counts[bid_key] >= bid_limit:
+            raise GossipIgnore("builder has reached its bid limit for this slot and parent")
 
         # [IGNORE] The builder can cover the bid
         if not can_builder_cover_bid(state, bid.builder_index, bid.value):
@@ -16276,15 +16490,15 @@
         if not verify_execution_payload_bid_signature(state, signed_execution_payload_bid):
             raise GossipReject("invalid bid signature")
 
-        # Mark this bid as seen and update the highest-value bid for this slot/parent
-        seen.execution_payload_bids.add(bid_key)
+        # Count this bid and update the highest-value bid for this slot/parent
+        seen.execution_payload_bid_counts[bid_key] += 1
         seen.best_execution_payload_bid[best_bid_key] = bid.value
     </spec>
 
 - name: validate_execution_payload_bid_gossip#heze
   sources: []
   spec: |
-    <spec fn="validate_execution_payload_bid_gossip" fork="heze" hash="ee7d1f84">
+    <spec fn="validate_execution_payload_bid_gossip" fork="heze" hash="0c3ae3f4">
     def validate_execution_payload_bid_gossip(
         seen: Seen,
         store: Store,
@@ -16297,11 +16511,6 @@
         """
         bid = signed_execution_payload_bid.message
 
-        # [IGNORE] This is the first bid for this slot, parent, and builder
-        bid_key = (bid.slot, bid.parent_block_hash, bid.parent_block_root, bid.builder_index)
-        if bid_key in seen.execution_payload_bids:
-            raise GossipIgnore("already seen valid bid for this slot, parent, and builder")
-
         # [IGNORE] This is the highest value bid seen for the slot and parent
         best_bid_key = (bid.slot, bid.parent_block_hash, bid.parent_block_root)
         if best_bid_key in seen.best_execution_payload_bid:
@@ -16311,6 +16520,12 @@
         # [IGNORE] The bid's slot is the current slot or the next slot
         if not is_current_or_next_slot(store, bid.slot, current_time_ms):
             raise GossipIgnore("bid's slot is not the current or next slot")
+
+        # [IGNORE] The bid is received after the payload attestation deadline of the previous slot
+        previous_slot_time_ms = compute_time_at_slot_ms(store.genesis_time_ms, bid.slot - 1)
+        payload_attestation_due_time_ms = previous_slot_time_ms + get_payload_attestation_due_ms()
+        if current_time_ms < payload_attestation_due_time_ms:
+            raise GossipIgnore("bid is received before the payload attestation deadline")
 
         # [REJECT] The bid's execution payment is zero
         if bid.execution_payment != 0:
@@ -16393,6 +16608,12 @@
         # [REJECT] The builder is active
         if not is_active_builder(state, bid.builder_index):
             raise GossipReject("builder is not active")
+
+        # [IGNORE] The builder has not reached its bid limit for this slot and parent
+        bid_key = (bid.slot, bid.parent_block_hash, bid.parent_block_root, bid.builder_index)
+        bid_limit = get_builder_bid_limit(state, bid.builder_index)
+        if seen.execution_payload_bid_counts[bid_key] >= bid_limit:
+            raise GossipIgnore("builder has reached its bid limit for this slot and parent")
 
         # [IGNORE] The builder can cover the bid
         if not can_builder_cover_bid(state, bid.builder_index, bid.value):
@@ -16424,15 +16645,15 @@
         if not verify_execution_payload_bid_signature(state, signed_execution_payload_bid):
             raise GossipReject("invalid bid signature")
 
-        # Mark this bid as seen and update the highest-value bid for this slot/parent
-        seen.execution_payload_bids.add(bid_key)
+        # Count this bid and update the highest-value bid for this slot/parent
+        seen.execution_payload_bid_counts[bid_key] += 1
         seen.best_execution_payload_bid[best_bid_key] = bid.value
     </spec>
 
 - name: validate_execution_payload_envelope_gossip#gloas
   sources: []
   spec: |
-    <spec fn="validate_execution_payload_envelope_gossip" fork="gloas" hash="7a0aa9cb">
+    <spec fn="validate_execution_payload_envelope_gossip" fork="gloas" hash="ee7ca239">
     def validate_execution_payload_envelope_gossip(
         seen: Seen,
         store: Store,
@@ -16474,9 +16695,21 @@
         if block.slot != payload.slot_number:
             raise GossipReject("block's slot does not match payload's slot number")
 
+        # [REJECT] The envelope's parent beacon block root matches the block's parent root
+        if envelope.parent_beacon_block_root != block.parent_root:
+            raise GossipReject("envelope's parent beacon block root does not match the block's")
+
         # [REJECT] The envelope is from the builder committed to by the bid
         if envelope.builder_index != bid.builder_index:
             raise GossipReject("envelope's builder index does not match the bid's builder index")
+
+        # [REJECT] The payload's previous randao matches the bid's previous randao
+        if payload.prev_randao != bid.prev_randao:
+            raise GossipReject("payload's previous randao does not match the bid's previous randao")
+
+        # [REJECT] The payload's gas limit matches the bid's gas limit
+        if payload.gas_limit != bid.gas_limit:
+            raise GossipReject("payload's gas limit does not match the bid's gas limit")
 
         # [REJECT] The payload's block hash matches the bid's block hash
         if payload.block_hash != bid.block_hash:
@@ -16492,6 +16725,37 @@
         # [REJECT] The number of withdrawals is within the limit
         if len(payload.withdrawals) > MAX_WITHDRAWALS_PER_PAYLOAD:
             raise GossipReject("too many withdrawals")
+
+        # [REJECT] The number of transactions is within the limit implied by the parent payload's gas limit
+        max_gas_limit = get_max_payload_gas_limit(store, block)
+        max_payload_transactions = max_gas_limit // MIN_TRANSACTION_GAS
+        if len(payload.transactions) > max_payload_transactions:
+            raise GossipReject("too many transactions")
+
+        # [REJECT] The payload builds on the execution head of the block's post-state
+        if payload.parent_hash != state.latest_block_hash:
+            raise GossipReject("payload's parent hash does not match the latest block hash")
+
+        # [REJECT] The payload's timestamp is correct with respect to the slot
+        if payload.timestamp != compute_time_at_slot(state.genesis_time, block.slot):
+            raise GossipReject("incorrect execution payload timestamp")
+
+        # [REJECT] The payload contains no empty transactions
+        if any(len(transaction) == 0 for transaction in payload.transactions):
+            raise GossipReject("payload contains an empty transaction")
+
+        # [REJECT] The payload's withdrawals match the withdrawals expected by the block's post-state
+        if hash_tree_root(payload.withdrawals) != hash_tree_root(state.payload_expected_withdrawals):
+            raise GossipReject("payload's withdrawals do not match the expected withdrawals")
+
+        # [REJECT] The payload's block hash is computed correctly
+        block_hash = compute_execution_block_hash(
+            payload,
+            envelope.parent_beacon_block_root,
+            envelope.execution_requests,
+        )
+        if payload.block_hash != block_hash:
+            raise GossipReject("payload's block hash is not computed correctly")
 
         # [REJECT] The envelope signature is valid
         if not verify_execution_payload_envelope_signature(state, signed_execution_payload_envelope):
@@ -16778,7 +17042,7 @@
 - name: validate_partial_data_column_sidecar_gossip#fulu
   sources: []
   spec: |
-    <spec fn="validate_partial_data_column_sidecar_gossip" fork="fulu" hash="387a4a57">
+    <spec fn="validate_partial_data_column_sidecar_gossip" fork="fulu" hash="613f26e9">
     def validate_partial_data_column_sidecar_gossip(
         seen: Seen,
         store: Store,
@@ -16810,6 +17074,7 @@
         if has_header:
             header = sidecar.header[0]
             block_header = header.signed_block_header.message
+            epoch = compute_epoch_at_slot(block_header.slot)
 
             # [REJECT] The received header MUST equal any previously validated header for this block
             prior_header = seen.partial_data_column_headers.get(group_id.beacon_block_root)
@@ -16823,6 +17088,10 @@
             # [REJECT] The header's kzg_commitments list is non-empty
             if len(header.kzg_commitments) == 0:
                 raise GossipReject("header's kzg_commitments is empty")
+
+            # [REJECT] The header's kzg_commitments list respects the blob limit
+            if len(header.kzg_commitments) > get_blob_parameters(epoch).max_blobs_per_block:
+                raise GossipReject("header's kzg_commitments is too long")
 
             # [IGNORE] The header is not from a future slot
             # (MAY be queued for processing at the appropriate slot)
@@ -16852,7 +17121,7 @@
 
             # [REJECT] The proposer signature of signed_block_header is valid
             proposer = state.validators[block_header.proposer_index]
-            domain = get_domain(state, DOMAIN_BEACON_PROPOSER, compute_epoch_at_slot(block_header.slot))
+            domain = get_domain(state, DOMAIN_BEACON_PROPOSER, epoch)
             signing_root = compute_signing_root(block_header, domain)
             if not bls.Verify(proposer.pubkey, signing_root, header.signed_block_header.signature):
                 raise GossipReject("invalid proposer signature on header")
@@ -17181,7 +17450,7 @@
 - name: validate_sync_committee_contribution_and_proof_gossip#altair
   sources: []
   spec: |
-    <spec fn="validate_sync_committee_contribution_and_proof_gossip" fork="altair" hash="aeda6823">
+    <spec fn="validate_sync_committee_contribution_and_proof_gossip" fork="altair" hash="62e55aa2">
     def validate_sync_committee_contribution_and_proof_gossip(
         seen: Seen,
         store: Store,
@@ -17243,7 +17512,9 @@
 
         # [REJECT] The aggregator is a member of the committee
         aggregator_pubkey = state.validators[contribution_and_proof.aggregator_index].pubkey
-        subcommittee_pubkeys = get_sync_subcommittee_pubkeys(state, contribution.subcommittee_index)
+        subcommittee_pubkeys = get_sync_subcommittee_pubkeys(
+            state, contribution.slot, contribution.subcommittee_index
+        )
         if aggregator_pubkey not in subcommittee_pubkeys:
             raise GossipReject("aggregator is not a member of the committee")
 
@@ -17292,7 +17563,7 @@
 - name: validate_sync_committee_message_gossip#altair
   sources: []
   spec: |
-    <spec fn="validate_sync_committee_message_gossip" fork="altair" hash="eaf0ba30">
+    <spec fn="validate_sync_committee_message_gossip" fork="altair" hash="ef672977">
     def validate_sync_committee_message_gossip(
         seen: Seen,
         store: Store,
@@ -17326,7 +17597,7 @@
         # (this implies the validator is part of the broader current sync committee
         # along with the correct subcommittee)
         valid_subnets = compute_subnets_for_sync_committee(
-            state, sync_committee_message.validator_index
+            state, sync_committee_message.slot, sync_committee_message.validator_index
         )
         if subnet_id not in valid_subnets:
             raise GossipReject("subnet_id is not valid for the validator")
@@ -17461,6 +17732,69 @@
             raise GossipReject("validator has not been active long enough")
 
         # [Modified in Deneb:EIP7044]
+        # [REJECT] The signature is valid
+        domain = compute_domain(
+            DOMAIN_VOLUNTARY_EXIT, CAPELLA_FORK_VERSION, state.genesis_validators_root
+        )
+        signing_root = compute_signing_root(voluntary_exit, domain)
+        if not bls.Verify(validator.pubkey, signing_root, signed_voluntary_exit.signature):
+            raise GossipReject("invalid voluntary exit signature")
+
+        # Mark this voluntary exit as seen
+        seen.voluntary_exit_indices.add(validator_index)
+    </spec>
+
+- name: validate_voluntary_exit_gossip#electra
+  sources: []
+  spec: |
+    <spec fn="validate_voluntary_exit_gossip" fork="electra" hash="3b9eb335">
+    def validate_voluntary_exit_gossip(
+        seen: Seen,
+        store: Store,
+        signed_voluntary_exit: SignedVoluntaryExit,
+        current_time_ms: Uint64,
+    ) -> None:
+        """
+        Validate a SignedVoluntaryExit for gossip propagation.
+        Raises GossipIgnore or GossipReject on validation failure.
+        """
+        voluntary_exit = signed_voluntary_exit.message
+        validator_index = voluntary_exit.validator_index
+
+        # [IGNORE] The voluntary exit is the first valid voluntary exit received for the validator
+        if validator_index in seen.voluntary_exit_indices:
+            raise GossipIgnore("already seen voluntary exit for this validator")
+
+        # [IGNORE] The voluntary exit epoch is not in the future
+        if is_future_epoch(store, voluntary_exit.epoch, current_time_ms):
+            raise GossipIgnore("voluntary exit epoch is in the future")
+
+        state = store.block_states[get_head(store).root]
+
+        # [REJECT] The validator index is valid
+        if validator_index >= len(state.validators):
+            raise GossipReject("validator index out of range")
+
+        validator = state.validators[validator_index]
+        current_epoch = get_current_epoch(state)
+
+        # [IGNORE] The validator has not already initiated exit
+        if validator.exit_epoch != FAR_FUTURE_EPOCH:
+            raise GossipIgnore("validator has already initiated exit")
+
+        # [REJECT] The validator is active
+        if not is_active_validator(validator, current_epoch):
+            raise GossipReject("validator is not active")
+
+        # [REJECT] The validator has been active long enough
+        if current_epoch < validator.activation_epoch + SHARD_COMMITTEE_PERIOD:
+            raise GossipReject("validator has not been active long enough")
+
+        # [New in Electra:EIP7251]
+        # [IGNORE] The validator has no pending partial withdrawals
+        if get_pending_balance_to_withdraw(state, validator_index) != 0:
+            raise GossipIgnore("validator has pending partial withdrawals")
+
         # [REJECT] The signature is valid
         domain = compute_domain(
             DOMAIN_VOLUNTARY_EXIT, CAPELLA_FORK_VERSION, state.genesis_validators_root
