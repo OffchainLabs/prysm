@@ -418,3 +418,25 @@ func TestCommitteeWeigher_MatchesScan(t *testing.T) {
 		}
 	}
 }
+
+func TestSupportMap_NodeSupportBetweenSlotsGloas(t *testing.T) {
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	params.SetActiveTestCleanup(t, cfg)
+
+	root := [32]byte{1}
+	sm := NewSupportMap()
+	// Validator 0 votes in the block's slot (pending), 1 votes full, 2 votes empty.
+	addTestSupport(sm, 1, root, 100)
+	addTestSupport(sm, 2, root, 200)
+	addTestSupport(sm, 3, root, 400)
+	sm.votes[0].Slot = 1
+	sm.votes[1].PayloadStatus = true
+
+	t.Run("full", func(t *testing.T) {
+		require.Equal(t, uint64(300), sm.NodeSupportBetweenSlots(root, 1, true, 1, 3))
+	})
+	t.Run("empty", func(t *testing.T) {
+		require.Equal(t, uint64(500), sm.NodeSupportBetweenSlots(root, 1, false, 1, 3))
+	})
+}

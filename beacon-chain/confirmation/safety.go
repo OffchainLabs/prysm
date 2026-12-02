@@ -70,9 +70,9 @@ func GetAdversarialWeight(
 //	parent_block = store.blocks[block.parent_root]
 //	if parent_block.slot + 1 == block.slot:
 //	    return Gwei(0)
-//	parent_node = get_ancestor(store, get_node_for_root(block_root), parent_block.slot)
+//	parent_block_node = get_node_for_root(block.parent_root)
 //	parent_support_in_empty_slots = get_node_support_between_slots(
-//	    store, balance_source, parent_node,
+//	    store, balance_source, {parent_block_node},
 //	    parent_block.slot + 1, block.slot - 1)
 //	adversarial_weight = compute_adversarial_weight(
 //	    store, balance_source, parent_block.slot + 1, block.slot - 1)
@@ -80,6 +80,17 @@ func GetAdversarialWeight(
 //	    return parent_support_in_empty_slots - adversarial_weight
 //	else:
 //	    return Gwei(0)
+//	</spec>
+//
+// Gloas counts the pending node of the parent together with the full or empty parent node the block builds on.
+//
+//	<spec fn="compute_empty_slot_support_discount" fork="gloas">
+//
+//	parent_node = get_ancestor(store, get_node_for_root(block_root), parent_block.slot)
+//	parent_pending_node = get_node_for_root(block.parent_root)
+//	parent_support_in_empty_slots = get_node_support_between_slots(
+//	    store, balance_source, {parent_pending_node, parent_node},
+//	    parent_block.slot + 1, block.slot - 1)
 //	</spec>
 func ComputeEmptySlotSupportDiscount(
 	fc ForkchoiceReader,
