@@ -1,4 +1,4 @@
-version: v1.7.0-beta.4
+version: v1.7.0-beta.5
 style: full
 
 specrefs:
@@ -288,6 +288,7 @@ exceptions:
     - ExpectedWithdrawals#gloas
     - ForkChoiceNode#gloas
     - LatestMessage#gloas
+    - OptimisticStore#gloas
     - PayloadAttributes#gloas
     - Seen#gloas
     - Store#gloas
@@ -509,6 +510,7 @@ exceptions:
     - validate_beacon_attestation_gossip#electra
     - validate_beacon_block_gossip#electra
     - validate_blob_sidecar_gossip#electra
+    - validate_voluntary_exit_gossip#electra
     # fulu
     - compute_max_request_data_column_sidecars#fulu
     - compute_matrix#fulu
@@ -575,14 +577,17 @@ exceptions:
     - get_pending_balance_to_withdraw#gloas
     - get_sync_message_due_ms#gloas
     - get_ptc#gloas
+    - get_builder_bid_limit#gloas
     - get_ptc_assignment#gloas
     - get_weight#gloas
     - has_compounding_withdrawal_credential#gloas
     - is_attestation_same_slot#gloas
     - is_builder_withdrawal_credential#gloas
     - is_merge_transition_complete#gloas
+    - is_optimistic#gloas
     - is_parent_node_full#gloas
     - is_valid_indexed_payload_attestation#gloas
+    - latest_verified_ancestor#gloas
     - notify_ptc_messages#gloas
     - on_block#gloas
     - on_payload_attestation_message#gloas

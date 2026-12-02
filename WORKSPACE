@@ -282,7 +282,7 @@ filegroup(
     url = "https://github.com/ethereum/EIPs/archive/5480440fe51742ed23342b68cf106cefd427e39d.tar.gz",
 )
 
-consensus_spec_version = "v1.7.0-beta.4"
+consensus_spec_version = "v1.7.0-beta.5"
 
 load("@prysm//tools:download_spectests.bzl", "consensus_spec_tests")
 
@@ -290,8 +290,8 @@ consensus_spec_tests(
     name = "consensus_spec_tests",
     flavors = {
         "general": "sha256-xPOV9x9gbCgJNQDjIGeZDkMMxzoid75vO/UJCtzOP2c=",
-        "minimal": "sha256-JtCa6nDGLtI1oSCpUILVRKscLm/ja9Neob1dpi87e2g=",
-        "mainnet": "sha256-Z3YphlcjcqCNOxglNap2BDPIbhdOFOC711bzUN0ZOYw=",
+        "minimal": "sha256-0nzr6frwncaIq9b9BGQ0tFoTaH47LHuuGP51CsWPO8U=",
+        "mainnet": "sha256-sRgD8vu/WgGRDAbTfnAB8y6M6cFtUu540stg3f5S13U=",
     },
     version = consensus_spec_version,
 )
@@ -307,7 +307,7 @@ filegroup(
     visibility = ["//visibility:public"],
 )
     """,
-    integrity = "sha256-0RD2Xb+NllOi2Usc9ZR/wtAMtXfjUYW0xwucSTIixKc=",
+    integrity = "sha256-HQG44ebhYz9QpL/LVARJSXKLiCza3V98132mZDUGTFA=",
     strip_prefix = "consensus-specs-" + consensus_spec_version[1:],
     url = "https://github.com/ethereum/consensus-specs/archive/refs/tags/%s.tar.gz" % consensus_spec_version,
 )
