@@ -1,0 +1,19 @@
+load("@prysm//tools/go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "go_default_library",
+    srcs = ["pqseed.go"],
+    importpath = "github.com/OffchainLabs/prysm/v7/crypto/pqseed",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["pqseed_test.go"],
+    embed = [":go_default_library"],
+    deps = [
+        "//testing/require:go_default_library",
+        "//third_party/go-bip39:go_default_library",
+        "@org_leanvm_go//:go_default_library",
+    ],
+)
