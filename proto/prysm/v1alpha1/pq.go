@@ -47,7 +47,7 @@ func (p *ValidatorPreregistration) Copy() *ValidatorPreregistration {
 		Pubkey:                bytesutil.SafeCopyBytes(p.Pubkey),
 		WithdrawalCredentials: bytesutil.SafeCopyBytes(p.WithdrawalCredentials),
 		VrfRoot:               bytesutil.SafeCopyBytes(p.VrfRoot),
-		ExpirySlot:            p.ExpirySlot,
+		ExpiryEpoch:           p.ExpiryEpoch,
 	}
 }
 
@@ -58,7 +58,7 @@ func (p *BuilderPreregistration) Copy() *BuilderPreregistration {
 	return &BuilderPreregistration{
 		Pubkey:                bytesutil.SafeCopyBytes(p.Pubkey),
 		WithdrawalCredentials: bytesutil.SafeCopyBytes(p.WithdrawalCredentials),
-		ExpirySlot:            p.ExpirySlot,
+		ExpiryEpoch:           p.ExpiryEpoch,
 	}
 }
 

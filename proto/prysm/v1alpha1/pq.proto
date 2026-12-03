@@ -62,18 +62,18 @@ message ValidatorPreregistration {
   bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "32" ];
   bytes withdrawal_credentials = 2 [ (ethereum.eth.ext.ssz_size) = "32" ];
   bytes vrf_root = 3 [ (ethereum.eth.ext.ssz_size) = "32" ];
-  uint64 expiry_slot = 4 [
+  uint64 expiry_epoch = 4 [
     (ethereum.eth.ext.cast_type) =
-        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Slot"
+        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Epoch"
   ];
 }
 
 message BuilderPreregistration {
   bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "32" ];
   bytes withdrawal_credentials = 2 [ (ethereum.eth.ext.ssz_size) = "32" ];
-  uint64 expiry_slot = 3 [
+  uint64 expiry_epoch = 3 [
     (ethereum.eth.ext.cast_type) =
-        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Slot"
+        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Epoch"
   ];
 }
 

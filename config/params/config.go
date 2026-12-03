@@ -353,7 +353,7 @@ type BeaconChainConfig struct {
 	MaxBuilderPreregistrationRequestsPerPayload   uint64           `yaml:"MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD" spec:"true"`
 	MaxVoluntaryExitRequestsPerPayload            uint64           `yaml:"MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD" spec:"true"`
 	PreregistrationsLimit                         uint64           `yaml:"PREREGISTRATIONS_LIMIT" spec:"true"`
-	PreregistrationExpirySlots                    primitives.Slot  `yaml:"PREREGISTRATION_EXPIRY_SLOTS" spec:"true"`
+	PreregistrationExpiryEpochs                   primitives.Epoch `yaml:"PREREGISTRATION_EXPIRY_EPOCHS" spec:"true"`
 	UnregisteredValidatorWithdrawabilityDelay     primitives.Epoch `yaml:"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY" spec:"true"`
 	AttestationSubnetCountPQ                      uint64           `yaml:"ATTESTATION_SUBNET_COUNT_PQ" spec:"true"`
 	AggregatorsPerCommittee                       uint64           `yaml:"AGGREGATORS_PER_COMMITTEE" spec:"true"`

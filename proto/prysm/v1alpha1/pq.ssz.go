@@ -2817,9 +2817,9 @@ func (c *BuilderPreregistration) MarshalSSZTo(dst []byte) ([]byte, error) {
 	}
 	dst = append(dst, c.WithdrawalCredentials...)
 
-	// Field 2: ExpirySlot
-	if dst, err = c.ExpirySlot.MarshalSSZTo(dst); err != nil {
-		return nil, fmt.Errorf("ExpirySlot: %w", err)
+	// Field 2: ExpiryEpoch
+	if dst, err = c.ExpiryEpoch.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("ExpiryEpoch: %w", err)
 	}
 
 	return dst, err
@@ -2834,7 +2834,7 @@ func (c *BuilderPreregistration) UnmarshalSSZ(buf []byte) error {
 
 	sszSlice0 := buf[0:32]  // c.Pubkey
 	sszSlice1 := buf[32:64] // c.WithdrawalCredentials
-	sszSlice2 := buf[64:72] // c.ExpirySlot
+	sszSlice2 := buf[64:72] // c.ExpiryEpoch
 
 	// Field 0: Pubkey
 	c.Pubkey = make([]byte, 0, 32)
@@ -2844,9 +2844,9 @@ func (c *BuilderPreregistration) UnmarshalSSZ(buf []byte) error {
 	c.WithdrawalCredentials = make([]byte, 0, 32)
 	c.WithdrawalCredentials = append(c.WithdrawalCredentials, sszSlice1...)
 
-	// Field 2: ExpirySlot
-	if err = c.ExpirySlot.UnmarshalSSZ(sszSlice2); err != nil {
-		return fmt.Errorf("ExpirySlot: %w", err)
+	// Field 2: ExpiryEpoch
+	if err = c.ExpiryEpoch.UnmarshalSSZ(sszSlice2); err != nil {
+		return fmt.Errorf("ExpiryEpoch: %w", err)
 	}
 	return err
 }
@@ -2874,9 +2874,9 @@ func (c *BuilderPreregistration) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 		return ssz.ErrBytesLength
 	}
 	hh.PutBytes(c.WithdrawalCredentials)
-	// Field 2: ExpirySlot
-	if err := c.ExpirySlot.HashTreeRootWith(hh); err != nil {
-		return fmt.Errorf("ExpirySlot: %w", err)
+	// Field 2: ExpiryEpoch
+	if err := c.ExpiryEpoch.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("ExpiryEpoch: %w", err)
 	}
 	hh.Merkleize(indx)
 	return nil
@@ -4324,9 +4324,9 @@ func (c *ValidatorPreregistration) MarshalSSZTo(dst []byte) ([]byte, error) {
 	}
 	dst = append(dst, c.VrfRoot...)
 
-	// Field 3: ExpirySlot
-	if dst, err = c.ExpirySlot.MarshalSSZTo(dst); err != nil {
-		return nil, fmt.Errorf("ExpirySlot: %w", err)
+	// Field 3: ExpiryEpoch
+	if dst, err = c.ExpiryEpoch.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("ExpiryEpoch: %w", err)
 	}
 
 	return dst, err
@@ -4342,7 +4342,7 @@ func (c *ValidatorPreregistration) UnmarshalSSZ(buf []byte) error {
 	sszSlice0 := buf[0:32]   // c.Pubkey
 	sszSlice1 := buf[32:64]  // c.WithdrawalCredentials
 	sszSlice2 := buf[64:96]  // c.VrfRoot
-	sszSlice3 := buf[96:104] // c.ExpirySlot
+	sszSlice3 := buf[96:104] // c.ExpiryEpoch
 
 	// Field 0: Pubkey
 	c.Pubkey = make([]byte, 0, 32)
@@ -4356,9 +4356,9 @@ func (c *ValidatorPreregistration) UnmarshalSSZ(buf []byte) error {
 	c.VrfRoot = make([]byte, 0, 32)
 	c.VrfRoot = append(c.VrfRoot, sszSlice2...)
 
-	// Field 3: ExpirySlot
-	if err = c.ExpirySlot.UnmarshalSSZ(sszSlice3); err != nil {
-		return fmt.Errorf("ExpirySlot: %w", err)
+	// Field 3: ExpiryEpoch
+	if err = c.ExpiryEpoch.UnmarshalSSZ(sszSlice3); err != nil {
+		return fmt.Errorf("ExpiryEpoch: %w", err)
 	}
 	return err
 }
@@ -4391,9 +4391,9 @@ func (c *ValidatorPreregistration) HashTreeRootWith(hh *ssz.Hasher) (err error) 
 		return ssz.ErrBytesLength
 	}
 	hh.PutBytes(c.VrfRoot)
-	// Field 3: ExpirySlot
-	if err := c.ExpirySlot.HashTreeRootWith(hh); err != nil {
-		return fmt.Errorf("ExpirySlot: %w", err)
+	// Field 3: ExpiryEpoch
+	if err := c.ExpiryEpoch.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("ExpiryEpoch: %w", err)
 	}
 	hh.Merkleize(indx)
 	return nil
