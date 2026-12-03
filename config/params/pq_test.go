@@ -136,6 +136,26 @@ func TestValidateCommitteeCountsAtGenesis(t *testing.T) {
 			wantErr:          "X_COMMITTEE_COUNTS[0] is 8: it must be at most 4 with 65536 active validators at genesis",
 		},
 		{
+			name:             "fewer validators than slots",
+			maxCount:         16,
+			counts:           []uint64{1},
+			activeValidators: 16,
+			wantErr:          "X_COMMITTEE_COUNTS[0] is 1: 16 active validators at genesis cannot fill 32 committees per epoch",
+		},
+		{
+			name:             "committees of 2,048 validators",
+			maxCount:         16,
+			counts:           []uint64{16, 1},
+			activeValidators: 65_536,
+		},
+		{
+			name:             "committees above MAX_VALIDATORS_PER_COMMITTEE",
+			maxCount:         16,
+			counts:           []uint64{16, 1},
+			activeValidators: 65_537,
+			wantErr:          "X_COMMITTEE_COUNTS[1] is 1: committees of 2049 validators exceed MAX_VALIDATORS_PER_COMMITTEE (2048)",
+		},
+		{
 			name:             "2 with too few validators",
 			maxCount:         16,
 			counts:           []uint64{2},

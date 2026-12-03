@@ -23,18 +23,41 @@ func (b *BeaconChainConfig) RotatedCommitteeCount(epoch primitives.Epoch) (uint6
 	return b.XCommitteeCounts[stage], true
 }
 
-// ValidateCommitteeCountsAtGenesis checks that each entry of X_COMMITTEE_COUNTS is at most
-// max(1, min(X_MAX_COMMITTEE_COUNT_PER_SLOT, activeValidators // SLOTS_PER_EPOCH // TARGET_COMMITTEE_SIZE)), with
-// `activeValidators` the number of active validators of the genesis state.
+// ValidateCommitteeCountsAtGenesis checks each entry C of X_COMMITTEE_COUNTS against `activeValidators`, the number N
+// of active validators of the genesis state:
+//   - C is at most max(1, min(X_MAX_COMMITTEE_COUNT_PER_SLOT, N // SLOTS_PER_EPOCH // TARGET_COMMITTEE_SIZE)).
+//   - N is at least SLOTS_PER_EPOCH * C: no committee is empty.
+//   - ceil(N / (SLOTS_PER_EPOCH * C)) is at most MAX_VALIDATORS_PER_COMMITTEE.
 //
 // Spec: the checks before accepting an enabled X_COMMITTEE_COUNTS experiment genesis.
 func (b *BeaconChainConfig) ValidateCommitteeCountsAtGenesis(activeValidators uint64) error {
-	limit := max(1, min(b.XMaxCommitteeCountPerSlot, activeValidators/uint64(b.SlotsPerEpoch)/b.TargetCommitteeSize))
+	slotsPerEpoch := uint64(b.SlotsPerEpoch)
+	limit := max(1, min(b.XMaxCommitteeCountPerSlot, activeValidators/slotsPerEpoch/b.TargetCommitteeSize))
 	for i, count := range b.XCommitteeCounts {
 		if count > limit {
 			return fmt.Errorf(
 				"X_COMMITTEE_COUNTS[%d] is %d: it must be at most %d with %d active validators at genesis",
 				i, count, limit, activeValidators,
+			)
+		}
+
+		hi, committees := bits.Mul64(slotsPerEpoch, count)
+		if hi != 0 || activeValidators < committees {
+			return fmt.Errorf(
+				"X_COMMITTEE_COUNTS[%d] is %d: %d active validators at genesis cannot fill %d committees per epoch",
+				i, count, activeValidators, slotsPerEpoch*count,
+			)
+		}
+
+		committeeSize := activeValidators / committees
+		if activeValidators%committees != 0 {
+			committeeSize++
+		}
+
+		if committeeSize > b.MaxValidatorsPerCommittee {
+			return fmt.Errorf(
+				"X_COMMITTEE_COUNTS[%d] is %d: committees of %d validators exceed MAX_VALIDATORS_PER_COMMITTEE (%d)",
+				i, count, committeeSize, b.MaxValidatorsPerCommittee,
 			)
 		}
 	}
