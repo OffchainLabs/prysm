@@ -249,7 +249,8 @@ func (s *Store) getCacheUpdatesByPeriod(headBlock interfaces.ReadOnlySignedBeaco
 	}
 
 	for cacheHeadItem != nil {
-		if _, exists := updatesByPeriod[cacheHeadItem.period]; !exists {
+		// An item has no best update when no update of its period has been considered yet.
+		if _, exists := updatesByPeriod[cacheHeadItem.period]; !exists && cacheHeadItem.bestUpdate != nil {
 			updatesByPeriod[cacheHeadItem.period] = cacheHeadItem.bestUpdate
 		}
 		cacheHeadItem = cacheHeadItem.parent
@@ -361,6 +362,10 @@ func (s *Store) MigrateToCold(ctx context.Context, finalizedRoot [32]byte) error
 	for item := finalizedCacheHead; item != nil; item = item.parent {
 		if _, seen := updateByPeriod[item.period]; seen {
 			// We already have an update for this period, skip this item
+			continue
+		}
+		if item.bestUpdate == nil {
+			// No update of this period has been considered yet
 			continue
 		}
 		updateByPeriod[item.period] = item.bestUpdate

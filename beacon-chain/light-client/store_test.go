@@ -390,6 +390,43 @@ func TestLightClientStore_SaveLCData_SignatureSlotInNextPeriod(t *testing.T) {
 	require.Equal(t, l.Block.Block().Slot(), s.cache.items[attestedBlkRoot].bestUpdate.SignatureSlot(), "Expected to keep the update whose signature slot is in its attested period")
 }
 
+func TestLightClientStore_SaveLCData_NoUpdateInPeriod(t *testing.T) {
+	ctx := context.Background()
+	db := testDB.SetupDB(t)
+	s := NewLightClientStore(&p2pTesting.FakeP2P{}, new(event.Feed), db)
+	require.NotNil(t, s)
+
+	slotsPerPeriod := uint64(params.BeaconConfig().EpochsPerSyncCommitteePeriod) * uint64(params.BeaconConfig().SlotsPerEpoch)
+	// The only update of the period has its signature slot in the next period, so the period has no best update.
+	l := util.NewTestLightClient(t, version.Altair, util.WithIncreasedSignatureSlot(slotsPerPeriod))
+	period := slots.SyncCommitteePeriod(slots.ToEpoch(l.AttestedBlock.Block().Slot()))
+
+	blkRoot, err := l.Block.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, s.SaveLCData(ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock, blkRoot), "Failed to save light client data")
+	attestedBlkRoot, err := l.AttestedBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.Equal(t, true, s.cache.items[attestedBlkRoot].bestUpdate == nil, "Expected no best update for the period")
+
+	headBlock := util.NewBeaconBlock()
+	headBlock.Block.Slot = l.Block.Block().Slot()
+	headBlock.Block.ParentRoot = attestedBlkRoot[:]
+	signedHeadBlock, err := blocks.NewSignedBeaconBlock(headBlock)
+	require.NoError(t, err)
+
+	updates, err := s.LightClientUpdates(ctx, period, period, signedHeadBlock)
+	require.NoError(t, err)
+	require.Equal(t, 0, len(updates), "Expected no update for the period")
+
+	require.NoError(t, db.SaveBlock(ctx, signedHeadBlock))
+	headRoot, err := signedHeadBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, s.MigrateToCold(ctx, headRoot))
+	update, err := db.LightClientUpdate(ctx, period)
+	require.NoError(t, err)
+	require.Equal(t, true, update == nil, "Expected no update to be saved for the period")
+}
+
 func TestLightClientStore_MigrateToCold(t *testing.T) {
 	// This tests the scenario where chain advances but the cache is empty.
 	// It should see that there is nothing in the cache to migrate and just update the tail to the new finalized root.
