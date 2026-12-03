@@ -12,6 +12,21 @@ const FamilyPQ = "pq"
 
 var registeredFamilies = map[string]bool{FamilyPQ: true}
 
+// pq.validation_batch is left out, this node verifies every aggregate by its own call.
+var familyEvents = map[string][]string{
+	FamilyPQ: {
+		"pq.context",
+		"pq.aggregate_received",
+		"pq.aggregate_processed",
+		"pq.aggregate_publication",
+		"pq.operation_admitted",
+		"pq.operation_completed",
+		"pq.duty_scheduled",
+		"pq.duty_completed",
+		"pq.aggregate_traffic",
+	},
+}
+
 func ParseFamilies(value string) ([]string, error) {
 	if value == "" {
 		return nil, errors.Errorf("--%s must name at least one event family", FlagName)

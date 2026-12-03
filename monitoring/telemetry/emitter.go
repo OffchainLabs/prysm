@@ -3,6 +3,8 @@ package telemetry
 
 import (
 	"context"
+	"net"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,19 +13,21 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	otellog "go.opentelemetry.io/otel/log"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/resource"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
 
 const (
-	SchemaVersion = "eth.telemetry/0.3"
+	SchemaVersion = "eth.telemetry/0.5"
 	ScopeName     = "github.com/OffchainLabs/prysm/monitoring/telemetry"
-	ScopeVersion  = "0.3.0"
+	ScopeVersion  = "0.5.0"
 	ModeAttribute = "production"
 
 	nodeIDAttribute     = "eth.node.id"
@@ -40,6 +44,8 @@ type Config struct {
 	ServiceName string
 	// Replaces the OTLP exporter built from the environment.
 	Exporter sdklog.Exporter
+	// Zero for the default, a test sets it to decide what a batch holds.
+	flush time.Duration
 }
 
 type Emitter struct {
@@ -102,7 +108,11 @@ func New(ctx context.Context, cfg Config) (*Emitter, error) {
 			return nil, err
 		}
 	}
-	e.proc = newProcessor(exporter)
+	registerEvents(cfg.Families)
+	if cfg.flush == 0 {
+		cfg.flush = flushInterval
+	}
+	e.proc = newProcessor(exporter, cfg.flush)
 	e.provider = sdklog.NewLoggerProvider(
 		sdklog.WithResource(res),
 		sdklog.WithProcessor(e.proc),
@@ -120,15 +130,22 @@ func newExporter(ctx context.Context) (sdklog.Exporter, error) {
 		return nil, err
 	}
 	if settings.protocol == protocolHTTP {
-		var options []otlploghttp.Option
-		if settings.tls != nil {
-			// The certificates checked at startup are the ones used, the exporter is not left to read them again.
-			options = append(options, otlploghttp.WithTLSClientConfig(settings.tls))
+		// A client of its own replaces the exporter's, with it go the certificates and the timeout the exporter would have read.
+		transport := &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: time.Second,
+			TLSClientConfig:       settings.tls,
 		}
-		exporter, err := otlploghttp.New(ctx, options...)
+		client := &http.Client{Transport: acknowledgingTransport{next: transport}, Timeout: settings.timeout}
+		exporter, err := otlploghttp.New(ctx, otlploghttp.WithHTTPClient(client))
 		return exporter, errors.Wrap(err, "could not create the OTLP HTTP log exporter")
 	}
-	var options []otlploggrpc.Option
+	options := []otlploggrpc.Option{otlploggrpc.WithDialOption(grpc.WithChainUnaryInterceptor(acknowledgeUnary))}
 	if settings.tls != nil {
 		// The gRPC exporter reads the certificate variables and then dials without them, so they are passed in.
 		options = append(options, otlploggrpc.WithTLSCredentials(credentials.NewTLS(settings.tls)))
@@ -184,7 +201,7 @@ func (e *Emitter) Emit(event string, at time.Time, contextID, errorType string, 
 		r.AddAttributes(otellog.String("error.type", errorType))
 	}
 	r.AddAttributes(attrs...)
-	eventsGenerated.WithLabelValues(family(event)).Inc()
+	eventsGenerated.WithLabelValues(event).Inc()
 	e.logger.Emit(context.Background(), r)
 }
 
@@ -203,6 +220,7 @@ type processor struct {
 	flush    chan chan error
 	stop     chan struct{}
 	done     chan struct{}
+	interval time.Duration
 	// Cancelled when a shutdown runs out of time, the timeout of an export is the exporter's own.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -211,7 +229,7 @@ type processor struct {
 	closed    bool
 }
 
-func newProcessor(exporter sdklog.Exporter) *processor {
+func newProcessor(exporter sdklog.Exporter, interval time.Duration) *processor {
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &processor{
 		exporter: exporter,
@@ -221,6 +239,7 @@ func newProcessor(exporter sdklog.Exporter) *processor {
 		done:     make(chan struct{}),
 		ctx:      ctx,
 		cancel:   cancel,
+		interval: interval,
 	}
 	go p.run()
 	return p
@@ -234,13 +253,13 @@ func (p *processor) OnEmit(_ context.Context, r *sdklog.Record) error {
 	p.admission.RLock()
 	defer p.admission.RUnlock()
 	if p.closed {
-		eventsDropped.WithLabelValues(family(r.EventName()), "shutdown").Inc()
+		eventsDropped.WithLabelValues(r.EventName(), dropShutdown).Inc()
 		return nil
 	}
 	select {
 	case p.queue <- r.Clone():
 	default:
-		eventsDropped.WithLabelValues(family(r.EventName()), "queue_full").Inc()
+		eventsDropped.WithLabelValues(r.EventName(), dropQueueFull).Inc()
 	}
 	return nil
 }
@@ -248,7 +267,7 @@ func (p *processor) OnEmit(_ context.Context, r *sdklog.Record) error {
 func (p *processor) run() {
 	defer close(p.done)
 	batch := make([]sdklog.Record, 0, maxBatch)
-	ticker := time.NewTicker(flushInterval)
+	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -266,7 +285,7 @@ func (p *processor) run() {
 		case <-p.stop:
 			unsent, _ := p.drain(batch)
 			for i := range unsent {
-				eventsExportFailed.WithLabelValues(family(unsent[i].EventName())).Inc()
+				p.abandon(unsent[i].EventName())
 			}
 			return
 		}
@@ -299,13 +318,18 @@ func (p *processor) export(batch []sdklog.Record) ([]sdklog.Record, error) {
 	if len(batch) == 0 {
 		return batch, nil
 	}
-	err := p.exporter.Export(p.ctx, batch)
-	if err == nil {
-		for i := range batch {
-			eventsExported.WithLabelValues(family(batch[i].EventName())).Inc()
-		}
+	ack := new(acknowledgement)
+	err := p.exporter.Export(context.WithValue(p.ctx, acknowledgementKey{}, ack), batch)
+	// The response decides, the exporter returns an error for a request the collector answered in part.
+	rejected, acknowledged := ack.rejectedOf(len(batch))
+	if acknowledged || (err == nil && !ack.observed) {
+		p.acknowledged(batch, rejected)
 		return batch[:0], nil
 	}
+	if err == nil {
+		err = errors.New("the collector answered with an acknowledgement that cannot be used")
+	}
+	exportErrors.Inc()
 	log.WithError(err).WithField("events", len(batch)).Debug("Could not export telemetry events")
 	kept := batch[:0]
 	for i := range batch {
@@ -314,9 +338,34 @@ func (p *processor) export(batch []sdklog.Record) ([]sdklog.Record, error) {
 			kept = append(kept, batch[i])
 			continue
 		}
-		eventsExportFailed.WithLabelValues(family(batch[i].EventName())).Inc()
+		p.abandon(batch[i].EventName())
 	}
 	return kept, err
+}
+
+func (*processor) abandon(event string) {
+	eventsDropped.WithLabelValues(event, dropExportFailed).Inc()
+	eventsExportFailed.WithLabelValues(event).Inc()
+}
+
+// A rejected record is not sent again, the collector has answered for the whole request.
+func (*processor) acknowledged(batch []sdklog.Record, rejected int) {
+	if rejected == 0 {
+		for i := range batch {
+			eventsExported.WithLabelValues(batch[i].EventName()).Inc()
+		}
+		return
+	}
+	event := batch[0].EventName()
+	for i := range batch {
+		if batch[i].EventName() != event {
+			event = unknownEvent
+			break
+		}
+	}
+	eventsExported.WithLabelValues(event).Add(float64(len(batch) - rejected))
+	eventsDropped.WithLabelValues(event, dropExportRejected).Add(float64(rejected))
+	log.WithFields(logrus.Fields{"events": len(batch), "rejected": rejected}).Debug("The collector rejected telemetry events")
 }
 
 func (p *processor) ForceFlush(ctx context.Context) error {

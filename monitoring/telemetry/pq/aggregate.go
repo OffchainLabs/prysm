@@ -2,6 +2,7 @@ package pqtel
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 	"weak"
@@ -76,22 +77,24 @@ func (m voteMeta) vote(committee otellog.Value) otellog.KeyValue {
 }
 
 func (m voteMeta) sizes(compressed int) otellog.KeyValue {
-	return otellog.Map("pq.sizes",
-		otellog.Int("ssz_bytes", m.sszBytes),
-		otellog.Int("compressed_payload_bytes", compressed),
-		otellog.Int("proof_bytes", m.proofBytes),
-	)
+	payload := otellog.KeyValue{Key: "compressed_payload_bytes", Value: missing("not_exposed")}
+	if compressed > 0 {
+		payload = otellog.Int("compressed_payload_bytes", compressed)
+	}
+	return otellog.Map("pq.sizes", otellog.Int("ssz_bytes", m.sszBytes), payload, otellog.Int("proof_bytes", m.proofBytes))
 }
 
 // Attempt follows one validation attempt of a gossip aggregate until its summary is emitted. Its methods accept a nil receiver.
 type Attempt struct {
-	r                *recorder
-	topic            string
-	gossipID         string
-	id               string
-	receiptID        string
-	compressed       int
-	queued           time.Time
+	r          *recorder
+	topic      string
+	gossipID   string
+	id         string
+	receiptID  string
+	compressed int
+	// The pending queue is the only queue an aggregate is handed to, set when the attempt reached it.
+	submitted        time.Time
+	admitted         time.Time
 	started          time.Time
 	finished         time.Time
 	status           string
@@ -102,6 +105,7 @@ type Attempt struct {
 	outcome          string
 	stage            string
 	verify           time.Duration
+	refused          bool
 	covered          bool
 	verified         bool
 	ended            bool
@@ -121,7 +125,7 @@ func Receive(topic string, gossipID []byte, compressed int) *Attempt {
 	id := r.nextID("recv")
 	a := &Attempt{
 		r: r, topic: topic, gossipID: hexBytes(gossipID), id: id, receiptID: id, compressed: compressed,
-		queued: now, status: statusNotDecoded, committeeMissing: "not_checked",
+		status: statusNotDecoded, committeeMissing: "not_checked",
 	}
 	// Gossipsub delivers a message again once it has aged out of its seen cache. That is a new attempt on the first receipt, not a second receipt.
 	key := topic + "|" + a.gossipID
@@ -225,7 +229,7 @@ func (a *Attempt) Rejected() {
 	} else if reason == "" {
 		reason = ReasonInvalid
 	}
-	a.end(time.Now(), "rejected", "not_inserted", reason, missing("not_reached"))
+	a.end(time.Now(), "rejected", "not_applicable", reason, "", missing("not_reached"))
 }
 
 func (a *Attempt) Ignored() {
@@ -239,11 +243,7 @@ func (a *Attempt) Ignored() {
 	if reason == "" {
 		reason = ReasonOther
 	}
-	if a.covered {
-		a.end(time.Now(), outcome, "already_available", reason, missing("not_applicable"))
-		return
-	}
-	a.end(time.Now(), outcome, "not_inserted", reason, missing("not_reached"))
+	a.end(time.Now(), outcome, "not_applicable", reason, "", missing("not_reached"))
 }
 
 // Expired ends an attempt whose rejection the gossip validator turned into an ignore, because the validation ran out of time.
@@ -251,7 +251,7 @@ func (a *Attempt) Expired() {
 	if a == nil {
 		return
 	}
-	a.end(time.Now(), "expired", "not_inserted", ReasonDeadline, missing("not_reached"))
+	a.end(time.Now(), "cancelled", "not_applicable", ReasonDeadline, "", missing("not_reached"))
 }
 
 // Origin names the gossip message of the attempt as the source of its proof.
@@ -267,6 +267,7 @@ func (a *Attempt) Park(signed *ethpb.SignedAggregateAttestationAndProofPQ) {
 	if a == nil {
 		return
 	}
+	a.submitted = time.Now()
 	a.r.mu.Lock()
 	a.r.deferred.put(aggregateKey(signed), a)
 	a.r.mu.Unlock()
@@ -279,18 +280,21 @@ func (a *Attempt) Parked(signed *ethpb.SignedAggregateAttestationAndProofPQ, adm
 	}
 	now := time.Now()
 	if admitted {
-		a.end(now, "deferred", "not_inserted", ReasonMissingState, missing("not_reached"))
+		a.admitted = now
+		a.end(now, "deferred", "not_applicable", ReasonMissingState, "", missing("not_reached"))
 		return
 	}
 	a.r.mu.Lock()
 	a.r.deferred.take(aggregateKey(signed))
 	a.r.mu.Unlock()
-	a.stage = "queue"
 	if full {
-		a.end(now, "dropped", "not_inserted", ReasonQueueFull, missing("not_reached"))
+		a.admitted, a.refused = now, true
+		a.end(now, "not_reached", "not_applicable", ReasonNone, "", missing("not_reached"))
 		return
 	}
-	a.end(now, "ignored", "not_inserted", ReasonDuplicate, missing("not_reached"))
+	// The queue already holds the aggregate, which is a decision on the message and not a refusal for lack of room.
+	a.submitted, a.stage = time.Time{}, "queue"
+	a.end(now, "ignored", "not_applicable", ReasonDuplicate, "", missing("not_reached"))
 }
 
 // Resume starts the attempt that reprocesses a deferred aggregate, it shares the receipt of the first one.
@@ -307,7 +311,7 @@ func Resume(signed *ethpb.SignedAggregateAttestationAndProofPQ) *Attempt {
 	}
 	return &Attempt{
 		r: r, topic: first.topic, gossipID: first.gossipID, id: r.nextID("retry"), receiptID: first.receiptID,
-		compressed: first.compressed, queued: time.Now(), status: statusDecoded, meta: first.meta, committeeMissing: "not_checked",
+		compressed: first.compressed, status: statusDecoded, meta: first.meta, committeeMissing: "not_checked",
 	}
 }
 
@@ -339,15 +343,15 @@ func (a *Attempt) Pooled(inserted bool, err error) {
 	now := time.Now()
 	switch {
 	case err != nil:
-		a.end(now, "accepted", "error", ReasonPoolError, missing("not_reached"))
+		a.end(now, "accepted", "error", ReasonNone, ReasonPoolError, missing("not_reached"))
 	case inserted:
-		a.end(now, "accepted", "inserted", ReasonNone, a.r.em.Point(now))
+		a.end(now, "accepted", "inserted", ReasonNone, "", a.r.em.Point(now))
 	default:
-		a.end(now, "accepted", "already_available", ReasonAlreadyCovered, missing("not_applicable"))
+		a.end(now, "accepted", "already_available", ReasonNone, ReasonAlreadyCovered, missing("not_applicable"))
 	}
 }
 
-func (a *Attempt) end(now time.Time, validation, pool, reason string, usable otellog.Value) {
+func (a *Attempt) end(now time.Time, outcome, pool, reason, poolReason string, usable otellog.Value) {
 	if a.ended {
 		return
 	}
@@ -358,29 +362,44 @@ func (a *Attempt) end(now time.Time, validation, pool, reason string, usable ote
 		stage = a.stage
 	case a.status == statusMalformed:
 		stage = "decode"
-	case validation == "accepted":
-		stage = "pool"
 	case !a.started.IsZero():
 		stage = "validation"
 	}
-	failed := pool == "error"
-	switch validation {
-	case "rejected", "error", "dropped", "expired", "cancelled":
-		failed = true
+	admission := otellog.MapValue(otellog.String("outcome", "not_applicable"))
+	failure := ""
+	switch {
+	case a.refused:
+		admission = otellog.MapValue(otellog.String("outcome", "rejected"), otellog.KeyValue{Key: "at", Value: a.r.em.Point(a.admitted)}, otellog.String("reason", ReasonQueueFull))
+		failure = ReasonQueueFull
+	case !a.admitted.IsZero():
+		admission = otellog.MapValue(otellog.String("outcome", "accepted"), otellog.KeyValue{Key: "at", Value: a.r.em.Point(a.admitted)})
+	}
+	switch {
+	case pool == "error":
+		failure = errorType(true, pool, poolReason)
+	case outcome == "rejected" || outcome == "error" || outcome == "dropped":
+		failure = errorType(true, outcome, reason)
 	}
 	attrs := []otellog.KeyValue{
 		a.message(),
 		a.r.ref("pq.attempt", a.id),
 		a.r.ref("pq.receipt_attempt", a.receiptID),
-		a.r.point("pq.queued", a.queued),
+		a.r.pointOr("pq.submitted", a.submitted, "not_applicable"),
+		{Key: "pq.admission", Value: admission},
 		a.r.pointOr("pq.started", a.started, "not_reached"),
 		a.r.pointOr("pq.finished", a.finished, "not_reached"),
 		{Key: "pq.usable", Value: usable},
-		otellog.String("pq.validation_outcome", validation),
+		otellog.String("pq.outcome", outcome),
 		otellog.String("pq.pool_outcome", pool),
 		otellog.String("pq.reason", reason),
-		otellog.String("pq.terminal_stage", stage),
 		otellog.String("pq.metadata_status", a.status),
+		a.r.closed(now),
+	}
+	if outcome != "not_reached" {
+		attrs = append(attrs, otellog.String("pq.decision_stage", stage))
+	}
+	if poolReason != "" {
+		attrs = append(attrs, otellog.String("pq.pool_reason", poolReason))
 	}
 	if a.status == statusDecoded {
 		committee := missing(a.committeeMissing)
@@ -396,7 +415,7 @@ func (a *Attempt) end(now time.Time, validation, pool, reason string, usable ote
 			otellog.String("pq.proof_verify_scope", "caller"),
 		)
 	}
-	a.r.emit("pq.aggregate_processed", now, errorType(failed, validation, reason), attrs...)
+	a.r.emit("pq.aggregate_processed", now, failure, attrs...)
 }
 
 type attemptKey struct{}
@@ -482,22 +501,29 @@ func PublishValidated(data []byte, gossipID string) {
 	}
 }
 
-// AggregatePublished reports one publish call of an aggregate, duplicate is set when gossipsub dropped it as already delivered.
+// AggregatePublished reports one publish attempt of an aggregate, duplicate is set when gossipsub dropped it as already delivered.
 func AggregatePublished(ctx context.Context, p *Publish, duplicate bool, signed *ethpb.SignedAggregateAttestationAndProofPQ) {
-	if p == nil || p.Requested.IsZero() || signed.GetMessage().GetAggregate().GetData() == nil {
+	if p == nil || signed.GetMessage().GetAggregate().GetData() == nil {
 		return
 	}
 	r := p.r
+	stage, timeout := "network", "timeout"
+	if p.Requested.IsZero() {
+		// The only wait before the publish call is the one for a topic peer.
+		stage, timeout = "local", "no_peers"
+	}
 	outcome, reason := "accepted", ReasonNone
 	switch {
+	case p.Err != nil && errors.Is(ctx.Err(), context.Canceled):
+		outcome, reason = "cancelled", "cancelled"
 	case p.Err != nil && ctx.Err() != nil:
-		outcome, reason = "failed", ReasonDeadline
+		outcome, reason = "failed", timeout
 	case p.Err != nil:
 		outcome, reason = "failed", ReasonOther
-	case p.GossipID == nil:
+	case stage == "local" || p.GossipID == nil:
 		return
 	case duplicate:
-		reason = ReasonDuplicateSuppressed
+		outcome, reason = ReasonDuplicateSuppressed, ReasonDuplicate
 	case p.Peers == 0:
 		reason = ReasonZeroRecipients
 	}
@@ -505,16 +531,21 @@ func AggregatePublished(ctx context.Context, p *Publish, duplicate bool, signed 
 	if p.GossipID != nil {
 		message = otellog.Map("pq.message", otellog.String("topic", p.Topic), otellog.String("gossip_id", hexBytes(p.GossipID)))
 	}
+	now := time.Now()
 	id := r.nextID("pub")
 	meta := newVoteMeta(signed)
 	attrs := []otellog.KeyValue{
 		message,
 		r.ref("pq.publication", id),
-		r.point("pq.requested", p.Requested),
-		r.pointOr("pq.returned", p.Returned, "not_exposed"),
 		r.point("pq.handoff", p.Handoff),
-		otellog.String("pq.outcome", outcome),
-		otellog.String("pq.reason", reason),
+		r.pointOr("pq.invoked", p.Requested, "not_reached"),
+		otellog.Map("pq.result",
+			otellog.String("outcome", outcome),
+			otellog.String("stage", stage),
+			otellog.KeyValue{Key: "at", Value: r.em.Point(p.Returned)},
+			otellog.String("reason", reason),
+		),
+		r.closed(now),
 		otellog.String("pq.metadata_status", statusDecoded),
 		// The committee was consulted by the caller that verified the aggregate, not on the publish path.
 		meta.vote(missing("not_exposed")),
@@ -526,7 +557,7 @@ func AggregatePublished(ctx context.Context, p *Publish, duplicate bool, signed 
 	}
 	if d := link.Duty; d != nil {
 		attrs = append(attrs, r.ref("pq.duty", d.id), otellog.Int("pq.duty_revision", 0))
-		d.published(id, p.Requested, p.Err == nil)
+		d.published(id, p.Requested, outcome)
 	}
-	r.emit("pq.aggregate_published", p.Returned, errorType(outcome == "failed", outcome, reason), attrs...)
+	r.emit("pq.aggregate_publication", now, errorType(outcome == "failed", outcome, reason), attrs...)
 }

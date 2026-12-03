@@ -75,8 +75,15 @@ func (s *Service) broadcastAggregatePQ(ctx context.Context, signed *ethpb.Signed
 	validated := pqtel.TrafficJoined(topic + s.Encoding().ProtocolSuffix())
 	ctx, publish := pqtel.WithPublish(ctx)
 	err := s.broadcastObject(ctx, signed, topic)
-	if publish == nil || publish.Requested.IsZero() {
+	if publish == nil {
 		return err
+	}
+	if publish.Requested.IsZero() {
+		if err == nil {
+			return nil
+		}
+		publish.Topic = topic + s.Encoding().ProtocolSuffix()
+		publish.After(err)
 	}
 	duplicate := false
 	if err == nil && publish.GossipID == nil {

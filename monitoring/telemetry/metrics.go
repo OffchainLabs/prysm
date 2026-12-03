@@ -1,38 +1,62 @@
 package telemetry
 
 import (
-	"strings"
-
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
+const (
+	dropQueueFull      = "queue_full"
+	dropShutdown       = "shutdown"
+	dropExportRejected = "export_rejected"
+	dropExportFailed   = "export_failed"
+	// A collector reports how many records it rejected and not which, so a batch of several events has no event to name.
+	unknownEvent = "unknown"
+)
+
+var dropReasons = []string{dropQueueFull, dropShutdown, dropExportRejected, dropExportFailed}
+
 var (
 	eventsGenerated = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "telemetry_events_generated_total",
-		Help: "Measurement events generated, by event family. Export retries are not counted.",
-	}, []string{"family"})
+		Help: "Measurement events generated, by event name. Counted before the export queue, a record that is sent again is not counted again.",
+	}, []string{"event"})
 	eventsDropped = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "telemetry_events_dropped_total",
-		Help: "Measurement events dropped before export, by event family and reason.",
-	}, []string{"family", "reason"})
+		Help: "Generated measurement events this node gave up on, each counted once, by event name and reason.",
+	}, []string{"event", "reason"})
 	eventsExported = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "telemetry_events_exported_total",
-		Help: "Measurement events the exporter accepted, by event family.",
-	}, []string{"family"})
+		Help: "Measurement events the collector acknowledged, by event name. Storage behind the collector is not confirmed.",
+	}, []string{"event"})
 	eventsExportFailed = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "telemetry_events_export_failed_total",
-		Help: "Measurement events in a batch the exporter returned an error for, by event family. Delivery of these is unconfirmed.",
-	}, []string{"family"})
+		Help: "Measurement events in a failed export call, by event name. The same records are in the dropped counter with reason export_failed.",
+	}, []string{"event"})
+	exportErrors = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "telemetry_export_errors_total",
+		Help: "Failed export calls. One call of the exporter is one batch, whatever its size and whatever the exporter retried inside it.",
+	})
 	summaryEvictions = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "telemetry_summary_evictions_total",
 		Help: "Retained measurement state evicted before its event was emitted, by event family and kind of state.",
 	}, []string{"family", "kind"})
 )
 
-func family(event string) string {
-	name, _, _ := strings.Cut(event, ".")
-	return name
+// A series that exists at zero tells no loss apart from a metric that is missing.
+func registerEvents(families []string) {
+	for _, family := range families {
+		for _, event := range familyEvents[family] {
+			eventsGenerated.WithLabelValues(event)
+			eventsExported.WithLabelValues(event)
+			eventsExportFailed.WithLabelValues(event)
+			for _, reason := range dropReasons {
+				eventsDropped.WithLabelValues(event, reason)
+			}
+		}
+	}
+	eventsExported.WithLabelValues(unknownEvent)
+	eventsDropped.WithLabelValues(unknownEvent, dropExportRejected)
 }
 
 func CountEvictions(family, kind string, n int) {

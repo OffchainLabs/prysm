@@ -41,10 +41,10 @@ type CommitteeDuty struct {
 	unservedReason string
 	// The signer count of the aggregate the validator client signed, kept apart from the counts of the local precomputation.
 	submitted      int
+	publishResult  string
 	signersKnown   bool
 	submittedKnown bool
 	sameVote       bool
-	publishOK      bool
 	done           bool
 }
 
@@ -62,7 +62,7 @@ func ScheduleCommittee(s CommitteeSchedule) *CommitteeDuty {
 		count("pq.slot", s.Slot),
 		r.point("pq.known", now),
 		otellog.String("pq.collection_unix_ns", unixNanos(s.Collection)),
-		otellog.String("pq.broadcast_unix_ns", unixNanos(s.Broadcast)),
+		otellog.String("pq.scheduled_publish_unix_ns", unixNanos(s.Broadcast)),
 		count("pq.aggregator_position", s.Position),
 		count("pq.committee_index", s.CommitteeIndex),
 		count("pq.committee_members", s.Members),
@@ -144,9 +144,9 @@ func (d *CommitteeDuty) Expire() {
 	}
 }
 
-func (d *CommitteeDuty) published(publication string, at time.Time, ok bool) {
+func (d *CommitteeDuty) published(publication string, at time.Time, result string) {
 	d.mu.Lock()
-	d.publication, d.publishedAt, d.publishOK = publication, at, ok
+	d.publication, d.publishedAt, d.publishResult = publication, at, result
 	d.mu.Unlock()
 }
 
@@ -156,12 +156,15 @@ func (d *CommitteeDuty) Broadcast(err error) {
 		return
 	}
 	d.mu.Lock()
-	observed, ok := d.publication != "", d.publishOK
+	result := d.publishResult
 	d.mu.Unlock()
 	switch {
-	case err != nil || (observed && !ok):
+	case err != nil || result == "failed" || result == "cancelled":
 		d.Complete("failed", ReasonOther)
-	case observed:
+	case result == ReasonDuplicateSuppressed:
+		// Gossipsub sent nothing, so the duty has no accepted publication to point at.
+		d.Complete("suppressed", ReasonDuplicateSuppressed)
+	case result == "accepted":
 		d.Complete("published", ReasonNone)
 	}
 }
@@ -187,8 +190,6 @@ func (d *CommitteeDuty) Complete(outcome, reason string) {
 		r.point("pq.terminal", now),
 		otellog.String("pq.outcome", outcome),
 		otellog.String("pq.reason", reason),
-		// Equality with the scheduled broadcast time is on time.
-		otellog.Bool("pq.late", published && d.publishedAt.After(d.schedule.Broadcast)),
 		r.pointOr("pq.collection_closed", d.closed, "not_reached"),
 	}
 	switch {
@@ -268,10 +269,9 @@ const candidateLimit = 4
 
 // ProposalDuty follows one local proposal from the moment the node learns of it to the block broadcast. Its methods accept a nil receiver.
 type ProposalDuty struct {
-	r        *recorder
-	id       string
-	slot     uint64
-	proposal time.Time
+	r    *recorder
+	id   string
+	slot uint64
 
 	mu         sync.Mutex
 	candidates []Selection
@@ -304,7 +304,7 @@ func ScheduleProposal(slot uint64, proposal time.Time) *ProposalDuty {
 		delete(r.proposals, oldest)
 	}
 	now := time.Now()
-	d := &ProposalDuty{r: r, id: "proposal-" + strconv.FormatUint(slot, 10), slot: slot, proposal: proposal}
+	d := &ProposalDuty{r: r, id: "proposal-" + strconv.FormatUint(slot, 10), slot: slot}
 	r.proposals[slot] = d
 	r.emit("pq.duty_scheduled", now, "",
 		r.ref("pq.duty", d.id),
@@ -312,7 +312,7 @@ func ScheduleProposal(slot uint64, proposal time.Time) *ProposalDuty {
 		otellog.String("pq.kind", "proposal"),
 		count("pq.slot", slot),
 		r.point("pq.known", now),
-		otellog.String("pq.proposal_unix_ns", unixNanos(proposal)),
+		otellog.String("pq.scheduled_publish_unix_ns", unixNanos(proposal)),
 	)
 	return d
 }
@@ -388,8 +388,6 @@ func (d *ProposalDuty) Published(p *Publish, parentRoot [32]byte, proof []byte) 
 		r.point("pq.terminal", now),
 		otellog.String("pq.outcome", outcome),
 		otellog.String("pq.reason", reason),
-		// Equality with the scheduled proposal time is on time, so a block published inside its slot counts as late.
-		otellog.Bool("pq.late", published && p.Requested.After(d.proposal)),
 	}
 	operations, reused, claims := []otellog.Value{}, []otellog.Value{}, []otellog.Value{}
 	if chosen == nil {

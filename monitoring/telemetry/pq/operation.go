@@ -166,7 +166,7 @@ func (o *Operation) complete(res Result, ready, terminal time.Time) {
 			count("added_unique", c.AddedUnique),
 		))
 	}
-	r.emit("pq.operation_completed", terminal, errorType(outcome != "success", outcome, reason), attrs...)
+	r.emit("pq.operation_completed", terminal, errorType(outcome == "failed", outcome, reason), attrs...)
 }
 
 type Merge struct {

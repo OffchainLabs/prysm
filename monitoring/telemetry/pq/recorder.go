@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	InstrumentationRevision = "prysm-pq-telemetry/1"
+	InstrumentationRevision = "prysm-pq-telemetry/2"
 	contextID               = "ctx-1"
 
 	heldLimit      = 2048
@@ -128,6 +128,10 @@ func (r *recorder) ref(name, id string) otellog.KeyValue {
 	return otellog.KeyValue{Key: name, Value: r.em.Ref(id)}
 }
 
+func (r *recorder) closed(at time.Time) otellog.KeyValue {
+	return otellog.Map("pq.closed", otellog.KeyValue{Key: "at", Value: r.em.Point(at)}, otellog.String("cause", "resolved"))
+}
+
 func missing(reason string) otellog.Value {
 	return otellog.MapValue(otellog.String("missing", reason))
 }
@@ -174,10 +178,10 @@ func (r *recorder) emitContext(c Context) {
 				otellog.String("decompression", "before"),
 				otellog.String("deduplication", "before"),
 			),
-			otellog.String("validation_start", "beacon-chain/sync validateAggregatedAtt entry, after SSZ decoding and the cheap gates. There is no application validation queue, so queued equals received on gossip attempts"),
+			otellog.String("validation_start", "beacon-chain/sync validateAggregatedAtt entry, after SSZ decoding and the cheap gates. Validation runs inline in the gossipsub validator callback with no application validation queue, so submitted and admission are not_applicable. The one queue is the pending queue for an aggregate whose block is unknown: that attempt carries submitted at the handoff to it and admission at its answer, accepted ends the attempt as deferred and a full queue is a rejected admission. The reprocessing is a new attempt on the same receipt"),
 			otellog.String("validation_finish", "beacon-chain/sync validateAggregatedAtt return"),
 			otellog.String("usable", "pqpool.Pool.SaveAggregate return with a new entry, from the aggregate subscriber or the pending attestation queue"),
-			otellog.String("publish", "beacon-chain/p2p PublishToTopic, around pubsub Topic.Publish after the wait for a topic peer. handoff is the entry of p2p Broadcast. The message ID is the one gossipsub hands to the topic validator inside that call. A publish dropped as already delivered is recognised only while the node is subscribed to the topic, its ID is then recomputed"),
+			otellog.String("publish", "beacon-chain/p2p PublishToTopic, around pubsub Topic.Publish after the wait for a topic peer. handoff is the entry of p2p Broadcast, invoked is immediately before Topic.Publish and result.at is its return. A failure before the call, which is the wait for a topic peer running out or an encoding or topic error, is a local result with invoked not_reached. The message ID is the one gossipsub hands to the topic validator inside that call. A publish dropped as already delivered is recognised only while the node is subscribed to the topic, its ID is then recomputed"),
 			otellog.String("backend_start", "beacon-chain/core/pq leanVM.aggregate, after the Go prover lock and immediately before leanpq.AggregateSignatures"),
 			otellog.String("backend_finish", "beacon-chain/core/pq leanVM.aggregate, when leanpq.AggregateSignatures returns"),
 			otellog.String("backend_scope", "One synchronous cgo call of leanpq.AggregateSignatures in leanvm.org/go, with the native conversion and internal waiting it does. Signature and claim conversion in Go and the Go prover lock are before started. A merge of more than 16 proofs makes several calls, each is its own operation of one plan. A merge of one proof makes no call and is reported as reuse. No prover queue counters are exposed, so no concurrency snapshot is sent"),

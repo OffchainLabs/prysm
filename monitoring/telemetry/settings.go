@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 )
@@ -19,7 +20,8 @@ const (
 type exporterSettings struct {
 	protocol string
 	// Set when certificates are configured and the endpoint is not plain HTTP.
-	tls *tls.Config
+	tls     *tls.Config
+	timeout time.Duration
 }
 
 // The value of the logs variable, or of the general one when the logs variable is not set.
@@ -34,7 +36,7 @@ func otlpEnv(name string) (string, string) {
 
 // The exporters report a setting they cannot parse to the OpenTelemetry error handler and go on without it, so every setting is checked here first. Values are left out of the errors, they can hold credentials.
 func readExporterSettings() (*exporterSettings, error) {
-	s := &exporterSettings{protocol: protocolGRPC}
+	s := &exporterSettings{protocol: protocolGRPC, timeout: 10 * time.Second}
 	if key, v := otlpEnv("PROTOCOL"); v != "" {
 		if v != protocolGRPC && v != protocolHTTP {
 			return nil, errors.Errorf("%s has an unsupported OTLP logs protocol %q, use %s or %s", key, v, protocolGRPC, protocolHTTP)
@@ -63,9 +65,11 @@ func readExporterSettings() (*exporterSettings, error) {
 		return nil, errors.Errorf("%s has an unsupported compression %q, use gzip or none", key, v)
 	}
 	if key, v := otlpEnv("TIMEOUT"); v != "" {
-		if ms, err := strconv.Atoi(v); err != nil || ms < 0 {
+		ms, err := strconv.Atoi(v)
+		if err != nil || ms < 0 {
 			return nil, errors.Errorf("%s must be a number of milliseconds", key)
 		}
+		s.timeout = time.Duration(ms) * time.Millisecond
 	}
 	if key, v := otlpEnv("HEADERS"); v != "" {
 		for header := range strings.SplitSeq(v, ",") {
