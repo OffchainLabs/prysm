@@ -8,9 +8,9 @@ import (
 	"github.com/pkg/errors"
 )
 
-// ValidatorStatus returns a validator's status at the given epoch.
-func ValidatorStatus(val state.ReadOnlyValidator, epoch primitives.Epoch) (validator.Status, error) {
-	valStatus, err := ValidatorSubStatus(val, epoch)
+// ValidatorStatus returns a validator's status at the given epoch. balance is the validator's entry in state.balances.
+func ValidatorStatus(val state.ReadOnlyValidator, balance uint64, epoch primitives.Epoch) (validator.Status, error) {
+	valStatus, err := ValidatorSubStatus(val, balance, epoch)
 	if err != nil {
 		return 0, errors.Wrap(err, "could not get validator sub status")
 	}
@@ -27,8 +27,8 @@ func ValidatorStatus(val state.ReadOnlyValidator, epoch primitives.Epoch) (valid
 	return 0, errors.New("invalid validator state")
 }
 
-// ValidatorSubStatus returns a validator's sub-status at the given epoch.
-func ValidatorSubStatus(val state.ReadOnlyValidator, epoch primitives.Epoch) (validator.Status, error) {
+// ValidatorSubStatus returns a validator's sub-status at the given epoch. balance is the validator's entry in state.balances.
+func ValidatorSubStatus(val state.ReadOnlyValidator, balance uint64, epoch primitives.Epoch) (validator.Status, error) {
 	farFutureEpoch := params.BeaconConfig().FarFutureEpoch
 
 	// Pending.
@@ -61,7 +61,7 @@ func ValidatorSubStatus(val state.ReadOnlyValidator, epoch primitives.Epoch) (va
 	}
 
 	if val.WithdrawableEpoch() <= epoch {
-		if val.EffectiveBalance() != 0 {
+		if balance != 0 {
 			return validator.WithdrawalPossible, nil
 		} else {
 			return validator.WithdrawalDone, nil

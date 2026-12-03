@@ -2,7 +2,6 @@ package beacon
 
 import (
 	"fmt"
-	"iter"
 	"net/http"
 	"sort"
 	"strconv"
@@ -101,7 +100,7 @@ func (s *Server) GetValidatorCount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	epoch := slots.ToEpoch(st.Slot())
-	valCount, err := validatorCountByStatus(st.ValidatorsReadOnlySeq(), statusVals, epoch)
+	valCount, err := validatorCountByStatus(st, statusVals, epoch)
 	if err != nil {
 		errJson := &httputil.DefaultJsonError{
 			Message: fmt.Sprintf("could not get validator count: %v", err),
@@ -121,14 +120,16 @@ func (s *Server) GetValidatorCount(w http.ResponseWriter, r *http.Request) {
 }
 
 // validatorCountByStatus returns a slice of validator count for each status in the given epoch.
-func validatorCountByStatus(validators iter.Seq2[primitives.ValidatorIndex, state.ReadOnlyValidator], statuses []validator.Status, epoch primitives.Epoch) ([]*structs.ValidatorCount, error) {
+func validatorCountByStatus(st state.ReadOnlyBeaconState, statuses []validator.Status, epoch primitives.Epoch) ([]*structs.ValidatorCount, error) {
 	countByStatus := make(map[validator.Status]uint64)
-	for _, val := range validators {
-		valStatus, err := helpers.ValidatorStatus(val, epoch)
+	// Read balances before iterating: the iterator holds the state read lock.
+	balances := st.Balances()
+	for idx, val := range st.ValidatorsReadOnlySeq() {
+		valStatus, err := helpers.ValidatorStatus(val, balances[idx], epoch)
 		if err != nil {
 			return nil, fmt.Errorf("could not get validator status: %w", err)
 		}
-		valSubStatus, err := helpers.ValidatorSubStatus(val, epoch)
+		valSubStatus, err := helpers.ValidatorSubStatus(val, balances[idx], epoch)
 		if err != nil {
 			return nil, fmt.Errorf("could not get validator sub status: %w", err)
 		}

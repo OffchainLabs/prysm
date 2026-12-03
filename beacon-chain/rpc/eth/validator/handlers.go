@@ -581,7 +581,16 @@ func (s *Server) SubmitSyncCommitteeSubscription(w http.ResponseWriter, r *http.
 			)
 			return
 		}
-		valStatus, err := rpchelpers.ValidatorSubStatus(val, currEpoch)
+		balance, err := st.BalanceAtIndex(consensusItem.ValidatorIndex)
+		if err != nil {
+			httputil.HandleError(
+				w,
+				fmt.Sprintf("Could not get validator balance at index %d: %s", consensusItem.ValidatorIndex, err.Error()),
+				http.StatusInternalServerError,
+			)
+			return
+		}
+		valStatus, err := rpchelpers.ValidatorSubStatus(val, balance, currEpoch)
 		if err != nil {
 			httputil.HandleError(
 				w,
