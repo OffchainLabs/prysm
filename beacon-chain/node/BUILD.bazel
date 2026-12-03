@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "archive.go",
         "clear_db.go",
+        "committee_counts.go",
         "config.go",
         "config_pq.go",
         "log.go",
@@ -92,6 +93,7 @@ go_test(
     size = "small",
     srcs = [
         "archive_test.go",
+        "committee_counts_test.go",
         "config_test.go",
         "node_test.go",
         "shutdown_proposals_test.go",

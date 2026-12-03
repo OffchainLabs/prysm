@@ -82,3 +82,81 @@ func TestRotatedCommitteeCount(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateCommitteeCountsAtGenesis(t *testing.T) {
+	// Mainnet preset: 32 slots per epoch, 128 validators per committee. 4,096 validators per committee per slot.
+	tests := []struct {
+		name             string
+		maxCount         uint64
+		counts           []uint64
+		activeValidators uint64
+		wantErr          string
+	}{
+		{
+			name:             "empty",
+			maxCount:         16,
+			activeValidators: 0,
+		},
+		{
+			name:             "65,536 validators",
+			maxCount:         16,
+			counts:           []uint64{16, 8, 4, 2, 1},
+			activeValidators: 65_536,
+		},
+		{
+			name:             "8,192 validators",
+			maxCount:         16,
+			counts:           []uint64{2, 1},
+			activeValidators: 8_192,
+		},
+		{
+			name:             "12,288 validators",
+			maxCount:         16,
+			counts:           []uint64{2, 1},
+			activeValidators: 12_288,
+		},
+		{
+			name:             "too few validators for one committee per slot",
+			maxCount:         16,
+			counts:           []uint64{1},
+			activeValidators: 100,
+		},
+		{
+			name:             "above the validator bound",
+			maxCount:         16,
+			counts:           []uint64{2, 4, 1},
+			activeValidators: 12_288,
+			wantErr:          "X_COMMITTEE_COUNTS[1] is 4: it must be at most 3 with 12288 active validators at genesis",
+		},
+		{
+			name:             "above X_MAX_COMMITTEE_COUNT_PER_SLOT",
+			maxCount:         4,
+			counts:           []uint64{8},
+			activeValidators: 65_536,
+			wantErr:          "X_COMMITTEE_COUNTS[0] is 8: it must be at most 4 with 65536 active validators at genesis",
+		},
+		{
+			name:             "2 with too few validators",
+			maxCount:         16,
+			counts:           []uint64{2},
+			activeValidators: 100,
+			wantErr:          "X_COMMITTEE_COUNTS[0] is 2: it must be at most 1 with 100 active validators at genesis",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := params.MainnetConfig().Copy()
+			cfg.XMaxCommitteeCountPerSlot = tt.maxCount
+			cfg.XCommitteeCounts = tt.counts
+
+			err := cfg.ValidateCommitteeCountsAtGenesis(tt.activeValidators)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, tt.wantErr, err)
+				return
+			}
+
+			require.NoError(t, err)
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package params
 
 import (
+	"fmt"
 	"math/bits"
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -20,6 +21,25 @@ func (b *BeaconChainConfig) RotatedCommitteeCount(epoch primitives.Epoch) (uint6
 
 	stage := uint64(epoch) / CommitteeCountStageEpochs % uint64(len(b.XCommitteeCounts))
 	return b.XCommitteeCounts[stage], true
+}
+
+// ValidateCommitteeCountsAtGenesis checks that each entry of X_COMMITTEE_COUNTS is at most
+// max(1, min(X_MAX_COMMITTEE_COUNT_PER_SLOT, activeValidators // SLOTS_PER_EPOCH // TARGET_COMMITTEE_SIZE)), with
+// `activeValidators` the number of active validators of the genesis state.
+//
+// Spec: the checks before accepting an enabled X_COMMITTEE_COUNTS experiment genesis.
+func (b *BeaconChainConfig) ValidateCommitteeCountsAtGenesis(activeValidators uint64) error {
+	limit := max(1, min(b.XMaxCommitteeCountPerSlot, activeValidators/uint64(b.SlotsPerEpoch)/b.TargetCommitteeSize))
+	for i, count := range b.XCommitteeCounts {
+		if count > limit {
+			return fmt.Errorf(
+				"X_COMMITTEE_COUNTS[%d] is %d: it must be at most %d with %d active validators at genesis",
+				i, count, limit, activeValidators,
+			)
+		}
+	}
+
+	return nil
 }
 
 func (b *BeaconChainConfig) AttestationSubnetCountAtEpoch(epoch primitives.Epoch) uint64 {

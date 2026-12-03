@@ -599,52 +599,61 @@ func TestUnmarshalConfig_CommitteeCounts(t *testing.T) {
 		},
 		{
 			name: "inline list, order kept",
-			yaml: "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [16, 1, 8, 2, 4]\n",
+			yaml: "PRESET_BASE: 'mainnet'\nPQ_FORK_EPOCH: 0\nX_COMMITTEE_COUNTS: [16, 1, 8, 2, 4]\n",
 			want: []uint64{16, 1, 8, 2, 4},
 		},
 		{
 			name: "block list",
-			yaml: "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS:\n  - 2\n  - 1\n",
+			yaml: "PRESET_BASE: 'mainnet'\nPQ_FORK_EPOCH: 0\nX_COMMITTEE_COUNTS:\n  - 2\n  - 1\n",
 			want: []uint64{2, 1},
 		},
 		{
 			name: "one entry",
-			yaml: "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [1]\n",
+			yaml: "PRESET_BASE: 'mainnet'\nPQ_FORK_EPOCH: 0\nX_COMMITTEE_COUNTS: [1]\n",
 			want: []uint64{1},
 		},
 		{
 			name:         "not a power of two",
-			yaml:         "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [16, 3]\n",
+			yaml:         "PRESET_BASE: 'mainnet'\nPQ_FORK_EPOCH: 0\nX_COMMITTEE_COUNTS: [16, 3]\n",
 			wantErrParts: "X_COMMITTEE_COUNTS[1] is 3: it must be a power of two",
 		},
 		{
 			name:         "zero",
-			yaml:         "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [0]\n",
+			yaml:         "PRESET_BASE: 'mainnet'\nPQ_FORK_EPOCH: 0\nX_COMMITTEE_COUNTS: [0]\n",
 			wantErrParts: "X_COMMITTEE_COUNTS[0] is 0: it must be a power of two",
 		},
 		{
 			name:         "above X_MAX_COMMITTEE_COUNT_PER_SLOT",
-			yaml:         "PRESET_BASE: 'mainnet'\nX_MAX_COMMITTEE_COUNT_PER_SLOT: 8\nX_COMMITTEE_COUNTS: [16, 8]\n",
+			yaml:         "PRESET_BASE: 'mainnet'\nPQ_FORK_EPOCH: 0\nX_MAX_COMMITTEE_COUNT_PER_SLOT: 8\nX_COMMITTEE_COUNTS: [16, 8]\n",
 			wantErrParts: "X_COMMITTEE_COUNTS[0] is 16: it must be at most X_MAX_COMMITTEE_COUNT_PER_SLOT (8)",
 		},
 		{
 			name:         "duplicate",
-			yaml:         "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [2, 1, 2]\n",
+			yaml:         "PRESET_BASE: 'mainnet'\nPQ_FORK_EPOCH: 0\nX_COMMITTEE_COUNTS: [2, 1, 2]\n",
 			wantErrParts: "X_COMMITTEE_COUNTS[2] is 2: the entries must be distinct",
 		},
 		{
+			name:         "PQ fork after genesis",
+			yaml:         "PRESET_BASE: 'mainnet'\nPQ_FORK_EPOCH: 1\nX_COMMITTEE_COUNTS: [2, 1]\n",
+			wantErrParts: "X_COMMITTEE_COUNTS is set: PQ_FORK_EPOCH (1) must be GENESIS_EPOCH (0)",
+		},
+		{
+			name: "empty, PQ fork after genesis",
+			yaml: "PRESET_BASE: 'mainnet'\nPQ_FORK_EPOCH: 1\nX_COMMITTEE_COUNTS: []\n",
+		},
+		{
 			name:         "negative",
-			yaml:         "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [16, -1]\n",
+			yaml:         "PRESET_BASE: 'mainnet'\nPQ_FORK_EPOCH: 0\nX_COMMITTEE_COUNTS: [16, -1]\n",
 			wantErrParts: "X_COMMITTEE_COUNTS must be a list of unsigned integers",
 		},
 		{
 			name:         "not an integer",
-			yaml:         "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [16, \"8\"]\n",
+			yaml:         "PRESET_BASE: 'mainnet'\nPQ_FORK_EPOCH: 0\nX_COMMITTEE_COUNTS: [16, \"8\"]\n",
 			wantErrParts: "X_COMMITTEE_COUNTS must be a list of unsigned integers",
 		},
 		{
 			name:         "not a list",
-			yaml:         "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: 16\n",
+			yaml:         "PRESET_BASE: 'mainnet'\nPQ_FORK_EPOCH: 0\nX_COMMITTEE_COUNTS: 16\n",
 			wantErrParts: "X_COMMITTEE_COUNTS must be a list of unsigned integers",
 		},
 	}
@@ -686,6 +695,7 @@ func TestConfigToYaml_CommitteeCounts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := params.MainnetConfig().Copy()
+			cfg.PQForkEpoch = cfg.GenesisEpoch
 			cfg.XCommitteeCounts = tt.counts
 
 			yaml := string(params.ConfigToYaml(cfg))

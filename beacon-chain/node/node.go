@@ -214,6 +214,17 @@ func New(cliCtx *cli.Context, cancel context.CancelFunc, optFuncs []func(*cli.Co
 		return nil, errors.Wrap(err, "could not initialize genesis state")
 	}
 
+	if len(params.BeaconConfig().XCommitteeCounts) > 0 {
+		genesisState, err := genesis.State()
+		if err != nil {
+			return nil, fmt.Errorf("get the genesis state: %w", err)
+		}
+
+		if err := validateGenesisCommitteeCounts(ctx, genesisState); err != nil {
+			return nil, fmt.Errorf("validate the genesis committee counts: %w", err)
+		}
+	}
+
 	beacon.ConfigOptions = append([]params.Option{params.WithGenesisValidatorsRoot(genesis.ValidatorsRoot())}, beacon.ConfigOptions...)
 	params.BeaconConfig().ApplyOptions(beacon.ConfigOptions...)
 	params.BeaconConfig().InitializeForkSchedule()

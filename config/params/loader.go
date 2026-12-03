@@ -74,8 +74,15 @@ func validateCommitteeCountCap(conf *BeaconChainConfig) error {
 }
 
 // validateCommitteeCounts checks that the entries of X_COMMITTEE_COUNTS are distinct powers of two, at most
-// X_MAX_COMMITTEE_COUNT_PER_SLOT.
+// X_MAX_COMMITTEE_COUNT_PER_SLOT, and that a non-empty X_COMMITTEE_COUNTS comes with a PQ fork at genesis.
 func validateCommitteeCounts(conf *BeaconChainConfig) error {
+	if len(conf.XCommitteeCounts) > 0 && conf.PQForkEpoch != conf.GenesisEpoch {
+		return fmt.Errorf(
+			"X_COMMITTEE_COUNTS is set: PQ_FORK_EPOCH (%d) must be GENESIS_EPOCH (%d)",
+			conf.PQForkEpoch, conf.GenesisEpoch,
+		)
+	}
+
 	seen := make(map[uint64]bool, len(conf.XCommitteeCounts))
 	for i, count := range conf.XCommitteeCounts {
 		if count == 0 || count&(count-1) != 0 {
