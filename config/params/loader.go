@@ -73,6 +73,49 @@ func validateCommitteeCountCap(conf *BeaconChainConfig) error {
 	)
 }
 
+// validateCommitteeCounts checks that the entries of X_COMMITTEE_COUNTS are distinct powers of two, at most
+// X_MAX_COMMITTEE_COUNT_PER_SLOT.
+func validateCommitteeCounts(conf *BeaconChainConfig) error {
+	seen := make(map[uint64]bool, len(conf.XCommitteeCounts))
+	for i, count := range conf.XCommitteeCounts {
+		if count == 0 || count&(count-1) != 0 {
+			return fmt.Errorf("X_COMMITTEE_COUNTS[%d] is %d: it must be a power of two", i, count)
+		}
+
+		if count > conf.XMaxCommitteeCountPerSlot {
+			return fmt.Errorf(
+				"X_COMMITTEE_COUNTS[%d] is %d: it must be at most X_MAX_COMMITTEE_COUNT_PER_SLOT (%d)",
+				i, count, conf.XMaxCommitteeCountPerSlot,
+			)
+		}
+
+		if seen[count] {
+			return fmt.Errorf("X_COMMITTEE_COUNTS[%d] is %d: the entries must be distinct", i, count)
+		}
+
+		seen[count] = true
+	}
+
+	return nil
+}
+
+// parseCommitteeCounts parses X_COMMITTEE_COUNTS of `yamlFile` alone, and fails on any entry that is not an unsigned
+// integer.
+func parseCommitteeCounts(yamlFile []byte) error {
+	var counts struct {
+		XCommitteeCounts []uint64 `yaml:"X_COMMITTEE_COUNTS"`
+	}
+
+	if err := yaml.Unmarshal(yamlFile, &counts); err != nil {
+		var typeError *yaml.TypeError
+		if errors.As(err, &typeError) {
+			return fmt.Errorf("X_COMMITTEE_COUNTS must be a list of unsigned integers: %w", err)
+		}
+	}
+
+	return nil
+}
+
 func UnmarshalConfig(yamlFile []byte, conf *BeaconChainConfig) (*BeaconChainConfig, error) {
 	// To track if config name is defined inside config file.
 	hasConfigName := false
@@ -109,6 +152,9 @@ func UnmarshalConfig(yamlFile []byte, conf *BeaconChainConfig) (*BeaconChainConf
 		}
 	}
 	yamlFile = []byte(strings.Join(lines, "\n"))
+	if err := parseCommitteeCounts(yamlFile); err != nil {
+		return nil, fmt.Errorf("parse the committee counts: %w", err)
+	}
 	if err := yaml.UnmarshalStrict(yamlFile, conf); err != nil {
 		var typeError *yaml.TypeError
 		if !errors.As(err, &typeError) {
@@ -125,6 +171,13 @@ func UnmarshalConfig(yamlFile []byte, conf *BeaconChainConfig) (*BeaconChainConf
 	}
 	if err := validateCommitteeCountCap(conf); err != nil {
 		return nil, fmt.Errorf("validate the committee count cap: %w", err)
+	}
+	if err := validateCommitteeCounts(conf); err != nil {
+		return nil, fmt.Errorf("validate the committee counts: %w", err)
+	}
+	// `X_COMMITTEE_COUNTS: []` and no X_COMMITTEE_COUNTS both disable the rotation.
+	if len(conf.XCommitteeCounts) == 0 {
+		conf.XCommitteeCounts = nil
 	}
 	// recompute SqrRootSlotsPerEpoch constant to handle non-standard values of SlotsPerEpoch
 	conf.SqrRootSlotsPerEpoch = primitives.Slot(math.IntegerSquareRoot(uint64(conf.SlotsPerEpoch)))
@@ -331,6 +384,13 @@ func ConfigToYaml(cfg *BeaconChainConfig) []byte {
 	if ms := cfg.SlotDurationMillis(); ms%1000 == 0 {
 		lines = append(lines, fmt.Sprintf("SECONDS_PER_SLOT: %d", ms/1000))
 	}
+
+	counts := make([]string, 0, len(cfg.XCommitteeCounts))
+	for _, count := range cfg.XCommitteeCounts {
+		counts = append(counts, strconv.FormatUint(count, 10))
+	}
+
+	lines = append(lines, "X_COMMITTEE_COUNTS: ["+strings.Join(counts, ", ")+"]")
 
 	if len(cfg.BlobSchedule) > 0 {
 		lines = append(lines, "BLOB_SCHEDULE:")

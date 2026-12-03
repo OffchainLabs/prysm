@@ -59,10 +59,15 @@ func SlotCommitteeCount(activeValidatorCount uint64) uint64 {
 
 // SlotCommitteeCountAtEpoch returns the number of beacon committees of a slot of `epoch`.
 //
-// Spec: get_committee_count_per_slot, modified in PQ to cap at X_MAX_COMMITTEE_COUNT_PER_SLOT.
+// Spec: get_committee_count_per_slot, modified in PQ to take the count from X_COMMITTEE_COUNTS when it is not empty,
+// and to cap at X_MAX_COMMITTEE_COUNT_PER_SLOT otherwise.
 func SlotCommitteeCountAtEpoch(activeValidatorCount uint64, epoch primitives.Epoch) uint64 {
 	cfg := params.BeaconConfig()
 	if epoch >= cfg.PQForkEpoch && epoch < cfg.HezeForkEpoch {
+		if count, ok := cfg.RotatedCommitteeCount(epoch); ok {
+			return count
+		}
+
 		return slotCommitteeCount(activeValidatorCount, cfg.XMaxCommitteeCountPerSlot)
 	}
 	return slotCommitteeCount(activeValidatorCount, cfg.MaxCommitteesPerSlot)

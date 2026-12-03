@@ -582,6 +582,125 @@ func TestUnmarshalConfig_CommitteeCountCap(t *testing.T) {
 	}
 }
 
+func TestUnmarshalConfig_CommitteeCounts(t *testing.T) {
+	tests := []struct {
+		name         string
+		yaml         string
+		want         []uint64
+		wantErrParts string
+	}{
+		{
+			name: "absent",
+			yaml: "PRESET_BASE: 'mainnet'\n",
+		},
+		{
+			name: "empty",
+			yaml: "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: []\n",
+		},
+		{
+			name: "inline list, order kept",
+			yaml: "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [16, 1, 8, 2, 4]\n",
+			want: []uint64{16, 1, 8, 2, 4},
+		},
+		{
+			name: "block list",
+			yaml: "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS:\n  - 2\n  - 1\n",
+			want: []uint64{2, 1},
+		},
+		{
+			name: "one entry",
+			yaml: "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [1]\n",
+			want: []uint64{1},
+		},
+		{
+			name:         "not a power of two",
+			yaml:         "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [16, 3]\n",
+			wantErrParts: "X_COMMITTEE_COUNTS[1] is 3: it must be a power of two",
+		},
+		{
+			name:         "zero",
+			yaml:         "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [0]\n",
+			wantErrParts: "X_COMMITTEE_COUNTS[0] is 0: it must be a power of two",
+		},
+		{
+			name:         "above X_MAX_COMMITTEE_COUNT_PER_SLOT",
+			yaml:         "PRESET_BASE: 'mainnet'\nX_MAX_COMMITTEE_COUNT_PER_SLOT: 8\nX_COMMITTEE_COUNTS: [16, 8]\n",
+			wantErrParts: "X_COMMITTEE_COUNTS[0] is 16: it must be at most X_MAX_COMMITTEE_COUNT_PER_SLOT (8)",
+		},
+		{
+			name:         "duplicate",
+			yaml:         "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [2, 1, 2]\n",
+			wantErrParts: "X_COMMITTEE_COUNTS[2] is 2: the entries must be distinct",
+		},
+		{
+			name:         "negative",
+			yaml:         "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [16, -1]\n",
+			wantErrParts: "X_COMMITTEE_COUNTS must be a list of unsigned integers",
+		},
+		{
+			name:         "not an integer",
+			yaml:         "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: [16, \"8\"]\n",
+			wantErrParts: "X_COMMITTEE_COUNTS must be a list of unsigned integers",
+		},
+		{
+			name:         "not a list",
+			yaml:         "PRESET_BASE: 'mainnet'\nX_COMMITTEE_COUNTS: 16\n",
+			wantErrParts: "X_COMMITTEE_COUNTS must be a list of unsigned integers",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := params.UnmarshalConfig([]byte(tt.yaml), nil)
+			if tt.wantErrParts != "" {
+				require.ErrorContains(t, tt.wantErrParts, err)
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, len(tt.want), len(cfg.XCommitteeCounts))
+			for i := range tt.want {
+				require.Equal(t, tt.want[i], cfg.XCommitteeCounts[i])
+			}
+		})
+	}
+}
+
+func TestConfigToYaml_CommitteeCounts(t *testing.T) {
+	tests := []struct {
+		name   string
+		counts []uint64
+		line   string
+	}{
+		{
+			name: "empty",
+			line: "X_COMMITTEE_COUNTS: []",
+		},
+		{
+			name:   "rotation",
+			counts: []uint64{16, 8, 4, 2, 1},
+			line:   "X_COMMITTEE_COUNTS: [16, 8, 4, 2, 1]",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := params.MainnetConfig().Copy()
+			cfg.XCommitteeCounts = tt.counts
+
+			yaml := string(params.ConfigToYaml(cfg))
+			require.StringContains(t, tt.line, yaml)
+
+			got, err := params.UnmarshalConfig([]byte(yaml), nil)
+			require.NoError(t, err)
+			require.Equal(t, len(tt.counts), len(got.XCommitteeCounts))
+			for i := range tt.counts {
+				require.Equal(t, tt.counts[i], got.XCommitteeCounts[i])
+			}
+		})
+	}
+}
+
 func TestConfigToYaml_SlotDuration(t *testing.T) {
 	t.Run("whole seconds emit both keys and round-trip", func(t *testing.T) {
 		cfg := params.MainnetConfig().Copy()

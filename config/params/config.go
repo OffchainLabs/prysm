@@ -345,6 +345,7 @@ type BeaconChainConfig struct {
 	// Values introduced in PQ upgrade
 	MaxCommitteesPerSlotPQ                        uint64           `yaml:"MAX_COMMITTEES_PER_SLOT_PQ" spec:"true"`
 	XMaxCommitteeCountPerSlot                     uint64           `yaml:"X_MAX_COMMITTEE_COUNT_PER_SLOT" spec:"true"` // XMaxCommitteeCountPerSlot caps the committees of a PQ slot, at most MaxCommitteesPerSlotPQ. Temporary, only for testing.
+	XCommitteeCounts                              []uint64         `yaml:"X_COMMITTEE_COUNTS" spec:"true"`             // XCommitteeCounts are the committee counts of a PQ slot, each held for CommitteeCountStageEpochs epochs, then wrapping. Empty disables the rotation. Temporary, only for testing.
 	MinAttestationInclusionDelayPQ                primitives.Slot  `yaml:"MIN_ATTESTATION_INCLUSION_DELAY_PQ" spec:"true"`
 	MaxStarkProofSize                             uint64           `yaml:"MAX_STARK_PROOF_SIZE" spec:"true"`
 	MaxAttestationsPQ                             uint64           `yaml:"MAX_ATTESTATIONS_PQ" spec:"true"`

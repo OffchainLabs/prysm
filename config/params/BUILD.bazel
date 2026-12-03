@@ -61,6 +61,7 @@ go_test(
         "loader_test.go",
         "mainnet_config_export_test.go",
         "mainnet_config_test.go",
+        "pq_test.go",
         "testnet_config_test.go",
         "testnet_holesky_config_test.go",
         "testnet_hoodi_config_test.go",

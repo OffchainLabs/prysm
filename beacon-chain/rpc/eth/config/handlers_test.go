@@ -236,6 +236,7 @@ func TestGetSpec(t *testing.T) {
 	var dbd [4]byte
 	copy(dbd[:], []byte{'1', '0', '0', '2'})
 	config.DomainBuilderDeposit = dbd
+	config.XCommitteeCounts = []uint64{16, 8, 4, 2, 1}
 	params.OverrideBeaconConfig(config)
 
 	request := httptest.NewRequest(http.MethodGet, "http://example.com/eth/v1/config/spec", nil)
@@ -248,7 +249,7 @@ func TestGetSpec(t *testing.T) {
 	require.NoError(t, json.Unmarshal(writer.Body.Bytes(), &resp))
 	data, ok := resp.Data.(map[string]any)
 	require.Equal(t, true, ok)
-	assert.Equal(t, 247, len(data))
+	assert.Equal(t, 248, len(data))
 	for k, v := range data {
 		t.Run(k, func(t *testing.T) {
 			switch k {
@@ -558,6 +559,8 @@ func TestGetSpec(t *testing.T) {
 				assert.Equal(t, "500", v)
 			case "X_MAX_COMMITTEE_COUNT_PER_SLOT":
 				assert.Equal(t, "16", v)
+			case "X_COMMITTEE_COUNTS":
+				assert.DeepEqual(t, []any{"16", "8", "4", "2", "1"}, v)
 			case "SYNC_MESSAGE_DUE_BPS_GLOAS":
 				assert.Equal(t, "128", v)
 			case "CONTRIBUTION_DUE_BPS_GLOAS":

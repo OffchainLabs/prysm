@@ -993,50 +993,145 @@ func TestInitializeProposerLookahead_RegressionTest(t *testing.T) {
 }
 
 func TestSlotCommitteeCountAtEpoch(t *testing.T) {
-	const pqForkEpoch = primitives.Epoch(10)
-
-	params.SetupTestConfigCleanup(t)
-	cfg := params.MainnetConfig().Copy()
-	cfg.PQForkEpoch = pqForkEpoch
-	cfg.HezeForkEpoch = cfg.FarFutureEpoch
-	cfg.XMaxCommitteeCountPerSlot = 8
-	params.OverrideBeaconConfig(cfg)
-
 	tests := []struct {
 		name                 string
+		pqForkEpoch          primitives.Epoch
+		counts               []uint64
 		activeValidatorCount uint64
 		epoch                primitives.Epoch
 		want                 uint64
 	}{
 		{
 			name:                 "before the PQ fork, capped by MAX_COMMITTEES_PER_SLOT",
+			pqForkEpoch:          10,
+			counts:               []uint64{16, 8, 4, 2, 1},
 			activeValidatorCount: 1 << 20,
-			epoch:                pqForkEpoch - 1,
-			want:                 cfg.MaxCommitteesPerSlot,
+			epoch:                9,
+			want:                 64,
 		},
 		{
 			name:                 "PQ fork, capped by X_MAX_COMMITTEE_COUNT_PER_SLOT",
 			activeValidatorCount: 65_536,
-			epoch:                pqForkEpoch,
 			want:                 8,
 		},
 		{
 			name:                 "PQ fork, below the cap",
 			activeValidatorCount: 8_192,
-			epoch:                pqForkEpoch,
 			want:                 2,
 		},
 		{
 			name:                 "PQ fork, at least one committee",
 			activeValidatorCount: 100,
-			epoch:                pqForkEpoch,
 			want:                 1,
+		},
+		{
+			name:                 "rotation, last epoch of the first stage",
+			counts:               []uint64{8, 4, 2, 1},
+			activeValidatorCount: 65_536,
+			epoch:                7,
+			want:                 8,
+		},
+		{
+			name:                 "rotation, first epoch of the second stage",
+			counts:               []uint64{8, 4, 2, 1},
+			activeValidatorCount: 65_536,
+			epoch:                8,
+			want:                 4,
+		},
+		{
+			name:                 "rotation, wrap to the first stage",
+			counts:               []uint64{8, 4, 2, 1},
+			activeValidatorCount: 65_536,
+			epoch:                32,
+			want:                 8,
+		},
+		{
+			name:                 "rotation ignores the active validator count",
+			counts:               []uint64{8, 4, 2, 1},
+			activeValidatorCount: 100,
+			epoch:                0,
+			want:                 8,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			params.SetupTestConfigCleanup(t)
+			cfg := params.MainnetConfig().Copy()
+			cfg.PQForkEpoch = tt.pqForkEpoch
+			cfg.HezeForkEpoch = cfg.FarFutureEpoch
+			cfg.XMaxCommitteeCountPerSlot = 8
+			cfg.XCommitteeCounts = tt.counts
+			params.OverrideBeaconConfig(cfg)
+
 			require.Equal(t, tt.want, helpers.SlotCommitteeCountAtEpoch(tt.activeValidatorCount, tt.epoch))
+		})
+	}
+}
+
+func TestBeaconCommittees_CommitteeCountRotation(t *testing.T) {
+	const validatorCount = 256
+
+	ctx := t.Context()
+
+	params.SetupTestConfigCleanup(t)
+	cfg := params.MainnetConfig().Copy()
+	cfg.SlotsPerEpoch = 4
+	cfg.TargetCommitteeSize = 4
+	cfg.MinGenesisActiveValidatorCount = validatorCount
+	cfg.PQForkEpoch = 0
+	cfg.HezeForkEpoch = cfg.FarFutureEpoch
+	cfg.XMaxCommitteeCountPerSlot = 8
+	cfg.XCommitteeCounts = []uint64{8, 2}
+	params.OverrideBeaconConfig(cfg)
+
+	state, _ := util.DeterministicGenesisState(t, validatorCount)
+
+	// A state in the last epoch of the first stage looks ahead into the first epoch of the second stage.
+	lastSlotOfStage, err := slots.EpochEnd(params.CommitteeCountStageEpochs - 1)
+	require.NoError(t, err)
+	require.NoError(t, state.SetSlot(lastSlotOfStage))
+
+	tests := []struct {
+		name  string
+		epoch primitives.Epoch
+		want  uint64
+	}{
+		{
+			name:  "last epoch of the first stage",
+			epoch: params.CommitteeCountStageEpochs - 1,
+			want:  8,
+		},
+		{
+			name:  "first epoch of the second stage",
+			epoch: params.CommitteeCountStageEpochs,
+			want:  2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			helpers.ClearCache()
+
+			start, err := slots.EpochStart(tt.epoch)
+			require.NoError(t, err)
+
+			// Each validator is in exactly one committee of the epoch, whatever the committee count.
+			seen := make(map[primitives.ValidatorIndex]bool, validatorCount)
+			for slot := start; slot < start+cfg.SlotsPerEpoch; slot++ {
+				committees, err := helpers.BeaconCommittees(ctx, state, slot)
+				require.NoError(t, err)
+				require.Equal(t, tt.want, uint64(len(committees)))
+
+				for _, committee := range committees {
+					for _, index := range committee {
+						require.Equal(t, false, seen[index], "validator %d in two committees", index)
+						seen[index] = true
+					}
+				}
+			}
+
+			require.Equal(t, validatorCount, len(seen))
 		})
 	}
 }
