@@ -269,6 +269,10 @@ func newXMSSKeymanager(cliCtx *cli.Context) (*pqkeys.Keymanager, error) {
 		return nil, fmt.Errorf("--%s and --%s must be set together", flags.XMSSKeysDirFlag.Name, flags.XMSSSecretsDirFlag.Name)
 	}
 
+	if cliCtx.IsSet(flags.Web3SignerURLFlag.Name) {
+		return nil, fmt.Errorf("--%s cannot be used with --%s", flags.XMSSKeysDirFlag.Name, flags.Web3SignerURLFlag.Name)
+	}
+
 	config := params.BeaconConfig()
 	if config.PQForkEpoch != 0 {
 		return nil, fmt.Errorf("--%s requires a PQ fork at genesis", flags.XMSSKeysDirFlag.Name)

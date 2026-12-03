@@ -627,6 +627,17 @@ func TestNewXMSSKeymanager(t *testing.T) {
 		require.ErrorContains(t, "must be set together", err)
 	})
 
+	t.Run("with web3signer", func(t *testing.T) {
+		set := flag.NewFlagSet("test", 0)
+		set.String(flags.XMSSKeysDirFlag.Name, t.TempDir(), "")
+		set.String(flags.XMSSSecretsDirFlag.Name, t.TempDir(), "")
+		set.String(flags.Web3SignerURLFlag.Name, "", "")
+		require.NoError(t, set.Set(flags.Web3SignerURLFlag.Name, "http://localhost:9000"))
+
+		_, err := newXMSSKeymanager(cli.NewContext(&cli.App{}, set, nil))
+		require.ErrorContains(t, "cannot be used with --validators-external-signer-url", err)
+	})
+
 	t.Run("no PQ fork at genesis", func(t *testing.T) {
 		setPQForkEpoch(t, 1)
 
