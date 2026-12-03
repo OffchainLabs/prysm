@@ -285,7 +285,7 @@ func TestStore_OnBlockBatch_ParentEnvelope(t *testing.T) {
 			if test.mutate != nil {
 				test.mutate(base)
 			}
-			parentState, err := state_native.InitializeFromProtoGloas(base)
+			parentState, err := state_native.New(base)
 			require.NoError(t, err)
 			require.NoError(t, tr.sg.SaveState(tr.ctx, parentRoot, parentState))
 			require.NoError(t, tr.db.SaveStateSummary(tr.ctx, &ethpb.StateSummary{Root: parentRoot[:], Slot: base.Slot}))
