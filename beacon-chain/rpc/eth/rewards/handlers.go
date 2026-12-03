@@ -77,7 +77,9 @@ func (s *Server) AttestationRewards(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	st, bal, vals, valIndices, ok := attRewardsBalancesAndVals(w, r, st)
+	// attRewardsBalancesAndVals applies epoch updates to the state.
+	st = st.Copy()
+	bal, vals, valIndices, ok := attRewardsBalancesAndVals(w, r, st)
 	if !ok {
 		return
 	}
@@ -251,42 +253,39 @@ func attRewardsBalancesAndVals(
 	w http.ResponseWriter,
 	r *http.Request,
 	st state.BeaconState,
-) (state.BeaconState, *precompute.Balance, []precompute.Validator, []primitives.ValidatorIndex, bool) {
+) (*precompute.Balance, []precompute.Validator, []primitives.ValidatorIndex, bool) {
 	allVals, bal, err := altair.InitializePrecomputeValidators(r.Context(), st)
 	if err != nil {
 		httputil.HandleError(w, "Could not initialize precompute validators: "+err.Error(), http.StatusBadRequest)
-		return nil, nil, nil, nil, false
+		return nil, nil, nil, false
 	}
 	allVals, bal, err = altair.ProcessEpochParticipation(r.Context(), st, bal, allVals)
 	if err != nil {
 		httputil.HandleError(w, "Could not process epoch participation: "+err.Error(), http.StatusBadRequest)
-		return nil, nil, nil, nil, false
+		return nil, nil, nil, false
 	}
-	// process_epoch updates justification, finalization and inactivity scores before it applies
-	// the rewards, and the rewards depend on them.
-	st = st.Copy()
-	st, err = precompute.ProcessJustificationAndFinalizationPreCompute(st, bal)
-	if err != nil {
+	// process_epoch updates justification, finalization and inactivity scores, in place,
+	// before it applies the rewards.
+	if _, err = precompute.ProcessJustificationAndFinalizationPreCompute(st, bal); err != nil {
 		httputil.HandleError(w, "Could not process justification and finalization: "+err.Error(), http.StatusInternalServerError)
-		return nil, nil, nil, nil, false
+		return nil, nil, nil, false
 	}
-	st, allVals, err = altair.ProcessInactivityScores(r.Context(), st, allVals)
-	if err != nil {
+	if _, allVals, err = altair.ProcessInactivityScores(r.Context(), st, allVals); err != nil {
 		httputil.HandleError(w, "Could not process inactivity scores: "+err.Error(), http.StatusInternalServerError)
-		return nil, nil, nil, nil, false
+		return nil, nil, nil, false
 	}
 	valIndices, ok := requestedValIndices(w, r, st, allVals)
 	if !ok {
-		return nil, nil, nil, nil, false
+		return nil, nil, nil, false
 	}
 	if len(valIndices) == len(allVals) {
-		return st, bal, allVals, valIndices, true
+		return bal, allVals, valIndices, true
 	} else {
 		filteredVals := make([]precompute.Validator, len(valIndices))
 		for i, valIx := range valIndices {
 			filteredVals[i] = allVals[valIx]
 		}
-		return st, bal, filteredVals, valIndices, true
+		return bal, filteredVals, valIndices, true
 	}
 }
 
