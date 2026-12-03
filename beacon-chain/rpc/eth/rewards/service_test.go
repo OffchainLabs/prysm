@@ -15,6 +15,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -165,4 +166,58 @@ func TestGetBlockRewardsData_GloasParentPayload(t *testing.T) {
 	// and the total rewards are equal to the proposer's balance delta.
 	assert.Equal(t, strconv.FormatUint(postBalance-initBalance, 10), rewards.Attestations)
 	assert.Equal(t, strconv.FormatUint(postBalance-initBalance, 10), rewards.Total)
+}
+
+func TestGetBlockRewardsData_SlashingsCountEachValidatorOnce(t *testing.T) {
+	helpers.ClearCache()
+	ctx := t.Context()
+
+	const blockSlot = primitives.Slot(1)
+	st, _ := util.DeterministicGenesisStateElectra(t, 64)
+	require.NoError(t, st.SetSlot(blockSlot))
+	proposerIdx, err := helpers.BeaconProposerIndex(ctx, st)
+	require.NoError(t, err)
+
+	// Two validators other than the proposer.
+	first := (proposerIdx + 1) % 64
+	second := (proposerIdx + 2) % 64
+	if first > second {
+		first, second = second, first
+	}
+
+	// The proposer slashing slashes the first validator, so the attester slashing of both
+	// validators slashes only the second one.
+	header := func(root byte) *ethpb.SignedBeaconBlockHeader {
+		return util.HydrateSignedBeaconHeader(&ethpb.SignedBeaconBlockHeader{
+			Header: &ethpb.BeaconBlockHeader{ProposerIndex: first, BodyRoot: bytesutil.PadTo([]byte{root}, 32)},
+		})
+	}
+	indexed := func(root byte) *ethpb.IndexedAttestationElectra {
+		return util.HydrateIndexedAttestationElectra(&ethpb.IndexedAttestationElectra{
+			AttestingIndices: []uint64{uint64(first), uint64(second)},
+			Data:             &ethpb.AttestationData{BeaconBlockRoot: bytesutil.PadTo([]byte{root}, 32)},
+		})
+	}
+	b := util.NewBeaconBlockElectra()
+	b.Block.Slot = blockSlot
+	b.Block.ProposerIndex = proposerIdx
+	b.Block.Body.SyncAggregate.SyncCommitteeSignature = common.InfiniteSignature[:]
+	b.Block.Body.ProposerSlashings = []*ethpb.ProposerSlashing{{Header_1: header(1), Header_2: header(2)}}
+	b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashingElectra{{Attestation_1: indexed(1), Attestation_2: indexed(2)}}
+	sbb, err := blocks.NewSignedBeaconBlock(b)
+	require.NoError(t, err)
+
+	rb := mockstategen.NewReplayerBuilder()
+	rb.SetMockStateForSlot(st.Copy(), blockSlot-1)
+	s := &BlockRewardService{Replayer: rb, DB: dbutil.SetupDB(t)}
+	rewards, httpErr := s.GetBlockRewardsData(ctx, sbb.Block())
+	require.Equal(t, (*httputil.DefaultJsonError)(nil), httpErr)
+
+	reward := func(index primitives.ValidatorIndex) uint64 {
+		validator, err := st.ValidatorAtIndexReadOnly(index)
+		require.NoError(t, err)
+		return validator.EffectiveBalance() / params.BeaconConfig().WhistleBlowerRewardQuotientElectra
+	}
+	assert.Equal(t, strconv.FormatUint(reward(first), 10), rewards.ProposerSlashings)
+	assert.Equal(t, strconv.FormatUint(reward(second), 10), rewards.AttesterSlashings)
 }

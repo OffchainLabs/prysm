@@ -84,20 +84,6 @@ func (rs *BlockRewardService) GetBlockRewardsData(ctx context.Context, blk inter
 		// ExitInformation is expensive to compute, only do it if we need it.
 		exitInfo = validators.ExitInformation(st)
 	}
-	st, err = coreblocks.ProcessAttesterSlashingsNoVerify(ctx, st, blk.Body().AttesterSlashings(), exitInfo)
-	if err != nil {
-		return nil, &httputil.DefaultJsonError{
-			Message: "Could not get attester slashing rewards: " + err.Error(),
-			Code:    http.StatusInternalServerError,
-		}
-	}
-	attSlashingsBalance, err := st.BalanceAtIndex(proposerIndex)
-	if err != nil {
-		return nil, &httputil.DefaultJsonError{
-			Message: "Could not get proposer's balance: " + err.Error(),
-			Code:    http.StatusInternalServerError,
-		}
-	}
 	st, err = coreblocks.ProcessProposerSlashingsNoVerify(ctx, st, blk.Body().ProposerSlashings(), exitInfo)
 	if err != nil {
 		return nil, &httputil.DefaultJsonError{
@@ -106,6 +92,20 @@ func (rs *BlockRewardService) GetBlockRewardsData(ctx context.Context, blk inter
 		}
 	}
 	proposerSlashingsBalance, err := st.BalanceAtIndex(proposerIndex)
+	if err != nil {
+		return nil, &httputil.DefaultJsonError{
+			Message: "Could not get proposer's balance: " + err.Error(),
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	st, err = coreblocks.ProcessAttesterSlashingsNoVerify(ctx, st, blk.Body().AttesterSlashings(), exitInfo)
+	if err != nil {
+		return nil, &httputil.DefaultJsonError{
+			Message: "Could not get attester slashing rewards: " + err.Error(),
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	attSlashingsBalance, err := st.BalanceAtIndex(proposerIndex)
 	if err != nil {
 		return nil, &httputil.DefaultJsonError{
 			Message: "Could not get proposer's balance: " + err.Error(),
@@ -130,11 +130,11 @@ func (rs *BlockRewardService) GetBlockRewardsData(ctx context.Context, blk inter
 
 	return &structs.BlockRewards{
 		ProposerIndex:     strconv.FormatUint(uint64(proposerIndex), 10),
-		Total:             strconv.FormatUint(proposerSlashingsBalance-initBalance+syncCommitteeReward, 10),
+		Total:             strconv.FormatUint(attSlashingsBalance-initBalance+syncCommitteeReward, 10),
 		Attestations:      strconv.FormatUint(attBalance-initBalance, 10),
 		SyncAggregate:     strconv.FormatUint(syncCommitteeReward, 10),
-		ProposerSlashings: strconv.FormatUint(proposerSlashingsBalance-attSlashingsBalance, 10),
-		AttesterSlashings: strconv.FormatUint(attSlashingsBalance-attBalance, 10),
+		ProposerSlashings: strconv.FormatUint(proposerSlashingsBalance-attBalance, 10),
+		AttesterSlashings: strconv.FormatUint(attSlashingsBalance-proposerSlashingsBalance, 10),
 	}, nil
 }
 
