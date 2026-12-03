@@ -5,10 +5,8 @@
 // commits to, followed by the leaf's Merkle branch: the validator reveals it as its RANDAO reveal when it proposes,
 // and as its selection proof when it aggregates.
 //
-// The spec does not say how the leaves are derived. Here, they are derived as the ethPandaOps genesis tool
-// (https://github.com/ethpandaops/eth-beacon-genesis/tree/pq) and Lighthouse derive them, from the validator's
-// BLS secret key `sk`:
-//   - `vrf_seed = sha256("vrf-seed" || sk)`,
+// The leaves are derived from the VRF seed of the validator, which ERC-8517 expands from its account seed, as
+// eth2-val-tools derives them:
 //   - the secret of index `i < 2^PopulatedDepth` is `keccak256("VRF_SECRET" || vrf_seed || uint64_le(i))`,
 //   - the leaf at index `i` commits to it: `keccak256("VRF_LEAF" || secret || uint64_le(i))`,
 //   - a node is `keccak256(left || right)`.
@@ -26,16 +24,13 @@ package vrftree
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"hash"
 	"runtime"
 	"sync/atomic"
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"golang.org/x/crypto/sha3"
 	"golang.org/x/sync/errgroup"
 )
@@ -47,7 +42,6 @@ const (
 )
 
 var (
-	vrfSeedDomain   = []byte("vrf-seed")   // Separates the VRF seed from the other secrets derived from the BLS secret key.
 	vrfSecretDomain = []byte("VRF_SECRET") // `VRF_SECRET_DOMAIN`.
 	vrfLeafDomain   = []byte("VRF_LEAF")   // `VRF_LEAF_DOMAIN`.
 	zeroHashes      = computeZeroHashes()  // zeroHashes[level] is the root of a subtree of height `level` whose leaves are all zero.
@@ -77,26 +71,18 @@ type Tree struct {
 	spine [][32]byte
 }
 
-// New builds the padded VRF tree of the validator whose BLS secret key is `secretKey`: its leaves from index
-// 2^PopulatedDepth on are zero. It hashes the 2^PopulatedDepth derived leaves of the tree.
-func New(ctx context.Context, secretKey bls.SecretKey) (*Tree, error) {
-	if secretKey == nil {
-		return nil, errors.New("nil secret key")
-	}
-
-	return newTree(ctx, vrfSeed(secretKey.Marshal()), Depth, PopulatedDepth, subtreeHeight, nil)
+// New builds the padded VRF tree of VRF seed `seed`: its leaves from index 2^PopulatedDepth on are zero.
+// It hashes the 2^PopulatedDepth derived leaves of the tree.
+func New(ctx context.Context, seed [32]byte) (*Tree, error) {
+	return newTree(ctx, seed, Depth, PopulatedDepth, subtreeHeight, nil)
 }
 
-// NewFull builds the full VRF tree of the validator whose BLS secret key is `secretKey`, whose root is `root`, and in
-// which `branch` is the Merkle branch of the leaf of slot 0, as the genesis tool publishes them.
+// NewFull builds the full VRF tree of VRF seed `seed`, whose root is `root`, and in which `branch` is the Merkle branch
+// of the leaf of slot 0, as the genesis tool publishes them.
 // It hashes the 2^PopulatedDepth derived leaves of the tree, and checks that they match `root` and `branch`.
 // The tree opens the leaves below index 2^PopulatedDepth only.
-func NewFull(ctx context.Context, secretKey bls.SecretKey, root [32]byte, branch [Depth][32]byte) (*Tree, error) {
-	if secretKey == nil {
-		return nil, errors.New("nil secret key")
-	}
-
-	return newFullTree(ctx, vrfSeed(secretKey.Marshal()), Depth, PopulatedDepth, subtreeHeight, root, branch[:])
+func NewFull(ctx context.Context, seed [32]byte, root [32]byte, branch [Depth][32]byte) (*Tree, error) {
+	return newFullTree(ctx, seed, Depth, PopulatedDepth, subtreeHeight, root, branch[:])
 }
 
 // newFullTree builds the full tree of `depth`, whose leaves below index 2^`populatedDepth` are derived from `seed`,
@@ -369,14 +355,6 @@ func isValidMerkleBranch(hasher hash.Hash, leaf [32]byte, branch [][32]byte, ind
 	}
 
 	return node == root
-}
-
-// vrfSeed returns the VRF seed derived from `secretKey`, the serialized BLS secret key: `sha256("vrf-seed" || sk)`.
-func vrfSeed(secretKey []byte) [32]byte {
-	input := make([]byte, 0, len(vrfSeedDomain)+len(secretKey))
-	input = append(input, vrfSeedDomain...)
-	input = append(input, secretKey...)
-	return sha256.Sum256(input)
 }
 
 // hashSecret returns the secret of `index` (`compute_vrf_secret`): `keccak256("VRF_SECRET" || seed || uint64_le(index))`.

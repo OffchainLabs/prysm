@@ -7,99 +7,106 @@ import (
 	"time"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/crypto/pqkeystore"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/validator/vrftree"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 )
 
 func TestRegistry_Load(t *testing.T) {
-	t.Run("nil secret key", func(t *testing.T) {
-		err := NewRegistry(t.Context(), nil).Load(t.Context(), []bls.SecretKey{nil})
-		require.ErrorContains(t, "nil secret key at index 0", err)
-	})
-
 	t.Run("derivation error", func(t *testing.T) {
 		registry := NewRegistry(t.Context(), nil)
-		registry.deriveKeys = func(context.Context, []bls.SecretKey) (map[blsPubkey]*Keys, error) {
+		registry.deriveKeys = func(context.Context, []Account) (map[xmssPubkey]*Keys, error) {
 			return nil, errors.New("boom")
 		}
 
-		err := registry.Load(t.Context(), []bls.SecretKey{vectorKey(t)})
+		err := registry.Load(t.Context(), []Account{vectorAccount()})
 		require.ErrorContains(t, "boom", err)
+	})
+
+	t.Run("public key not matching the seed", func(t *testing.T) {
+		account := vectorAccount()
+		account.Pubkey[0] ^= 1
+
+		err := NewRegistry(t.Context(), nil).Load(t.Context(), []Account{account})
+		require.ErrorIs(t, err, pqkeystore.ErrPubkeyMismatch)
 	})
 
 	t.Run("derives the missing keys only", func(t *testing.T) {
 		registry := NewRegistry(t.Context(), nil)
 
 		derivations := 0
-		registry.deriveKeys = func(ctx context.Context, secretKeys []bls.SecretKey) (map[blsPubkey]*Keys, error) {
-			derivations += len(secretKeys)
-			return DeriveAll(ctx, secretKeys)
+		registry.deriveKeys = func(ctx context.Context, accounts []Account) (map[xmssPubkey]*Keys, error) {
+			derivations += len(accounts)
+			return DeriveAll(ctx, accounts)
 		}
 
-		secretKey := vectorKey(t)
-		require.NoError(t, registry.Load(t.Context(), []bls.SecretKey{secretKey}))
-		require.NoError(t, registry.Load(t.Context(), []bls.SecretKey{secretKey}))
+		account := vectorAccount()
+		require.NoError(t, registry.Load(t.Context(), []Account{account}))
+		require.NoError(t, registry.Load(t.Context(), []Account{account}))
 		require.Equal(t, 1, derivations)
 	})
 }
 
 func TestRegistry_Lookups(t *testing.T) {
 	registry := NewRegistry(t.Context(), nil)
-	secretKey := vectorKey(t)
-	require.NoError(t, registry.Load(t.Context(), []bls.SecretKey{secretKey}))
+	account := vectorAccount()
+	require.NoError(t, registry.Load(t.Context(), []Account{account}))
 
-	blsKey := blsPubkey(secretKey.PublicKey().Marshal())
+	validatorKey := account.ValidatorPubkey()
 	xmssKey := xmssPubkey(hexutil.MustDecode(vectorXMSSPubkey))
 
 	t.Run("keys", func(t *testing.T) {
-		keys, ok := registry.Keys(blsKey)
+		keys, ok := registry.Keys(validatorKey)
 		require.Equal(t, true, ok)
 		requireVectorKeys(t, keys)
 
-		_, ok = registry.Keys(blsPubkey{})
+		_, ok = registry.Keys(validatorPubkey{})
 		require.Equal(t, false, ok)
+	})
+
+	t.Run("public keys", func(t *testing.T) {
+		require.DeepEqual(t, []validatorPubkey{validatorKey}, registry.Pubkeys())
 	})
 
 	t.Run("XMSS public key", func(t *testing.T) {
-		actual, ok := registry.XMSSPubkey(blsKey)
+		actual, ok := registry.XMSSPubkey(validatorKey)
 		require.Equal(t, true, ok)
 		require.Equal(t, xmssKey, actual)
 
-		_, ok = registry.XMSSPubkey(blsPubkey{})
+		_, ok = registry.XMSSPubkey(validatorPubkey{})
 		require.Equal(t, false, ok)
 	})
 
-	t.Run("BLS public key", func(t *testing.T) {
-		actual, ok := registry.BLSPubkey(xmssKey)
+	t.Run("validator public key", func(t *testing.T) {
+		actual, ok := registry.ValidatorPubkey(xmssKey)
 		require.Equal(t, true, ok)
-		require.Equal(t, blsKey, actual)
+		require.Equal(t, validatorKey, actual)
 
-		_, ok = registry.BLSPubkey([fieldparams.XMSSPubkeyLength]byte{})
+		_, ok = registry.ValidatorPubkey([fieldparams.XMSSPubkeyLength]byte{})
 		require.Equal(t, false, ok)
 	})
 }
 
 func TestRegistry_VRF(t *testing.T) {
-	secretKey := vectorKey(t)
-	blsKey := blsPubkey(secretKey.PublicKey().Marshal())
+	account := vectorAccount()
+	validatorKey := account.ValidatorPubkey()
 	root := [32]byte{0x01}
 	record := VRFRecord{Root: root, Branch: [vrftree.Depth][32]byte{{0x02}}}
 
 	// Any tree does: the registry hands out the tree `newVRFTree` builds.
-	tree, err := vrftree.New(t.Context(), secretKey)
+	tree, err := vrftree.New(t.Context(), account.VRFSeed)
 	require.NoError(t, err)
 
-	// newTestRegistry returns a registry holding the keys of `secretKey`, reading the VRF state from `source`,
+	// newTestRegistry returns a registry holding the keys of `account`, reading the VRF state from `source`,
 	// and counting the trees it builds in `builds`.
 	newTestRegistry := func(t *testing.T, source VRFStateSource, builds *int, buildErr error) *Registry {
 		registry := NewRegistry(t.Context(), source)
-		require.NoError(t, registry.Load(t.Context(), []bls.SecretKey{secretKey}))
+		require.NoError(t, registry.Load(t.Context(), []Account{account}))
 
-		registry.newVRFTree = func(_ context.Context, actualKey bls.SecretKey, actualRoot [32]byte, branch [vrftree.Depth][32]byte) (*vrftree.Tree, error) {
+		registry.newVRFTree = func(_ context.Context, seed [32]byte, actualRoot [32]byte, branch [vrftree.Depth][32]byte) (*vrftree.Tree, error) {
 			*builds++
-			require.DeepEqual(t, secretKey.Marshal(), actualKey.Marshal())
+			require.Equal(t, account.VRFSeed, seed)
 			require.Equal(t, root, actualRoot)
 			require.Equal(t, record.Branch, branch)
 			return tree, buildErr
@@ -109,7 +116,7 @@ func TestRegistry_VRF(t *testing.T) {
 	}
 
 	// set sets the VRF root as `SetVRFRoot` does, but builds the pending trees synchronously.
-	set := func(t *testing.T, registry *Registry, pubkey blsPubkey, root [32]byte) {
+	set := func(t *testing.T, registry *Registry, pubkey validatorPubkey, root [32]byte) {
 		if registry.setVRFRoot(pubkey, root) {
 			registry.prepareVRF(t.Context())
 		}
@@ -120,15 +127,15 @@ func TestRegistry_VRF(t *testing.T) {
 		builds := 0
 		registry := newTestRegistry(t, source, &builds, nil)
 
-		_, ok := registry.VRF(blsKey)
+		_, ok := registry.VRF(validatorKey)
 		require.Equal(t, false, ok)
 
-		set(t, registry, blsKey, root)
-		actual, ok := registry.VRF(blsKey)
+		set(t, registry, validatorKey, root)
+		actual, ok := registry.VRF(validatorKey)
 		require.Equal(t, true, ok)
 		require.Equal(t, tree, actual)
 
-		set(t, registry, blsKey, root)
+		set(t, registry, validatorKey, root)
 		require.Equal(t, 1, builds)
 		require.Equal(t, 1, source.reads)
 	})
@@ -138,8 +145,8 @@ func TestRegistry_VRF(t *testing.T) {
 		builds := 0
 		registry := newTestRegistry(t, source, &builds, nil)
 
-		set(t, registry, blsPubkey{}, root)
-		_, ok := registry.VRF(blsPubkey{})
+		set(t, registry, validatorPubkey{}, root)
+		_, ok := registry.VRF(validatorPubkey{})
 		require.Equal(t, false, ok)
 		require.Equal(t, 0, source.reads)
 	})
@@ -148,8 +155,8 @@ func TestRegistry_VRF(t *testing.T) {
 		builds := 0
 		registry := newTestRegistry(t, nil, &builds, nil)
 
-		set(t, registry, blsKey, root)
-		_, ok := registry.VRF(blsKey)
+		set(t, registry, validatorKey, root)
+		_, ok := registry.VRF(validatorKey)
 		require.Equal(t, false, ok)
 		require.Equal(t, 0, builds)
 	})
@@ -159,9 +166,9 @@ func TestRegistry_VRF(t *testing.T) {
 		builds := 0
 		registry := newTestRegistry(t, source, &builds, nil)
 
-		set(t, registry, blsKey, root)
-		set(t, registry, blsKey, root)
-		_, ok := registry.VRF(blsKey)
+		set(t, registry, validatorKey, root)
+		set(t, registry, validatorKey, root)
+		_, ok := registry.VRF(validatorKey)
 		require.Equal(t, false, ok)
 		require.Equal(t, 1, source.reads)
 		require.Equal(t, 0, builds)
@@ -172,9 +179,9 @@ func TestRegistry_VRF(t *testing.T) {
 		builds := 0
 		registry := newTestRegistry(t, source, &builds, errors.New("mismatch"))
 
-		set(t, registry, blsKey, root)
-		set(t, registry, blsKey, root)
-		_, ok := registry.VRF(blsKey)
+		set(t, registry, validatorKey, root)
+		set(t, registry, validatorKey, root)
+		_, ok := registry.VRF(validatorKey)
 		require.Equal(t, false, ok)
 		require.Equal(t, 1, builds)
 	})
@@ -184,14 +191,14 @@ func TestRegistry_VRF(t *testing.T) {
 		builds := 0
 		registry := newTestRegistry(t, source, &builds, nil)
 
-		set(t, registry, blsKey, root)
-		_, ok := registry.VRF(blsKey)
+		set(t, registry, validatorKey, root)
+		_, ok := registry.VRF(validatorKey)
 		require.Equal(t, false, ok)
 
 		source.err = nil
 		source.records = map[[32]byte]VRFRecord{root: record}
-		set(t, registry, blsKey, root)
-		_, ok = registry.VRF(blsKey)
+		set(t, registry, validatorKey, root)
+		_, ok = registry.VRF(validatorKey)
 		require.Equal(t, true, ok)
 		require.Equal(t, 2, source.reads)
 	})
@@ -201,9 +208,9 @@ func TestRegistry_VRF(t *testing.T) {
 		builds := 0
 		registry := newTestRegistry(t, source, &builds, nil)
 
-		set(t, registry, blsKey, root)
-		set(t, registry, blsKey, [32]byte{0x03}) // Missing from the VRF state.
-		_, ok := registry.VRF(blsKey)
+		set(t, registry, validatorKey, root)
+		set(t, registry, validatorKey, [32]byte{0x03}) // Missing from the VRF state.
+		_, ok := registry.VRF(validatorKey)
 		require.Equal(t, false, ok)
 		require.Equal(t, 2, source.reads)
 	})
@@ -213,9 +220,9 @@ func TestRegistry_VRF(t *testing.T) {
 		builds := 0
 		registry := newTestRegistry(t, source, &builds, nil)
 
-		registry.SetVRFRoot(blsKey, root)
+		registry.SetVRFRoot(validatorKey, root)
 		require.Eventually(t, func() bool {
-			_, ok := registry.VRF(blsKey)
+			_, ok := registry.VRF(validatorKey)
 			return ok
 		}, 10*time.Second, 10*time.Millisecond)
 	})

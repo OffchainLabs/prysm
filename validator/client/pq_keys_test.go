@@ -15,6 +15,7 @@ import (
 	dbTest "github.com/OffchainLabs/prysm/v7/validator/db/testing"
 	"github.com/OffchainLabs/prysm/v7/validator/pqkeys"
 	"github.com/OffchainLabs/prysm/v7/validator/xmsssigner"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"go.uber.org/mock/gomock"
 )
 
@@ -167,38 +168,33 @@ func TestRegistryXMSSPubkeys(t *testing.T) {
 }
 
 func TestValidator_LoadPQKeys(t *testing.T) {
+	account := testPQAccount()
+	pubkey := account.ValidatorPubkey()
+
 	t.Run("not in the PQ fork", func(t *testing.T) {
 		v := &validator{km: newMockKeymanager(t, randKeypair(t))}
 		require.NoError(t, v.loadPQKeys(t.Context()))
 	})
 
-	t.Run("keymanager without secret keys", func(t *testing.T) {
+	t.Run("BLS keymanager", func(t *testing.T) {
 		v := &validator{km: newMockKeymanager(t, randKeypair(t)), pqKeys: pqkeys.NewRegistry(t.Context(), nil)}
 		err := v.loadPQKeys(t.Context())
-		require.ErrorIs(t, err, errPQRequiresLocalKeys)
+		require.ErrorIs(t, err, errPQRequiresXMSSKeys)
 	})
 
-	t.Run("secret keys not fetched", func(t *testing.T) {
-		km := &pqTestKeymanager{mockKeymanager: newMockKeymanager(t, randKeypair(t)), err: errors.New("boom")}
-		v := &validator{km: km, pqKeys: pqkeys.NewRegistry(t.Context(), nil)}
-		err := v.loadPQKeys(t.Context())
-		require.ErrorContains(t, "boom", err)
-	})
-
-	t.Run("derives the keys", func(t *testing.T) {
-		pair := randKeypair(t)
-		km := &pqTestKeymanager{mockKeymanager: newMockKeymanager(t, pair)}
+	t.Run("loads the keys", func(t *testing.T) {
 		db := dbTest.SetupDB(t, t.TempDir(), nil, false)
 		require.NoError(t, db.SaveGenesisValidatorsRoot(t.Context(), make([]byte, fieldparams.RootLength)))
-		v := &validator{km: km, db: db, pqKeys: pqkeys.NewRegistry(t.Context(), nil)}
+		v := &validator{km: pqkeys.NewKeymanager([]pqkeys.Account{account}), db: db, pqKeys: pqkeys.NewRegistry(t.Context(), nil)}
 
 		require.NoError(t, v.loadPQKeys(t.Context()))
 
-		keys, ok := v.pqKeys.Keys(pair.pub)
+		keys, ok := v.pqKeys.Keys(pubkey)
 		require.Equal(t, true, ok)
 
-		xmssKey, ok := v.pqKeys.XMSSPubkey(pair.pub)
+		xmssKey, ok := v.pqKeys.XMSSPubkey(pubkey)
 		require.Equal(t, true, ok)
+		require.Equal(t, account.Pubkey, xmssKey)
 		xmssPubkey, err := keys.XMSS.PublicKey()
 		require.NoError(t, err)
 		require.Equal(t, xmssPubkey, xmssKey)
@@ -212,7 +208,7 @@ func TestValidator_LoadPQKeys(t *testing.T) {
 	})
 
 	t.Run("no genesis validators root", func(t *testing.T) {
-		km := &pqTestKeymanager{mockKeymanager: newMockKeymanager(t, randKeypair(t))}
+		km := pqkeys.NewKeymanager([]pqkeys.Account{account})
 		v := &validator{km: km, db: dbTest.SetupDB(t, t.TempDir(), nil, false), pqKeys: pqkeys.NewRegistry(t.Context(), nil)}
 
 		err := v.loadPQKeys(t.Context())
@@ -220,28 +216,12 @@ func TestValidator_LoadPQKeys(t *testing.T) {
 	})
 }
 
-// pqTestKeymanager is a mock keymanager that hands out its BLS secret keys, as the local keymanager does.
-type pqTestKeymanager struct {
-	*mockKeymanager
-	err error
-}
-
-func (m *pqTestKeymanager) FetchValidatingPrivateKeys(ctx context.Context) ([][32]byte, error) {
-	if m.err != nil {
-		return nil, m.err
-	}
-
-	pubkeys, err := m.FetchValidatingPublicKeys(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	secretKeys := make([][32]byte, 0, len(pubkeys))
-	for _, pubkey := range pubkeys {
-		secretKeys = append(secretKeys, [32]byte(m.keysMap[pubkey].Marshal()))
-	}
-
-	return secretKeys, nil
+// testPQAccount returns the account of the ERC-8517 and ERC-8519 test vector: the validator of account 0 on chain 1.
+func testPQAccount() pqkeys.Account {
+	return pqkeys.NewAccount(
+		[fieldparams.XMSSPubkeyLength]byte(hexutil.MustDecode("0x9023e9124c4c6a0af5f47af8c4d042dcb93c2341654d727c3d8ec48199d05b04")),
+		[32]byte(hexutil.MustDecode("0x78897286a417216b2c8fed7023496767bff03e25ce194c3c8123ab1a93feaed1")),
+	)
 }
 
 func TestXMSSLeavesToPrepare(t *testing.T) {

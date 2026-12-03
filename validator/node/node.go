@@ -39,6 +39,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/validator/db/kv"
 	g "github.com/OffchainLabs/prysm/v7/validator/graffiti"
 	remoteweb3signer "github.com/OffchainLabs/prysm/v7/validator/keymanager/remote-web3signer"
+	"github.com/OffchainLabs/prysm/v7/validator/pqkeys"
 	"github.com/OffchainLabs/prysm/v7/validator/rpc"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
@@ -55,6 +56,7 @@ type ValidatorClient struct {
 	services              *runtime.ServiceRegistry // Lifecycle and service store.
 	lock                  sync.RWMutex
 	wallet                *wallet.Wallet
+	xmssKeymanager        *pqkeys.Keymanager // Keymanager of the XMSS validators of the PQ fork. Nil outside the PQ fork.
 	walletInitializedFeed *event.Feed
 	stop                  chan struct{} // Channel to wait for termination notifications.
 	once                  sync.Once
@@ -91,9 +93,17 @@ func NewValidatorClient(cliCtx *cli.Context) (*ValidatorClient, error) {
 		}
 	}
 
-	w, err := getWallet(cliCtx)
+	xmssKeymanager, err := newXMSSKeymanager(cliCtx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load the XMSS keystores: %w", err)
+	}
+
+	// The XMSS validators need no Prysm wallet.
+	var w *wallet.Wallet
+	if xmssKeymanager == nil {
+		if w, err = getWallet(cliCtx); err != nil {
+			return nil, err
+		}
 	}
 
 	registry := runtime.NewServiceRegistry()
@@ -104,6 +114,7 @@ func NewValidatorClient(cliCtx *cli.Context) (*ValidatorClient, error) {
 		cancel:                cancel,
 		services:              registry,
 		wallet:                w,
+		xmssKeymanager:        xmssKeymanager,
 		walletInitializedFeed: new(event.Feed),
 		stop:                  make(chan struct{}),
 	}
@@ -243,6 +254,32 @@ func (c *ValidatorClient) getLegacyDatabaseLocation(
 	}
 
 	return dataDir, dataFile, nil
+}
+
+// newXMSSKeymanager returns the keymanager of the validators whose ERC-8519 keystores are in --xmss-keys-dir, with
+// their passwords in --xmss-secrets-dir. It returns nil if neither flag is set.
+func newXMSSKeymanager(cliCtx *cli.Context) (*pqkeys.Keymanager, error) {
+	keysDir := cliCtx.String(flags.XMSSKeysDirFlag.Name)
+	secretsDir := cliCtx.String(flags.XMSSSecretsDirFlag.Name)
+	if keysDir == "" && secretsDir == "" {
+		return nil, nil
+	}
+
+	if keysDir == "" || secretsDir == "" {
+		return nil, fmt.Errorf("--%s and --%s must be set together", flags.XMSSKeysDirFlag.Name, flags.XMSSSecretsDirFlag.Name)
+	}
+
+	config := params.BeaconConfig()
+	if config.PQForkEpoch != 0 {
+		return nil, fmt.Errorf("--%s requires a PQ fork at genesis", flags.XMSSKeysDirFlag.Name)
+	}
+
+	accounts, err := pqkeys.LoadKeystores(cliCtx.Context, keysDir, secretsDir, config.DepositChainID)
+	if err != nil {
+		return nil, fmt.Errorf("load the keystores: %w", err)
+	}
+
+	return pqkeys.NewKeymanager(accounts), nil
 }
 
 func getWallet(cliCtx *cli.Context) (*wallet.Wallet, error) {
@@ -463,6 +500,7 @@ func (c *ValidatorClient) registerValidatorService(cliCtx *cli.Context) error {
 		Stateless:               stateless,
 		VRFStateURL:             cliCtx.String(flags.VRFStateURLFlag.Name),
 		XMSSCacheURL:            cliCtx.String(flags.XMSSCacheURLFlag.Name),
+		XMSSKeymanager:          c.xmssKeymanager,
 		CloseClientFunc:         c.Close,
 		MaxHealthChecks:         cliCtx.Int(flags.MaxHealthChecksFlag.Name),
 	})

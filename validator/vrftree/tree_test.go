@@ -2,15 +2,11 @@ package vrftree
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
-	"os"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -128,46 +124,6 @@ func newTestFullTree(t *testing.T) *Tree {
 }
 
 func TestNew(t *testing.T) {
-	t.Run("nil secret key", func(t *testing.T) {
-		_, err := New(t.Context(), nil)
-		require.ErrorContains(t, "nil secret key", err)
-	})
-
-	t.Run("matches Lighthouse", func(t *testing.T) {
-		t.Skip("the vector predates the leaves committing to secrets")
-
-		// Test vector of Lighthouse's `pq_ethpandaops_keys_and_vrf_tree_boundaries`.
-		secretKey, err := bls.SecretKeyFromBytes(hexutil.MustDecode("0x2892f3ba475c3640a67fe730798ad9c4eed3a6d934db85f91c41cfc837ce8834"))
-		require.NoError(t, err)
-
-		tree, err := New(t.Context(), secretKey)
-		require.NoError(t, err)
-
-		expected := [32]byte(hexutil.MustDecode("0x46f6772a35c14c7f8467e9d8791450ed3c6853191129876fc50e769ec9bac18d"))
-		require.Equal(t, expected, tree.Root())
-
-		// The SHA-256 hash of the bytes of the proof of each slot.
-		for slot, digest := range map[primitives.Slot]string{
-			0:                     "0x4107fa0f9dad85074520eb0cdcf35264504f076c0c50b8cf8103a509c372d86c",
-			5:                     "0x4e0efa764e7c54ddbfba1f1266497f55b82a4d363d30f77dfb520904f59aa8d5",
-			1<<PopulatedDepth - 1: "0x4be4c0afca9d7139ed7a1e52a399bf4787478cd561bb32a0138a0550fd44d7d5",
-			1 << PopulatedDepth:   "0x3b7f91d3371503c6268e3fa967ca51cbe43b6803f7c9662d95734e1b1d36d381",
-			1<<Depth - 1:          "0xa6e044ad1b73627b876ce31ecd9ee2c2093279ee56af9c67004f7a26cb49c5a4",
-		} {
-			proof, err := tree.Proof(slot)
-			require.NoError(t, err)
-
-			proofBytes := make([]byte, 0, 32*len(proof))
-			for _, node := range proof {
-				proofBytes = append(proofBytes, node[:]...)
-			}
-
-			require.Equal(t, [32]byte(hexutil.MustDecode(digest)), sha256.Sum256(proofBytes))
-			require.Equal(t, uint64(slot) >= 1<<PopulatedDepth, proof[0] == [32]byte{})
-			require.Equal(t, true, naiveOpens(proof, Depth, uint64(slot), expected))
-		}
-	})
-
 	t.Run("invalid heights", func(t *testing.T) {
 		for name, heights := range map[string][3]uint64{
 			"subtree height zero":            {testDepth, testPopulatedDepth, 0},
@@ -204,55 +160,6 @@ func TestNew(t *testing.T) {
 }
 
 func TestNewFull(t *testing.T) {
-	t.Run("nil secret key", func(t *testing.T) {
-		_, err := NewFull(t.Context(), nil, [32]byte{}, [Depth][32]byte{})
-		require.ErrorContains(t, "nil secret key", err)
-	})
-
-	t.Run("matches the state published for Lighthouse", func(t *testing.T) {
-		t.Skip("the published state predates the leaves committing to secrets")
-
-		// Test vector of Lighthouse's `full_tree_vrf_matches_published_slot_zero_state`: the validator of
-		// derivation index 5 of the public ethPandaOps devnet mnemonic.
-		secretKey, err := bls.SecretKeyFromBytes(hexutil.MustDecode("0x41f692b9306a699ce01ba5b13fd04776ef5898e0ab09f06e37ba22abe43e403e"))
-		require.NoError(t, err)
-
-		record, err := os.ReadFile("testdata/full-vrf-state.index-5.bin")
-		require.NoError(t, err)
-		require.Equal(t, 32+4+32*Depth, len(record))
-
-		root := [32]byte(record[:32])
-		require.Equal(t, [32]byte(hexutil.MustDecode("0xb81a580c74d39457d22233bd82cc0ac2d651a64e0f0cceb964ac83e2a172e0a2")), root)
-
-		branch := [Depth][32]byte{}
-		for level := range branch {
-			branch[level] = [32]byte(record[36+32*level:])
-		}
-
-		tree, err := NewFull(t.Context(), secretKey, root, branch)
-		require.NoError(t, err)
-		require.Equal(t, root, tree.Root())
-
-		for _, slot := range []primitives.Slot{0, 5, 1<<PopulatedDepth - 1} {
-			proof, err := tree.Proof(slot)
-			require.NoError(t, err)
-			require.Equal(t, true, naiveOpens(proof, Depth, uint64(slot), root))
-		}
-
-		_, err = tree.Proof(1 << PopulatedDepth)
-		require.ErrorContains(t, "beyond the 1048576 derived leaves", err)
-
-		for _, level := range []int{0, PopulatedDepth, Depth - 1} {
-			corrupted := branch
-			corrupted[level] = [32]byte{}
-			_, err := NewFull(t.Context(), secretKey, root, corrupted)
-			require.NotNil(t, err)
-		}
-
-		_, err = NewFull(t.Context(), secretKey, [32]byte{}, branch)
-		require.ErrorContains(t, "is not the root", err)
-	})
-
 	t.Run("matches the naive full tree", func(t *testing.T) {
 		root, _ := naiveFullTree(testSeed, testDepth, testPopulatedDepth)
 		require.Equal(t, root, newTestFullTree(t).Root())
@@ -402,13 +309,6 @@ func TestProof(t *testing.T) {
 
 		_, err = corrupted.Proof(1 << (testSubtreeHeight + 1)) // In subtree 2, whose branch goes through upper[1][0].
 		require.ErrorContains(t, "does not match the root", err)
-	})
-}
-
-func TestVRFSeed(t *testing.T) {
-	t.Run("matches the genesis tool", func(t *testing.T) {
-		secretKey := []byte{0x01, 0x02, 0x03}
-		require.Equal(t, sha256.Sum256(append([]byte("vrf-seed"), secretKey...)), vrfSeed(secretKey))
 	})
 }
 

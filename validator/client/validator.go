@@ -132,6 +132,7 @@ type validator struct {
 	accountChangedSub            event.Subscription
 	ticker                       slots.Ticker
 	km                           keymanager.IKeymanager
+	xmssKeymanager               *pqkeys.Keymanager  // Set in the PQ fork only.
 	pqKeys                       *pqkeys.Registry    // Set in the PQ fork only.
 	pqSigner                     *xmsssigner.Signer  // Set in the PQ fork only, once the keys are loaded.
 	pqSignerLock                 sync.Mutex          // Guards the creation of pqSigner.
@@ -197,6 +198,9 @@ func (v *validator) WaitForKeymanagerInitialization(ctx context.Context) error {
 	defer span.End()
 
 	switch {
+	// The XMSS validators of the PQ fork are loaded from their keystores when the validator client starts.
+	case v.xmssKeymanager != nil:
+		v.km = v.xmssKeymanager
 	// When Web3Signer is configured, initialize the keymanager separately.
 	case v.web3SignerConfig != nil:
 		gvr, err := v.db.GenesisValidatorsRoot(ctx)

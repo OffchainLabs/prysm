@@ -91,6 +91,8 @@ var appFlags = []cli.Flag{
 	flags.EnableStatelessFlag,
 	flags.VRFStateURLFlag,
 	flags.XMSSCacheURLFlag,
+	flags.XMSSKeysDirFlag,
+	flags.XMSSSecretsDirFlag,
 	////////////////////
 	cmd.DisableMonitoringFlag,
 	cmd.MonitoringHostFlag,

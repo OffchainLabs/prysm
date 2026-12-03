@@ -314,9 +314,9 @@ func (l *XMSSLoader) publishedKeys(ctx context.Context) (map[[xmssPublicParamSiz
 	return l.published, nil
 }
 
-// loadFromDisk returns the XMSS key of `seed`, the validator of BLS public key `pubkey`, with the trees of its tree
-// cache on disk `disk`. It returns nil if there is none, or if it is invalid.
-func (l *XMSSLoader) loadFromDisk(pubkey blsPubkey, seed [32]byte, disk *xmssDiskCache) *leanpq.XmssSecretKey {
+// loadFromDisk returns the XMSS key of `seed`, of public key `pubkey`, with the trees of its tree cache on disk `disk`.
+// It returns nil if there is none, or if it is invalid.
+func (l *XMSSLoader) loadFromDisk(pubkey xmssPubkey, seed [32]byte, disk *xmssDiskCache) *leanpq.XmssSecretKey {
 	if disk == nil {
 		return nil
 	}
@@ -333,9 +333,9 @@ func (l *XMSSLoader) loadFromDisk(pubkey blsPubkey, seed [32]byte, disk *xmssDis
 	return key
 }
 
-// loadPublished returns the XMSS key of `seed`, the validator of BLS public key `pubkey`, with the trees of its record
-// in the published tree cache, found in `published`. It returns nil if there is none, or if it is invalid.
-func (l *XMSSLoader) loadPublished(ctx context.Context, pubkey blsPubkey, seed [32]byte, published map[[xmssPublicParamSize]byte]*publishedKey) *leanpq.XmssSecretKey {
+// loadPublished returns the XMSS key of `seed`, of public key `pubkey`, with the trees of its record in the published
+// tree cache, found in `published`. It returns nil if there is none, or if it is invalid.
+func (l *XMSSLoader) loadPublished(ctx context.Context, pubkey xmssPubkey, seed [32]byte, published map[[xmssPublicParamSize]byte]*publishedKey) *leanpq.XmssSecretKey {
 	logger := log.WithField("pubkey", fmt.Sprintf("%#x", pubkey))
 
 	key, ok := published[seedPublicParam(seed)]
@@ -373,9 +373,9 @@ func (l *XMSSLoader) loadPublished(ctx context.Context, pubkey blsPubkey, seed [
 	return xmssKey
 }
 
-// newDiskCache returns the tree cache on disk of the validator of BLS public key `pubkey`, whose XMSS seed is `seed`.
+// newDiskCache returns the tree cache on disk of the XMSS key of public key `pubkey` and seed `seed`.
 // It returns nil if the loader keeps no tree cache on disk.
-func (l *XMSSLoader) newDiskCache(pubkey blsPubkey, seed [32]byte) *xmssDiskCache {
+func (l *XMSSLoader) newDiskCache(pubkey xmssPubkey, seed [32]byte) *xmssDiskCache {
 	if l.dir == "" {
 		return nil
 	}

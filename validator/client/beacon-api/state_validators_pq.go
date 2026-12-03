@@ -15,8 +15,9 @@ import (
 
 // pqStateValidatorsProvider is the state validators provider of the PQ fork.
 //
-// In the PQ fork, the validator client identifies its validators by BLS public key, and the beacon node by XMSS public key. This
-// provider takes and returns BLS public keys, and translates them to and from XMSS public keys with `keys`. It also
+// In the PQ fork, the validator client identifies its validators by the 48-byte public key of the registry, 16 zero
+// bytes then the XMSS public key, and the beacon node by XMSS public key. This provider takes and returns the 48-byte
+// public keys, and translates them to and from XMSS public keys with `keys`. It also
 // hands the VRF root of each of its validators in the state to `keys`, which builds their VRF trees.
 type pqStateValidatorsProvider struct {
 	handler rest.Handler
@@ -53,7 +54,7 @@ func (p pqStateValidatorsProvider) StateValidatorsForHead(
 	return p.stateValidators(ctx, "/eth/v1/beacon/states/head/validators", pubkeys, indices, statuses)
 }
 
-// stateValidators fetches from `endpoint` the validators whose hex encoded BLS public key is in `pubkeys` or whose
+// stateValidators fetches from `endpoint` the validators whose hex encoded 48-byte public key is in `pubkeys` or whose
 // index is in `indices`, with a status in `statuses`.
 func (p pqStateValidatorsProvider) stateValidators(
 	ctx context.Context,
@@ -64,12 +65,12 @@ func (p pqStateValidatorsProvider) stateValidators(
 ) (*structs.GetValidatorsResponse, error) {
 	ids := convertValidatorIndicesToStrings(indices)
 	for _, pubkey := range pubkeys {
-		blsKey, err := bytesutil.DecodeHexWithLength(pubkey, fieldparams.BLSPubkeyLength)
+		validatorKey, err := bytesutil.DecodeHexWithLength(pubkey, fieldparams.BLSPubkeyLength)
 		if err != nil {
-			return nil, fmt.Errorf("decode BLS public key %s: %w", pubkey, err)
+			return nil, fmt.Errorf("decode public key %s: %w", pubkey, err)
 		}
 
-		xmssKey, ok := p.keys.XMSSPubkey([fieldparams.BLSPubkeyLength]byte(blsKey))
+		xmssKey, ok := p.keys.XMSSPubkey([fieldparams.BLSPubkeyLength]byte(validatorKey))
 		if !ok {
 			// The beacon node knows validators by XMSS public key only. Without its keys, this one cannot be found.
 			log.WithField("pubkey", pubkey).Debug("No post-quantum keys for this validator")
@@ -108,7 +109,7 @@ func (p pqStateValidatorsProvider) stateValidators(
 	}, nil
 }
 
-// fromPQ converts a PQ validator container to a validator container, with the BLS public key of the validator if
+// fromPQ converts a PQ validator container to a validator container, with the 48-byte public key of the validator if
 // the validator client knows it. It then hands the VRF root of the validator to the registry.
 func (p pqStateValidatorsProvider) fromPQ(container *structs.ValidatorContainerPQ) (*structs.ValidatorContainer, error) {
 	if container == nil || container.Validator == nil {
@@ -123,14 +124,14 @@ func (p pqStateValidatorsProvider) fromPQ(container *structs.ValidatorContainerP
 	}
 
 	pubkey := validator.Pubkey
-	if blsKey, ok := p.keys.BLSPubkey([fieldparams.XMSSPubkeyLength]byte(xmssKey)); ok {
+	if validatorKey, ok := p.keys.ValidatorPubkey([fieldparams.XMSSPubkeyLength]byte(xmssKey)); ok {
 		vrfRoot, err := bytesutil.DecodeHexWithLength(validator.VrfRoot, fieldparams.RootLength)
 		if err != nil {
 			return nil, fmt.Errorf("decode VRF root %s: %w", validator.VrfRoot, err)
 		}
 
-		p.keys.SetVRFRoot(blsKey, [fieldparams.RootLength]byte(vrfRoot))
-		pubkey = hexutil.Encode(blsKey[:])
+		p.keys.SetVRFRoot(validatorKey, [fieldparams.RootLength]byte(vrfRoot))
+		pubkey = hexutil.Encode(validatorKey[:])
 	}
 
 	return &structs.ValidatorContainer{

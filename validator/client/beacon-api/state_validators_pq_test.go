@@ -10,7 +10,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/validator/client/beacon-api/mock"
 	"github.com/OffchainLabs/prysm/v7/validator/pqkeys"
@@ -20,13 +19,13 @@ import (
 
 func TestPQStateValidatorsProvider_StateValidators(t *testing.T) {
 	source := &testVRFStateSource{roots: make(chan [32]byte, 10)}
-	registry, blsKey := testPQRegistry(t, source)
+	registry, validatorKey := testPQRegistry(t, source)
 
-	xmssKey, ok := registry.XMSSPubkey(blsKey)
+	xmssKey, ok := registry.XMSSPubkey(validatorKey)
 	require.Equal(t, true, ok)
 
 	vrfRoot := [32]byte{0x01}
-	blsHex, xmssHex, vrfRootHex := hexutil.Encode(blsKey[:]), hexutil.Encode(xmssKey[:]), hexutil.Encode(vrfRoot[:])
+	validatorHex, xmssHex, vrfRootHex := hexutil.Encode(validatorKey[:]), hexutil.Encode(xmssKey[:]), hexutil.Encode(vrfRoot[:])
 	otherXMSSHex := hexutil.Encode(make([]byte, fieldparams.XMSSPubkeyLength))
 
 	t.Run("translates the public keys", func(t *testing.T) {
@@ -37,15 +36,15 @@ func TestPQStateValidatorsProvider_StateValidators(t *testing.T) {
 		})
 
 		provider := pqStateValidatorsProvider{handler: handler, keys: registry}
-		resp, err := provider.StateValidators(t.Context(), []string{blsHex}, []primitives.ValidatorIndex{7}, nil)
+		resp, err := provider.StateValidators(t.Context(), []string{validatorHex}, []primitives.ValidatorIndex{7}, nil)
 		require.NoError(t, err)
 		require.Equal(t, true, resp.Finalized)
 		require.Equal(t, 2, len(resp.Data))
 
-		// One of the validators of the validator client: its BLS public key.
+		// One of the validators of the validator client: its 48-byte public key.
 		require.Equal(t, "3", resp.Data[0].Index)
 		require.Equal(t, "active_ongoing", resp.Data[0].Status)
-		require.Equal(t, blsHex, resp.Data[0].Validator.Pubkey)
+		require.Equal(t, validatorHex, resp.Data[0].Validator.Pubkey)
 		require.Equal(t, "32000000000", resp.Data[0].Validator.EffectiveBalance)
 		require.Equal(t, "4", resp.Data[0].Validator.ActivationEpoch)
 
@@ -62,7 +61,7 @@ func TestPQStateValidatorsProvider_StateValidators(t *testing.T) {
 		})
 
 		provider := pqStateValidatorsProvider{handler: handler, keys: registry}
-		resp, err := provider.StateValidators(t.Context(), []string{blsHex}, nil, nil)
+		resp, err := provider.StateValidators(t.Context(), []string{validatorHex}, nil, nil)
 		require.NoError(t, err)
 		require.Equal(t, 1, len(resp.Data))
 
@@ -88,7 +87,7 @@ func TestPQStateValidatorsProvider_StateValidators(t *testing.T) {
 		})
 
 		provider := pqStateValidatorsProvider{handler: handler, keys: registry}
-		_, err := provider.StateValidators(t.Context(), []string{blsHex}, nil, nil)
+		_, err := provider.StateValidators(t.Context(), []string{validatorHex}, nil, nil)
 		require.ErrorContains(t, "decode VRF root", err)
 	})
 
@@ -103,11 +102,11 @@ func TestPQStateValidatorsProvider_StateValidators(t *testing.T) {
 		require.Equal(t, 0, len(resp.Data))
 	})
 
-	t.Run("invalid BLS public key", func(t *testing.T) {
+	t.Run("invalid public key", func(t *testing.T) {
 		handler := mock.NewMockHandler(gomock.NewController(t))
 		provider := pqStateValidatorsProvider{handler: handler, keys: registry}
 		_, err := provider.StateValidators(t.Context(), []string{xmssHex}, nil, nil)
-		require.ErrorContains(t, "decode BLS public key", err)
+		require.ErrorContains(t, "decode public key", err)
 	})
 
 	t.Run("state at a slot", func(t *testing.T) {
@@ -117,23 +116,26 @@ func TestPQStateValidatorsProvider_StateValidators(t *testing.T) {
 		})
 
 		provider := pqStateValidatorsProvider{handler: handler, keys: registry}
-		resp, err := provider.StateValidatorsForSlot(t.Context(), 5, []string{blsHex}, nil, nil)
+		resp, err := provider.StateValidatorsForSlot(t.Context(), 5, []string{validatorHex}, nil, nil)
 		require.NoError(t, err)
 		require.Equal(t, 1, len(resp.Data))
-		require.Equal(t, blsHex, resp.Data[0].Validator.Pubkey)
+		require.Equal(t, validatorHex, resp.Data[0].Validator.Pubkey)
 	})
 }
 
-// testPQRegistry returns a registry holding the keys of one validator, reading the VRF state from `source`,
-// with the BLS public key of the validator.
+// testPQRegistry returns a registry holding the keys of one validator, reading the VRF state from `source`, with the
+// public key the validator client knows the validator by. The validator is the one of the ERC-8517 and ERC-8519 test
+// vector.
 func testPQRegistry(t *testing.T, source pqkeys.VRFStateSource) (*pqkeys.Registry, [fieldparams.BLSPubkeyLength]byte) {
-	secretKey, err := bls.RandKey()
-	require.NoError(t, err)
+	account := pqkeys.NewAccount(
+		[fieldparams.XMSSPubkeyLength]byte(hexutil.MustDecode("0x9023e9124c4c6a0af5f47af8c4d042dcb93c2341654d727c3d8ec48199d05b04")),
+		[32]byte(hexutil.MustDecode("0x78897286a417216b2c8fed7023496767bff03e25ce194c3c8123ab1a93feaed1")),
+	)
 
 	registry := pqkeys.NewRegistry(t.Context(), source)
-	require.NoError(t, registry.Load(t.Context(), []bls.SecretKey{secretKey}))
+	require.NoError(t, registry.Load(t.Context(), []pqkeys.Account{account}))
 
-	return registry, [fieldparams.BLSPubkeyLength]byte(secretKey.PublicKey().Marshal())
+	return registry, account.ValidatorPubkey()
 }
 
 // expectPost expects one state validators request to `endpoint` for `ids`, answered with `validators`.

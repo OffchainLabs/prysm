@@ -41,11 +41,11 @@ func (p testDutiesProvider) Committees(context.Context, primitives.Epoch) ([]*st
 }
 
 func TestPQDutiesProvider(t *testing.T) {
-	registry, blsKey := testPQRegistry(t, nil)
-	xmssKey, ok := registry.XMSSPubkey(blsKey)
+	registry, validatorKey := testPQRegistry(t, nil)
+	xmssKey, ok := registry.XMSSPubkey(validatorKey)
 	require.Equal(t, true, ok)
 
-	blsHex, xmssHex := hexutil.Encode(blsKey[:]), hexutil.Encode(xmssKey[:])
+	validatorHex, xmssHex := hexutil.Encode(validatorKey[:]), hexutil.Encode(xmssKey[:])
 	otherHex := hexutil.Encode(make([]byte, fieldparams.XMSSPubkeyLength))
 	isAggregator := true
 
@@ -62,8 +62,8 @@ func TestPQDutiesProvider(t *testing.T) {
 		resp, err := provider.AttesterDuties(t.Context(), 1, []primitives.ValidatorIndex{3, 4})
 		require.NoError(t, err)
 
-		// The XMSS public key of a validator of the validator client becomes its BLS public key.
-		require.Equal(t, blsHex, resp.Data[0].Pubkey)
+		// The XMSS public key of a validator of the validator client becomes its 48-byte public key.
+		require.Equal(t, validatorHex, resp.Data[0].Pubkey)
 		require.Equal(t, otherHex, resp.Data[1].Pubkey)
 
 		// The beacon node selects the aggregators.
@@ -79,7 +79,7 @@ func TestPQDutiesProvider(t *testing.T) {
 
 		resp, err := provider.ProposerDuties(t.Context(), 1)
 		require.NoError(t, err)
-		require.Equal(t, blsHex, resp.Data[0].Pubkey)
+		require.Equal(t, validatorHex, resp.Data[0].Pubkey)
 	})
 
 	t.Run("PTC duties", func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestPQDutiesProvider(t *testing.T) {
 
 		resp, err := provider.PTCDuties(t.Context(), 1, []primitives.ValidatorIndex{3})
 		require.NoError(t, err)
-		require.Equal(t, blsHex, resp.Data[0].Pubkey)
+		require.Equal(t, validatorHex, resp.Data[0].Pubkey)
 	})
 
 	t.Run("no sync committee", func(t *testing.T) {
@@ -106,7 +106,7 @@ func TestPQDutiesProvider(t *testing.T) {
 
 	t.Run("invalid XMSS public key", func(t *testing.T) {
 		provider := newProvider(testDutiesProvider{proposer: &structs.GetProposerDutiesResponse{Data: []*structs.ProposerDuty{
-			{Pubkey: blsHex, ValidatorIndex: "3", Slot: "10"},
+			{Pubkey: validatorHex, ValidatorIndex: "3", Slot: "10"},
 		}}})
 
 		_, err := provider.ProposerDuties(t.Context(), 1)

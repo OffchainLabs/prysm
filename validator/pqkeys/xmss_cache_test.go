@@ -13,30 +13,33 @@ import (
 	"time"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	leanpq "leanvm.org/go"
 )
 
-// The BLS secret key of the devnet-0 mnemonic's key 0, as in Lighthouse's xmss_cache tests, and its record in the
+// The XMSS key of the devnet-0 mnemonic's key 0, as in Lighthouse's xmss_cache tests, and its record in the
 // published XMSS tree cache: bytes 0 to 14,695 of the cache Lighthouse's pq-genesis README points to (SHA-256
 // 2250ce36f2047783a1227332f87e396b89df6ed0a19b4421caee77303fcf357c).
+// Devnet-0 derived its XMSS seed from the BLS secret key `sk` of the validator: `sha256("leanxmss-seed" || sk)`.
 const (
-	devnetZeroSecretKey = "0x0dce41fa73ae9f6bdfd51df4d422d75eee174553dba5fd450c4437e4ed3fc903"
-	devnetZeroPubkey    = "0xd7792e263b94cf0b7a9f70d8374c6d34a600b4247057d4079f810caff711c632"
-	devnetZeroRecord    = "testdata/devnet0_index0.xmss"
+	devnetZeroXMSSSeed = "0x6d78e7072bfcbde1a75261f6e16772ea352de90462819cdc53e05f10d4700ad1"
+	devnetZeroPubkey   = "0xd7792e263b94cf0b7a9f70d8374c6d34a600b4247057d4079f810caff711c632"
+	devnetZeroRecord   = "testdata/devnet0_index0.xmss"
 )
 
-func devnetZero(t *testing.T) (bls.SecretKey, []byte) {
-	secretKey, err := bls.SecretKeyFromBytes(hexutil.MustDecode(devnetZeroSecretKey))
-	require.NoError(t, err)
+// devnetZero returns the account of the devnet-0 key 0, and its record in the published XMSS tree cache.
+func devnetZero(t *testing.T) (Account, []byte) {
+	account := Account{
+		Pubkey:   xmssPubkey(hexutil.MustDecode(devnetZeroPubkey)),
+		XMSSSeed: [32]byte(hexutil.MustDecode(devnetZeroXMSSSeed)),
+	}
 
 	record, err := os.ReadFile(devnetZeroRecord)
 	require.NoError(t, err)
 	require.Equal(t, xmssRecordSize, len(record))
 
-	return secretKey, record
+	return account, record
 }
 
 // writeXMSSCache writes a published tree cache whose record at index 0 is `record`, then `extra` records of zeros.
@@ -83,9 +86,9 @@ func TestSeedPublicParam(t *testing.T) {
 }
 
 func TestIndexPublishedKeys(t *testing.T) {
-	secretKey, _ := devnetZero(t)
+	account, _ := devnetZero(t)
 	param := [xmssPublicParamSize]byte(hexutil.MustDecode(devnetZeroPubkey)[xmssPubkeySize-xmssPublicParamSize:])
-	require.Equal(t, param, seedPublicParam(xmssSeed(secretKey.Marshal())))
+	require.Equal(t, param, seedPublicParam(account.XMSSSeed))
 
 	zero := [fieldparams.XMSSPubkeyLength]byte(hexutil.MustDecode(devnetZeroPubkey))
 	other := zero
@@ -209,18 +212,17 @@ func TestXMSSCacheSource(t *testing.T) {
 }
 
 func TestXMSSLoader(t *testing.T) {
-	secretKey, record := devnetZero(t)
-	blsKey := blsPubkey(secretKey.PublicKey().Marshal())
+	account, record := devnetZero(t)
 	dir := t.TempDir()
-	cachePath := filepath.Join(dir, fmt.Sprintf("%#x.cache", blsKey))
+	cachePath := filepath.Join(dir, fmt.Sprintf("%#x.cache", account.Pubkey))
 
 	derive := func(t *testing.T, loader *XMSSLoader) *Keys {
-		keys, err := loader.DeriveAll(t.Context(), []bls.SecretKey{secretKey, secretKey})
+		keys, err := loader.DeriveAll(t.Context(), []Account{account, account})
 		require.NoError(t, err)
 		require.Equal(t, 1, len(keys))
-		require.DeepEqual(t, hexutil.MustDecode(devnetZeroPubkey), xmssPubkeyBytes(t, keys[blsKey].XMSS))
+		require.DeepEqual(t, hexutil.MustDecode(devnetZeroPubkey), xmssPubkeyBytes(t, keys[account.Pubkey].XMSS))
 
-		return keys[blsKey]
+		return keys[account.Pubkey]
 	}
 
 	source, err := NewXMSSCacheSource(writeXMSSCache(t, record, 0))
@@ -247,7 +249,7 @@ func TestXMSSLoader(t *testing.T) {
 	require.DeepEqual(t, record, treeCache(t, keys.XMSS))
 
 	// Another seed cannot authenticate the tree cache on disk.
-	other := NewXMSSLoader(dir, nil, nil).newDiskCache(blsKey, [32]byte{1})
+	other := NewXMSSLoader(dir, nil, nil).newDiskCache(account.Pubkey, [32]byte{1})
 	_, err = other.read([32]byte{1})
 	require.ErrorContains(t, "authentication failed", err)
 

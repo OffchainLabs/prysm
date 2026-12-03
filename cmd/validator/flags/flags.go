@@ -447,6 +447,16 @@ var (
 		Name:  "xmss-cache-url",
 		Usage: "PQ fork only. Location of the pregenerated XMSS signing trees of the devnet-0 keys: an HTTP(S) URL, a file URI or a path.",
 	}
+	// XMSSKeysDirFlag is the directory of the ERC-8519 keystores of the validators of the PQ fork.
+	XMSSKeysDirFlag = &cli.StringFlag{
+		Name:  "xmss-keys-dir",
+		Usage: "PQ fork only. Directory of the ERC-8519 keystores of the validators, each named 0x<XMSS public key>.json. Requires --xmss-secrets-dir.",
+	}
+	// XMSSSecretsDirFlag is the directory of the passwords of the keystores of --xmss-keys-dir.
+	XMSSSecretsDirFlag = &cli.StringFlag{
+		Name:  "xmss-secrets-dir",
+		Usage: "PQ fork only. Directory of the passwords of the keystores of --xmss-keys-dir, each named 0x<XMSS public key>.txt.",
+	}
 	// DisableDutiesPolling disables the polling of duties on dependent root changes.
 	DisableDutiesPolling = &cli.BoolFlag{
 		Name:  "disable-duties-polling",

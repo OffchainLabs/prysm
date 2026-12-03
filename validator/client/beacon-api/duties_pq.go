@@ -22,7 +22,8 @@ type (
 	// pqDutiesProvider is the duties provider of the PQ fork.
 	//
 	// In the PQ fork, the beacon node identifies the validators of its duties by XMSS public key. This provider wraps
-	// `inner`, and translates the XMSS public keys of the validators of the validator client to their BLS public keys.
+	// `inner`, and translates the XMSS public keys of the validators of the validator client to their 48-byte public keys.
+	// The validator client knows them by these: 16 zero bytes, then the XMSS public key.
 	// It keeps the XMSS public key of the other validators.
 	pqDutiesProvider struct {
 		inner       dutiesProvider
@@ -43,7 +44,7 @@ type (
 )
 
 // AttesterDuties returns the attester duties of the validators of indices `validatorIndices` at `epoch`, identified
-// by BLS public key for the validators of the validator client. It records the aggregators the beacon node selects.
+// by 48-byte public key for the validators of the validator client. It records the aggregators the beacon node selects.
 func (p pqDutiesProvider) AttesterDuties(
 	ctx context.Context,
 	epoch primitives.Epoch,
@@ -55,8 +56,8 @@ func (p pqDutiesProvider) AttesterDuties(
 	}
 
 	for _, duty := range resp.Data {
-		if duty.Pubkey, err = p.blsPubkey(duty.Pubkey); err != nil {
-			return nil, fmt.Errorf("attester duty BLS public key: %w", err)
+		if duty.Pubkey, err = p.validatorPubkey(duty.Pubkey); err != nil {
+			return nil, fmt.Errorf("attester duty public key: %w", err)
 		}
 
 		if err := p.aggregators.set(duty); err != nil {
@@ -67,7 +68,7 @@ func (p pqDutiesProvider) AttesterDuties(
 	return resp, nil
 }
 
-// ProposerDuties returns the proposer duties of `epoch`, identified by BLS public key for the validators of the
+// ProposerDuties returns the proposer duties of `epoch`, identified by 48-byte public key for the validators of the
 // validator client.
 func (p pqDutiesProvider) ProposerDuties(ctx context.Context, epoch primitives.Epoch) (*structs.GetProposerDutiesResponse, error) {
 	resp, err := p.inner.ProposerDuties(ctx, epoch)
@@ -76,8 +77,8 @@ func (p pqDutiesProvider) ProposerDuties(ctx context.Context, epoch primitives.E
 	}
 
 	for _, duty := range resp.Data {
-		if duty.Pubkey, err = p.blsPubkey(duty.Pubkey); err != nil {
-			return nil, fmt.Errorf("proposer duty BLS public key: %w", err)
+		if duty.Pubkey, err = p.validatorPubkey(duty.Pubkey); err != nil {
+			return nil, fmt.Errorf("proposer duty public key: %w", err)
 		}
 	}
 
@@ -89,8 +90,8 @@ func (pqDutiesProvider) SyncDuties(context.Context, primitives.Epoch, []primitiv
 	return []*structs.SyncCommitteeDuty{}, nil
 }
 
-// PTCDuties returns the PTC duties of the validators of indices `validatorIndices` at `epoch`, identified by BLS
-// public key for the validators of the validator client.
+// PTCDuties returns the PTC duties of the validators of indices `validatorIndices` at `epoch`, identified by
+// 48-byte public key for the validators of the validator client.
 func (p pqDutiesProvider) PTCDuties(
 	ctx context.Context,
 	epoch primitives.Epoch,
@@ -102,8 +103,8 @@ func (p pqDutiesProvider) PTCDuties(
 	}
 
 	for _, duty := range resp.Data {
-		if duty.Pubkey, err = p.blsPubkey(duty.Pubkey); err != nil {
-			return nil, fmt.Errorf("PTC duty BLS public key: %w", err)
+		if duty.Pubkey, err = p.validatorPubkey(duty.Pubkey); err != nil {
+			return nil, fmt.Errorf("PTC duty public key: %w", err)
 		}
 	}
 
@@ -120,20 +121,20 @@ func (p pqDutiesProvider) Committees(ctx context.Context, epoch primitives.Epoch
 	return committees, nil
 }
 
-// blsPubkey returns the hex encoded BLS public key of the validator whose hex encoded XMSS public key is `xmssPubkey`,
-// if the validator client knows it, and `xmssPubkey` otherwise.
-func (p pqDutiesProvider) blsPubkey(xmssPubkey string) (string, error) {
+// validatorPubkey returns the hex encoded 48-byte public key of the validator whose hex encoded XMSS public key is
+// `xmssPubkey`, if the validator client knows it, and `xmssPubkey` otherwise.
+func (p pqDutiesProvider) validatorPubkey(xmssPubkey string) (string, error) {
 	xmssKey, err := bytesutil.DecodeHexWithLength(xmssPubkey, fieldparams.XMSSPubkeyLength)
 	if err != nil {
 		return "", fmt.Errorf("decode XMSS public key %s: %w", xmssPubkey, err)
 	}
 
-	blsKey, ok := p.keys.BLSPubkey([fieldparams.XMSSPubkeyLength]byte(xmssKey))
+	validatorKey, ok := p.keys.ValidatorPubkey([fieldparams.XMSSPubkeyLength]byte(xmssKey))
 	if !ok {
 		return xmssPubkey, nil
 	}
 
-	return hexutil.Encode(blsKey[:]), nil
+	return hexutil.Encode(validatorKey[:]), nil
 }
 
 // newPQAggregators returns an empty set of aggregators.

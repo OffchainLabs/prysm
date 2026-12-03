@@ -21,6 +21,7 @@ import (
 	validatorHelpers "github.com/OffchainLabs/prysm/v7/validator/helpers"
 	"github.com/OffchainLabs/prysm/v7/validator/keymanager"
 	remoteweb3signer "github.com/OffchainLabs/prysm/v7/validator/keymanager/remote-web3signer"
+	"github.com/OffchainLabs/prysm/v7/validator/pqkeys"
 	"github.com/dgraph-io/ristretto/v2"
 	middleware "github.com/grpc-ecosystem/go-grpc-middleware"
 	grpcretry "github.com/grpc-ecosystem/go-grpc-middleware/retry"
@@ -58,6 +59,7 @@ type ValidatorService struct {
 	stateless               bool
 	vrfStateURL             string
 	xmssCacheURL            string
+	xmssKeymanager          *pqkeys.Keymanager
 	closeClientFunc         func() // validator client stop function is used here
 }
 
@@ -88,8 +90,9 @@ type Config struct {
 	Distributed             bool
 	DisableDutiesPolling    bool
 	Stateless               bool
-	VRFStateURL             string // Location of the VRF state of the PQ fork: an HTTP(S) URL, a file URI or a path.
-	XMSSCacheURL            string // Location of the published XMSS tree cache of the PQ fork: an HTTP(S) URL, a file URI or a path.
+	VRFStateURL             string             // Location of the VRF state of the PQ fork: an HTTP(S) URL, a file URI or a path.
+	XMSSCacheURL            string             // Location of the published XMSS tree cache of the PQ fork: an HTTP(S) URL, a file URI or a path.
+	XMSSKeymanager          *pqkeys.Keymanager // Keymanager of the XMSS validators of the PQ fork. Nil outside the PQ fork.
 	CloseClientFunc         func()
 }
 
@@ -116,6 +119,7 @@ func NewValidatorService(ctx context.Context, cfg *Config) (*ValidatorService, e
 		stateless:               cfg.Stateless,
 		vrfStateURL:             cfg.VRFStateURL,
 		xmssCacheURL:            cfg.XMSSCacheURL,
+		xmssKeymanager:          cfg.XMSSKeymanager,
 		closeClientFunc:         cfg.CloseClientFunc,
 		maxHealthChecks:         cfg.MaxHealthChecks,
 		dutyAwareShutdown:       newDutyAwareShutdownTracker(),
@@ -226,6 +230,7 @@ func (v *ValidatorService) Start() {
 		nodeClient:                   NewNodeClient(v.conn),
 		db:                           v.db,
 		km:                           nil,
+		xmssKeymanager:               v.xmssKeymanager,
 		pqKeys:                       pqKeys,
 		web3SignerConfig:             v.web3SignerConfig,
 		proposerSettings:             v.proposerSettings,

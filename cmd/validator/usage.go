@@ -126,6 +126,8 @@ var appHelpFlagGroups = []flagGroup{
 			flags.EnableStatelessFlag,
 			flags.VRFStateURLFlag,
 			flags.XMSSCacheURLFlag,
+			flags.XMSSKeysDirFlag,
+			flags.XMSSSecretsDirFlag,
 			flags.GraffitiFlag,
 			flags.GraffitiFileFlag,
 		},

@@ -38,7 +38,7 @@ type pqSignedPreferences struct {
 	bySlot map[primitives.Slot]*ethpb.SignedProposerPreferences
 }
 
-// performRolePQ performs `role` at `slot` for the validator whose BLS public key is `pubKey`, in the PQ fork.
+// performRolePQ performs `role` at `slot` for the validator of public key `pubKey`, in the PQ fork.
 func (v *validator) performRolePQ(ctx context.Context, role validatorRole, slot primitives.Slot, pubKey [fieldparams.BLSPubkeyLength]byte) {
 	logger := log.WithFields(logrus.Fields{
 		"pubkey": fmt.Sprintf("%#x", bytesutil.Trunc(pubKey[:])),
@@ -67,7 +67,7 @@ func (v *validator) performRolePQ(ctx context.Context, role validatorRole, slot 
 	}
 }
 
-// pqSigningContext returns the XMSS public key of the validator whose BLS public key is `pubKey`, the PQ part of
+// pqSigningContext returns the XMSS public key of the validator of public key `pubKey`, the PQ part of
 // the validator client, and the XMSS signer.
 func (v *validator) pqSigningContext(pubKey [fieldparams.BLSPubkeyLength]byte) (
 	[fieldparams.XMSSPubkeyLength]byte,
@@ -106,7 +106,7 @@ func (v *validator) pqSigningRoot(ctx context.Context, object ssz.HashRoot, epoc
 	return root, nil
 }
 
-// submitAttestationPQ signs and submits the attestation of the validator whose BLS public key is `pubKey` at `slot`.
+// submitAttestationPQ signs and submits the attestation of the validator of public key `pubKey` at `slot`.
 func (v *validator) submitAttestationPQ(ctx context.Context, slot primitives.Slot, pubKey [fieldparams.BLSPubkeyLength]byte) error {
 	xmssKey, client, err := v.pqSigningContext(pubKey)
 	if err != nil {
@@ -187,8 +187,8 @@ func (v *validator) submitAttestationPQ(ctx context.Context, slot primitives.Slo
 	return nil
 }
 
-// submitAggregateAndProofPQ fetches, signs and submits the aggregate of the committee of the validator whose BLS
-// public key is `pubKey` at `slot`. The beacon node selected the validator as an aggregator of its committee, and
+// submitAggregateAndProofPQ fetches, signs and submits the aggregate of the committee of the validator of public key
+// `pubKey` at `slot`. The beacon node selected the validator as an aggregator of its committee, and
 // proves the aggregate of the attestations it gathered for it.
 func (v *validator) submitAggregateAndProofPQ(ctx context.Context, slot primitives.Slot, pubKey [fieldparams.BLSPubkeyLength]byte) error {
 	xmssKey, client, err := v.pqSigningContext(pubKey)
@@ -277,7 +277,7 @@ func (v *validator) submitAggregateAndProofPQ(ctx context.Context, slot primitiv
 	return nil
 }
 
-// proposeBlockPQ proposes the block of `slot` of the validator whose BLS public key is `pubKey`: it reveals the VRF
+// proposeBlockPQ proposes the block of `slot` of the validator of public key `pubKey`: it reveals the VRF
 // proof of the slot, signs the block the beacon node builds, and then the envelope of its payload.
 func (v *validator) proposeBlockPQ(ctx context.Context, slot primitives.Slot, pubKey [fieldparams.BLSPubkeyLength]byte) error {
 	xmssKey, client, err := v.pqSigningContext(pubKey)
@@ -390,8 +390,8 @@ func (v *validator) proposeBlockPQ(ctx context.Context, slot primitives.Slot, pu
 	return nil
 }
 
-// signPayloadAttestationPQ signs `data`, the payload attestation data of the validator whose BLS public key is
-// `pubKey`, at the leaf of its slot.
+// signPayloadAttestationPQ signs `data`, the payload attestation data of the validator of public key `pubKey`,
+// at the leaf of its slot.
 func (v *validator) signPayloadAttestationPQ(ctx context.Context, pubKey [fieldparams.BLSPubkeyLength]byte, data *ethpb.PayloadAttestationData) ([]byte, error) {
 	xmssKey, _, err := v.pqSigningContext(pubKey)
 	if err != nil {
@@ -411,8 +411,8 @@ func (v *validator) signPayloadAttestationPQ(ctx context.Context, pubKey [fieldp
 	return signature[:], nil
 }
 
-// signProposerPreferencesPQ signs `preferences`, the proposer preferences of the validator whose BLS public key is
-// `pubKey`, at the leaf of its proposal slot. The leaf protection refuses to sign other preferences for the same
+// signProposerPreferencesPQ signs `preferences`, the proposer preferences of the validator of public key `pubKey`,
+// at the leaf of its proposal slot. The leaf protection refuses to sign other preferences for the same
 // proposal slot, as the spec requires, even if the dependent root changed.
 //
 // A leaf signs a single message. To submit the same preferences again, for instance after the beacon node refused

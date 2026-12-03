@@ -7,37 +7,35 @@ import (
 	"time"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/crypto/pqkeystore"
+	"github.com/OffchainLabs/prysm/v7/crypto/pqseed"
 	"github.com/OffchainLabs/prysm/v7/validator/vrftree"
 	"github.com/sirupsen/logrus"
 )
 
 type (
-	blsPubkey  = [fieldparams.BLSPubkeyLength]byte
-	xmssPubkey = [fieldparams.XMSSPubkeyLength]byte
+	validatorPubkey = [fieldparams.BLSPubkeyLength]byte
+	xmssPubkey      = [fieldparams.XMSSPubkeyLength]byte
 
-	// Registry holds the post-quantum keys of the validators of a validator client, indexed by BLS public key.
-	// The validator client keeps identifying its validators by BLS public key. The registry translates them to the
-	// XMSS public keys the beacon node knows them by, and back. It is safe for concurrent use.
+	// Registry holds the post-quantum keys of the validators of a validator client, indexed by the public key the
+	// validator client knows them by: 16 zero bytes, then the XMSS public key. It is safe for concurrent use.
 	//
-	// The registry derives the XMSS keys when it loads the BLS secret keys. It builds the VRF tree of a validator once
-	// the validator client sees the VRF root of the validator in the state (`SetVRFRoot`), in the background: the tree
+	// The registry builds the XMSS keys when it loads the accounts. It builds the VRF tree of a validator once the
+	// validator client sees the VRF root of the validator in the state (`SetVRFRoot`), in the background: the tree
 	// needs the record of this root in the VRF state.
 	Registry struct {
 		ctx    context.Context // Bounds the building of the VRF trees.
 		source VRFStateSource  // Nil if the validator client has no VRF state.
 
-		mu         sync.RWMutex
-		keysByBLS  map[blsPubkey]*Keys
-		secretKeys map[blsPubkey]bls.SecretKey
-		blsByXMSS  map[xmssPubkey]blsPubkey
-		xmssByBLS  map[blsPubkey]xmssPubkey
-		vrfByBLS   map[blsPubkey]*vrfState
-		preparing  bool // A goroutine builds the pending VRF trees.
-		dirty      bool // A VRF root changed since the goroutine took the pending VRF trees.
+		mu        sync.RWMutex
+		keys      map[validatorPubkey]*Keys
+		vrfSeeds  map[validatorPubkey][pqseed.SeedLength]byte
+		vrfStates map[validatorPubkey]*vrfState
+		preparing bool // A goroutine builds the pending VRF trees.
+		dirty     bool // A VRF root changed since the goroutine took the pending VRF trees.
 
-		deriveKeys func(context.Context, []bls.SecretKey) (map[blsPubkey]*Keys, error)
-		newVRFTree func(context.Context, bls.SecretKey, [32]byte, [vrftree.Depth][32]byte) (*vrftree.Tree, error)
+		deriveKeys func(context.Context, []Account) (map[xmssPubkey]*Keys, error)
+		newVRFTree func(context.Context, [pqseed.SeedLength]byte, [32]byte, [vrftree.Depth][32]byte) (*vrftree.Tree, error)
 	}
 
 	// vrfState is the VRF tree of a validator, for the VRF root of the validator in the state.
@@ -54,11 +52,9 @@ func NewRegistry(ctx context.Context, source VRFStateSource) *Registry {
 	return &Registry{
 		ctx:        ctx,
 		source:     source,
-		keysByBLS:  make(map[blsPubkey]*Keys),
-		secretKeys: make(map[blsPubkey]bls.SecretKey),
-		blsByXMSS:  make(map[xmssPubkey]blsPubkey),
-		xmssByBLS:  make(map[blsPubkey]xmssPubkey),
-		vrfByBLS:   make(map[blsPubkey]*vrfState),
+		keys:       make(map[validatorPubkey]*Keys),
+		vrfSeeds:   make(map[validatorPubkey][pqseed.SeedLength]byte),
+		vrfStates:  make(map[validatorPubkey]*vrfState),
 		deriveKeys: DeriveAll,
 		newVRFTree: vrftree.NewFull,
 	}
@@ -70,20 +66,14 @@ func (r *Registry) UseXMSSLoader(loader *XMSSLoader) {
 	r.deriveKeys = loader.DeriveAll
 }
 
-// Load derives the keys of the validators whose BLS secret keys are `secretKeys`, and adds them to the registry.
-// It skips the validators already in the registry: deriving keys takes a few CPU seconds per validator.
-func (r *Registry) Load(ctx context.Context, secretKeys []bls.SecretKey) error {
-	missing := make([]bls.SecretKey, 0, len(secretKeys))
-	secretKeyByBLS := make(map[blsPubkey]bls.SecretKey, len(secretKeys))
-	for i, secretKey := range secretKeys {
-		if secretKey == nil {
-			return fmt.Errorf("nil secret key at index %d", i)
-		}
-
-		blsKey := blsPubkey(secretKey.PublicKey().Marshal())
-		if _, ok := r.Keys(blsKey); !ok {
-			missing = append(missing, secretKey)
-			secretKeyByBLS[blsKey] = secretKey
+// Load builds the keys of `accounts`, and adds them to the registry. It checks that the XMSS key of each account has
+// the public key its keystore gives. It skips the accounts already in the registry: building an XMSS key takes a few
+// CPU seconds.
+func (r *Registry) Load(ctx context.Context, accounts []Account) error {
+	missing := make([]Account, 0, len(accounts))
+	for _, account := range accounts {
+		if _, ok := r.Keys(account.ValidatorPubkey()); !ok {
+			missing = append(missing, account)
 		}
 	}
 
@@ -93,91 +83,96 @@ func (r *Registry) Load(ctx context.Context, secretKeys []bls.SecretKey) error {
 
 	start := time.Now()
 
-	keysByBLS, err := r.deriveKeys(ctx, missing)
+	keysByXMSS, err := r.deriveKeys(ctx, missing)
 	if err != nil {
 		return fmt.Errorf("derive keys: %w", err)
+	}
+
+	for _, account := range missing {
+		keys, ok := keysByXMSS[account.Pubkey]
+		if !ok {
+			closeKeys(keysByXMSS)
+			return fmt.Errorf("no XMSS key built for %#x", account.Pubkey)
+		}
+
+		pubkey, err := keys.XMSS.PublicKey()
+		if err != nil {
+			closeKeys(keysByXMSS)
+			return fmt.Errorf("XMSS public key of %#x: %w", account.Pubkey, err)
+		}
+
+		if pubkey != account.Pubkey {
+			closeKeys(keysByXMSS)
+			return fmt.Errorf("%w: the keystore gives %#x, the seed gives %#x", pqkeystore.ErrPubkeyMismatch, account.Pubkey, pubkey)
+		}
 	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	for blsKey, keys := range keysByBLS {
-		xmssKey, err := keys.XMSS.PublicKey()
-		if err != nil {
-			return fmt.Errorf("XMSS public key of %#x: %w", blsKey, err)
-		}
-
-		if other, ok := r.blsByXMSS[xmssKey]; ok && other != blsKey {
-			return fmt.Errorf("BLS public keys %#x and %#x derive the same XMSS public key %#x", other, blsKey, xmssKey)
-		}
-
-		secretKey, ok := secretKeyByBLS[blsKey]
-		if !ok {
-			return fmt.Errorf("derived keys for unknown BLS public key %#x", blsKey)
-		}
-
-		r.keysByBLS[blsKey] = keys
-		r.secretKeys[blsKey] = secretKey
-		r.blsByXMSS[xmssKey] = blsKey
-		r.xmssByBLS[blsKey] = xmssKey
+	for _, account := range missing {
+		r.keys[account.ValidatorPubkey()] = keysByXMSS[account.Pubkey]
+		r.vrfSeeds[account.ValidatorPubkey()] = account.VRFSeed
 	}
 
 	log.WithFields(logrus.Fields{
-		"derived": len(keysByBLS),
-		"total":   len(r.keysByBLS),
+		"derived": len(keysByXMSS),
+		"total":   len(r.keys),
 		"elapsed": time.Since(start),
 	}).Info("Derived post-quantum keys")
 
 	return nil
 }
 
-// Keys returns the keys of the validator whose BLS public key is `pubkey`.
-func (r *Registry) Keys(pubkey blsPubkey) (*Keys, bool) {
+// Keys returns the keys of the validator of public key `pubkey`.
+func (r *Registry) Keys(pubkey validatorPubkey) (*Keys, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	keys, ok := r.keysByBLS[pubkey]
+	keys, ok := r.keys[pubkey]
 	return keys, ok
 }
 
-// Pubkeys returns the BLS public keys of the validators of the registry.
-func (r *Registry) Pubkeys() []blsPubkey {
+// Pubkeys returns the public keys of the validators of the registry.
+func (r *Registry) Pubkeys() []validatorPubkey {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	pubkeys := make([]blsPubkey, 0, len(r.keysByBLS))
-	for pubkey := range r.keysByBLS {
+	pubkeys := make([]validatorPubkey, 0, len(r.keys))
+	for pubkey := range r.keys {
 		pubkeys = append(pubkeys, pubkey)
 	}
 
 	return pubkeys
 }
 
-// XMSSPubkey returns the XMSS public key of the validator whose BLS public key is `pubkey`.
-func (r *Registry) XMSSPubkey(pubkey blsPubkey) (xmssPubkey, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+// ValidatorPubkey returns the public key of the validator of XMSS public key `pubkey`: 16 zero bytes, then `pubkey`.
+// It returns false if the validator is not in the registry.
+func (r *Registry) ValidatorPubkey(pubkey xmssPubkey) (validatorPubkey, bool) {
+	validatorKey := ValidatorPubkey(pubkey)
+	if _, ok := r.Keys(validatorKey); !ok {
+		return validatorPubkey{}, false
+	}
 
-	xmssKey, ok := r.xmssByBLS[pubkey]
-	return xmssKey, ok
+	return validatorKey, true
 }
 
-// BLSPubkey returns the BLS public key of the validator whose XMSS public key is `pubkey`.
-func (r *Registry) BLSPubkey(pubkey xmssPubkey) (blsPubkey, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+// XMSSPubkey returns the XMSS public key of the validator of public key `pubkey`.
+func (r *Registry) XMSSPubkey(pubkey validatorPubkey) (xmssPubkey, bool) {
+	if _, ok := r.Keys(pubkey); !ok {
+		return xmssPubkey{}, false
+	}
 
-	blsKey, ok := r.blsByXMSS[pubkey]
-	return blsKey, ok
+	return xmssPubkey(pubkey[fieldparams.BLSPubkeyLength-fieldparams.XMSSPubkeyLength:]), true
 }
 
-// VRF returns the VRF tree of the validator whose BLS public key is `pubkey`, for the last VRF root set for it.
+// VRF returns the VRF tree of the validator of public key `pubkey`, for the last VRF root set for it.
 // It returns false until the tree is built.
-func (r *Registry) VRF(pubkey blsPubkey) (*vrftree.Tree, bool) {
+func (r *Registry) VRF(pubkey validatorPubkey) (*vrftree.Tree, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	state, ok := r.vrfByBLS[pubkey]
+	state, ok := r.vrfStates[pubkey]
 	if !ok || state.tree == nil {
 		return nil, false
 	}
@@ -185,25 +180,25 @@ func (r *Registry) VRF(pubkey blsPubkey) (*vrftree.Tree, bool) {
 	return state.tree, true
 }
 
-// SetVRFRoot sets `root` as the VRF root of the validator whose BLS public key is `pubkey`, as the state gives it.
+// SetVRFRoot sets `root` as the VRF root of the validator of public key `pubkey`, as the state gives it.
 // If the VRF tree of this root is not built yet, it builds it in the background. It is cheap otherwise.
-func (r *Registry) SetVRFRoot(pubkey blsPubkey, root [32]byte) {
+func (r *Registry) SetVRFRoot(pubkey validatorPubkey, root [32]byte) {
 	if r.setVRFRoot(pubkey, root) {
 		go r.prepareVRF(r.ctx)
 	}
 }
 
-// setVRFRoot sets `root` as the VRF root of the validator whose BLS public key is `pubkey`.
+// setVRFRoot sets `root` as the VRF root of the validator of public key `pubkey`.
 // It returns true if the caller must start building the pending VRF trees.
-func (r *Registry) setVRFRoot(pubkey blsPubkey, root [32]byte) bool {
+func (r *Registry) setVRFRoot(pubkey validatorPubkey, root [32]byte) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if _, ok := r.keysByBLS[pubkey]; !ok {
+	if _, ok := r.keys[pubkey]; !ok {
 		return false
 	}
 
-	state, ok := r.vrfByBLS[pubkey]
+	state, ok := r.vrfStates[pubkey]
 	if ok && state.root == root && (state.tree != nil || state.failed) {
 		return false
 	}
@@ -217,7 +212,7 @@ func (r *Registry) setVRFRoot(pubkey blsPubkey, root [32]byte) bool {
 			}).Warn("The VRF root of the validator changed")
 		}
 
-		r.vrfByBLS[pubkey] = &vrfState{root: root}
+		r.vrfStates[pubkey] = &vrfState{root: root}
 	}
 
 	if r.preparing {
@@ -248,10 +243,10 @@ func (r *Registry) prepareVRF(ctx context.Context) {
 	}
 }
 
-// pendingVRF returns the VRF roots, by BLS public key, whose tree is still to build. The caller holds the lock.
-func (r *Registry) pendingVRF() map[blsPubkey][32]byte {
-	pending := make(map[blsPubkey][32]byte)
-	for pubkey, state := range r.vrfByBLS {
+// pendingVRF returns the VRF roots, by public key, whose tree is still to build. The caller holds the lock.
+func (r *Registry) pendingVRF() map[validatorPubkey][32]byte {
+	pending := make(map[validatorPubkey][32]byte)
+	for pubkey, state := range r.vrfStates {
 		if state.tree == nil && !state.failed {
 			pending[pubkey] = state.root
 		}
@@ -260,8 +255,8 @@ func (r *Registry) pendingVRF() map[blsPubkey][32]byte {
 	return pending
 }
 
-// buildVRF builds the VRF trees of the roots of `pending`, by BLS public key, from their records in the VRF state.
-func (r *Registry) buildVRF(ctx context.Context, pending map[blsPubkey][32]byte) {
+// buildVRF builds the VRF trees of the roots of `pending`, by public key, from their records in the VRF state.
+func (r *Registry) buildVRF(ctx context.Context, pending map[validatorPubkey][32]byte) {
 	if r.source == nil {
 		log.WithField("count", len(pending)).Warn(
 			"Without a VRF state, the validator client cannot build the VRF trees of its validators: they cannot propose",
@@ -306,10 +301,10 @@ func (r *Registry) buildVRF(ctx context.Context, pending map[blsPubkey][32]byte)
 		}
 
 		r.mu.RLock()
-		secretKey := r.secretKeys[pubkey]
+		seed := r.vrfSeeds[pubkey]
 		r.mu.RUnlock()
 
-		tree, err := r.newVRFTree(ctx, secretKey, root, record.Branch)
+		tree, err := r.newVRFTree(ctx, seed, root, record.Branch)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -331,13 +326,13 @@ func (r *Registry) buildVRF(ctx context.Context, pending map[blsPubkey][32]byte)
 	}).Info("Built VRF trees")
 }
 
-// storeVRF stores `tree`, the VRF tree of `root`, for the validator whose BLS public key is `pubkey`.
+// storeVRF stores `tree`, the VRF tree of `root`, for the validator of public key `pubkey`.
 // A nil `tree` means the tree of this root cannot be built. It does nothing if the VRF root of the validator changed.
-func (r *Registry) storeVRF(pubkey blsPubkey, root [32]byte, tree *vrftree.Tree) {
+func (r *Registry) storeVRF(pubkey validatorPubkey, root [32]byte, tree *vrftree.Tree) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	state, ok := r.vrfByBLS[pubkey]
+	state, ok := r.vrfStates[pubkey]
 	if !ok || state.root != root {
 		return
 	}

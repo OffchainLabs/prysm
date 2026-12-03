@@ -3,7 +3,6 @@ package client
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -14,12 +13,10 @@ import (
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/OffchainLabs/prysm/v7/validator/client/iface"
 	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
-	"github.com/OffchainLabs/prysm/v7/validator/keymanager"
 	"github.com/OffchainLabs/prysm/v7/validator/pqkeys"
 	"github.com/OffchainLabs/prysm/v7/validator/xmsssigner"
 	"github.com/sirupsen/logrus"
@@ -33,8 +30,11 @@ const xmssBottomTreeHeight = 16
 // far longer than a slot.
 const xmssPrepareLookahead = 4
 
-// errPQRequiresLocalKeys is returned in the PQ fork when the keymanager cannot hand out the BLS secret keys.
-var errPQRequiresLocalKeys = errors.New("the PQ fork requires a local or derived keymanager: the post-quantum keys are derived from the BLS secret keys")
+// errPQRequiresXMSSKeys is returned in the PQ fork when the validators are not loaded from their XMSS keystores.
+var errPQRequiresXMSSKeys = fmt.Errorf(
+	"the PQ fork requires the XMSS keystores of the validators: set --%s and --%s",
+	flags.XMSSKeysDirFlag.Name, flags.XMSSSecretsDirFlag.Name,
+)
 
 // newPQKeys returns the registry of the post-quantum keys of the validators if the chain is in the PQ fork, and nil
 // otherwise. Only a PQ fork at genesis is supported: the validator client never changes keys.
@@ -150,34 +150,19 @@ func registryXMSSPubkey(pubkey []byte) ([fieldparams.XMSSPubkeyLength]byte, erro
 	}
 }
 
-// loadPQKeys derives the post-quantum keys of the validators of the keymanager that are not derived yet.
+// loadPQKeys builds the post-quantum keys of the validators of the XMSS keymanager that are not built yet.
 // It does nothing outside the PQ fork.
 func (v *validator) loadPQKeys(ctx context.Context) error {
 	if v.pqKeys == nil {
 		return nil
 	}
 
-	km, ok := v.km.(keymanager.KeysFetcher)
+	km, ok := v.km.(*pqkeys.Keymanager)
 	if !ok {
-		return errPQRequiresLocalKeys
+		return errPQRequiresXMSSKeys
 	}
 
-	rawSecretKeys, err := km.FetchValidatingPrivateKeys(ctx)
-	if err != nil {
-		return fmt.Errorf("fetch the BLS secret keys: %w", err)
-	}
-
-	secretKeys := make([]bls.SecretKey, 0, len(rawSecretKeys))
-	for _, rawSecretKey := range rawSecretKeys {
-		secretKey, err := bls.SecretKeyFromBytes(rawSecretKey[:])
-		if err != nil {
-			return fmt.Errorf("decode a BLS secret key: %w", err)
-		}
-
-		secretKeys = append(secretKeys, secretKey)
-	}
-
-	if err := v.pqKeys.Load(ctx, secretKeys); err != nil {
+	if err := v.pqKeys.Load(ctx, km.Accounts()); err != nil {
 		return fmt.Errorf("load the post-quantum keys: %w", err)
 	}
 
@@ -219,19 +204,19 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 		known[pubkey] = true
 	}
 
-	for _, blsKey := range v.pqKeys.Pubkeys() {
-		keys, ok := v.pqKeys.Keys(blsKey)
+	for _, pubkey := range v.pqKeys.Pubkeys() {
+		keys, ok := v.pqKeys.Keys(pubkey)
 		if !ok {
 			continue
 		}
 
-		xmssKey, ok := v.pqKeys.XMSSPubkey(blsKey)
+		xmssKey, ok := v.pqKeys.XMSSPubkey(pubkey)
 		if !ok || known[xmssKey] {
 			continue
 		}
 
 		if err := v.pqSigner.AddKey(keys.XMSS); err != nil {
-			return fmt.Errorf("add the XMSS key of %#x: %w", blsKey, err)
+			return fmt.Errorf("add the XMSS key of %#x: %w", xmssKey, err)
 		}
 
 		v.preparePQKey(keys.XMSS)
@@ -241,7 +226,7 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 		v.pqPreparedEpoch.Store(0)
 		v.pqPrepareLock.Unlock()
 		if err := keys.PersistXMSS(); err != nil {
-			log.WithError(err).WithField("pubkey", fmt.Sprintf("%#x", blsKey)).Warn("Could not keep the XMSS trees on disk: the next start builds them again")
+			log.WithError(err).WithField("pubkey", fmt.Sprintf("%#x", xmssKey)).Warn("Could not keep the XMSS trees on disk: the next start builds them again")
 		}
 	}
 
@@ -315,17 +300,17 @@ func (v *validator) prepareNextEpochPQKeys(ctx context.Context, slot primitives.
 		}).Info("Building the XMSS bottom trees of the next epochs")
 
 		prepared := 0
-		for _, blsKey := range v.pqKeys.Pubkeys() {
+		for _, pubkey := range v.pqKeys.Pubkeys() {
 			if ctx.Err() != nil {
 				return
 			}
 
-			keys, ok := v.pqKeys.Keys(blsKey)
+			keys, ok := v.pqKeys.Keys(pubkey)
 			if !ok {
 				continue
 			}
 
-			pubkeyLog := log.WithField("pubkey", fmt.Sprintf("%#x", blsKey))
+			pubkeyLog := log.WithField("pubkey", fmt.Sprintf("%#x", pubkey))
 			for _, leaf := range leaves {
 				if err := keys.XMSS.Prepare(leaf); err != nil {
 					pubkeyLog.WithError(err).WithField("leaf", leaf).Warn("Could not prepare the XMSS bottom tree")

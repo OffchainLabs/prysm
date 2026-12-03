@@ -592,3 +592,60 @@ func TestAuthTokenPath(t *testing.T) {
 		})
 	}
 }
+
+func TestNewXMSSKeymanager(t *testing.T) {
+	// newContext returns a CLI context with --xmss-keys-dir set to `keysDir` and --xmss-secrets-dir to `secretsDir`.
+	newContext := func(t *testing.T, keysDir, secretsDir string) *cli.Context {
+		set := flag.NewFlagSet("test", 0)
+		set.String(flags.XMSSKeysDirFlag.Name, keysDir, "")
+		set.String(flags.XMSSSecretsDirFlag.Name, secretsDir, "")
+
+		return cli.NewContext(&cli.App{}, set, nil)
+	}
+
+	// setPQForkEpoch sets the PQ fork at `epoch` until the end of the test.
+	setPQForkEpoch := func(t *testing.T, epoch primitives.Epoch) {
+		params.SetupTestConfigCleanup(t)
+		config := params.BeaconConfig().Copy()
+		config.PQForkEpoch = epoch
+		params.OverrideBeaconConfig(config)
+	}
+
+	t.Run("no flag", func(t *testing.T) {
+		km, err := newXMSSKeymanager(newContext(t, "", ""))
+		require.NoError(t, err)
+		require.Equal(t, true, km == nil)
+	})
+
+	t.Run("keys directory alone", func(t *testing.T) {
+		_, err := newXMSSKeymanager(newContext(t, t.TempDir(), ""))
+		require.ErrorContains(t, "must be set together", err)
+	})
+
+	t.Run("secrets directory alone", func(t *testing.T) {
+		_, err := newXMSSKeymanager(newContext(t, "", t.TempDir()))
+		require.ErrorContains(t, "must be set together", err)
+	})
+
+	t.Run("no PQ fork at genesis", func(t *testing.T) {
+		setPQForkEpoch(t, 1)
+
+		_, err := newXMSSKeymanager(newContext(t, t.TempDir(), t.TempDir()))
+		require.ErrorContains(t, "requires a PQ fork at genesis", err)
+	})
+
+	t.Run("missing keys directory", func(t *testing.T) {
+		setPQForkEpoch(t, 0)
+
+		_, err := newXMSSKeymanager(newContext(t, filepath.Join(t.TempDir(), "missing"), t.TempDir()))
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+
+	t.Run("empty keys directory", func(t *testing.T) {
+		setPQForkEpoch(t, 0)
+
+		km, err := newXMSSKeymanager(newContext(t, t.TempDir(), t.TempDir()))
+		require.NoError(t, err)
+		require.Equal(t, 0, len(km.Accounts()))
+	})
+}

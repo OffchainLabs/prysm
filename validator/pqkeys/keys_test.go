@@ -4,78 +4,64 @@ import (
 	"context"
 	"testing"
 
-	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 )
 
-// Test vector of Lighthouse's `pq_ethpandaops_keys_and_vrf_tree_boundaries`.
+// Test vector of ERC-8517 and ERC-8519: the validator of account 0 on chain 1.
 const (
-	vectorSecretKey  = "0x2892f3ba475c3640a67fe730798ad9c4eed3a6d934db85f91c41cfc837ce8834"
-	vectorXMSSPubkey = "0x155a29b971da2b771fdf52c768af63fa03f78f25487e3e0ed03d012b7039d88b"
+	vectorAccountSeed = "0x78897286a417216b2c8fed7023496767bff03e25ce194c3c8123ab1a93feaed1"
+	vectorXMSSPubkey  = "0x9023e9124c4c6a0af5f47af8c4d042dcb93c2341654d727c3d8ec48199d05b04"
+	vectorXMSSSeed    = "0xaa81fb7ad2abaadad451a643181480e0c96b3edbfd71a09aea5fe5032072227e"
 )
 
-func vectorKey(t *testing.T) bls.SecretKey {
-	secretKey, err := bls.SecretKeyFromBytes(hexutil.MustDecode(vectorSecretKey))
-	require.NoError(t, err)
-
-	return secretKey
+// vectorAccount returns the account of the test vector.
+func vectorAccount() Account {
+	return NewAccount(xmssPubkey(hexutil.MustDecode(vectorXMSSPubkey)), [32]byte(hexutil.MustDecode(vectorAccountSeed)))
 }
 
+// requireVectorKeys checks that `keys` are the keys of the test vector.
 func requireVectorKeys(t *testing.T, keys *Keys) {
 	require.DeepEqual(t, hexutil.MustDecode(vectorXMSSPubkey), xmssPubkeyBytes(t, keys.XMSS))
 }
 
-func TestDerive(t *testing.T) {
-	t.Run("nil secret key", func(t *testing.T) {
-		_, err := Derive(t.Context(), nil)
-		require.ErrorContains(t, "nil secret key", err)
-	})
+func TestNewAccount(t *testing.T) {
+	account := vectorAccount()
+	require.Equal(t, xmssPubkey(hexutil.MustDecode(vectorXMSSPubkey)), account.Pubkey)
+	require.Equal(t, [32]byte(hexutil.MustDecode(vectorXMSSSeed)), account.XMSSSeed)
+	require.NotEqual(t, account.XMSSSeed, account.VRFSeed)
+}
 
-	t.Run("cancelled context", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-
-		_, err := Derive(ctx, vectorKey(t))
-		require.ErrorIs(t, err, context.Canceled)
-	})
-
-	t.Run("matches the genesis tool and Lighthouse", func(t *testing.T) {
-		keys, err := Derive(t.Context(), vectorKey(t))
-		require.NoError(t, err)
-		requireVectorKeys(t, keys)
-	})
+func TestValidatorPubkey(t *testing.T) {
+	pubkey := ValidatorPubkey(xmssPubkey(hexutil.MustDecode(vectorXMSSPubkey)))
+	require.DeepEqual(t, make([]byte, 16), pubkey[:16])
+	require.DeepEqual(t, hexutil.MustDecode(vectorXMSSPubkey), pubkey[16:])
+	require.Equal(t, pubkey, vectorAccount().ValidatorPubkey())
 }
 
 func TestDeriveAll(t *testing.T) {
-	t.Run("nil secret key", func(t *testing.T) {
-		_, err := DeriveAll(t.Context(), []bls.SecretKey{nil})
-		require.ErrorContains(t, "nil secret key at index 0", err)
-	})
-
 	t.Run("cancelled context", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		_, err := DeriveAll(ctx, []bls.SecretKey{vectorKey(t)})
+		_, err := DeriveAll(ctx, []Account{vectorAccount()})
 		require.ErrorIs(t, err, context.Canceled)
 	})
 
-	t.Run("no secret key", func(t *testing.T) {
+	t.Run("no account", func(t *testing.T) {
 		keysByPubkey, err := DeriveAll(t.Context(), nil)
 		require.NoError(t, err)
 		require.Equal(t, 0, len(keysByPubkey))
 	})
 
 	t.Run("indexes by public key and skips duplicates", func(t *testing.T) {
-		secretKey := vectorKey(t)
+		account := vectorAccount()
 
-		keysByPubkey, err := DeriveAll(t.Context(), []bls.SecretKey{secretKey, secretKey})
+		keysByPubkey, err := DeriveAll(t.Context(), []Account{account, account})
 		require.NoError(t, err)
 		require.Equal(t, 1, len(keysByPubkey))
 
-		keys, ok := keysByPubkey[[fieldparams.BLSPubkeyLength]byte(secretKey.PublicKey().Marshal())]
+		keys, ok := keysByPubkey[account.Pubkey]
 		require.Equal(t, true, ok)
 		requireVectorKeys(t, keys)
 	})
