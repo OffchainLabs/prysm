@@ -1,0 +1,26 @@
+load("@prysm//tools/go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "go_default_library",
+    srcs = ["pqkeystore.go"],
+    importpath = "github.com/OffchainLabs/prysm/v7/crypto/pqkeystore",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crypto/pqseed:go_default_library",
+        "@com_github_google_uuid//:go_default_library",
+        "@org_golang_x_crypto//scrypt:go_default_library",
+        "@org_golang_x_text//unicode/norm:go_default_library",
+        "@org_leanvm_go//:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["pqkeystore_test.go"],
+    data = glob(["testdata/**"]),
+    embed = [":go_default_library"],
+    deps = [
+        "//crypto/pqseed:go_default_library",
+        "//testing/require:go_default_library",
+    ],
+)
