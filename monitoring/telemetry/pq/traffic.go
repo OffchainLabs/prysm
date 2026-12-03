@@ -71,13 +71,6 @@ func TrafficLeave(topic string) {
 	}
 }
 
-// TrafficJoined says whether the node is subscribed to the aggregate topic, which is when its validator runs on every message.
-func TrafficJoined(topic string) bool {
-	joinedTopics.Lock()
-	defer joinedTopics.Unlock()
-	return joinedTopics.set[topic]
-}
-
 func TrafficRX(topic string, payload int) {
 	if r := active.Load(); r != nil {
 		r.traffic.observe(topic, true, payload)

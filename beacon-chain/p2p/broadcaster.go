@@ -72,8 +72,6 @@ func (s *Service) Broadcast(ctx context.Context, msg proto.Message) error {
 }
 
 func (s *Service) broadcastAggregatePQ(ctx context.Context, signed *ethpb.SignedAggregateAttestationAndProofPQ, topic string) error {
-	// Read before the call, the validator of a subscribed topic runs inside every publish that gossipsub does not drop.
-	validated := pqtel.TrafficJoined(topic + s.Encoding().ProtocolSuffix())
 	ctx, publish := pqtel.WithPublish(ctx)
 	err := s.broadcastObject(ctx, signed, topic)
 	if publish == nil {
@@ -86,13 +84,11 @@ func (s *Service) broadcastAggregatePQ(ctx context.Context, signed *ethpb.Signed
 		publish.Topic = topic + s.Encoding().ProtocolSuffix()
 		publish.After(err)
 	}
-	duplicate := false
 	if err == nil && publish.GossipID == nil {
-		// The validator did not run, so gossipsub dropped the message as already delivered or the topic has no validator. Only this path hashes the payload again.
+		// The validator did not run, so gossipsub skipped the message as already delivered or the topic has no validator. Only this path hashes the payload again.
 		publish.GossipID = []byte(MsgID(&pubsubpb.Message{Data: publish.Data, Topic: &publish.Topic}))
-		duplicate = validated
 	}
-	pqtel.AggregatePublished(ctx, publish, duplicate, signed)
+	pqtel.AggregatePublished(ctx, publish, signed)
 	return err
 }
 

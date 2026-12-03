@@ -161,9 +161,6 @@ func (d *CommitteeDuty) Broadcast(err error) {
 	switch {
 	case err != nil || result == "failed" || result == "cancelled":
 		d.Complete("failed", ReasonOther)
-	case result == ReasonDuplicateSuppressed:
-		// Gossipsub sent nothing, so the duty has no accepted publication to point at.
-		d.Complete("suppressed", ReasonDuplicateSuppressed)
 	case result == "accepted":
 		d.Complete("published", ReasonNone)
 	}

@@ -25,22 +25,21 @@ const (
 )
 
 const (
-	ReasonNone                = "none"
-	ReasonInvalid             = "invalid"
-	ReasonDuplicate           = "duplicate"
-	ReasonAlreadyCovered      = "already_covered"
-	ReasonMissingState        = "missing_state"
-	ReasonNoInputs            = "no_inputs"
-	ReasonDeadline            = "deadline"
-	ReasonShutdown            = "shutdown"
-	ReasonBackendError        = "backend_error"
-	ReasonQueueFull           = "queue_full"
-	ReasonOther               = "other"
-	ReasonDecodeError         = "decode_error"
-	ReasonEarlyGate           = "early_gate"
-	ReasonPoolError           = "pool_error"
-	ReasonDuplicateSuppressed = "duplicate_suppressed"
-	ReasonZeroRecipients      = "accepted_zero_recipients"
+	ReasonNone           = "none"
+	ReasonInvalid        = "invalid"
+	ReasonDuplicate      = "duplicate"
+	ReasonAlreadyCovered = "already_covered"
+	ReasonMissingState   = "missing_state"
+	ReasonNoInputs       = "no_inputs"
+	ReasonDeadline       = "deadline"
+	ReasonShutdown       = "shutdown"
+	ReasonBackendError   = "backend_error"
+	ReasonQueueFull      = "queue_full"
+	ReasonOther          = "other"
+	ReasonDecodeError    = "decode_error"
+	ReasonEarlyGate      = "early_gate"
+	ReasonPoolError      = "pool_error"
+	ReasonZeroRecipients = "accepted_zero_recipients"
 )
 
 type Context struct {
@@ -181,7 +180,7 @@ func (r *recorder) emitContext(c Context) {
 			otellog.String("validation_start", "beacon-chain/sync validateAggregatedAtt entry, after SSZ decoding and the cheap gates. Validation runs inline in the gossipsub validator callback with no application validation queue, so submitted and admission are not_applicable. The one queue is the pending queue for an aggregate whose block is unknown: that attempt carries submitted at the handoff to it and admission at its answer, accepted ends the attempt as deferred and a full queue is a rejected admission. The reprocessing is a new attempt on the same receipt"),
 			otellog.String("validation_finish", "beacon-chain/sync validateAggregatedAtt return"),
 			otellog.String("usable", "pqpool.Pool.SaveAggregate return with a new entry, from the aggregate subscriber or the pending attestation queue"),
-			otellog.String("publish", "beacon-chain/p2p PublishToTopic, around pubsub Topic.Publish after the wait for a topic peer. handoff is the entry of p2p Broadcast, invoked is immediately before Topic.Publish and result.at is its return. A failure before the call, which is the wait for a topic peer running out or an encoding or topic error, is a local result with invoked not_reached. The message ID is the one gossipsub hands to the topic validator inside that call. A publish dropped as already delivered is recognised only while the node is subscribed to the topic, its ID is then recomputed"),
+			otellog.String("publish", "beacon-chain/p2p PublishToTopic, around pubsub Topic.Publish after the wait for a topic peer. handoff is the entry of p2p Broadcast, invoked is immediately before Topic.Publish and result.at is its return. A failure before the call, which is the wait for a topic peer running out or an encoding or topic error, is a local result with invoked not_reached. The library is go-libp2p-pubsub v0.19.0. A nil return is accepted, which means the call was accepted and proves no transmission. Gossipsub also returns nil when it skips a publish of a message it already delivered (validation.go L329 to L332) and when the message is delivered between validation and send (pubsub.go L1686 to L1689), and it hides both from raw tracers for a local publish (trace.go L141 to L150). Neither can be told from a send, so duplicate_suppressed is never used and such a call is reported as accepted. The message ID is the one gossipsub hands to the topic validator inside that call, it is recomputed with the same rule when gossipsub skipped validation or the topic has no validator"),
 			otellog.String("backend_start", "beacon-chain/core/pq leanVM.aggregate, after the Go prover lock and immediately before leanpq.AggregateSignatures"),
 			otellog.String("backend_finish", "beacon-chain/core/pq leanVM.aggregate, when leanpq.AggregateSignatures returns"),
 			otellog.String("backend_scope", "One synchronous cgo call of leanpq.AggregateSignatures in leanvm.org/go, with the native conversion and internal waiting it does. Signature and claim conversion in Go and the Go prover lock are before started. A merge of more than 16 proofs makes several calls, each is its own operation of one plan. A merge of one proof makes no call and is reported as reuse. No prover queue counters are exposed, so no concurrency snapshot is sent"),

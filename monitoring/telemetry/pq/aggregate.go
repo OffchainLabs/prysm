@@ -501,8 +501,7 @@ func PublishValidated(data []byte, gossipID string) {
 	}
 }
 
-// AggregatePublished reports one publish attempt of an aggregate, duplicate is set when gossipsub dropped it as already delivered.
-func AggregatePublished(ctx context.Context, p *Publish, duplicate bool, signed *ethpb.SignedAggregateAttestationAndProofPQ) {
+func AggregatePublished(ctx context.Context, p *Publish, signed *ethpb.SignedAggregateAttestationAndProofPQ) {
 	if p == nil || signed.GetMessage().GetAggregate().GetData() == nil {
 		return
 	}
@@ -522,8 +521,6 @@ func AggregatePublished(ctx context.Context, p *Publish, duplicate bool, signed 
 		outcome, reason = "failed", ReasonOther
 	case stage == "local" || p.GossipID == nil:
 		return
-	case duplicate:
-		outcome, reason = ReasonDuplicateSuppressed, ReasonDuplicate
 	case p.Peers == 0:
 		reason = ReasonZeroRecipients
 	}

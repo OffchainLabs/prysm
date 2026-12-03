@@ -39,7 +39,7 @@ Validation runs inline in the gossipsub validator callback, so `submitted` and `
 
 - An aggregation duty or a proposal whose validator client never submits stays without a `pq.duty_completed`. The node cannot tell a missed duty from one served by another node.
 - An aggregate built for a validator client that did not register the duty, through the gRPC `GetAggregateAndProofPQ` call or an unregistered REST request, has no duty and so no operation events.
-- A publish that gossipsub drops as already delivered is recognised only while the node is subscribed to the topic.
+- A publish that returns without error is `accepted`, which does not prove that a peer was sent the message. Gossipsub also returns without error when it skips a message it already delivered, and reports that to nobody for a local publish, so `duplicate_suppressed` is never used and the duty closes as `published`.
 - Messages dropped before the aggregate validator runs, for a wrong fork digest or before chain start, have no receipt event.
 - `committee.state_root`, proof parameters and prover queue counters are not exposed. The effective prover thread count is known only with `--pq-prover-threads`.
 
