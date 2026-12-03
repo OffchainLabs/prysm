@@ -3,7 +3,6 @@ package pqkeys
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/async/event"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -59,15 +58,9 @@ func (*Keymanager) ExtractKeystores(context.Context, []bls.PublicKey, string) ([
 	return nil, errNoBLSKeys
 }
 
-// ListKeymanagerAccounts prints the public keys of the validators.
-func (km *Keymanager) ListKeymanagerAccounts(context.Context, keymanager.ListKeymanagerAccountConfig) error {
-	fmt.Printf("(keymanager kind) xmss\n")
-	fmt.Printf("Showing %d XMSS validator accounts\n", len(km.accounts))
-	for _, account := range km.accounts {
-		fmt.Printf("%#x\n", account.Pubkey)
-	}
-
-	return nil
+// ListKeymanagerAccounts refuses to list the accounts: the keystores of the keys directory are the accounts.
+func (*Keymanager) ListKeymanagerAccounts(context.Context, keymanager.ListKeymanagerAccountConfig) error {
+	return errors.New("the XMSS keymanager cannot list accounts: list the keystores of the keys directory")
 }
 
 // DeleteKeystores refuses to delete keystores: remove the keystore from the keys directory instead.

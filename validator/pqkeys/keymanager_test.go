@@ -37,8 +37,9 @@ func TestKeymanager(t *testing.T) {
 		require.ErrorContains(t, "cannot delete keystores", err)
 	})
 
-	t.Run("lists the accounts", func(t *testing.T) {
-		require.NoError(t, km.ListKeymanagerAccounts(t.Context(), keymanager.ListKeymanagerAccountConfig{}))
+	t.Run("no account listing", func(t *testing.T) {
+		err := km.ListKeymanagerAccounts(t.Context(), keymanager.ListKeymanagerAccountConfig{})
+		require.ErrorContains(t, "cannot list accounts", err)
 	})
 
 	t.Run("account changes", func(t *testing.T) {
