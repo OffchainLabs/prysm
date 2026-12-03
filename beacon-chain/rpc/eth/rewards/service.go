@@ -84,8 +84,6 @@ func (rs *BlockRewardService) GetBlockRewardsData(ctx context.Context, blk inter
 		// ExitInformation is expensive to compute, only do it if we need it.
 		exitInfo = validators.ExitInformation(st)
 	}
-	// Proposer slashings come before attester slashings, as in process_operations. A validator that a
-	// proposer slashing slashes is no longer slashable, so an attester slashing does not slash it again.
 	st, err = coreblocks.ProcessProposerSlashingsNoVerify(ctx, st, blk.Body().ProposerSlashings(), exitInfo)
 	if err != nil {
 		return nil, &httputil.DefaultJsonError{
