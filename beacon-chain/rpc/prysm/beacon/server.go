@@ -3,7 +3,6 @@ package beacon
 import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
 	beacondb "github.com/OffchainLabs/prysm/v7/beacon-chain/db"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/core"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/lookup"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
@@ -22,6 +21,4 @@ type Server struct {
 	ChainInfoFetcher      blockchain.ChainInfoFetcher
 	FinalizationFetcher   blockchain.FinalizationFetcher
 	CoreService           *core.Service
-	Broadcaster           p2p.Broadcaster
-	BlobReceiver          blockchain.BlobReceiver
 }
