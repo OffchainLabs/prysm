@@ -490,20 +490,18 @@ func (s *Service) haveAllSidecarsBeenSeen(isGloas bool, root [fieldparams.RootLe
 }
 
 // columnIndicesToSample returns the data column indices we should sample for the node.
+// They match the data column subnets the node is subscribed to, so that columns retrieved
+// from the execution layer or by reconstruction are published on exactly these subnets.
 func (s *Service) columnIndicesToSample() (map[uint64]bool, error) {
 	// Retrieve our node ID.
 	nodeID := s.cfg.p2p.NodeID()
 
-	// Get the custody group sampling size for the node.
-	custodyGroupCount, err := s.cfg.p2p.CustodyGroupCount(s.ctx)
-	if err != nil {
-		return nil, errors.Wrap(err, "custody group count")
-	}
-
-	// Compute the sampling size.
+	// Compute the sampling size, the same one used to subscribe to data column subnets.
 	// https://github.com/ethereum/consensus-specs/blob/master/specs/fulu/das-core.md#custody-sampling
-	samplesPerSlot := params.BeaconConfig().SamplesPerSlot
-	samplingSize := max(samplesPerSlot, custodyGroupCount)
+	samplingSize, err := s.samplingSize()
+	if err != nil {
+		return nil, errors.Wrap(err, "sampling size")
+	}
 
 	// Get the peer info for the node.
 	peerInfo, _, err := peerdas.Info(nodeID, samplingSize)

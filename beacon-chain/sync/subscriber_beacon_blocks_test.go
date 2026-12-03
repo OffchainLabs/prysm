@@ -8,13 +8,17 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/kzg"
 	chainMock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/peerdas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/filesystem"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution"
 	mockExecution "github.com/OffchainLabs/prysm/v7/beacon-chain/execution/testing"
+	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
 	mockp2p "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
 	lruwrpr "github.com/OffchainLabs/prysm/v7/cache/lru"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -617,6 +621,50 @@ func TestColumnIndicesToSample(t *testing.T) {
 				require.Equal(t, true, actual[index])
 			}
 		})
+	}
+}
+
+func TestColumnIndicesToSample_MatchesSubscribedSubnets(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	ctx := t.Context()
+
+	beaconDB := dbtest.SetupDB(t)
+	genesisState, _ := util.DeterministicGenesisState(t, 64)
+	require.NoError(t, beaconDB.SaveGenesisData(ctx, genesisState))
+	stateGen := stategen.New(beaconDB, doublylinkedtree.New())
+	_, err := stateGen.Resume(ctx, genesisState)
+	require.NoError(t, err)
+
+	// The attached validators require more custody groups than the advertised custody group count.
+	const attachedValidators = 20
+	validatorsCache := cache.NewSubscribedValidatorsCache()
+	for i := range primitives.ValidatorIndex(attachedValidators) {
+		validatorsCache.Add(i)
+	}
+
+	p2p := mockp2p.NewTestP2P(t)
+	_, _, err = p2p.UpdateCustodyInfo(0, params.BeaconConfig().CustodyRequirement)
+	require.NoError(t, err)
+
+	service := &Service{
+		ctx:                       ctx,
+		subscribedValidatorsCache: validatorsCache,
+		cfg: &config{
+			p2p:      p2p,
+			stateGen: stateGen,
+			beaconDB: beaconDB,
+		},
+	}
+
+	subscribedSubnets := service.dataColumnSubnetIndices(0)
+	require.Equal(t, attachedValidators, len(subscribedSubnets))
+
+	// Columns obtained from the execution layer or by reconstruction are published on exactly the subscribed subnets.
+	columns, err := service.columnIndicesToSample()
+	require.NoError(t, err)
+	require.Equal(t, len(subscribedSubnets), len(columns))
+	for column := range columns {
+		require.Equal(t, true, subscribedSubnets[peerdas.ComputeSubnetForDataColumnSidecar(column)])
 	}
 }
 
