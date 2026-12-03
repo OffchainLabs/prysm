@@ -1163,3 +1163,55 @@ func TestService_validateCommitteeIndexBeaconAttestation_GloasPayloadPresentVote
 		t.Fatal("block was not requested from the sender")
 	}
 }
+
+func TestService_validateCommitteeIndexBeaconAttestation_ElectraNonZeroIndexUnknownBlock(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	params.BeaconConfig().InitializeForkSchedule()
+
+	p := p2ptest.NewTestP2P(t)
+	db := dbtest.SetupDB(t)
+	currentSlot := 1 + (primitives.Slot(params.BeaconConfig().ElectraForkEpoch) * params.BeaconConfig().SlotsPerEpoch)
+	genesisOffset := time.Duration(currentSlot) * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second
+	chain := &mockChain.ChainService{
+		Genesis:        time.Now().Add(-1 * genesisOffset),
+		ValidatorsRoot: params.BeaconConfig().GenesisValidatorsRoot,
+		DB:             db,
+	}
+	s := &Service{
+		cfg: &config{
+			initialSync: &mockSync.Sync{IsSyncing: false},
+			p2p:         p,
+			beaconDB:    db,
+			chain:       chain,
+			clock:       startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
+		},
+		blkRootToPendingAtts: make(map[[32]byte][]any),
+	}
+	s.initCaches()
+
+	// The voted block is unknown, and data.index is not 0.
+	root := [32]byte{'B'}
+	att := &ethpb.SingleAttestation{
+		Data: &ethpb.AttestationData{
+			BeaconBlockRoot: root[:],
+			CommitteeIndex:  1,
+			Slot:            s.cfg.clock.CurrentSlot(),
+			Target: &ethpb.Checkpoint{
+				Epoch: s.cfg.clock.CurrentEpoch(),
+				Root:  root[:],
+			},
+			Source: &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength)},
+		},
+		Signature: make([]byte, fieldparams.BLSSignatureLength),
+	}
+	buf := new(bytes.Buffer)
+	_, err := p.Encoding().EncodeGossip(buf, att)
+	require.NoError(t, err)
+	topic := fmt.Sprintf("/eth2/%x/beacon_attestation_1", s.currentForkDigest()) + p.Encoding().ProtocolSuffix()
+	msg := &pubsub.Message{Message: &pubsubpb.Message{Data: buf.Bytes(), Topic: &topic}}
+
+	res, err := s.validateCommitteeIndexBeaconAttestation(t.Context(), "sender", msg)
+	require.ErrorContains(t, "attestation data's committee index must be 0", err)
+	require.Equal(t, pubsub.ValidationReject, res)
+	require.Equal(t, 0, len(s.blkRootToPendingAtts[root]))
+}

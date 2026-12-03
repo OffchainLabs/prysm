@@ -79,6 +79,10 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 	if err := helpers.ValidateSlotTargetEpoch(data); err != nil {
 		return pubsub.ValidationReject, err
 	}
+	// The data index check only reads the message, so it runs before the voted block is looked up.
+	if err := validateElectraDataIndex(aggregate); err != nil {
+		return pubsub.ValidationReject, err
+	}
 
 	// Attestation's slot is within ATTESTATION_PROPAGATION_SLOT_RANGE and early attestation
 	// processing tolerance.

@@ -94,6 +94,10 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 	if err := helpers.ValidateSlotTargetEpoch(data); err != nil {
 		return pubsub.ValidationReject, wrapAttestationError(err, att)
 	}
+	// The data index check only reads the message, so it runs before the voted block is looked up.
+	if err := validateElectraDataIndex(att); err != nil {
+		return pubsub.ValidationReject, wrapAttestationError(err, att)
+	}
 
 	committeeIndex := att.GetCommitteeIndex()
 
@@ -299,11 +303,8 @@ func (s *Service) validateCommitteeIndexAndCount(
 			if data.CommitteeIndex >= 2 {
 				return 0, 0, pubsub.ValidationReject, errGloasCommitteeIndex
 			}
-		} else {
-			// [REJECT] attestation.data.index == 0 (New in Electra, removed in Gloas)
-			if data.CommitteeIndex != 0 {
-				return 0, 0, pubsub.ValidationReject, errors.New("attestation data's committee index must be 0")
-			}
+		} else if err := validateElectraDataIndex(a); err != nil {
+			return 0, 0, pubsub.ValidationReject, err
 		}
 	}
 
@@ -397,6 +398,22 @@ func (s *Service) validateGloasCommitteeIndexForKnownBlock(a eth.Att) (pubsub.Va
 		return pubsub.ValidationAccept, nil
 	}
 	return s.validateGloasCommitteeIndex(data)
+}
+
+// validateElectraDataIndex checks that an Electra or Fulu attestation has a zero data index.
+// [REJECT] attestation.data.index == 0 (New in Electra, removed in Gloas)
+func validateElectraDataIndex(a eth.Att) error {
+	if a.Version() < version.Electra {
+		return nil
+	}
+	data := a.GetData()
+	if slots.ToEpoch(data.Slot) >= params.BeaconConfig().GloasForkEpoch {
+		return nil
+	}
+	if data.CommitteeIndex != 0 {
+		return errors.New("attestation data's committee index must be 0")
+	}
+	return nil
 }
 
 // validateGloasCommitteeIndex validates committee index rules for Gloas fork.
