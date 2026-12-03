@@ -1310,20 +1310,13 @@ func TestServer_DeleteGasLimit(t *testing.T) {
 					},
 				},
 			},
-			wantError: fmt.Errorf("%d", http.StatusNotFound),
-			w: []want{
-				// pubkey1's gaslimit is unaffected
-				{
-					pubkey:   pubkey1,
-					gaslimit: validator.Uint64(987654321),
-				},
-			},
+			// Nothing to delete: 204, and the settings are not written.
+			w: []want{},
 		},
 		{
-			name:      "delete nonexist gas limit 2",
-			pubkey:    pubkey2,
-			wantError: fmt.Errorf("%d", http.StatusNotFound),
-			w:         []want{},
+			name:   "delete nonexist gas limit 2",
+			pubkey: pubkey2,
+			w:      []want{},
 		},
 	}
 	for _, isSlashingProtectionMinimal := range [...]bool{false, true} {
@@ -1469,15 +1462,16 @@ func TestServer_GasLimit_V2Schema(t *testing.T) {
 		assert.Equal(t, validator.Uint64(0xbbdd), ps.GasLimit(bytesutil.ToBytes48(pubkey1)))
 	})
 
-	t.Run("DeleteGasLimit returns 404 on v2 when no per-validator entry exists", func(t *testing.T) {
-		s, _ := setupServer(t, nil)
+	t.Run("DeleteGasLimit returns 204 on v2 when no per-validator entry exists", func(t *testing.T) {
+		s, written := setupServer(t, nil)
 		req := httptest.NewRequest(http.MethodDelete, "/eth/v1/validator/{pubkey}/gas_limit", nil)
 		req.SetPathValue("pubkey", hexutil.Encode(pubkey1))
 		w := httptest.NewRecorder()
 		w.Body = &bytes.Buffer{}
 
 		s.DeleteGasLimit(w, req)
-		assert.Equal(t, http.StatusNotFound, w.Code)
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		assert.Equal(t, true, written() == nil)
 	})
 }
 

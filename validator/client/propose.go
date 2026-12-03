@@ -25,7 +25,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/OffchainLabs/prysm/v7/validator/client/iface"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/golang/protobuf/ptypes/timestamp"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
@@ -621,12 +620,13 @@ func (v *validator) DeleteGraffiti(ctx context.Context, pubKey [fieldparams.BLSP
 	defer span.End()
 
 	return v.UpdateProposerSettings(ctx, func(ps *proposer.Settings) (*proposer.Settings, error) {
+		// No graffiti set for this key: nothing to delete, and nothing is written.
 		if ps == nil || ps.ProposeConfig == nil {
-			return nil, errors.New("attempted to delete graffiti without proposer settings, graffiti will default to flag options")
+			return nil, nil
 		}
 		option, ok := ps.ProposeConfig[pubKey]
 		if !ok || option == nil {
-			return nil, fmt.Errorf("graffiti not found in proposer settings for pubkey:%s", hexutil.Encode(pubKey[:]))
+			return nil, nil
 		}
 		option.GraffitiConfig = nil
 		return ps, nil
