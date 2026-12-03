@@ -1,86 +1,77 @@
 # Post-quantum keys
 
-This package derives the post-quantum keys of a leanXMSS validator from its BLS
-secret key.
+This package loads the post-quantum keys of the leanXMSS validators of a
+validator client: their XMSS keys, which sign, and their VRF trees, which give
+their RANDAO reveals and selection proofs.
 
-## Why derive them from the BLS secret key
+## Where the keys come from
 
-The genesis state of a PQ devnet holds, for each validator, an XMSS public key
-and a VRF root. They are made by the ethPandaOps genesis tool, which derives them
-from the BLS secret key of the validator
-([`validators/mnemonic.go`](https://github.com/ethpandaops/eth-beacon-genesis/blob/ff42fce0ba5cbb351507af97d3583053df4cd165/validators/mnemonic.go#L154-L183)
-and
-[`validators/vrf.go`](https://github.com/ethpandaops/eth-beacon-genesis/blob/ff42fce0ba5cbb351507af97d3583053df4cd165/validators/vrf.go#L17-L19)).
+Each validator has an ERC-8519 keystore, which holds its 32-byte account seed,
+encrypted with a password. The validator client reads the keystores of
+`--xmss-keys-dir` and their passwords in `--xmss-secrets-dir` when it starts.
+See [KEYSTORES.md](KEYSTORES.md) for the layout of these directories.
 
-This package derives the keys exactly as the genesis tool does. A validator
-client holding the usual BLS keystore then gets back the XMSS key the genesis
-state registered for it.
+The validator client needs no Prysm wallet and no BLS key for these validators.
+Only a PQ fork at genesis is supported: a validator client never holds BLS and
+XMSS keys at the same time.
 
 ## Derivation
 
+ERC-8517 derives the account seed from the BIP-39 seed of a mnemonic, and
+expands it into the seed of each key:
+
 ```text
-                     BLS secret key `sk` (32 bytes, from the BLS keystore)
-              ┌──────────────────────────┼───────────────────────────────┐
-              │                          │                               │
-        sk.PublicKey()       sha256("leanxmss-seed" || sk)    sha256("vrf-seed" || sk)
-              │                          │                               │
-              │       leanpq.XmssSecretKeyFromSeed(seed)          VRF seed
-              │                          │                               │
-       BLS public key             XMSS secret key              VRF tree (package vrftree)
-                                         │                               │
-                                  XMSS public key                    VRF root
+                    BIP-39 seed of the mnemonic (empty passphrase)
+                                      │
+            hardened HMAC-SHA512, master key domain "Ethereum PQ seed",
+                    path m/5326/3600/<chain_id>/<role>/<account>
+                                      │
+                  account seed (32 bytes, in the ERC-8519 keystore)
+                 ┌────────────────────┴────────────────────┐
+  HKDF-Expand(seed, "leanXMSS key", 32)        HKDF-Expand(seed, "VRF key", 32)
+                 │                                         │
+           leanXMSS seed                                VRF seed
+                 │                                         │
+  leanpq.XmssSecretKeyFromSeed(seed)            VRF tree (package vrftree)
+                 │                                         │
+          XMSS public key                               VRF root
 ```
 
-- The XMSS seed is `sha256("leanxmss-seed" || sk)`, where `sk` is the 32-byte
-  serialized BLS secret key. The XMSS secret key is
-  `leanpq.XmssSecretKeyFromSeed(seed)`, from the leanVM Go binding
-  `leanvm.org/go`. It derives the same keys as `go-leanxmss`, the genesis tool's
-  library.
-- The VRF seed is `sha256("vrf-seed" || sk)`. Package `vrftree` builds the VRF
-  tree from it.
+- `chain_id` is the `DEPOSIT_CHAIN_ID` of the network, `role` is 0 for a
+  validator, and `account` is the ERC-2334 index of the validator.
+- The keystore gives the account seed, the XMSS public key (`pubkey`) and the
+  path. The validator client refuses a keystore whose path is not the path of a
+  validator on its network.
+- Package `crypto/pqseed` implements ERC-8517, and package `crypto/pqkeystore`
+  ERC-8519. The XMSS key comes from the leanVM Go binding `leanvm.org/go`.
 
-Nothing on chain links the two public keys. The state stores the XMSS public
-key and the VRF root only. The link is that both come from the same BLS secret
-key: the validator client derives the XMSS public key of each of its BLS keys,
-and finds its validators in the state by it.
-
-| Step           | Genesis tool                                     | This package                           |
-| -------------- | ------------------------------------------------ | -------------------------------------- |
-| BLS secret key | `m/12381/3600/<index>/0/0` of the mnemonic       | the BLS keystore                       |
-| XMSS seed      | `sha256("leanxmss-seed" \|\| sk)`                | `sha256("leanxmss-seed" \|\| sk)`      |
-| XMSS key       | `leanxmss.NewKeyFromSeed(seed)`                  | `leanpq.XmssSecretKeyFromSeed(seed)`   |
-| Library        | `go-leanxmss v0.0.0-20261116143821-bafbae50fe8b` | `leanvm.org/go v0.19.0`                |
-
-The genesis tool builds the XMSS secret key only to take its public key. It
-never stores or outputs an XMSS secret key.
+Nothing on chain links a validator to its seeds. The state stores the XMSS
+public key and the VRF root only. The validator client builds the XMSS key of
+each keystore, checks that it has the public key of the keystore, and finds its
+validators in the state by this public key.
 
 ## What the spec says
 
-The PQ spec
-([`specs/_features/pq/validator.md`](https://github.com/ethereum/consensus-specs/blob/2f43bc0f989f47af81df390a90bc1f78e2436323/specs/_features/pq/validator.md))
-says that the XMSS private key is "a 32-byte seed from which its leanXMSS key is
-derived", and that it must be securely generated. It does not say where the
-seed comes from, and defines no keystore format for it. It also says that "the
-VRF seed is independent of the validator's XMSS private key".
+The PQ spec says that the XMSS private key is "a 32-byte seed from which its
+leanXMSS key is derived", and that "the VRF seed is independent of the
+validator's XMSS private key". It does not say where the seeds come from.
 
-Deriving both seeds from the BLS secret key is a devnet convention, not part of
-the spec. The two seeds are domain-separated, but anyone holding the BLS secret
-key also holds the XMSS and VRF secrets.
+- ERC-8517 derives both seeds from a mnemonic, under a path of their own: they
+  cannot be computed from a BLS key.
+- ERC-8519 defines the keystore of the account seed: an ERC-2335 keystore of
+  version 5, with the scheme `leanxmss`, a 64-byte derived key, and AES-256-CTR.
 
-## Genesis keys from a precomputed file
+pq-devnet-2 uses both. Earlier devnets derived the seeds from the BLS secret key
+`sk`, as `sha256("leanxmss-seed" || sk)` and `sha256("vrf-seed" || sk)`. The
+validator client no longer does.
 
-The genesis tool does not always derive the keys. For each validator, it takes
-the XMSS public key and the VRF root from the first source that has them
-([`validators/xmsscache.go`](https://github.com/ethpandaops/eth-beacon-genesis/blob/ff42fce0ba5cbb351507af97d3583053df4cd165/validators/xmsscache.go#L39-L75)):
+## Validator public keys
 
-1. a local cache directory,
-2. `xmss_pubkey_url`, which serves precomputed records of 64 bytes: the XMSS
-   public key, then the VRF root,
-3. the derivation above, for the keys still missing.
-
-The Kurtosis setup of Lighthouse sets `xmss_pubkey_url`. On such a devnet, the
-genesis keys come from the precomputed file. A validator client finds its
-validators only if this file was made with the derivation above.
+The validator client identifies its validators by 48-byte public keys
+everywhere. An XMSS public key is 32 bytes. The validator client pads it to 48
+bytes, as the validator registry stores it: 16 zero bytes, then the XMSS public
+key. The PQ beacon API identifies the validators by their 32-byte XMSS public
+key: the providers of `validator/client/beacon-api` translate between the two.
 
 ## XMSS tree caches
 
@@ -106,7 +97,7 @@ start then stops at step 1.
 ### On disk
 
 It keeps the trees of each key in
-`<datadir>/xmss-cache/<BLS public key>.cache`: a magic, the XMSS public key,
+`<datadir>/xmss-cache/0x<XMSS public key>.cache`: a magic, the XMSS public key,
 the trees in the leanXMSS tree cache format, and an HMAC-SHA256 tag keyed by a
 key derived from the XMSS seed. The tag makes the stored public key
 trustworthy: a file it did not write cannot pass. It writes the file after
@@ -114,10 +105,11 @@ preparing the bottom trees of the current duties, when they changed.
 
 ### Published
 
-It reads the record of the key in the tree cache Lighthouse reads with its own
-`--xmss-cache-url`, with an HTTP range request or a file seek: 14,696 bytes, the
-top tree and bottom trees 0 and 24,576. The records follow the validator
-indices of the devnet-0 genesis, and hold no public key.
+It reads the record of the key in the published tree cache, the `.xmss` file of
+`eth2-val-tools pq-keys`, with an HTTP range request or a file seek: 14,696
+bytes, the top tree and bottom trees 0 and 24,576. The records follow the
+validator indices of the genesis, and hold no public key. The cache may hold up
+to 2^20 records.
 
 The first time a key is not on disk, it lists the XMSS public keys of the
 validator registry from the beacon node, once. The key of the validator at
@@ -136,6 +128,15 @@ millisecond.
 
 ## Tests
 
-`Derive` matches the test vector of Lighthouse's
-`pq_ethpandaops_keys_and_vrf_tree_boundaries`: the BLS secret key
-`0x2892…8834` gives the XMSS public key `0x155a…d88b`.
+- The account of the ERC-8517 and ERC-8519 test vector builds the XMSS public
+  key `0x9023…5b04`.
+- Accounts 0 to 2 of the default ethereum-package mnemonic on chain 3151908
+  build the VRF trees of the VRF roots of the pq-devnet-2 check values, with
+  their records in the VRF state of the Kurtosis keys
+  (`testdata/kurtosis_vrf_0-2.bin`).
+- The tree cache tests use the record of key 0 of devnet-0 in its published
+  tree cache (`testdata/devnet0_index0.xmss`), with the XMSS seed devnet-0
+  derived from the BLS secret key.
+- The keystore tests load a keystore of the test vector, and check each
+  refusal: a wrong name, a missing password file, a wrong password, another
+  network, a builder path, and a keystore that is not post-quantum.
