@@ -8,7 +8,7 @@
 #   docker build [--build-arg BIN=beacon-chain|validator|prysmctl] -t <name> .
 #   Default BIN is beacon-chain.
 
-FROM golang:1.26-bookworm AS build
+FROM golang:1.26.10-bookworm AS build
 ARG BIN=beacon-chain
 ARG TAG=dev
 
