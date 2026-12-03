@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"runtime/debug"
 	"strconv"
 	"time"
@@ -114,6 +115,19 @@ var httpSSEErrorCount = promauto.NewCounterVec(
 	[]string{"endpoint", "error"},
 )
 
+const sseEndpointLabel = "/eth/v1/events"
+
+// sseErrorLabel maps err to one of a few fixed values for httpSSEErrorCount. Error texts can carry the
+// requested topic or the client's address, and every distinct label value is a series kept until restart.
+func sseErrorLabel(err error) string {
+	for _, known := range []error{errInvalidTopicName, errNoValidTopics, errSlowReader, errWriterUnusable, context.Canceled, context.DeadlineExceeded, os.ErrDeadlineExceeded} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	return "other"
+}
+
 // The eventStreamer uses lazyReaders to defer serialization until the moment the value is ready to be written to the client.
 type lazyReader func() io.Reader
 
@@ -197,7 +211,7 @@ func (s *Server) StreamEvents(w http.ResponseWriter, r *http.Request) {
 	var err error
 	defer func() {
 		if err != nil {
-			httpSSEErrorCount.WithLabelValues(r.URL.Path, err.Error()).Inc()
+			httpSSEErrorCount.WithLabelValues(sseEndpointLabel, sseErrorLabel(err)).Inc()
 		}
 	}()
 
@@ -230,7 +244,7 @@ func (s *Server) StreamEvents(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	es := newEventStreamer(buffSize, ka)
 
-	go es.outboxWriteLoop(ctx, cancel, sw, r.URL.Path)
+	go es.outboxWriteLoop(ctx, cancel, sw)
 	if err := es.recvEventLoop(ctx, cancel, topics, s); err != nil {
 		log.WithError(err).Debug("Shutting down StreamEvents handler.")
 	}
@@ -324,12 +338,12 @@ func newlineReader() io.Reader {
 
 // outboxWriteLoop runs in a separate goroutine. Its job is to write the values in the outbox to
 // the client as fast as the client can read them.
-func (es *eventStreamer) outboxWriteLoop(ctx context.Context, cancel context.CancelFunc, w *streamingResponseWriterController, endpoint string) {
+func (es *eventStreamer) outboxWriteLoop(ctx context.Context, cancel context.CancelFunc, w *streamingResponseWriterController) {
 	var err error
 	defer func() {
 		if err != nil {
 			log.WithError(err).Debug("Event streamer shutting down due to error.")
-			httpSSEErrorCount.WithLabelValues(endpoint, err.Error()).Inc()
+			httpSSEErrorCount.WithLabelValues(sseEndpointLabel, sseErrorLabel(err)).Inc()
 		}
 		es.exit()
 	}()
