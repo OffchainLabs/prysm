@@ -438,8 +438,8 @@
 - name: INCLUSION_LIST_DUE_BPS#heze
   sources: []
   spec: |
-    <spec config_var="INCLUSION_LIST_DUE_BPS" fork="heze" hash="2b6a4401">
-    INCLUSION_LIST_DUE_BPS: Uint64 = 6667
+    <spec config_var="INCLUSION_LIST_DUE_BPS" fork="heze" hash="6418ed66">
+    INCLUSION_LIST_DUE_BPS: Uint64 = 7500
     </spec>
 
 - name: MAXIMUM_GOSSIP_CLOCK_DISPARITY#phase0
