@@ -6050,12 +6050,12 @@
 - name: get_slot_component_duration_ms#phase0
   sources: []
   spec: |
-    <spec fn="get_slot_component_duration_ms" fork="phase0" hash="9decf51d">
+    <spec fn="get_slot_component_duration_ms" fork="phase0" hash="30701966">
     def get_slot_component_duration_ms(basis_points: Uint64) -> Uint64:
         """
-        Calculate the duration of a slot component in milliseconds.
+        Calculate the duration of a slot component, rounded to the nearest millisecond.
         """
-        return basis_points * SLOT_DURATION_MS // BASIS_POINTS
+        return (basis_points * SLOT_DURATION_MS + BASIS_POINTS // 2) // BASIS_POINTS
     </spec>
 
 - name: get_slot_signature#phase0
