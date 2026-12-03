@@ -46,7 +46,9 @@ go_test(
     deps = [
         "//config/fieldparams:go_default_library",
         "//crypto/pqkeystore:go_default_library",
+        "//crypto/pqseed:go_default_library",
         "//testing/require:go_default_library",
+        "//third_party/go-bip39:go_default_library",
         "//validator/keymanager:go_default_library",
         "//validator/vrftree:go_default_library",
         "@com_github_ethereum_go_ethereum//common/hexutil:go_default_library",
