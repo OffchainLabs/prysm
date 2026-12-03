@@ -34,6 +34,8 @@ const (
 	maxWireInteger = 1<<53 - 1
 
 	summaryTimeoutSlots = 2
+
+	gossipIDRule = "consensus-specs v1.7.0-beta.4 specs/altair/p2p-interface.md message-id, 20 bytes as 0x hex"
 )
 
 type Context struct {
@@ -206,8 +208,8 @@ func coverage(kind string, hooks ...otellog.KeyValue) otellog.Value {
 
 const (
 	handoffHook = "The caller's handoff to beacon-chain/p2p Broadcast or BroadcastForEpoch, before SSZ and snappy encoding. Covered callers are the validator RPC submission of a signed object and the rebroadcast of an object held in a pending store. The role is originator only when the submitted block has the root of a block this process built, or the submitted envelope the slot, execution block hash, beacon block root and builder index of an envelope it built. Any other submission is api_submission. Other broadcast callers are not covered"
-	resultHook  = "beacon-chain/p2p PublishToTopic. invoked is immediately before pubsub Topic.Publish and result.at is its return, which is synchronous. A nil return is accepted at stage network and proves no transmission. The call reports no recipient count, so accepted_zero_recipients is never used. A publish that gossipsub drops as already seen returns nil without running the topic validator. Every other nil return on a subscribed topic runs it inside the call, so a call that did not, on a topic subscribed before and after it, is reported as duplicate_suppressed with the message ID not exposed. The broadcast runs under a two slot context and the summary closes at its return. A failure before the call, which is an encoding or topic error or the wait for a topic peer running out as no_peers, is a local result with invoked not_reached"
-	receiptHook = "beacon-chain/sync wrapAndReportValidation, the gossipsub topic validator callback, before the chain start and fork digest gates and before decoding. Gossipsub has already decompressed the payload once to compute the message ID, dropped copies it has seen and passed the message through its own validation queue. Only gossip deliveries from other peers are covered. RPC by root and by range, the beacon API, initial sync and replay are not"
+	resultHook  = "beacon-chain/p2p PublishToTopic. invoked is immediately before pubsub Topic.Publish and result.at is its return, which is synchronous. The library is go-libp2p-pubsub v0.19.0. A nil return is accepted at stage network and proves no transmission. The call reports no recipient count, so accepted_zero_recipients is never used. Gossipsub also returns nil when it skips a publish of a message it already delivered (validation.go L329 to L332) and when the message is delivered between validation and send (pubsub.go L1686 to L1689), and it hides both from raw tracers for a local publish (trace.go L141 to L150). Neither can be told from a send, so duplicate_suppressed is never used and such a call is reported as accepted. The message ID is read in the topic validator that gossipsub runs inside the call, it is not exposed when gossipsub skipped validation or the topic has no validator. The broadcast runs under a two slot context and the summary closes at its return. A failure before the call, which is an encoding or topic error or the wait for a topic peer running out as no_peers, is a local result with invoked not_reached"
+	receiptHook = "beacon-chain/sync wrapAndReportValidation, the gossipsub topic validator callback, before the chain start and fork digest gates and before decoding. Gossipsub has already decompressed the payload once to compute the message ID, dropped copies it has seen and passed the message through its own validation queue. gossip_id is the 20 byte message-id of consensus-specs v1.7.0-beta.4 specs/altair/p2p-interface.md, SHA256(MESSAGE_DOMAIN_VALID_SNAPPY + uint_to_bytes(uint64(len(topic))) + topic + snappy_decompress(data))[:20] with the invalid snappy domain and the raw data otherwise, computed by beacon-chain/p2p MsgID and written as 0x hex. The topic encoding is ssz_snappy. Only gossip deliveries from other peers are covered. RPC by root and by range, the beacon API, initial sync and replay are not"
 	stageless   = "Not applicable: on the split envelope profile a block carries no payload, data availability and execution results belong to the envelope"
 )
 
@@ -242,7 +244,7 @@ func (r *recorder) emitContext(c Context) {
 		otellog.String("eth.cl.instrumentation_revision", InstrumentationRevision),
 		otellog.String("eth.cl.protocol", "gossipsub"),
 		otellog.String("eth.cl.protocol_variant", "control"),
-		otellog.String("eth.cl.gossip_id_rule", "consensus-spec-pq-ssz-snappy-message-id-v1"),
+		otellog.String("eth.cl.gossip_id_rule", gossipIDRule),
 		otellog.String("eth.cl.deployment_ref", "deployment/"+r.em.NodeID()),
 		otellog.Map("eth.cl.clock",
 			otellog.String("source_process_id", r.em.ProcessID()),

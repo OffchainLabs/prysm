@@ -42,7 +42,7 @@ type Publication struct {
 	reference string
 	topic     string
 	data      []byte
-	// The ID gossipsub gave the message, nil when the topic validator did not run for it.
+	// The ID gossipsub gave the message, nil when no topic validator ran for it.
 	gossipID []byte
 	handoff  time.Time
 	invoked  time.Time
@@ -144,7 +144,7 @@ func PublishValidated(data []byte, gossipID string) {
 	}
 }
 
-func (p *Publication) Done(ctx context.Context, err error, subscribed bool) {
+func (p *Publication) Done(ctx context.Context, err error) {
 	if p == nil {
 		return
 	}
@@ -169,9 +169,6 @@ func (p *Publication) Done(ctx context.Context, err error, subscribed bool) {
 		outcome, reason = "failed", "other"
 	case stage == "local":
 		return
-	// A subscribed topic's validator runs for every publish gossipsub does not drop as already seen.
-	case p.gossipID == nil && subscribed:
-		outcome, reason = "duplicate_suppressed", "duplicate"
 	}
 	origin := otellog.Map("eth.cl.origin", otellog.String("basis", "unknown"))
 	if p.role == roleOriginator {

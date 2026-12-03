@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -706,7 +705,7 @@ func (s *Service) broadcastObject(ctx context.Context, obj ssz.Marshaler, topic 
 	publication := cltel.Claim(ctx, topic)
 	data, fullTopic, err := s.encodeGossipMessage(obj, topic)
 	if err != nil {
-		publication.Done(ctx, err, false)
+		publication.Done(ctx, err)
 		tracing.AnnotateError(span, err)
 		return err
 	}
@@ -719,11 +718,9 @@ func (s *Service) broadcastObject(ctx context.Context, obj ssz.Marshaler, topic 
 		span = trace.AddMessageSendEvent(span, iid, messageLen /*uncompressed*/, messageLen /*compressed*/)
 	}
 
-	// Read on both sides of the call, the validator of a subscribed topic runs inside every publish that gossipsub does not drop.
-	subscribed := publication != nil && slices.Contains(s.pubsub.GetTopics(), fullTopic)
 	publication.Encoded(fullTopic)
 	err = s.PublishToTopic(ctx, fullTopic, data)
-	publication.Done(ctx, err, subscribed && slices.Contains(s.pubsub.GetTopics(), fullTopic))
+	publication.Done(ctx, err)
 	if err != nil {
 		err := errors.Wrap(err, "could not publish message")
 		tracing.AnnotateError(span, err)

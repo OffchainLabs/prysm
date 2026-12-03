@@ -62,7 +62,8 @@ How the contract maps onto this node:
 - A pending block is validated again when its parent arrives, which is a new attempt on the same receipt with decode points `not_applicable`. A pending envelope is imported without another validation, so its stages point at the deferred attempt.
 - A duplicate closes as `ignored` with `duplicate`, any other ignore as `ignored` with `other`. A validation whose context ran out closes as `error` with `timeout`.
 - The publication role is `originator` only when the submitted block has the root of a block this node built, or the envelope the slot, execution block hash, beacon block root and builder index of one it built. Any other submission is `api_submission` and a rebroadcast is `republication`, both with an unknown origin.
-- A publish that returns without error is `accepted`, which does not prove that a peer was sent the message. Gossipsub reports no recipient count, so `accepted_zero_recipients` is never used. It is `duplicate_suppressed` when gossipsub did not run the topic validator inside the call.
+- A publish that returns without error is `accepted`, which does not prove that a peer was sent the message. Gossipsub reports no recipient count, so `accepted_zero_recipients` is never used. It also returns without error when it skips a message it already delivered, and reports that to nobody for a local publish, so `duplicate_suppressed` is never used either.
+- `gossip_id` is the Altair message ID of consensus-specs v1.7.0-beta.4, the 20 bytes in hex.
 - The execution stage reports the status the engine returned, `VALID`, `INVALID`, `INVALID_BLOCK_HASH`, `SYNCING` or `ACCEPTED`, read before the node folds the last two into one error. A call that gets no status is `error` with `timeout` or `rpc_error`.
 - A stage carries the receipt and attempt of the delivery that led to it. Work the node started itself has `not_applicable` references, and work whose delivery is not known has `not_exposed`.
 - Blocks report import only. Data availability and execution stages belong to envelopes. An envelope older than the column retention period is not checked for availability and reports no such stage.
@@ -73,9 +74,8 @@ Known gaps:
 
 - Receipts cover gossip only. Blocks and envelopes that arrive by RPC, through initial sync or through the REST API have no receipt and no attempt, their stages carry `not_exposed` references.
 - `signed_envelope_root` is never computed. A block rejected before its root is computed has `beacon_block_root` `not_exposed`.
-- A publication that failed or was suppressed has no message ID.
+- A publication has no message ID when it failed, when gossipsub skipped its validation as already delivered, or when the topic has no validator.
 - The node tracks 4096 message IDs over 64 slots. Past that a delivery gets no receipt event for the next 64 slots, and its attempt has no receipt reference. Its stages still carry the attempt.
-- Duplicate suppression is recognised only while the node is subscribed to the topic.
 - A pending object is linked to its delivery through a table of 1024 entries, and an accepted message to its subscriber through one of 256. An evicted entry leaves the later stages with `not_exposed` references.
 - References of the two families share the process ID, the `cl` ones start with `cl-`.
 
