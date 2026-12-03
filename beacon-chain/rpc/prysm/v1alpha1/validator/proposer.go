@@ -212,6 +212,8 @@ func (vs *Server) BuildBlockParallel(ctx context.Context, sBlk interfaces.Signed
 
 // setPreGloasConsensusFields fills the consensus body fields introduced before Gloas, shared by both build paths.
 func (vs *Server) setPreGloasConsensusFields(ctx context.Context, sBlk interfaces.SignedBeaconBlock, head state.BeaconState) {
+	// Copy the head state as slashing selection modifies this state.
+	head = head.Copy()
 	eth1Data, err := vs.eth1DataMajorityVote(ctx, head)
 	if err != nil {
 		eth1Data = &ethpb.Eth1Data{DepositRoot: params.BeaconConfig().ZeroHash[:], BlockHash: params.BeaconConfig().ZeroHash[:]}
@@ -714,6 +716,11 @@ func (vs *Server) handlePostBlockStateError(ctx context.Context, block interface
 	case errors.Is(err, transition.ErrProcessVoluntaryExitsFailed):
 		log.WithError(err).Warn("Retrying block construction without voluntary exits")
 		block.SetVoluntaryExits([]*ethpb.SignedVoluntaryExit{})
+	case errors.Is(err, transition.ErrProcessPayloadAttestationsFailed):
+		log.WithError(err).Warn("Retrying block construction without payload attestations")
+		if err := block.SetPayloadAttestations([]*ethpb.PayloadAttestation{}); err != nil {
+			return nil, errors.Wrap(err, "could not set payload attestations")
+		}
 	case errors.Is(err, transition.ErrProcessSyncAggregateFailed):
 		log.WithError(err).Warn("Retrying block construction without sync aggregate")
 		emptySig := [96]byte{0xC0}

@@ -15,9 +15,65 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/proto/dbval"
+	"github.com/OffchainLabs/prysm/v7/runtime/logging"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/pkg/errors"
 )
+
+func TestServiceProgressMetrics(t *testing.T) {
+	t.Run("complete", func(t *testing.T) {
+		s := &Service{complete: make(chan struct{})}
+		backfillComplete.Set(0)
+		s.markComplete()
+		require.Equal(t, float64(1), backfillMetric(t, backfillComplete).GetGauge().GetValue())
+	})
+
+	t.Run("target", func(t *testing.T) {
+		target := primitives.Slot(32)
+		sn, err := das.NewSyncNeeds(func() primitives.Slot { return 100 }, nil, &target, 0)
+		require.NoError(t, err)
+		s := &Service{
+			store:          &Store{bs: &dbval.BackfillStatus{LowSlot: 64, OriginSlot: 96}},
+			syncNeeds:      sn,
+			batchSeq:       &batchSequencer{},
+			progressLogger: logging.NewIntervalLogger(log, progressLogInterval),
+		}
+		s.logProgress()
+		require.Equal(t, float64(target), backfillMetric(t, backfillTargetSlot).GetGauge().GetValue())
+	})
+
+	t.Run("imported blocks", func(t *testing.T) {
+		sn, err := das.NewSyncNeeds(func() primitives.Slot { return 110 }, nil, nil, 0)
+		require.NoError(t, err)
+		clock := startup.NewClock(time.Now(), [32]byte{}, startup.WithSlotAsNow(110))
+		signed, err := blocks.NewSignedBeaconBlock(util.NewBeaconBlock())
+		require.NoError(t, err)
+		b1, err := blocks.NewROBlock(signed)
+		require.NoError(t, err)
+		b := batch{begin: 96, end: 100, state: batchImportable, blocks: verifiedROBlocks{b1, b1, b1}}
+		seq := newBatchSequencer(1, 100, 4, sn.Currently)
+		seq.seq[0] = b
+		s := &Service{
+			clock: clock, store: &Store{bs: &dbval.BackfillStatus{LowSlot: 100}},
+			batchSeq: seq,
+			batchImporter: func(context.Context, primitives.Slot, batch, *Store) (*dbval.BackfillStatus, error) {
+				return &dbval.BackfillStatus{}, nil
+			},
+		}
+		before := backfillMetric(t, backfillBlocksImported).GetCounter().GetValue()
+		s.importBatches(t.Context())
+		require.Equal(t, float64(len(b.blocks)), backfillMetric(t, backfillBlocksImported).GetCounter().GetValue()-before)
+
+		seq.seq[0] = b
+		s.batchImporter = func(context.Context, primitives.Slot, batch, *Store) (*dbval.BackfillStatus, error) {
+			return nil, errors.New("import failed")
+		}
+		before = backfillMetric(t, backfillBlocksImported).GetCounter().GetValue()
+		s.importBatches(t.Context())
+		require.Equal(t, float64(0), backfillMetric(t, backfillBlocksImported).GetCounter().GetValue()-before)
+	})
+}
 
 type mockMinimumSlotter struct {
 	min primitives.Slot
@@ -98,6 +154,16 @@ func TestServiceInit(t *testing.T) {
 	for i := remaining; i < remaining+nWorkers; i++ {
 		require.Equal(t, batchEndSequence, todo[i].state)
 	}
+
+	// Check the termination of the service after all batches have been processed.
+	done := make(chan error, 1)
+	go func() { done <- srv.WaitForCompletion() }()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("backfill did not complete after the last batch imported")
+	}
 }
 
 func TestServiceCompletesOnRestartAtPinnedFloor(t *testing.T) {
@@ -127,6 +193,7 @@ func TestServiceCompletesOnRestartAtPinnedFloor(t *testing.T) {
 			srv.workerCfg = &workerCfg{}
 			go srv.Start()
 			require.NoError(t, srv.WaitForCompletion())
+			require.Equal(t, float64(floor), backfillMetric(t, backfillTargetSlot).GetGauge().GetValue())
 		})
 	}
 }
@@ -142,6 +209,61 @@ func testReadN(ctx context.Context, t *testing.T, c chan batch, n int, into []ba
 		}
 	}
 	return into
+}
+
+// TestPrunerWaiterUnblockedOnFastEndgame is a regression test which #17282 describes:
+// Deadlock when waiting for backfill service completion.
+func TestPrunerWaiterUnblockedOnFastEndgame(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	su, err := NewUpdater(ctx, &mockBackfillDB{})
+	require.NoError(t, err)
+
+	// Two workers is the default worker count.
+	const nWorkers, batchSize = 2, 32
+	low := uint64(1 + batchSize*nWorkers) // two batches of history: [33,65) and [1,33)
+	su.bs = &dbval.BackfillStatus{LowSlot: low}
+
+	cw := startup.NewClockSynchronizer()
+	clock := startup.NewClock(time.Now(), [32]byte{}, startup.WithSlotAsNow(primitives.Slot(low)+1))
+	require.NoError(t, cw.SetClock(clock))
+
+	sn, err := das.NewSyncNeeds(clock.CurrentSlot, nil, nil, 0)
+	require.NoError(t, err)
+	p2pt := p2ptest.NewTestP2P(t)
+	pool := newP2PBatchWorkerPool(p2pt, nWorkers, sn.Currently)
+	srv, err := NewService(ctx, su, filesystem.NewEphemeralBlobStorage(t), filesystem.NewEphemeralDataColumnStorage(t),
+		cw, p2pt, &mockAssigner{}, WithBatchSize(batchSize), WithWorkerCount(nWorkers), WithEnableBackfill(true),
+		WithSyncNeedsWaiter(func() (das.SyncNeeds, error) { return sn, nil }))
+	require.NoError(t, err)
+
+	srv.pool = pool
+	srv.workerCfg = &workerCfg{clock: clock, currentNeeds: sn.Currently}
+	srv.batchImporter = func(context.Context, primitives.Slot, batch, *Store) (*dbval.BackfillStatus, error) {
+		return &dbval.BackfillStatus{}, nil
+	}
+
+	go srv.Start()
+
+	// finished builds the [begin, end) batch as a worker returns it.
+	finished := func(begin, end primitives.Slot) batch {
+		blk, _ := util.GenerateTestDenebBlockWithSidecar(t, [32]byte{}, begin, 0)
+		return batch{begin: begin, end: end, state: batchImportable, seq: 10, blocks: verifiedROBlocks{blk}}
+	}
+
+	// Deliver the lower batch first.
+	pool.fromRouter <- finished(1, 33)
+	pool.fromRouter <- finished(33, 65)
+
+	// Block on WaitForCompletion exactly as the pruner does.
+	done := make(chan error, 1)
+	go func() { done <- srv.WaitForCompletion() }()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("WaitForCompletion did not return after backfill ran out of work; the pruner would wait forever")
+	}
 }
 
 func TestDefaultBatchImporter(t *testing.T) {

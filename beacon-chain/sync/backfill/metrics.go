@@ -9,6 +9,34 @@ import (
 )
 
 var (
+	backfillLowSlot = promauto.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "backfill_low_slot",
+			Help: "Lowest slot imported by backfill.",
+		},
+	)
+	backfillOriginSlot = promauto.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "backfill_origin_slot",
+			Help: "Slot backfill started from (the sync origin).",
+		},
+	)
+	backfillTargetSlot = promauto.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "backfill_target_slot",
+			Help: "Lowest slot backfill must reach.",
+		},
+	)
+	backfillBlocksImported = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "backfill_blocks_imported_total",
+		Help: "Blocks imported by backfill.",
+	})
+	backfillComplete = promauto.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "backfill_complete",
+			Help: "Whether backfill has marked itself complete (also set when backfill stops on a fatal error).",
+		},
+	)
 	oldestBatch = promauto.NewGauge(
 		prometheus.GaugeOpts{
 			Name: "backfill_earliest_wip_slot",
@@ -121,6 +149,32 @@ var (
 			Name:    "backfill_batch_columns_verify_ms",
 			Help:    "DataColumnSidecars verification time, in ms.",
 			Buckets: []float64{3, 5, 10, 20, 100, 200},
+		},
+	)
+
+	envelopeDownloadCount = promauto.NewCounter(
+		prometheus.CounterOpts{
+			Name: "backfill_envelopes_download_count",
+			Help: "Number of SignedExecutionPayloadEnvelope values downloaded from peers for backfill.",
+		},
+	)
+	envelopeVerifiedCount = promauto.NewCounter(
+		prometheus.CounterOpts{
+			Name: "backfill_envelopes_verified_count",
+			Help: "Number of backfilled execution payload envelopes that passed full verification.",
+		},
+	)
+	envelopeSlotsSkipped = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "backfill_envelope_slots_skipped",
+			Help: "Number of slots whose execution payload envelope was skipped during backfill, by reason.",
+		},
+		[]string{"reason"},
+	)
+	envelopeConflictsKept = promauto.NewCounter(
+		prometheus.CounterOpts{
+			Name: "backfill_envelope_conflicts_kept",
+			Help: "Number of backfilled envelopes dropped because a conflicting envelope was already stored.",
 		},
 	)
 )

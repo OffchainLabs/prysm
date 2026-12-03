@@ -121,7 +121,13 @@ func WithVerifierWaiter(viw InitializerWaiter) ServiceOption {
 func WithSyncNeedsWaiter(f func() (das.SyncNeeds, error)) ServiceOption {
 	return func(s *Service) error {
 		if f != nil {
-			s.syncNeedsWaiter = f
+			s.syncNeedsWaiter = func() (das.SyncNeeds, error) {
+				needs, err := f()
+				if err == nil {
+					backfillTargetSlot.Set(float64(needs.Currently().Block.Begin))
+				}
+				return needs, err
+			}
 		}
 		return nil
 	}
@@ -156,10 +162,6 @@ func NewService(ctx context.Context, su *Store, bStore *filesystem.BlobStorage, 
 func (s *Service) updateComplete() bool {
 	b, err := s.pool.complete()
 	if err != nil {
-		if errors.Is(err, errEndSequence) {
-			log.WithField("backfillSlot", b.begin).Info("Backfill is complete")
-			return true
-		}
 		log.WithError(err).Error("Service received unhandled error from worker pool")
 		return true
 	}
@@ -181,11 +183,18 @@ func (s *Service) importBatches(ctx context.Context) {
 		_, err := s.batchImporter(ctx, current, ib, s.store)
 		if err != nil {
 			log.WithError(err).WithFields(ib.logFields()).Debug("Backfill batch failed to import")
-			s.batchSeq.update(ib.withError(err))
+			failed := ib.withError(err)
+			s.batchSeq.update(failed)
+
+			low := primitives.Slot(s.store.status().LowSlot)
+			if errors.Is(err, errChainBroken) && ib.end < low {
+				s.batchSeq.widen(failed, low)
+			}
 			// If a batch fails, the subsequent batches are no longer considered importable.
 			break
 		}
 		// Calling update with state=batchImportComplete will advance the batch list.
+		backfillBlocksImported.Add(float64(len(ib.blocks)))
 		s.batchSeq.update(ib.withState(batchImportComplete))
 		imported += 1
 		log.WithFields(ib.logFields()).WithField("batchesRemaining", s.batchSeq.numTodo()).Debug("Imported batch")
@@ -202,6 +211,7 @@ func (s *Service) importBatches(ctx context.Context) {
 func (s *Service) logProgress() {
 	status := s.store.status()
 	target := s.syncNeeds.Currently().Block.Begin
+	backfillTargetSlot.Set(float64(target))
 	lowest := primitives.Slot(status.LowSlot)
 	origin := primitives.Slot(status.OriginSlot)
 
@@ -236,7 +246,7 @@ func (s *Service) defaultBatchImporter(ctx context.Context, current primitives.S
 	}
 
 	checker := newCheckMultiplexer(s.syncNeeds.Currently(), b)
-	return su.fillBack(ctx, current, b.blocks, checker)
+	return su.fillBack(ctx, current, b.blocks, checker, b.envelopes)
 }
 
 func (s *Service) scheduleTodos() {
@@ -353,6 +363,15 @@ func (s *Service) Start() {
 		if ctx.Err() != nil {
 			return
 		}
+
+		if s.batchSeq.allEnded() {
+			log.WithField("lowestBackfilledSlot", s.store.status().LowSlot).
+				WithField("targetSlot", s.syncNeeds.Currently().Block.Begin).
+				Info("Backfill is complete")
+			s.markComplete()
+			return
+		}
+
 		if s.updateComplete() {
 			s.markComplete()
 			return
@@ -396,6 +415,7 @@ func newDataColumnVerifierFromInitializer(ini *verification.Initializer) verific
 }
 
 func (s *Service) markComplete() {
+	backfillComplete.Set(1)
 	close(s.complete)
 	log.Info("Marked as complete")
 }
