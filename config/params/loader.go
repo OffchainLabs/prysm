@@ -60,6 +60,19 @@ func reconcileSlotDuration(conf *BeaconChainConfig, hasSecondsPerSlot, hasSlotDu
 	return nil
 }
 
+// validateCommitteeCountCap checks that X_MAX_COMMITTEE_COUNT_PER_SLOT is between 1 and MAX_COMMITTEES_PER_SLOT_PQ, the
+// number of bits of the committee bits of a PQ attestation.
+func validateCommitteeCountCap(conf *BeaconChainConfig) error {
+	if 1 <= conf.XMaxCommitteeCountPerSlot && conf.XMaxCommitteeCountPerSlot <= conf.MaxCommitteesPerSlotPQ {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"X_MAX_COMMITTEE_COUNT_PER_SLOT is %d: it must be between 1 and MAX_COMMITTEES_PER_SLOT_PQ (%d)",
+		conf.XMaxCommitteeCountPerSlot, conf.MaxCommitteesPerSlotPQ,
+	)
+}
+
 func UnmarshalConfig(yamlFile []byte, conf *BeaconChainConfig) (*BeaconChainConfig, error) {
 	// To track if config name is defined inside config file.
 	hasConfigName := false
@@ -109,6 +122,9 @@ func UnmarshalConfig(yamlFile []byte, conf *BeaconChainConfig) (*BeaconChainConf
 	}
 	if err := reconcileSlotDuration(conf, hasSecondsPerSlot, hasSlotDurationMs); err != nil {
 		return nil, err
+	}
+	if err := validateCommitteeCountCap(conf); err != nil {
+		return nil, fmt.Errorf("validate the committee count cap: %w", err)
 	}
 	// recompute SqrRootSlotsPerEpoch constant to handle non-standard values of SlotsPerEpoch
 	conf.SqrRootSlotsPerEpoch = primitives.Slot(math.IntegerSquareRoot(uint64(conf.SlotsPerEpoch)))
@@ -304,6 +320,7 @@ func ConfigToYaml(cfg *BeaconChainConfig) []byte {
 		fmt.Sprintf("AGGREGATION_CUTOFF_BPS: %d", cfg.AggregationCutoffBPS),
 		fmt.Sprintf("AGGREGATE_DUE_BPS_PQ: %d", cfg.AggregateDueBPSPQ),
 		fmt.Sprintf("AGGREGATOR_DELAY_BPS: %d", cfg.AggregatorDelayBPS),
+		fmt.Sprintf("X_MAX_COMMITTEE_COUNT_PER_SLOT: %d", cfg.XMaxCommitteeCountPerSlot),
 		fmt.Sprintf("SYNC_MESSAGE_DUE_BPS_GLOAS: %d", cfg.SyncMessageDueBPSGloas),
 		fmt.Sprintf("CONTRIBUTION_DUE_BPS_GLOAS: %d", cfg.ContributionDueBPSGloas),
 		fmt.Sprintf("PAYLOAD_ATTESTATION_DUE_BPS: %d", cfg.PayloadAttestationDueBPS),

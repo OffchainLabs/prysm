@@ -991,3 +991,52 @@ func TestInitializeProposerLookahead_RegressionTest(t *testing.T) {
 		}
 	}
 }
+
+func TestSlotCommitteeCountAtEpoch(t *testing.T) {
+	const pqForkEpoch = primitives.Epoch(10)
+
+	params.SetupTestConfigCleanup(t)
+	cfg := params.MainnetConfig().Copy()
+	cfg.PQForkEpoch = pqForkEpoch
+	cfg.HezeForkEpoch = cfg.FarFutureEpoch
+	cfg.XMaxCommitteeCountPerSlot = 8
+	params.OverrideBeaconConfig(cfg)
+
+	tests := []struct {
+		name                 string
+		activeValidatorCount uint64
+		epoch                primitives.Epoch
+		want                 uint64
+	}{
+		{
+			name:                 "before the PQ fork, capped by MAX_COMMITTEES_PER_SLOT",
+			activeValidatorCount: 1 << 20,
+			epoch:                pqForkEpoch - 1,
+			want:                 cfg.MaxCommitteesPerSlot,
+		},
+		{
+			name:                 "PQ fork, capped by X_MAX_COMMITTEE_COUNT_PER_SLOT",
+			activeValidatorCount: 65_536,
+			epoch:                pqForkEpoch,
+			want:                 8,
+		},
+		{
+			name:                 "PQ fork, below the cap",
+			activeValidatorCount: 8_192,
+			epoch:                pqForkEpoch,
+			want:                 2,
+		},
+		{
+			name:                 "PQ fork, at least one committee",
+			activeValidatorCount: 100,
+			epoch:                pqForkEpoch,
+			want:                 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, helpers.SlotCommitteeCountAtEpoch(tt.activeValidatorCount, tt.epoch))
+		})
+	}
+}

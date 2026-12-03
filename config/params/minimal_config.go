@@ -113,6 +113,7 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.PQForkVersion = []byte{0xe0, 0, 0, 1}
 	minimalConfig.PQForkEpoch = minimalConfig.FarFutureEpoch
 	minimalConfig.MaxCommitteesPerSlotPQ = 4
+	minimalConfig.XMaxCommitteeCountPerSlot = 4
 	minimalConfig.PreregistrationsLimit = 64
 	minimalConfig.PreregistrationExpirySlots = 64
 	minimalConfig.MaxSignedAggregateAndProofSizePQ = 1052158

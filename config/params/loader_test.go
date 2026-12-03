@@ -529,6 +529,59 @@ func TestUnmarshalConfig_SlotDurationReconciliation(t *testing.T) {
 	}
 }
 
+func TestUnmarshalConfig_CommitteeCountCap(t *testing.T) {
+	tests := []struct {
+		name         string
+		yaml         string
+		want         uint64
+		wantErrParts string
+	}{
+		{
+			name: "absent, mainnet default",
+			yaml: "PRESET_BASE: 'mainnet'\n",
+			want: 16,
+		},
+		{
+			name: "absent, minimal default",
+			yaml: "PRESET_BASE: 'minimal'\n",
+			want: 4,
+		},
+		{
+			name: "lowered",
+			yaml: "PRESET_BASE: 'mainnet'\nX_MAX_COMMITTEE_COUNT_PER_SLOT: 3\n",
+			want: 3,
+		},
+		{
+			name: "equal to MAX_COMMITTEES_PER_SLOT_PQ",
+			yaml: "PRESET_BASE: 'mainnet'\nX_MAX_COMMITTEE_COUNT_PER_SLOT: 16\n",
+			want: 16,
+		},
+		{
+			name:         "zero",
+			yaml:         "PRESET_BASE: 'mainnet'\nX_MAX_COMMITTEE_COUNT_PER_SLOT: 0\n",
+			wantErrParts: "X_MAX_COMMITTEE_COUNT_PER_SLOT is 0",
+		},
+		{
+			name:         "above MAX_COMMITTEES_PER_SLOT_PQ",
+			yaml:         "PRESET_BASE: 'mainnet'\nX_MAX_COMMITTEE_COUNT_PER_SLOT: 17\n",
+			wantErrParts: "X_MAX_COMMITTEE_COUNT_PER_SLOT is 17",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := params.UnmarshalConfig([]byte(tt.yaml), nil)
+			if tt.wantErrParts != "" {
+				require.ErrorContains(t, tt.wantErrParts, err)
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, tt.want, cfg.XMaxCommitteeCountPerSlot)
+		})
+	}
+}
+
 func TestConfigToYaml_SlotDuration(t *testing.T) {
 	t.Run("whole seconds emit both keys and round-trip", func(t *testing.T) {
 		cfg := params.MainnetConfig().Copy()

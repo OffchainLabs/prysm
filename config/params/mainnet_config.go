@@ -382,6 +382,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	BuilderPaymentThresholdDenominator:            10,
 	MaxRequestPayloads:                            128,
 	MaxCommitteesPerSlotPQ:                        16,
+	XMaxCommitteeCountPerSlot:                     16,
 	MinAttestationInclusionDelayPQ:                2,
 	MaxStarkProofSize:                             1 << 20,
 	MaxAttestationsPQ:                             16,
