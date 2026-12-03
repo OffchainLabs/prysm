@@ -31,7 +31,7 @@ const (
 	treeCacheTopSize      = 4_096            // Top tree in a leanXMSS tree cache.
 	treeCacheBottomSize   = 5_300            // One bottom tree in a leanXMSS tree cache.
 	maxTreeCacheBottoms   = 8                // Bottom trees in the tree cache of a key on disk. leanVM caches 8 per key by default.
-	maxXMSSCacheRecords   = 10_000           // Records of the published tree cache: one per devnet-0 genesis key.
+	maxXMSSCacheRecords   = 1 << 20          // Records of the published tree cache, one per genesis validator. pq-devnet-2 has 65,536.
 	xmssCacheHTTPTimeout  = 30 * time.Second // Download of one record of the published tree cache.
 	xmssCacheFetchWorkers = 16               // Keys whose trees are read from the tree caches at once.
 	xmssCacheTagSize      = sha256.Size      // Authentication tag of a tree cache on disk.

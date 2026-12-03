@@ -106,6 +106,19 @@ func TestIndexPublishedKeys(t *testing.T) {
 		require.Equal(t, 0, len(keys))
 	})
 
+	t.Run("indexes the validators of a large registry", func(t *testing.T) {
+		pubkeys := make([][fieldparams.XMSSPubkeyLength]byte, 65_536)
+		for i := range pubkeys {
+			// A public parameter of its own: the last bytes of the public key.
+			pubkeys[i][xmssPubkeySize-2], pubkeys[i][xmssPubkeySize-1] = byte(i>>8), byte(i)
+		}
+
+		pubkeys[len(pubkeys)-1] = zero
+		keys := indexPublishedKeys(pubkeys)
+		require.Equal(t, len(pubkeys), len(keys))
+		require.Equal(t, uint32(len(pubkeys)-1), keys[param].index)
+	})
+
 	t.Run("leaves out the validators without a record", func(t *testing.T) {
 		pubkeys := make([][fieldparams.XMSSPubkeyLength]byte, maxXMSSCacheRecords+1)
 		pubkeys[maxXMSSCacheRecords] = zero
@@ -176,6 +189,10 @@ func TestXMSSCacheSource(t *testing.T) {
 		require.DeepEqual(t, record, got)
 
 		_, err = source.Record(t.Context(), 2)
+		require.ErrorContains(t, "status 416", err)
+
+		// Beyond the end of the tree cache, but below the bound on its size: the server is asked.
+		_, err = source.Record(t.Context(), 65_535)
 		require.ErrorContains(t, "status 416", err)
 
 		_, err = source.Record(t.Context(), maxXMSSCacheRecords)
