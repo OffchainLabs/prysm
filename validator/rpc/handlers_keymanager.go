@@ -642,6 +642,11 @@ func (s *Server) SetFeeRecipientByPubkey(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	feeRecipient := common.BytesToAddress(ethAddress)
+	// The keymanager API does not allow the 0x00 fee recipient address to be set.
+	if feeRecipient == (common.Address{}) {
+		httputil.HandleError(w, "Cannot set the zero fee recipient address", http.StatusBadRequest)
+		return
+	}
 	if err := s.validatorService.UpdateProposerSettings(ctx, func(settings *proposer.Settings) (*proposer.Settings, error) {
 		if settings == nil {
 			// API-created settings carry no v1 content: v2 once gloas is scheduled.
