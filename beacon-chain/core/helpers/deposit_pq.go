@@ -24,7 +24,7 @@ func IsLegacyPubkey(pubkey []byte) bool {
 // Spec: compute_deposit_pubkey, returned in the padded form the state holds
 func DepositPubkeyPQ(pubkey []byte) [fieldparams.BLSPubkeyLength]byte {
 	if IsLegacyPubkey(pubkey) {
-		derived := hash.Hash(append(bytes.Clone(pubkey), legacyXMSSPubkeyDomain))
+		derived := hash.Keccak256(append(bytes.Clone(pubkey), legacyXMSSPubkeyDomain))
 		return stateutil.PadXMSSPubkey(derived[:])
 	}
 	return bytesutil.ToBytes48(pubkey)
@@ -32,5 +32,5 @@ func DepositPubkeyPQ(pubkey []byte) [fieldparams.BLSPubkeyLength]byte {
 
 // Spec: compute_legacy_vrf_root
 func LegacyVRFRoot(pubkey []byte) [32]byte {
-	return hash.Hash(append(bytes.Clone(pubkey), legacyVRFRootDomain))
+	return hash.Keccak256(append(bytes.Clone(pubkey), legacyVRFRootDomain))
 }
