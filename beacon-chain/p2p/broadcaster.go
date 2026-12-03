@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/hash"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
@@ -701,8 +703,10 @@ func (s *Service) broadcastObject(ctx context.Context, obj ssz.Marshaler, topic 
 
 	span.SetAttributes(trace.StringAttribute("topic", topic))
 
+	publication := cltel.Claim(ctx, topic)
 	data, fullTopic, err := s.encodeGossipMessage(obj, topic)
 	if err != nil {
+		publication.Done(ctx, err, false)
 		tracing.AnnotateError(span, err)
 		return err
 	}
@@ -715,7 +719,12 @@ func (s *Service) broadcastObject(ctx context.Context, obj ssz.Marshaler, topic 
 		span = trace.AddMessageSendEvent(span, iid, messageLen /*uncompressed*/, messageLen /*compressed*/)
 	}
 
-	if err := s.PublishToTopic(ctx, fullTopic, data); err != nil {
+	// Read on both sides of the call, the validator of a subscribed topic runs inside every publish that gossipsub does not drop.
+	subscribed := publication != nil && slices.Contains(s.pubsub.GetTopics(), fullTopic)
+	publication.Encoded(fullTopic)
+	err = s.PublishToTopic(ctx, fullTopic, data)
+	publication.Done(ctx, err, subscribed && slices.Contains(s.pubsub.GetTopics(), fullTopic))
+	if err != nil {
 		err := errors.Wrap(err, "could not publish message")
 		tracing.AnnotateError(span, err)
 		return err

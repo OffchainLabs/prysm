@@ -113,6 +113,7 @@ go_library(
         "//genesis:go_default_library",
         "//io/logs:go_default_library",
         "//math:go_default_library",
+        "//monitoring/telemetry/cl:go_default_library",
         "//monitoring/telemetry/pq:go_default_library",
         "//monitoring/tracing:go_default_library",
         "//monitoring/tracing/trace:go_default_library",

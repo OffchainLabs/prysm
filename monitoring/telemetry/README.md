@@ -1,7 +1,7 @@
 # Telemetry events
 
 The beacon node can export measurement events as OpenTelemetry log records, following the
-[eth.telemetry 0.5 contract](https://github.com/ethDreamer/pq-measurement-spec). Only the `pq` event family is defined.
+[eth.telemetry 0.5 contract](https://github.com/ethDreamer/pq-measurement-spec). Two event families are defined: `pq` for aggregates, proofs and duties, and `cl` for signed beacon blocks and signed execution payload envelopes.
 
 ## Enabling
 
@@ -10,7 +10,7 @@ export OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://otel-collector:4317
 export OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=grpc
 export OTEL_RESOURCE_ATTRIBUTES=eth.node.id=prysm-geth-1
 export OTEL_SERVICE_NAME=prysm-bn
-beacon-chain --telemetry-events=pq ...
+beacon-chain --telemetry-events=pq,cl ...
 ```
 
 - `--telemetry-events` takes a comma-separated list without spaces. An empty value, an unknown family or a repeated flag stops the node at startup.
@@ -20,7 +20,7 @@ beacon-chain --telemetry-events=pq ...
 - The flag does not turn on tracing, log export, subnet subscriptions or the `--pq-measurement` experiments, and those experiments emit no events.
 - The validator client emits nothing. Proving, merging, validation and publishing all run in the beacon node.
 
-## Events
+## PQ events
 
 | Event | Where it is emitted |
 | --- | --- |
@@ -35,13 +35,49 @@ beacon-chain --telemetry-events=pq ...
 
 Validation runs inline in the gossipsub validator callback, so `submitted` and `admission` are `not_applicable` on a processing summary. The exception is the pending queue for an aggregate whose block is unknown: that attempt carries `submitted` and an `accepted` or `rejected` admission, and the reprocessing is a new attempt on the same receipt.
 
-## Known gaps
+## Known gaps of the PQ events
 
 - An aggregation duty or a proposal whose validator client never submits stays without a `pq.duty_completed`. The node cannot tell a missed duty from one served by another node.
 - An aggregate built for a validator client that did not register the duty, through the gRPC `GetAggregateAndProofPQ` call or an unregistered REST request, has no duty and so no operation events.
 - A publish that gossipsub drops as already delivered is recognised only while the node is subscribed to the topic.
 - Messages dropped before the aggregate validator runs, for a wrong fork digest or before chain start, have no receipt event.
 - `committee.state_root`, proof parameters and prover queue counters are not exposed. The effective prover thread count is known only with `--pq-prover-threads`.
+
+## CL events
+
+The `cl` family has its own context and shares the process-wide `event_seq` with `pq`.
+
+| Event | Where it is emitted |
+| --- | --- |
+| `eth.cl.context` | Once, when the genesis time is known. Its `coverage` declares every hook below per object kind. |
+| `eth.cl.object_received` | The first gossip delivery of a message ID, at the gossipsub validator callback and before decoding. |
+| `eth.cl.object_processed` | Every validation attempt of a gossip delivery, and every revalidation of a block taken out of the pending block store. |
+| `eth.cl.object_publication` | Every broadcast of a block or an envelope through the p2p service: a validator API submission, or the rebroadcast of an object that came out of a pending store. |
+| `eth.cl.object_stage` | Block import, envelope import, the envelope data availability decision and every `engine_newPayload` call for an envelope. |
+
+How the contract maps onto this node:
+
+- Validation runs inline in the gossipsub validator callback, so `submitted` is `not_applicable` and `admission` is `not_applicable` on every attempt.
+- A block whose parent block or parent payload is unknown, and an envelope whose block is unknown, close as `deferred` with `unknown_parent` when the pending store keeps them. A pending store that has no room closes the attempt as `dropped` with `queue_full`.
+- A pending block is validated again when its parent arrives, which is a new attempt on the same receipt with decode points `not_applicable`. A pending envelope is imported without another validation, so its stages point at the deferred attempt.
+- A duplicate closes as `ignored` with `duplicate`, any other ignore as `ignored` with `other`. A validation whose context ran out closes as `error` with `timeout`.
+- The publication role is `originator` only when the submitted block has the root of a block this node built, or the envelope the slot, execution block hash, beacon block root and builder index of one it built. Any other submission is `api_submission` and a rebroadcast is `republication`, both with an unknown origin.
+- A publish that returns without error is `accepted`, which does not prove that a peer was sent the message. Gossipsub reports no recipient count, so `accepted_zero_recipients` is never used. It is `duplicate_suppressed` when gossipsub did not run the topic validator inside the call.
+- The execution stage reports the status the engine returned, `VALID`, `INVALID`, `INVALID_BLOCK_HASH`, `SYNCING` or `ACCEPTED`, read before the node folds the last two into one error. A call that gets no status is `error` with `timeout` or `rpc_error`.
+- A stage carries the receipt and attempt of the delivery that led to it. Work the node started itself has `not_applicable` references, and work whose delivery is not known has `not_exposed`.
+- Blocks report import only. Data availability and execution stages belong to envelopes. An envelope older than the column retention period is not checked for availability and reports no such stage.
+- A processing summary closes when the validation returns. One still open two slots after it started closes as `pending` with cause `expired`, the validation is not interrupted and its later stages keep the attempt reference. A broadcast runs under a two slot context, so a publication closes at its return.
+- The family needs the Gloas fork at genesis. On any other network it logs a warning and exports nothing.
+
+Known gaps:
+
+- Receipts cover gossip only. Blocks and envelopes that arrive by RPC, through initial sync or through the REST API have no receipt and no attempt, their stages carry `not_exposed` references.
+- `signed_envelope_root` is never computed. A block rejected before its root is computed has `beacon_block_root` `not_exposed`.
+- A publication that failed or was suppressed has no message ID.
+- The node tracks 4096 message IDs over 64 slots. Past that a delivery gets no receipt event for the next 64 slots, and its attempt has no receipt reference. Its stages still carry the attempt.
+- Duplicate suppression is recognised only while the node is subscribed to the topic.
+- A pending object is linked to its delivery through a table of 1024 entries, and an accepted message to its subscriber through one of 256. An evicted entry leaves the later stages with `not_exposed` references.
+- References of the two families share the process ID, the `cl` ones start with `cl-`.
 
 ## Exporter health
 
@@ -54,7 +90,7 @@ These counters are on the beacon node's Prometheus endpoint and follow the contr
 | `telemetry_export_errors_total` | Failed export calls. | `pq_measurement_export_errors_total` |
 | `telemetry_events_exported_total{event}` | Records the collector acknowledged. Storage behind it is not confirmed. | `pq_measurement_export_unconfirmed_total{event}` |
 | `telemetry_events_export_failed_total{event}` | Records in a failed call. The same records are in the dropped counter with `export_failed`, never add the two. | none |
-| `telemetry_summary_evictions_total{family,kind}` | Retained state evicted before its event, not records. Kinds: `summary` (a held or deferred aggregate), `receipt` (first-receipt lookup), `redelivery` (a message delivered again after its lookup was evicted, which gets no events), `traffic` (windows) and `duty`. | `pq_measurement_summary_evictions_total` |
+| `telemetry_summary_evictions_total{family,kind}` | Retained state evicted before its event, not records. Kinds: `summary` (a held or deferred aggregate), `receipt` (first-receipt lookup), `redelivery` (a message delivered again after its lookup was evicted, which gets no events), `traffic` (windows), `duty`, and for the `cl` family `receipt` (a delivery past the tracking limit) and `correlation` (a pending object's link to its delivery). | `pq_measurement_summary_evictions_total` |
 
 One export call is one call of the SDK exporter with one batch, which goes out as one OTLP request. The exporter retries a request the collector did not answer inside that call, those attempts are not counted.
 
@@ -64,4 +100,4 @@ The collector's answer is read from the response itself on both transports, by a
 - A count outside the request, a body that cannot be decoded, an error status or a timeout is one failed call. Its records count as dropped with `export_failed`.
 - A response names no records. When a rejected request held one event name the drops are counted under it, otherwise under `event="unknown"`, and so are the records it did acknowledge.
 
-Events wait in a queue of 8192 and are exported in batches of at most 512, once a second. A full queue drops the new event, the caller never waits. A shutdown drains the queue for at most five seconds. The records of a failed call are not sent again, except for `pq.context`, which stays in the next batches with the same sequence number until a collector answers. It counts as dropped only if it is still unsent at shutdown. A context the collector rejected in a partial response is not sent again.
+Events wait in a queue of 8192 and are exported in batches of at most 512, once a second. A full queue drops the new event, the caller never waits. A shutdown drains the queue for at most five seconds. The records of a failed call are not sent again, except for a context record, `pq.context` or `eth.cl.context`, which stays in the next batches with the same sequence number until a collector answers. It counts as dropped only if it is still unsent at shutdown. A context the collector rejected in a partial response is not sent again.

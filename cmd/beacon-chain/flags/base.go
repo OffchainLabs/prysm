@@ -376,7 +376,7 @@ var (
 	}
 	TelemetryEvents = &cli.StringFlag{
 		Name: "telemetry-events",
-		Usage: "Comma-separated measurement event families to export as OpenTelemetry log records, without spaces. Only pq is defined. " +
+		Usage: "Comma-separated measurement event families to export as OpenTelemetry log records, without spaces. pq and cl are defined. " +
 			"The exporter is configured with the standard OTEL_EXPORTER_OTLP_LOGS_* variables, over grpc by default or http/protobuf, " +
 			"and OTEL_RESOURCE_ATTRIBUTES must set eth.node.id.",
 	}

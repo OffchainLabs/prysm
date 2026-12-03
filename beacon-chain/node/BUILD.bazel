@@ -72,6 +72,7 @@ go_library(
         "//io/file:go_default_library",
         "//monitoring/prometheus:go_default_library",
         "//monitoring/telemetry:go_default_library",
+        "//monitoring/telemetry/cl:go_default_library",
         "//monitoring/telemetry/pq:go_default_library",
         "//monitoring/tracing:go_default_library",
         "//runtime:go_default_library",

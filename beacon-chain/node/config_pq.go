@@ -16,6 +16,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/cmd/beacon-chain/flags"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/monitoring/telemetry"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/pkg/errors"
@@ -123,7 +124,18 @@ func (s *telemetryService) Start() {
 			ProverRevision:         pq.ProverRevision(),
 			EffectiveProverThreads: s.proverThreads,
 		})
-		log.WithField("nodeId", s.emitter.NodeID()).Info("Exporting PQ telemetry events")
+		// The cl contract covers split envelopes only, a block that embeds its payload has stages it cannot carry.
+		if params.BeaconConfig().GloasForkEpoch == 0 {
+			cltel.Start(s.emitter, cltel.Context{
+				GenesisValidatorsRoot: clock.GenesisValidatorsRoot(),
+				GenesisTime:           clock.GenesisTime(),
+				SlotDuration:          params.BeaconConfig().SlotDuration(),
+				ClientCommit:          version.GitCommit(),
+			})
+		} else if s.emitter.Enabled(telemetry.FamilyCL) {
+			log.Warn("The cl telemetry events need the Gloas fork at genesis, none are exported")
+		}
+		log.WithField("nodeId", s.emitter.NodeID()).Info("Exporting telemetry events")
 	})
 }
 
@@ -132,6 +144,7 @@ func (s *telemetryService) Stop() error {
 	s.cancel()
 	s.started.Wait()
 	pqtel.Stop()
+	cltel.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
 	defer cancel()
 	return s.emitter.Shutdown(ctx)

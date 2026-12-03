@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -58,6 +59,11 @@ func (vs *Server) buildBlockPQ(ctx context.Context, sBlk interfaces.SignedBeacon
 		return nil, status.Errorf(codes.Internal, "Could not compute state root: %v", err)
 	}
 	sBlk.SetStateRoot(sr)
+	if cltel.Enabled() {
+		if root, err := sBlk.Block().HashTreeRoot(); err == nil {
+			cltel.Built(cltel.Block(sBlk.Block().Slot(), sBlk.Block().ProposerIndex(), root))
+		}
+	}
 	if err := vs.storeExecutionPayloadEnvelopePQ(sBlk, local); err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not build execution payload envelope: %v", err)
 	}

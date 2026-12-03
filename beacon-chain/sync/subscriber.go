@@ -22,6 +22,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
@@ -448,6 +449,7 @@ func (s *Service) subscribeWithBase(topic string, validator wrappedVal, handle s
 
 	s.subHandler.addTopic(sub.Topic(), sub)
 
+	clKind := cltel.KindOfTopic(topic)
 	// Pipeline decodes the incoming subscription data, runs the validation, and handles the
 	// message.
 	pipeline := func(msg *pubsub.Message) {
@@ -475,6 +477,7 @@ func (s *Service) subscribeWithBase(topic string, validator wrappedVal, handle s
 			return
 		}
 
+		ctx = cltel.Accepted(ctx, clKind, topic, msg.ID)
 		if err := handle(ctx, msg.ValidatorData.(proto.Message)); err != nil {
 			tracing.AnnotateError(span, err)
 			log.WithError(err).Error("Could not handle p2p pubsub")
@@ -514,15 +517,21 @@ func (s *Service) subscribeWithBase(topic string, validator wrappedVal, handle s
 // Wrap the pubsub validator with a metric monitoring function. This function increments the
 // appropriate counter if the particular message fails to validate.
 func (s *Service) wrapAndReportValidation(topic string, v wrappedVal) (string, pubsub.ValidatorEx) {
+	clKind := cltel.KindOfTopic(topic)
 	return topic, func(ctx context.Context, pid peer.ID, msg *pubsub.Message) (res pubsub.ValidationResult) {
 		defer messagehandler.HandlePanic(ctx, msg)
 		// Default: ignore any message that panics.
 		res = pubsub.ValidationIgnore // nolint:wastedassign
 		ctx, cancel := context.WithTimeout(ctx, pubsubMessageTimeout)
 		defer cancel()
-		if pqtel.Enabled() && pid == s.cfg.p2p.PeerID() {
+		var attempt *cltel.Attempt
+		if (pqtel.Enabled() || cltel.Enabled()) && pid == s.cfg.p2p.PeerID() {
 			// Gossipsub validates a local publish inside the publish call, which is where the message ID is known.
 			pqtel.PublishValidated(msg.Data, msg.ID)
+			cltel.PublishValidated(msg.Data, msg.ID)
+		} else if clKind != "" {
+			attempt = cltel.Receive(clKind, topic, msg.ID)
+			defer func() { attempt.End(pqValidationOutcome(res), ctx.Err()) }()
 		}
 		messageReceivedCounter.WithLabelValues(topic).Inc()
 		if msg.Topic == nil {
@@ -553,7 +562,8 @@ func (s *Service) wrapAndReportValidation(topic string, v wrappedVal) (string, p
 			}
 		}
 		ctx, receipt := timing.WithReceipt(ctx)
-		b, err := v(ctx, pid, msg)
+		b, err := v(cltel.WithAttempt(ctx, attempt), pid, msg)
+		attempt.Returned()
 		// We do not penalize peers if we are hitting pubsub timeouts
 		// trying to process those messages.
 		if b == pubsub.ValidationReject && ctx.Err() != nil {

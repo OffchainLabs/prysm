@@ -1,3 +1,3 @@
 ### Added
 
-- Added the `--telemetry-events=pq` beacon node flag, which exports PQ measurement events as OpenTelemetry log records.
+- Added the `--telemetry-events` beacon node flag, which exports the `pq` and `cl` measurement event families as OpenTelemetry log records.

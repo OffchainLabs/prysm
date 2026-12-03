@@ -8,9 +8,12 @@ import (
 
 const FlagName = "telemetry-events"
 
-const FamilyPQ = "pq"
+const (
+	FamilyPQ = "pq"
+	FamilyCL = "cl"
+)
 
-var registeredFamilies = map[string]bool{FamilyPQ: true}
+var registeredFamilies = map[string]bool{FamilyPQ: true, FamilyCL: true}
 
 // pq.validation_batch is left out, this node verifies every aggregate by its own call.
 var familyEvents = map[string][]string{
@@ -24,6 +27,13 @@ var familyEvents = map[string][]string{
 		"pq.duty_scheduled",
 		"pq.duty_completed",
 		"pq.aggregate_traffic",
+	},
+	FamilyCL: {
+		"eth.cl.context",
+		"eth.cl.object_publication",
+		"eth.cl.object_received",
+		"eth.cl.object_processed",
+		"eth.cl.object_stage",
 	},
 }
 

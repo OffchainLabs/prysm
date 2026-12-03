@@ -24,6 +24,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
@@ -508,7 +509,7 @@ func (vs *Server) broadcastReceiveBlock(ctx context.Context, wg *sync.WaitGroup,
 		Data: &blockfeed.ReceivedBlockData{SignedBlock: block},
 	})
 
-	if err := vs.BlockReceiver.ReceiveBlock(ctx, block, root, nil); err != nil {
+	if err := vs.BlockReceiver.ReceiveBlock(cltel.Local(ctx), block, root, nil); err != nil {
 		return errors.Wrap(err, "receive block")
 	}
 
@@ -527,7 +528,8 @@ func (vs *Server) broadcastBlock(ctx context.Context, wg *sync.WaitGroup, block 
 	if duty != nil {
 		ctx, publish = pqtel.WithPublish(ctx)
 	}
-	err = vs.P2P.Broadcast(ctx, protoBlock)
+	object := cltel.Block(block.Block().Slot(), block.Block().ProposerIndex(), root)
+	err = vs.P2P.Broadcast(cltel.Submitted(ctx, object), protoBlock)
 	if publish != nil && publish.Err == nil {
 		publish.Err = err
 	}

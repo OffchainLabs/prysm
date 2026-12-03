@@ -16,6 +16,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/io/logs"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -48,6 +49,10 @@ func (vs *Server) storeExecutionPayloadEnvelope(
 		BuilderIndex:          params.BeaconConfig().BuilderIndexSelfBuild,
 		BeaconBlockRoot:       blockRoot[:],
 		ParentBeaconBlockRoot: parentRoot[:],
+	}
+
+	if payload != nil {
+		cltel.Built(cltel.Object{Kind: cltel.KindEnvelope, Slot: uint64(sBlk.Block().Slot()), BuilderIndex: uint64(params.BeaconConfig().BuilderIndexSelfBuild), Root: blockRoot, BlockHash: bytesutil.ToBytes32(payload.BlockHash)})
 	}
 
 	// Precompute sidecars here (during ProposeBeaconBlock slack) so publish stays fast.
@@ -217,7 +222,8 @@ func (vs *Server) PublishExecutionPayloadEnvelopeV2(
 		}
 	}
 
-	if err := vs.P2P.Broadcast(ctx, signed); err != nil {
+	object := cltel.Object{Kind: cltel.KindEnvelope, Slot: uint64(envSlot), BuilderIndex: uint64(signed.Message.BuilderIndex), Root: beaconBlockRoot, BlockHash: bytesutil.ToBytes32(signed.Message.Payload.BlockHash)}
+	if err := vs.P2P.Broadcast(cltel.Submitted(ctx, object), signed); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to broadcast execution payload envelope: %v", err)
 	}
 
@@ -237,7 +243,7 @@ func (vs *Server) importPublishedEnvelope(log *logrus.Entry, sidecars []consensu
 			log.WithError(err).Error("Failed to receive data columns for published envelope")
 		}
 	}
-	if err := vs.ExecutionPayloadEnvelopeReceiver.ReceiveExecutionPayloadEnvelope(vs.Ctx, signed); err != nil {
+	if err := vs.ExecutionPayloadEnvelopeReceiver.ReceiveExecutionPayloadEnvelope(cltel.Local(vs.Ctx), signed); err != nil {
 		log.WithError(err).Error("Failed to import published execution payload envelope")
 		return
 	}
