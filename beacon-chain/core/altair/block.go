@@ -121,8 +121,6 @@ func processSyncAggregate(ctx context.Context, s state.BeaconState, sync *ethpb.
 			if err := helpers.IncreaseBalance(s, vIdx, participantReward); err != nil {
 				return nil, nil, 0, err
 			}
-			// The proposer reward is credited seat by seat, as in the spec: when the proposer
-			// sits in the committee, the penalty of its missed seats saturates at zero balance.
 			if err := helpers.IncreaseBalance(s, proposerIndex, proposerReward); err != nil {
 				return nil, nil, 0, err
 			}
