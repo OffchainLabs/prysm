@@ -491,6 +491,25 @@ func TestWaitForActivation_ExitedKeyWithSyncDuty(t *testing.T) {
 		require.NoError(t, waitBriefly(t, v))
 	})
 
+	t.Run("a failed lookup for the current epoch does not skip the next one", func(t *testing.T) {
+		last := params.BeaconConfig().EpochsPerSyncCommitteePeriod - 1
+		v, client, kp := setup(t, last)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), last, indices).Return(nil, errors.New("unavailable"))
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), last+1, indices).Return(member(kp), nil)
+
+		require.NoError(t, waitBriefly(t, v))
+	})
+
+	t.Run("asks for the current epoch only one epoch short of the period boundary", func(t *testing.T) {
+		// The next epoch still shares the committee: gomock fails the test on a
+		// request for it.
+		beforeLast := params.BeaconConfig().EpochsPerSyncCommitteePeriod - 2
+		v, client, _ := setup(t, beforeLast)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), beforeLast, indices).Return(&ethpb.SyncCommitteeDutiesResponse{}, nil)
+
+		require.ErrorIs(t, waitBriefly(t, v), context.DeadlineExceeded)
+	})
+
 	t.Run("keeps waiting when no exited key holds a sync duty", func(t *testing.T) {
 		v, client, _ := setup(t, 3)
 		client.EXPECT().SyncCommitteeDuties(gomock.Any(), primitives.Epoch(3), indices).Return(&ethpb.SyncCommitteeDutiesResponse{}, nil)
@@ -522,6 +541,16 @@ func TestWaitForActivation_ExitedKeyWithSyncDuty(t *testing.T) {
 
 		// No SyncCommitteeDuties expectation: gomock fails the test on a request.
 		require.ErrorIs(t, waitBriefly(t, v), context.DeadlineExceeded)
+	})
+
+	t.Run("looks for sync duties from the Altair fork epoch on", func(t *testing.T) {
+		v, client, kp := setup(t, 3)
+		cfg := params.BeaconConfig().Copy()
+		cfg.AltairForkEpoch = 3
+		params.OverrideBeaconConfig(cfg)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), primitives.Epoch(3), indices).Return(member(kp), nil)
+
+		require.NoError(t, waitBriefly(t, v))
 	})
 }
 

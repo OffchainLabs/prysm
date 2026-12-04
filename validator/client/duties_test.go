@@ -1530,6 +1530,45 @@ func TestIsActiveForDuties(t *testing.T) {
 	}
 }
 
+func TestMayHoldSyncDuty(t *testing.T) {
+	assert.Equal(t, false, mayHoldSyncDuty(nil))
+	for status := range ethpb.ValidatorStatus_name {
+		s := ethpb.ValidatorStatus(status)
+		assert.Equal(t, s == ethpb.ValidatorStatus_EXITED, mayHoldSyncDuty(&ethpb.ValidatorStatusResponse{Status: s}), s.String())
+	}
+}
+
+func TestAppendSyncOnlyDuties(t *testing.T) {
+	pkAttester := bytesutil.ToBytes48([]byte{1})
+	pkExited := bytesutil.ToBytes48([]byte{2})
+	pkStranger := bytesutil.ToBytes48([]byte{3}) // not in pubkeyToStatus
+	v := &validator{
+		pubkeyToStatus: map[pubkey]*validatorStatus{
+			pkAttester: {status: &ethpb.ValidatorStatusResponse{Status: ethpb.ValidatorStatus_ACTIVE}, index: 1},
+			pkExited:   {status: &ethpb.ValidatorStatusResponse{Status: ethpb.ValidatorStatus_EXITED}, index: 2},
+		},
+	}
+	existing := []*ethpb.ValidatorDuty{{PublicKey: pkAttester[:], ValidatorIndex: 1, AttesterSlot: 9, IsSyncCommittee: true}}
+
+	require.Equal(t, 1, len(v.appendSyncOnlyDuties(existing, nil)))
+
+	// A key the client does not hold is skipped without ending the scan, a member
+	// with a row keeps it, and a member listed twice gets a single row.
+	got := v.appendSyncOnlyDuties(existing, &ethpb.SyncCommitteeDutiesResponse{Duties: []*ethpb.SyncCommitteeDuty{
+		{Pubkey: pkStranger[:], ValidatorIndex: 3},
+		{Pubkey: pkAttester[:], ValidatorIndex: 1},
+		{Pubkey: pkExited[:], ValidatorIndex: 2},
+		{Pubkey: pkExited[:], ValidatorIndex: 2},
+	}})
+
+	require.Equal(t, 2, len(got))
+	assert.Equal(t, primitives.Slot(9), got[0].AttesterSlot)
+	assert.DeepEqual(t, pkExited[:], got[1].PublicKey)
+	assert.Equal(t, primitives.ValidatorIndex(2), got[1].ValidatorIndex)
+	assert.Equal(t, true, got[1].IsSyncCommittee)
+	assert.Equal(t, ethpb.ValidatorStatus_EXITED, got[1].Status)
+}
+
 func TestFilteredKeysAndIndices(t *testing.T) {
 	pkActive := bytesutil.ToBytes48([]byte{1})
 	pkPending := bytesutil.ToBytes48([]byte{2})
@@ -1847,6 +1886,22 @@ func TestSplitDuties_ExitedSyncCommitteeMember(t *testing.T) {
 		// The next slot fetches again and, with nothing new, leaves the store alone.
 		require.NoError(t, v.ensureNextEpochDuties(t.Context()))
 		assert.Equal(t, snap.revision, v.duties.snapshot().revision)
+	})
+
+	t.Run("empty attester duties do not hide another type that failed", func(t *testing.T) {
+		v, client, _, _ := setup(t, ethpb.ValidatorStatus_EXITED)
+		seedMissingNext(v, indices)
+
+		client.EXPECT().AttesterDuties(gomock.Any(), epoch+1, indices).Return(&ethpb.AttesterDutiesResponse{DependentRoot: root}, nil)
+		client.EXPECT().ProposerDuties(gomock.Any(), epoch+1).Return(&ethpb.ProposerDutiesResponse{DependentRoot: root}, nil)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), epoch+1, indices).Return(&ethpb.SyncCommitteeDutiesResponse{}, nil)
+		client.EXPECT().PTCDuties(gomock.Any(), epoch+1, indices).Return(nil, errors.New("unavailable"))
+		expectNoSubnetSubscription(t, client)
+
+		require.NoError(t, v.ensureNextEpochDuties(t.Context()))
+
+		// Flagging the attester duties keeps the PTC duties flagged too.
+		assert.Equal(t, missingNextAttester|missingNextPtc, v.duties.snapshot().missingNext())
 	})
 
 	t.Run("a sync duty for a key the client does not hold is ignored", func(t *testing.T) {
