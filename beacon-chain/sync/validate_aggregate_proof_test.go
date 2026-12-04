@@ -927,3 +927,66 @@ func TestValidateAggregateAndProof_UnknownBlockRecordsSender(t *testing.T) {
 	require.Equal(t, 1, len(r.blkRootToPendingAtts[root]))
 	require.DeepEqual(t, map[peer.ID]bool{sender: true}, r.pendingAttSenders[root])
 }
+
+func TestValidateAggregateAndProof_ElectraNonZeroIndexUnknownBlock(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	params.BeaconConfig().InitializeForkSchedule()
+
+	db := dbtest.SetupDB(t)
+	p := p2ptest.NewTestP2P(t)
+	currentSlot := 1 + (primitives.Slot(params.BeaconConfig().ElectraForkEpoch) * params.BeaconConfig().SlotsPerEpoch)
+	genesisOffset := time.Duration(currentSlot) * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second
+	chain := &mock.ChainService{
+		Genesis:        time.Now().Add(-1 * genesisOffset),
+		ValidatorsRoot: params.BeaconConfig().GenesisValidatorsRoot,
+	}
+	r := &Service{
+		cfg: &config{
+			p2p:                 p,
+			beaconDB:            db,
+			initialSync:         &mockSync.Sync{IsSyncing: false},
+			attPool:             attestations.NewPool(),
+			chain:               chain,
+			clock:               startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
+			attestationNotifier: (&mock.ChainService{}).OperationNotifier(),
+		},
+		blkRootToPendingAtts: make(map[[32]byte][]any),
+	}
+	r.initCaches()
+
+	// The voted block is unknown, and data.index is not 0.
+	root := [32]byte{'B'}
+	aggBits := bitfield.NewBitlist(3)
+	aggBits.SetBitAt(0, true)
+	committeeBits := primitives.NewAttestationCommitteeBits()
+	committeeBits.SetBitAt(0, true)
+	att := &ethpb.AttestationElectra{
+		Data: &ethpb.AttestationData{
+			Slot:            r.cfg.clock.CurrentSlot(),
+			CommitteeIndex:  1,
+			BeaconBlockRoot: root[:],
+			Source:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength)},
+			Target: &ethpb.Checkpoint{
+				Epoch: r.cfg.clock.CurrentEpoch(),
+				Root:  root[:],
+			},
+		},
+		AggregationBits: aggBits,
+		CommitteeBits:   committeeBits,
+		Signature:       make([]byte, fieldparams.BLSSignatureLength),
+	}
+	signed := &ethpb.SignedAggregateAttestationAndProofElectra{
+		Message:   &ethpb.AggregateAttestationAndProofElectra{Aggregate: att, SelectionProof: make([]byte, fieldparams.BLSSignatureLength)},
+		Signature: make([]byte, fieldparams.BLSSignatureLength),
+	}
+	buf := new(bytes.Buffer)
+	_, err := p.Encoding().EncodeGossip(buf, signed)
+	require.NoError(t, err)
+	topic := r.addDigestToTopic(p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.SignedAggregateAttestationAndProof]()], r.currentForkDigest())
+	msg := &pubsub.Message{Message: &pubsubpb.Message{Data: buf.Bytes(), Topic: &topic}}
+
+	res, err := r.validateAggregateAndProof(t.Context(), "sender", msg)
+	require.ErrorContains(t, "attestation data's committee index must be 0", err)
+	require.Equal(t, pubsub.ValidationReject, res)
+	require.Equal(t, 0, len(r.blkRootToPendingAtts[root]))
+}
