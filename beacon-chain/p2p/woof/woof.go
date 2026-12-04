@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/waggle"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/libp2p/go-libp2p/core/peer"
+	wagglepb "github.com/sukunrt/go-waggle/pb"
 )
 
 const eventQueueSize = 1024 // Events queued for the loop before Receive blocks.
@@ -51,13 +51,13 @@ type (
 		TickInterval          time.Duration // Period of the timers of the engine: announcements, requests, expiry.
 	}
 
-	// Transport sends Waggle messages. waggle.Service implements it.
+	// Transport sends Waggle messages, over a topic of go-waggle in production.
 	Transport interface {
 		// Peers returns the peers subscribed to topic.
 		Peers(topic string) []peer.ID
 
 		// Send queues msg for peer p on topic.
-		Send(p peer.ID, topic string, msg *waggle.Message) error
+		Send(p peer.ID, topic string, msg *wagglepb.ObjectPieces) error
 	}
 
 	// Validator holds the checks of aggregates that need the chain, and processes rebuilt aggregates.
@@ -95,7 +95,7 @@ type (
 		Bytes      int                                         // Compressed bytes of the pieces received.
 	}
 
-	// Engine disseminates aggregates over Waggle. It implements waggle.Handler.
+	// Engine disseminates aggregates over Waggle. The transport feeds it the received messages and the peers of each topic.
 	// Its state is owned by a single goroutine, which runs the events queued by the other methods.
 	Engine struct {
 		cfg        Config
@@ -153,17 +153,17 @@ func (e *Engine) Close() {
 	e.wg.Wait()
 }
 
-// Receive handles a message of peer from on topic. It implements waggle.Handler.
-func (e *Engine) Receive(topic string, from peer.ID, msg *waggle.Message) {
+// Receive handles a message of peer from on topic.
+func (e *Engine) Receive(topic string, from peer.ID, msg *wagglepb.ObjectPieces) {
 	e.queue(func() { e.handleMessage(topic, from, msg) })
 }
 
-// PeerSubscribed handles the subscription of peer p to topic. It implements waggle.Handler.
+// PeerSubscribed handles the subscription of peer p to topic.
 func (e *Engine) PeerSubscribed(topic string, p peer.ID) {
 	e.queue(func() { e.peerSubscribed(topic, p) })
 }
 
-// PeerUnsubscribed handles the unsubscription of peer p from topic. It implements waggle.Handler.
+// PeerUnsubscribed handles the unsubscription of peer p from topic.
 func (e *Engine) PeerUnsubscribed(topic string, p peer.ID) {
 	e.queue(func() { e.peerUnsubscribed(topic, p) })
 }

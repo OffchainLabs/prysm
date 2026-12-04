@@ -7,16 +7,16 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/waggle"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/libp2p/go-libp2p/core/peer"
+	wagglepb "github.com/sukunrt/go-waggle/pb"
 )
 
 // handleMessage validates a message of peer from on topic, and acts on it.
 // Rejected messages penalize the sender.
 //
 // Spec: Validation
-func (e *Engine) handleMessage(topic string, from peer.ID, msg *waggle.Message) {
+func (e *Engine) handleMessage(topic string, from peer.ID, msg *wagglepb.ObjectPieces) {
 	if err := e.receive(topic, from, msg); err != nil {
 		e.drop(from, err)
 	}
@@ -34,7 +34,7 @@ func (e *Engine) drop(from peer.ID, err error) {
 }
 
 // receive validates a message of peer from on topic, and acts on it.
-func (e *Engine) receive(topic string, from peer.ID, raw *waggle.Message) error {
+func (e *Engine) receive(topic string, from peer.ID, raw *wagglepb.ObjectPieces) error {
 	msg, err := decodeMessage(raw)
 	if err != nil {
 		return err

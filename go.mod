@@ -114,6 +114,8 @@ require (
 
 require leanvm.org/go v0.19.2
 
+require github.com/sukunrt/go-waggle v0.0.0-20261203083846-4172edd5d9de // indirect
+
 require (
 	filippo.io/bigmod v0.1.1-0.20260103110540-f8a47775ebe5 // indirect
 	filippo.io/keygen v1.0.0 // indirect
