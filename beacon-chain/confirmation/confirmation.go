@@ -183,7 +183,7 @@ func (f *FastConfirmationRule) OnFastConfirmation(ctx context.Context, currentSl
 	getFFG := sync.OnceValue(func() *FFGStateInfo {
 		ffg, err := f.balances.PulledUpHeadState(ctx, f.currentSlotHead)
 		if err != nil {
-			return &FFGStateInfo{TotalActiveBalance: totalActiveBalance}
+			return nil
 		}
 		return ffg
 	})
@@ -203,6 +203,9 @@ func (f *FastConfirmationRule) OnFastConfirmation(ctx context.Context, currentSl
 	// The committee weights of the pulled up head state need the tables of this run.
 	getFFGWeigher := sync.OnceValue(func() CommitteeWeigher {
 		ffg := getFFG()
+		if ffg == nil {
+			return nil
+		}
 		return newCommitteeWeights(ffg.Balances, ffg.SlashedBalances, f.tables).weigher(ffg.TotalActiveBalance)
 	})
 	// The committee weights scan the registry, precompute them off the forkchoice lock.
@@ -246,11 +249,9 @@ func (f *FastConfirmationRule) OnFastConfirmation(ctx context.Context, currentSl
 	if err != nil {
 		return
 	}
-	honest := HonestFFGSupport(sync.OnceValues(func() (uint64, uint64) {
-		ffg := getFFG()
-		s := ComputeHonestFFGSupport(ctx, f.fc, ffg, getFFGWeigher(), votes, equivocating, currentTarget, currentSlot, equivScorer)
-		return s, ffg.TotalActiveBalance
-	}))
+	honest := newHonestFFGSupport(totalActiveBalance, getFFG, func(ffg *FFGStateInfo) uint64 {
+		return ComputeHonestFFGSupport(ctx, f.fc, ffg, getFFGWeigher(), votes, equivocating, currentTarget, currentSlot, equivScorer)
+	})
 
 	// Back up the old confirmed root for fallback detection.
 	oldConfirmedRoot := f.ConfirmedRoot()
