@@ -255,9 +255,9 @@ func TestGetBlockRewardsData_SlashingsCountEachValidatorOnce(t *testing.T) {
 	sbb, err := blocks.NewSignedBeaconBlock(b)
 	require.NoError(t, err)
 
-	rb := mockstategen.NewReplayerBuilder()
-	rb.SetMockStateForSlot(st.Copy(), blockSlot-1)
-	s := &BlockRewardService{Replayer: rb, DB: dbutil.SetupDB(t)}
+	sg := mockstategen.NewService()
+	sg.AddStateForRoot(st.Copy(), bytesutil.ToBytes32(b.Block.ParentRoot))
+	s := &BlockRewardService{StateGen: sg}
 	rewards, httpErr := s.GetBlockRewardsData(ctx, sbb.Block())
 	require.Equal(t, (*httputil.DefaultJsonError)(nil), httpErr)
 
