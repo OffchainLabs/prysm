@@ -135,6 +135,378 @@ func (c *AggregateAttestationAndProofPQ) HashTreeRootWith(hh *ssz.Hasher) (err e
 	return nil
 }
 
+func (c *AggregateHeaderPQ) SizeSSZ() int {
+	size := 44
+	if c.Aggregate == nil {
+		c.Aggregate = new(AttestationPQ)
+	}
+	size += c.Aggregate.SizeSSZ()
+	return size
+}
+
+func (c *AggregateHeaderPQ) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *AggregateHeaderPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 44
+
+	// Field 0: AggregatorIndex
+	if dst, err = c.AggregatorIndex.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("AggregatorIndex: %w", err)
+	}
+
+	// Field 1: Aggregate
+	if c.Aggregate == nil {
+		c.Aggregate = new(AttestationPQ)
+	}
+	dst = ssz.WriteOffset(dst, offset)
+	offset += c.Aggregate.SizeSSZ()
+
+	// Field 2: ProofChunksRoot
+	if len(c.ProofChunksRoot) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.ProofChunksRoot...)
+
+	// Field 1: Aggregate
+	if dst, err = c.Aggregate.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Aggregate: %w", err)
+	}
+	return dst, err
+}
+
+func (c *AggregateHeaderPQ) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 44 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:8]   // c.AggregatorIndex
+	sszSlice2 := buf[12:44] // c.ProofChunksRoot
+
+	sszVarOffset1 := ssz.ReadOffset(buf[8:12]) // c.Aggregate
+	if sszVarOffset1 != 44 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset1 > size {
+		return ssz.ErrOffset
+	}
+	sszSlice1 := buf[sszVarOffset1:] // c.Aggregate
+
+	// Field 0: AggregatorIndex
+	if err = c.AggregatorIndex.UnmarshalSSZ(sszSlice0); err != nil {
+		return fmt.Errorf("AggregatorIndex: %w", err)
+	}
+
+	// Field 1: Aggregate
+	c.Aggregate = new(AttestationPQ)
+	if err = c.Aggregate.UnmarshalSSZ(sszSlice1); err != nil {
+		return fmt.Errorf("Aggregate: %w", err)
+	}
+
+	// Field 2: ProofChunksRoot
+	c.ProofChunksRoot = make([]byte, 0, 32)
+	c.ProofChunksRoot = append(c.ProofChunksRoot, sszSlice2...)
+	return err
+}
+
+func (c *AggregateHeaderPQ) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *AggregateHeaderPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: AggregatorIndex
+	if err := c.AggregatorIndex.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("AggregatorIndex: %w", err)
+	}
+	// Field 1: Aggregate
+	if err := c.Aggregate.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Aggregate: %w", err)
+	}
+	// Field 2: ProofChunksRoot
+	if len(c.ProofChunksRoot) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.ProofChunksRoot)
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *AggregateID) SizeSSZ() int {
+	size := 48
+
+	return size
+}
+
+func (c *AggregateID) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *AggregateID) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: Slot
+	if dst, err = c.Slot.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Slot: %w", err)
+	}
+
+	// Field 1: AggregatorIndex
+	if dst, err = c.AggregatorIndex.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("AggregatorIndex: %w", err)
+	}
+
+	// Field 2: HeaderRoot
+	if len(c.HeaderRoot) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.HeaderRoot...)
+
+	return dst, err
+}
+
+func (c *AggregateID) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 48 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:8]   // c.Slot
+	sszSlice1 := buf[8:16]  // c.AggregatorIndex
+	sszSlice2 := buf[16:48] // c.HeaderRoot
+
+	// Field 0: Slot
+	if err = c.Slot.UnmarshalSSZ(sszSlice0); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+
+	// Field 1: AggregatorIndex
+	if err = c.AggregatorIndex.UnmarshalSSZ(sszSlice1); err != nil {
+		return fmt.Errorf("AggregatorIndex: %w", err)
+	}
+
+	// Field 2: HeaderRoot
+	c.HeaderRoot = make([]byte, 0, 32)
+	c.HeaderRoot = append(c.HeaderRoot, sszSlice2...)
+	return err
+}
+
+func (c *AggregateID) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *AggregateID) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: Slot
+	if err := c.Slot.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+	// Field 1: AggregatorIndex
+	if err := c.AggregatorIndex.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("AggregatorIndex: %w", err)
+	}
+	// Field 2: HeaderRoot
+	if len(c.HeaderRoot) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.HeaderRoot)
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *AggregatePiece) SizeSSZ() int {
+	size := 8
+	for _, o := range c.SignedHeader {
+		size += 4
+		size += o.SizeSSZ()
+	}
+	if c.Chunk == nil {
+		c.Chunk = new(ProofChunk)
+	}
+	size += c.Chunk.SizeSSZ()
+	return size
+}
+
+func (c *AggregatePiece) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *AggregatePiece) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 8
+
+	// Field 0: SignedHeader
+	dst = ssz.WriteOffset(dst, offset)
+	for _, o := range c.SignedHeader {
+		offset += 4
+		offset += o.SizeSSZ()
+	}
+
+	// Field 1: Chunk
+	if c.Chunk == nil {
+		c.Chunk = new(ProofChunk)
+	}
+	dst = ssz.WriteOffset(dst, offset)
+	offset += c.Chunk.SizeSSZ()
+
+	// Field 0: SignedHeader
+	if len(c.SignedHeader) > 1 {
+		return nil, ssz.ErrListTooBig
+	}
+	{
+		offset = 4 * len(c.SignedHeader)
+		for _, o := range c.SignedHeader {
+			dst = ssz.WriteOffset(dst, offset)
+			offset += o.SizeSSZ()
+		}
+	}
+	for _, o := range c.SignedHeader {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("SignedHeader: %w", err)
+		}
+	}
+
+	// Field 1: Chunk
+	if dst, err = c.Chunk.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Chunk: %w", err)
+	}
+	return dst, err
+}
+
+func (c *AggregatePiece) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 8 {
+		return ssz.ErrSize
+	}
+
+	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.SignedHeader
+	if sszVarOffset0 != 8 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset0 > size {
+		return ssz.ErrOffset
+	}
+	sszVarOffset1 := ssz.ReadOffset(buf[4:8]) // c.Chunk
+	if sszVarOffset1 > size || sszVarOffset1 < sszVarOffset0 {
+		return ssz.ErrOffset
+	}
+	sszSlice0 := buf[sszVarOffset0:sszVarOffset1] // c.SignedHeader
+	sszSlice1 := buf[sszVarOffset1:]              // c.Chunk
+
+	// Field 0: SignedHeader
+	{
+		// empty lists are zero length, so make sure there is room for an offset
+		// before attempting to unmarshal it
+		if len(sszSlice0) > 3 {
+			startOffset := ssz.ReadOffset(sszSlice0[0:4])
+			if startOffset == 0 {
+				return fmt.Errorf("encountered invalid offset of 0 when decoding c.SignedHeader")
+			}
+			if startOffset%4 != 0 {
+				return fmt.Errorf("misaligned list bytes: when decoding c.SignedHeader, end-of-list offset is %d, which is not a multiple of 4 (offset size)", startOffset)
+			}
+			listLen := startOffset / 4
+			if listLen > 1 {
+				return fmt.Errorf("ssz-max exceeded: c.SignedHeader has %d elements, ssz-max is 1: %w", listLen, ssz.ErrListTooBig)
+			}
+			totalVarBytes := uint64(len(sszSlice0))
+			if totalVarBytes < startOffset {
+				return fmt.Errorf("list bytes too short to contain an offset when decoding c.SignedHeader")
+			}
+			c.SignedHeader = make([]*SignedAggregateHeaderPQ, listLen)
+			var tmpSlice []byte
+			for i := uint64(0); i < listLen; i++ {
+				var tmp *SignedAggregateHeaderPQ
+				tmp = new(SignedAggregateHeaderPQ)
+				endOffset := totalVarBytes
+				if i+1 != listLen {
+					endOffset = ssz.ReadOffset(sszSlice0[(i+1)*4 : (i+2)*4])
+					if totalVarBytes < endOffset {
+						return fmt.Errorf("offset %d points past the end of buffer when decoding c.SignedHeader", endOffset)
+					}
+				}
+				if endOffset < startOffset {
+					return fmt.Errorf("offset %d is not greater than start offset %d when decoding c.SignedHeader", endOffset, startOffset)
+				}
+				tmpSlice = sszSlice0[startOffset:endOffset]
+				if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+					return fmt.Errorf("SignedHeader: %w", err)
+				}
+				c.SignedHeader[i] = tmp
+				startOffset = endOffset
+			}
+		} else {
+			if len(sszSlice0) > 0 {
+				return fmt.Errorf("list bytes too short to contain an offset when decoding c.SignedHeader")
+			}
+			c.SignedHeader = make([]*SignedAggregateHeaderPQ, 0)
+		}
+	}
+
+	// Field 1: Chunk
+	c.Chunk = new(ProofChunk)
+	if err = c.Chunk.UnmarshalSSZ(sszSlice1); err != nil {
+		return fmt.Errorf("Chunk: %w", err)
+	}
+	return err
+}
+
+func (c *AggregatePiece) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *AggregatePiece) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: SignedHeader
+	{
+		if len(c.SignedHeader) > 1 {
+			return ssz.ErrListTooBig
+		}
+		subIndx := hh.Index()
+		for _, o := range c.SignedHeader {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("SignedHeader: %w", err)
+			}
+		}
+		hh.MerkleizeWithMixin(subIndx, uint64(len(c.SignedHeader)), 1)
+	}
+	// Field 1: Chunk
+	if err := c.Chunk.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Chunk: %w", err)
+	}
+	hh.Merkleize(indx)
+	return nil
+}
+
 func (c *AttestationPQ) SizeSSZ() int {
 	size := 134
 	size += len(c.AggregationBits)
@@ -3292,6 +3664,215 @@ func (c *PayloadAttestationMessagePQ) HashTreeRootWith(hh *ssz.Hasher) (err erro
 	return nil
 }
 
+func (c *ProofChunk) SizeSSZ() int {
+	size := 197
+	size += len(c.Chunk)
+	return size
+}
+
+func (c *ProofChunk) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *ProofChunk) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 197
+
+	// Field 0: Index
+	if len(c.Index) != 1 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.Index...)
+
+	// Field 1: Chunk
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Chunk)
+
+	// Field 2: ChunkInclusionProof
+	if len(c.ChunkInclusionProof) != 6 {
+		return nil, ssz.ErrBytesLength
+	}
+	for _, o := range c.ChunkInclusionProof {
+		if len(o) != 32 {
+			return nil, ssz.ErrBytesLength
+		}
+		dst = append(dst, o...)
+	}
+
+	// Field 1: Chunk
+	if len(c.Chunk) > 16384 {
+		return nil, ssz.ErrListTooBig
+	}
+	dst = append(dst, c.Chunk...)
+	return dst, err
+}
+
+func (c *ProofChunk) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 197 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:1]   // c.Index
+	sszSlice2 := buf[5:197] // c.ChunkInclusionProof
+
+	sszVarOffset1 := ssz.ReadOffset(buf[1:5]) // c.Chunk
+	if sszVarOffset1 != 197 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset1 > size {
+		return ssz.ErrOffset
+	}
+	sszSlice1 := buf[sszVarOffset1:] // c.Chunk
+
+	// Field 0: Index
+	c.Index = make([]byte, 0, 1)
+	c.Index = append(c.Index, sszSlice0...)
+
+	// Field 1: Chunk
+	c.Chunk = append([]byte{}, sszSlice1...)
+
+	// Field 2: ChunkInclusionProof
+	{
+		c.ChunkInclusionProof = make([][]byte, 6)
+		for i := 0; i < 6; i++ {
+			var tmp []byte
+
+			tmpSlice := sszSlice2[i*32 : (1+i)*32]
+			tmp = make([]byte, 0, 32)
+			tmp = append(tmp, tmpSlice...)
+			c.ChunkInclusionProof[i] = tmp
+		}
+	}
+	return err
+}
+
+func (c *ProofChunk) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *ProofChunk) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: Index
+	if len(c.Index) != 1 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.Index)
+	// Field 1: Chunk
+
+	{
+		if len(c.Chunk) > 16384 {
+			return ssz.ErrBytesLength
+		}
+		subIndx := hh.Index()
+		hh.AppendBytes32(c.Chunk)
+		numItems := uint64(len(c.Chunk))
+		hh.MerkleizeWithMixin(subIndx, numItems, (16384*1+31)/32)
+	}
+
+	// Field 2: ChunkInclusionProof
+	{
+		if len(c.ChunkInclusionProof) != 6 {
+			return ssz.ErrVectorLength
+		}
+		subIndx := hh.Index()
+		for _, o := range c.ChunkInclusionProof {
+			if len(o) != 32 {
+				return ssz.ErrBytesLength
+			}
+			hh.Append(o)
+		}
+		hh.Merkleize(subIndx)
+	}
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *ProofChunkMetadata) SizeSSZ() int {
+	size := 16
+
+	return size
+}
+
+func (c *ProofChunkMetadata) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *ProofChunkMetadata) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: Have
+	if len([]byte(c.Have)) != 8 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, []byte(c.Have)...)
+
+	// Field 1: Request
+	if len([]byte(c.Request)) != 8 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, []byte(c.Request)...)
+
+	return dst, err
+}
+
+func (c *ProofChunkMetadata) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 16 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:8]  // c.Have
+	sszSlice1 := buf[8:16] // c.Request
+
+	// Field 0: Have
+	c.Have = make([]byte, 0, 8)
+	c.Have = append(c.Have, go_bitfield.Bitvector64(sszSlice0)...)
+
+	// Field 1: Request
+	c.Request = make([]byte, 0, 8)
+	c.Request = append(c.Request, go_bitfield.Bitvector64(sszSlice1)...)
+	return err
+}
+
+func (c *ProofChunkMetadata) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *ProofChunkMetadata) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: Have
+	if len([]byte(c.Have)) != 8 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes([]byte(c.Have))
+	// Field 1: Request
+	if len([]byte(c.Request)) != 8 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes([]byte(c.Request))
+	hh.Merkleize(indx)
+	return nil
+}
+
 func (c *ProposerSlashingPQ) SizeSSZ() int {
 	size := 5032
 
@@ -3454,6 +4035,100 @@ func (c *SignedAggregateAttestationAndProofPQ) HashTreeRoot() ([32]byte, error) 
 }
 
 func (c *SignedAggregateAttestationAndProofPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: Message
+	if err := c.Message.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Message: %w", err)
+	}
+	// Field 1: Signature
+	if len(c.Signature) != 2404 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.Signature)
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *SignedAggregateHeaderPQ) SizeSSZ() int {
+	size := 2408
+	if c.Message == nil {
+		c.Message = new(AggregateHeaderPQ)
+	}
+	size += c.Message.SizeSSZ()
+	return size
+}
+
+func (c *SignedAggregateHeaderPQ) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *SignedAggregateHeaderPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 2408
+
+	// Field 0: Message
+	if c.Message == nil {
+		c.Message = new(AggregateHeaderPQ)
+	}
+	dst = ssz.WriteOffset(dst, offset)
+	offset += c.Message.SizeSSZ()
+
+	// Field 1: Signature
+	if len(c.Signature) != 2404 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.Signature...)
+
+	// Field 0: Message
+	if dst, err = c.Message.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Message: %w", err)
+	}
+	return dst, err
+}
+
+func (c *SignedAggregateHeaderPQ) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 2408 {
+		return ssz.ErrSize
+	}
+
+	sszSlice1 := buf[4:2408] // c.Signature
+
+	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.Message
+	if sszVarOffset0 != 2408 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset0 > size {
+		return ssz.ErrOffset
+	}
+	sszSlice0 := buf[sszVarOffset0:] // c.Message
+
+	// Field 0: Message
+	c.Message = new(AggregateHeaderPQ)
+	if err = c.Message.UnmarshalSSZ(sszSlice0); err != nil {
+		return fmt.Errorf("Message: %w", err)
+	}
+
+	// Field 1: Signature
+	c.Signature = make([]byte, 0, 2404)
+	c.Signature = append(c.Signature, sszSlice1...)
+	return err
+}
+
+func (c *SignedAggregateHeaderPQ) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *SignedAggregateHeaderPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	indx := hh.Index()
 	// Field 0: Message
 	if err := c.Message.HashTreeRootWith(hh); err != nil {

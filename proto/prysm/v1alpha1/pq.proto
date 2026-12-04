@@ -126,6 +126,99 @@ message SignedAggregateAttestationAndProofPQ {
   bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2404" ];
 }
 
+// EIP-8529 (WOOF): https://github.com/ethereum/EIPs/pull/12792
+// Wire format: https://github.com/kamilsa/EIPs/blob/1ba46bfcd991adc2824681677fc26e7747f55cf2/EIPS/eip-8529.md#messages
+
+// AggregateHeaderPQ is the AggregateAndProof of the PQ fork, with a commitment to the chunked proof in place of the proof.
+//
+// Spec:
+// class AggregateHeader(Container):
+//     aggregator_index: ValidatorIndex
+//     aggregate: Attestation
+//     proof_chunks_root: Root
+message AggregateHeaderPQ {
+  uint64 aggregator_index = 1
+      [ (ethereum.eth.ext.cast_type) =
+            "github.com/OffchainLabs/prysm/v7/consensus-types/"
+            "primitives.ValidatorIndex" ];
+  AttestationPQ aggregate = 2;
+  bytes proof_chunks_root = 3 [ (ethereum.eth.ext.ssz_size) = "32" ];
+}
+
+// Spec:
+// class SignedAggregateHeader(Container):
+//     message: AggregateHeader
+//     signature: XMSSSignature
+message SignedAggregateHeaderPQ {
+  AggregateHeaderPQ message = 1;
+  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2404" ];
+}
+
+// ProofChunk is one chunk of the proof of an aggregate, with its inclusion proof against proof_chunks_root.
+//
+// Spec:
+// class ProofChunk():
+//     index: ChunkIndex  # uint8
+//     chunk: Chunk  # ByteList[MAX_PROOF_CHUNK_SIZE]
+//     chunk_inclusion_proof: Vector[Bytes32, PROOF_CHUNK_INCLUSION_PROOF_DEPTH]
+//
+// index is a uint8, written as one byte: it serializes and hashes as a uint8.
+message ProofChunk {
+  bytes index = 1 [ (ethereum.eth.ext.ssz_size) = "1" ];
+  bytes chunk = 2 [ (ethereum.eth.ext.ssz_max) = "16384" ];
+  repeated bytes chunk_inclusion_proof = 3
+      [ (ethereum.eth.ext.ssz_size) = "6,32" ];
+}
+
+// AggregateID is the Waggle objectID of an aggregate.
+//
+// Spec:
+// class AggregateID():
+//     slot: Slot
+//     aggregator_index: ValidatorIndex
+//     header_root: Root
+message AggregateID {
+  uint64 slot = 1 [ (ethereum.eth.ext.cast_type) =
+                        "github.com/OffchainLabs/prysm/v7/consensus-types/"
+                        "primitives.Slot" ];
+  uint64 aggregator_index = 2
+      [ (ethereum.eth.ext.cast_type) =
+            "github.com/OffchainLabs/prysm/v7/consensus-types/"
+            "primitives.ValidatorIndex" ];
+  bytes header_root = 3 [ (ethereum.eth.ext.ssz_size) = "32" ];
+}
+
+// ProofChunkMetadata is the Waggle piecesMetadata of an aggregate.
+//
+// Spec:
+// class ProofChunkMetadata():
+//     have: Bitvector[TOTAL_PROOF_CHUNKS]
+//     request: Bitvector[TOTAL_PROOF_CHUNKS]
+message ProofChunkMetadata {
+  bytes have = 1 [
+    (ethereum.eth.ext.ssz_size) = "8",
+    (ethereum.eth.ext.cast_type) =
+        "github.com/OffchainLabs/go-bitfield.Bitvector64"
+  ];
+  bytes request = 2 [
+    (ethereum.eth.ext.ssz_size) = "8",
+    (ethereum.eth.ext.cast_type) =
+        "github.com/OffchainLabs/go-bitfield.Bitvector64"
+  ];
+}
+
+// AggregatePiece is the Waggle pieces of an aggregate: one chunk, and the header when the receiver may lack it.
+//
+// Spec:
+// class AggregatePiece():
+//     signed_header: List[SignedAggregateHeader, 1]
+//     chunk: ProofChunk
+message AggregatePiece {
+  repeated SignedAggregateHeaderPQ signed_header = 1
+      [ (ethereum.eth.ext.ssz_max) = "1" ];
+  ProofChunk chunk = 2;
+}
+
 message PayloadAttestationMessagePQ {
   uint64 validator_index = 1
       [ (ethereum.eth.ext.cast_type) =
