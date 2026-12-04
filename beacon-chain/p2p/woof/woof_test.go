@@ -10,12 +10,12 @@ import (
 
 	"github.com/OffchainLabs/go-bitfield"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/waggle"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/golang/snappy"
 	"github.com/libp2p/go-libp2p/core/peer"
+	wagglepb "github.com/sukunrt/go-waggle/pb"
 )
 
 const testTopic = "/eth2/01020304/beacon_aggregate_and_proof/ssz_snappy" // Topic of the tests.
@@ -48,7 +48,7 @@ type (
 	network struct {
 		mu      sync.Mutex
 		engines map[peer.ID]*Engine
-		links   map[[2]peer.ID]chan *waggle.Message
+		links   map[[2]peer.ID]chan *wagglepb.ObjectPieces
 		ctx     context.Context
 	}
 
@@ -130,7 +130,7 @@ func (t *recordingTransport) Peers(string) []peer.ID {
 }
 
 // Send records msg, decoded.
-func (t *recordingTransport) Send(p peer.ID, _ string, msg *waggle.Message) error {
+func (t *recordingTransport) Send(p peer.ID, _ string, msg *wagglepb.ObjectPieces) error {
 	decoded, err := decodeMessage(msg)
 	if err != nil {
 		return err
@@ -170,14 +170,14 @@ func (t *networkTransport) Peers(string) []peer.ID {
 }
 
 // Send queues msg on the link from the node to p.
-func (t *networkTransport) Send(p peer.ID, topic string, msg *waggle.Message) error {
+func (t *networkTransport) Send(p peer.ID, topic string, msg *wagglepb.ObjectPieces) error {
 	t.net.link(t.self, p, topic) <- msg
 
 	return nil
 }
 
 // link returns the queue of the link from one node to another, started on first use.
-func (n *network) link(from, to peer.ID, topic string) chan *waggle.Message {
+func (n *network) link(from, to peer.ID, topic string) chan *wagglepb.ObjectPieces {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
@@ -186,7 +186,7 @@ func (n *network) link(from, to peer.ID, topic string) chan *waggle.Message {
 		return ch
 	}
 
-	ch := make(chan *waggle.Message, 4096)
+	ch := make(chan *wagglepb.ObjectPieces, 4096)
 	n.links[key] = ch
 	target := n.engines[to]
 
@@ -255,7 +255,7 @@ func newFixture(t *testing.T, slot primitives.Slot, aggregator primitives.Valida
 }
 
 // piece returns a message carrying chunk i, with the header if withHeader.
-func (f *fixture) piece(t *testing.T, i int, withHeader bool) *waggle.Message {
+func (f *fixture) piece(t *testing.T, i int, withHeader bool) *wagglepb.ObjectPieces {
 	piece := &ethpb.AggregatePiece{Chunk: f.chunks[i]}
 	if withHeader {
 		piece.SignedHeader = []*ethpb.SignedAggregateHeaderPQ{f.header}
@@ -267,7 +267,7 @@ func (f *fixture) piece(t *testing.T, i int, withHeader bool) *waggle.Message {
 }
 
 // metadata returns a message carrying have and request.
-func (f *fixture) metadata(t *testing.T, have, request chunkSet) *waggle.Message {
+func (f *fixture) metadata(t *testing.T, have, request chunkSet) *wagglepb.ObjectPieces {
 	msg, err := encodeMessage(f.key, &ethpb.ProofChunkMetadata{Have: have.bitvector(), Request: request.bitvector()}, nil)
 	require.NoError(t, err)
 	return msg
@@ -320,28 +320,33 @@ func TestDecodeMessage(t *testing.T) {
 	})
 
 	t.Run("short object ID", func(t *testing.T) {
-		_, err := decodeMessage(&waggle.Message{ObjectID: f.key[:47], Metadata: []byte{}})
+		_, err := decodeMessage(&wagglepb.ObjectPieces{ObjectID: f.key[:47], PiecesMetadata: []byte{}})
 		require.ErrorIs(t, err, ErrReject)
 	})
 
 	t.Run("malformed metadata", func(t *testing.T) {
-		_, err := decodeMessage(&waggle.Message{ObjectID: f.key[:], Metadata: make([]byte, 15)})
+		_, err := decodeMessage(&wagglepb.ObjectPieces{ObjectID: f.key[:], PiecesMetadata: make([]byte, 15)})
 		require.ErrorIs(t, err, ErrReject)
 	})
 
 	t.Run("piece too large before decompression", func(t *testing.T) {
 		pieces := snappy.Encode(nil, make([]byte, maxPieceLength+1))
-		_, err := decodeMessage(&waggle.Message{ObjectID: f.key[:], Pieces: pieces})
+		_, err := decodeMessage(&wagglepb.ObjectPieces{ObjectID: f.key[:], Pieces: pieces})
+		require.ErrorIs(t, err, ErrReject)
+	})
+
+	t.Run("message too large", func(t *testing.T) {
+		_, err := decodeMessage(&wagglepb.ObjectPieces{ObjectID: f.key[:], Pieces: make([]byte, MaxMessageSize)})
 		require.ErrorIs(t, err, ErrReject)
 	})
 
 	t.Run("not snappy", func(t *testing.T) {
-		_, err := decodeMessage(&waggle.Message{ObjectID: f.key[:], Pieces: []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}})
+		_, err := decodeMessage(&wagglepb.ObjectPieces{ObjectID: f.key[:], Pieces: []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}})
 		require.ErrorIs(t, err, ErrReject)
 	})
 
 	t.Run("piece without chunk", func(t *testing.T) {
-		_, err := decodeMessage(&waggle.Message{ObjectID: f.key[:], Pieces: snappy.Encode(nil, []byte{1, 2, 3})})
+		_, err := decodeMessage(&wagglepb.ObjectPieces{ObjectID: f.key[:], Pieces: snappy.Encode(nil, []byte{1, 2, 3})})
 		require.ErrorIs(t, err, ErrReject)
 	})
 }
@@ -683,7 +688,7 @@ func TestPublish(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			net := &network{engines: make(map[peer.ID]*Engine), links: make(map[[2]peer.ID]chan *waggle.Message), ctx: ctx}
+			net := &network{engines: make(map[peer.ID]*Engine), links: make(map[[2]peer.ID]chan *wagglepb.ObjectPieces), ctx: ctx}
 			ids := make([]peer.ID, nodes)
 			for i := range ids {
 				ids[i] = peer.ID(fmt.Sprintf("node%d", i))

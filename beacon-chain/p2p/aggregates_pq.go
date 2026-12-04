@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/waggle"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/woof"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
@@ -25,45 +24,29 @@ type (
 		mu      sync.RWMutex
 		backend woof.Validator
 	}
-
-	// waggleTransport is the woof.Transport of the service: the Waggle service, with the sent bytes accounted.
-	waggleTransport struct {
-		s *Service
-	}
-
-	// waggleHandler is the waggle.Handler of the service: the WOOF engine, with the received bytes accounted.
-	waggleHandler struct {
-		engine *woof.Engine
-	}
 )
 
-// startAggregateDissemination starts Waggle on the host, and the WOOF engine of EIP-8529 aggregates over it.
+// startAggregateDissemination starts go-waggle on the host, and the WOOF engine of EIP-8529 aggregates over it.
 func (s *Service) startAggregateDissemination() error {
-	s.woofBackend = &woofBackend{s: s}
-	s.woof = woof.New(woof.DefaultConfig(), &waggleTransport{s: s}, s.woofBackend)
-
-	w, err := waggle.New(s.host, waggle.Config{MaxMessageSize: woof.MaxMessageSize, AcceptTopic: isPQAggregateTopic}, &waggleHandler{engine: s.woof})
+	transport, err := newWaggleTransport(s.host)
 	if err != nil {
-		s.woof.Close()
 		return fmt.Errorf("start waggle: %w", err)
 	}
 
-	s.waggle = w
+	s.waggle = transport
+	s.woofBackend = &woofBackend{s: s}
+	s.woof = woof.New(woof.DefaultConfig(), transport, s.woofBackend)
 	return nil
 }
 
-// stopAggregateDissemination stops the WOOF engine and Waggle.
+// stopAggregateDissemination stops the WOOF engine and go-waggle.
 func (s *Service) stopAggregateDissemination() {
 	if s.woof != nil {
 		s.woof.Close()
 	}
 
-	if s.waggle == nil {
-		return
-	}
-
-	if err := s.waggle.Close(); err != nil {
-		log.WithError(err).Error("Could not close waggle")
+	if s.waggle != nil {
+		s.waggle.close()
 	}
 }
 
@@ -77,7 +60,7 @@ func (s *Service) RegisterAggregateBackend(backend woof.Validator) {
 
 // SubscribeAggregates subscribes to the Waggle topic of EIP-8529 aggregates.
 func (s *Service) SubscribeAggregates(topic string) error {
-	if err := s.waggle.Subscribe(topic); err != nil {
+	if err := s.waggle.subscribe(topic, s.woof); err != nil {
 		return fmt.Errorf("subscribe to %s: %w", topic, err)
 	}
 
@@ -88,10 +71,7 @@ func (s *Service) SubscribeAggregates(topic string) error {
 
 // UnsubscribeAggregates unsubscribes from the Waggle topic of EIP-8529 aggregates.
 func (s *Service) UnsubscribeAggregates(topic string) error {
-	if err := s.waggle.Unsubscribe(topic); err != nil {
-		return fmt.Errorf("unsubscribe from %s: %w", topic, err)
-	}
-
+	s.waggle.unsubscribe(topic)
 	pqtel.TrafficLeave(topic)
 
 	return nil
@@ -173,40 +153,4 @@ func (b *woofBackend) ProcessAggregate(ctx context.Context, aggregate *woof.Aggr
 func (b *woofBackend) Penalize(p peer.ID, err error) {
 	log.WithError(err).WithField("peer", p).Debug("Penalizing peer for an invalid WOOF message")
 	b.s.peers.Scorers().BadResponsesScorer().Increment(p)
-}
-
-// Peers returns the peers subscribed to topic.
-func (t *waggleTransport) Peers(topic string) []peer.ID {
-	return t.s.waggle.Peers(topic)
-}
-
-// Send queues msg for peer p on topic.
-func (t *waggleTransport) Send(p peer.ID, topic string, msg *waggle.Message) error {
-	if err := t.s.waggle.Send(p, topic, msg); err != nil {
-		return fmt.Errorf("waggle send: %w", err)
-	}
-
-	pqtel.TrafficTX(topic, waggleMessageSize(msg))
-	return nil
-}
-
-// Receive accounts the bytes of msg, and hands it to the engine.
-func (h *waggleHandler) Receive(topic string, from peer.ID, msg *waggle.Message) {
-	pqtel.TrafficRX(topic, waggleMessageSize(msg))
-	h.engine.Receive(topic, from, msg)
-}
-
-// PeerSubscribed hands the subscription of p to the engine.
-func (h *waggleHandler) PeerSubscribed(topic string, p peer.ID) {
-	h.engine.PeerSubscribed(topic, p)
-}
-
-// PeerUnsubscribed hands the unsubscription of p to the engine.
-func (h *waggleHandler) PeerUnsubscribed(topic string, p peer.ID) {
-	h.engine.PeerUnsubscribed(topic, p)
-}
-
-// waggleMessageSize returns the size of the fields of msg.
-func waggleMessageSize(msg *waggle.Message) int {
-	return len(msg.ObjectID) + len(msg.Metadata) + len(msg.Pieces)
 }

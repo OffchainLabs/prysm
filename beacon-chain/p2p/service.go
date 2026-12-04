@@ -16,7 +16,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers/scorers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/waggle"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/woof"
 	"github.com/OffchainLabs/prysm/v7/cmd/beacon-chain/flags"
 	"github.com/OffchainLabs/prysm/v7/config/features"
@@ -101,9 +100,9 @@ type Service struct {
 	custodyInfoSet           chan struct{}
 	allForkDigests           map[[4]byte]struct{}
 	dataColumnBroadcastLog   dataColumnBroadcastLogger
-	waggle                   *waggle.Service // Waggle, which carries the EIP-8529 aggregates.
-	woof                     *woof.Engine    // Dissemination of the EIP-8529 aggregates over Waggle.
-	woofBackend              *woofBackend    // Backend of woof, forwarding to the registered AggregateBackend.
+	waggle                   *waggleTransport // go-waggle, which carries the EIP-8529 aggregates.
+	woof                     *woof.Engine     // Dissemination of the EIP-8529 aggregates over Waggle.
+	woofBackend              *woofBackend     // Backend of woof, forwarding to the registered AggregateBackend.
 }
 
 type custodyInfo struct {

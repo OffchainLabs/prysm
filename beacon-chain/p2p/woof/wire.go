@@ -5,9 +5,10 @@ import (
 	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/waggle"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/golang/snappy"
+	wagglepb "github.com/sukunrt/go-waggle/pb"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -17,7 +18,7 @@ const (
 )
 
 // MaxMessageSize is the maximum size of a Waggle message on the topic, framing included.
-// The Waggle service must use it as the maximum message size of the topic.
+// go-waggle accepts messages up to 10 MiB: decodeMessage rejects the larger ones of the topic.
 //
 // Spec: max_compressed_len(max_piece_length) + 1024
 var MaxMessageSize = snappy.MaxEncodedLen(maxPieceLength) + 1024
@@ -31,7 +32,11 @@ type message struct {
 }
 
 // decodeMessage decodes msg. Errors wrap ErrReject: the message is malformed.
-func decodeMessage(msg *waggle.Message) (*message, error) {
+func decodeMessage(msg *wagglepb.ObjectPieces) (*message, error) {
+	if size := proto.Size(msg); size > MaxMessageSize {
+		return nil, fmt.Errorf("%w: message of %d bytes, max %d", ErrReject, size, MaxMessageSize)
+	}
+
 	if len(msg.ObjectID) != aggregateIDSize {
 		return nil, fmt.Errorf("%w: object ID of %d bytes, want %d", ErrReject, len(msg.ObjectID), aggregateIDSize)
 	}
@@ -42,9 +47,9 @@ func decodeMessage(msg *waggle.Message) (*message, error) {
 	}
 
 	decoded := &message{key: aggregateKey(msg.ObjectID), id: id}
-	if msg.Metadata != nil {
+	if msg.PiecesMetadata != nil {
 		decoded.metadata = &ethpb.ProofChunkMetadata{}
-		if err := decoded.metadata.UnmarshalSSZ(msg.Metadata); err != nil {
+		if err := decoded.metadata.UnmarshalSSZ(msg.PiecesMetadata); err != nil {
 			return nil, fmt.Errorf("%w: proof chunk metadata: %w", ErrReject, err)
 		}
 	}
@@ -95,19 +100,19 @@ func decodePiece(compressed []byte) (*ethpb.AggregatePiece, error) {
 }
 
 // encodeMessage encodes a message about the aggregate of key. metadata and piece are left out when nil.
-func encodeMessage(key aggregateKey, metadata *ethpb.ProofChunkMetadata, piece *ethpb.AggregatePiece) (*waggle.Message, error) {
+func encodeMessage(key aggregateKey, metadata *ethpb.ProofChunkMetadata, piece *ethpb.AggregatePiece) (*wagglepb.ObjectPieces, error) {
 	if metadata == nil && piece == nil {
 		return nil, errors.New("message without metadata nor piece")
 	}
 
-	msg := &waggle.Message{ObjectID: key[:]}
+	msg := &wagglepb.ObjectPieces{ObjectID: key[:]}
 	if metadata != nil {
 		raw, err := metadata.MarshalSSZ()
 		if err != nil {
 			return nil, fmt.Errorf("proof chunk metadata: %w", err)
 		}
 
-		msg.Metadata = raw
+		msg.PiecesMetadata = raw
 	}
 
 	if piece != nil {
