@@ -873,9 +873,10 @@ func (b *BeaconChainConfig) SlotDurationMillis() uint64 {
 	return b.SecondsPerSlot * 1000
 }
 
-// SlotComponentDuration returns the duration representing the given portion (in basis points) of a slot.
+// SlotComponentDuration returns the duration representing the given portion (in basis points) of a slot,
+// rounded to the nearest millisecond as in the spec's get_slot_component_duration_ms.
 func (b *BeaconChainConfig) SlotComponentDuration(bp primitives.BP) time.Duration {
-	ms := uint64(bp) * b.SlotDurationMillis() / uint64(BasisPoints)
+	ms := (uint64(bp)*b.SlotDurationMillis() + uint64(BasisPoints)/2) / uint64(BasisPoints)
 	return time.Duration(ms) * time.Millisecond
 }
 

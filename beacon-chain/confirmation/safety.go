@@ -24,7 +24,7 @@ import (
 //	</spec>
 func GetAdversarialWeight(
 	fc ForkchoiceReader,
-	totalActiveBalance uint64,
+	weigh CommitteeWeigher,
 	blockRoot [32]byte,
 	currentSlot primitives.Slot,
 	equivScorer EquivocationScorer,
@@ -56,7 +56,7 @@ func GetAdversarialWeight(
 	}
 
 	equivScore := equivScorer(startSlot, currentSlot-1)
-	return ComputeAdversarialWeight(totalActiveBalance, equivScore, startSlot, currentSlot-1), nil
+	return ComputeAdversarialWeight(weigh, equivScore, startSlot, currentSlot-1), nil
 }
 
 // ComputeEmptySlotSupportDiscount returns the weight that can be discounted from
@@ -70,9 +70,9 @@ func GetAdversarialWeight(
 //	parent_block = store.blocks[block.parent_root]
 //	if parent_block.slot + 1 == block.slot:
 //	    return Gwei(0)
-//	parent_node = get_ancestor(store, get_node_for_root(block_root), parent_block.slot)
+//	parent_block_node = get_node_for_root(block.parent_root)
 //	parent_support_in_empty_slots = get_node_support_between_slots(
-//	    store, balance_source, parent_node,
+//	    store, balance_source, {parent_block_node},
 //	    parent_block.slot + 1, block.slot - 1)
 //	adversarial_weight = compute_adversarial_weight(
 //	    store, balance_source, parent_block.slot + 1, block.slot - 1)
@@ -80,6 +80,17 @@ func GetAdversarialWeight(
 //	    return parent_support_in_empty_slots - adversarial_weight
 //	else:
 //	    return Gwei(0)
+//	</spec>
+//
+// Gloas counts the pending node of the parent together with the full or empty parent node the block builds on.
+//
+//	<spec fn="compute_empty_slot_support_discount" fork="gloas">
+//
+//	parent_node = get_ancestor(store, get_node_for_root(block_root), parent_block.slot)
+//	parent_pending_node = get_node_for_root(block.parent_root)
+//	parent_support_in_empty_slots = get_node_support_between_slots(
+//	    store, balance_source, {parent_pending_node, parent_node},
+//	    parent_block.slot + 1, block.slot - 1)
 //	</spec>
 func ComputeEmptySlotSupportDiscount(
 	fc ForkchoiceReader,
@@ -118,7 +129,7 @@ func ComputeEmptySlotSupportDiscount(
 	parentFull := fc.ParentHash(blockRoot) == parentBlockHash
 	parentSupport := support.NodeSupportBetweenSlots(parentRoot, parentSlot, parentFull, emptyStart, emptyEnd)
 	equivScore := equivScorer(emptyStart, emptyEnd)
-	adversarial := ComputeAdversarialWeight(totalActiveBalance, equivScore, emptyStart, emptyEnd)
+	adversarial := ComputeAdversarialWeight(support.CommitteeWeigher(totalActiveBalance), equivScore, emptyStart, emptyEnd)
 
 	if parentSupport > adversarial {
 		return parentSupport - adversarial
@@ -131,16 +142,13 @@ func ComputeEmptySlotSupportDiscount(
 //
 //	<spec fn="compute_safety_threshold" fork="phase0">
 //
-//	total_active_balance = get_total_active_balance(balance_source)
 //	proposer_score = compute_proposer_score(balance_source)
-//	maximum_support = estimate_committee_weight_between_slots(
-//	    total_active_balance, parent_block.slot + 1, current_slot - 1)
+//	maximum_support = compute_committee_weight_between_slots(
+//	    store, balance_source, parent_block.slot + 1, current_slot - 1)
 //	support_discount = get_support_discount(store, balance_source, block_root)
 //	adversarial_weight = get_adversarial_weight(store, balance_source, block_root)
-//	if support_discount < maximum_support + proposer_score + 2 * adversarial_weight:
-//	    return (maximum_support + proposer_score + 2 * adversarial_weight - support_discount) // 2
-//	else:
-//	    return Gwei(0)
+//	assert support_discount <= maximum_support
+//	return (maximum_support + proposer_score + 2 * adversarial_weight - support_discount) // 2
 //	</spec>
 func ComputeSafetyThreshold(
 	fc ForkchoiceReader,
@@ -162,19 +170,19 @@ func ComputeSafetyThreshold(
 		return 0, err
 	}
 
+	weigh := support.CommitteeWeigher(totalActiveBalance)
 	proposerScore := ComputeProposerScore(totalActiveBalance)
-	maximumSupport := EstimateCommitteeWeightBetweenSlots(totalActiveBalance, parentSlot+1, currentSlot-1)
+	maximumSupport := weigh(parentSlot+1, currentSlot-1)
 	supportDiscount := ComputeEmptySlotSupportDiscount(fc, support, totalActiveBalance, blockRoot, equivScorer)
-	adversarialWeight, err := GetAdversarialWeight(fc, totalActiveBalance, blockRoot, currentSlot, equivScorer)
+	adversarialWeight, err := GetAdversarialWeight(fc, weigh, blockRoot, currentSlot, equivScorer)
 	if err != nil {
 		return 0, err
 	}
 
-	numerator := maximumSupport + proposerScore + 2*adversarialWeight
-	if supportDiscount < numerator {
-		return (numerator - supportDiscount) / 2, nil
+	if supportDiscount > maximumSupport {
+		return 0, fmt.Errorf("support discount %d exceeds maximum support %d", supportDiscount, maximumSupport)
 	}
-	return 0, nil
+	return (maximumSupport + proposerScore + 2*adversarialWeight - supportDiscount) / 2, nil
 }
 
 // IsOneConfirmed returns true if the block is LMD-GHOST safe: its attestation
