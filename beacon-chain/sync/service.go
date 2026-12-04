@@ -330,6 +330,8 @@ func (s *Service) Start() {
 
 	go s.verifierRoutine()
 
+	s.cfg.p2p.RegisterAggregateBackend(&aggregateValidator{s: s})
+
 	if broadcaster := s.cfg.p2p.PartialColumnBroadcaster(); broadcaster != nil {
 		go broadcaster.Start(&partialColumnCallbacks{service: s})
 	}

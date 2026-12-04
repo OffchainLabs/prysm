@@ -225,6 +225,12 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 		s.subscribe(p2p.BlockSubnetTopicFormat, s.validateBeaconBlockPubSub, s.beaconBlockSubscriber, nse)
 	})
 	s.spawn(func() {
+		// EIP-8529: from the PQ fork, aggregates are disseminated over Waggle in place of gossipsub.
+		if params.BeaconConfig().PQForkEpoch <= nse.Epoch {
+			s.subscribeWoof(nse)
+			return
+		}
+
 		s.subscribe(p2p.AggregateAndProofSubnetTopicFormat, s.validateAggregateAndProof, s.beaconAggregateProofSubscriber, nse)
 	})
 

@@ -6,6 +6,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/encoder"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/partialdatacolumnbroadcaster"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/woof"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
@@ -37,6 +38,14 @@ type (
 		PeersProvider
 		MetadataProvider
 		CustodyManager
+		AggregateDisseminator
+	}
+
+	// AggregateDisseminator disseminates the EIP-8529 aggregates over Waggle.
+	AggregateDisseminator interface {
+		RegisterAggregateBackend(validator woof.Validator)
+		SubscribeAggregates(topic string) error
+		UnsubscribeAggregates(topic string) error
 	}
 
 	// Accessor provides access to the Broadcaster, PeerManager and CustodyManager interfaces.

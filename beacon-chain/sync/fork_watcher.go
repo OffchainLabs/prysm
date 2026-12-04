@@ -123,6 +123,8 @@ func (s *Service) ensureDeregistrationForEpoch(currentEpoch primitives.Epoch) er
 	if s.digestActionDone(previous.ForkDigest, unregisterGossipOnce) {
 		return nil
 	}
+
+	s.unsubscribeWoof(previous)
 	partialBroadcaster := s.cfg.p2p.PartialColumnBroadcaster()
 	for _, t := range s.subHandler.allTopics() {
 		retDigest, err := p2p.ExtractGossipDigest(t)

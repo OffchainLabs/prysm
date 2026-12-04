@@ -11,7 +11,6 @@ import (
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
-	pubsubpb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
@@ -26,7 +25,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/hash"
 	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
-	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -65,31 +63,10 @@ func (s *Service) Broadcast(ctx context.Context, msg proto.Message) error {
 	if !ok {
 		return errors.Errorf("message of %T does not support marshaller interface", msg)
 	}
-	if signed, ok := msg.(*ethpb.SignedAggregateAttestationAndProofPQ); ok && pqtel.Enabled() {
+	if signed, ok := msg.(*ethpb.SignedAggregateAttestationAndProofPQ); ok {
 		return s.broadcastAggregatePQ(ctx, signed, fmt.Sprintf(topic, forkDigest))
 	}
 	return s.broadcastObject(ctx, castMsg, fmt.Sprintf(topic, forkDigest))
-}
-
-func (s *Service) broadcastAggregatePQ(ctx context.Context, signed *ethpb.SignedAggregateAttestationAndProofPQ, topic string) error {
-	ctx, publish := pqtel.WithPublish(ctx)
-	err := s.broadcastObject(ctx, signed, topic)
-	if publish == nil {
-		return err
-	}
-	if publish.Requested.IsZero() {
-		if err == nil {
-			return nil
-		}
-		publish.Topic = topic + s.Encoding().ProtocolSuffix()
-		publish.After(err)
-	}
-	if err == nil && publish.GossipID == nil {
-		// The validator did not run, so gossipsub skipped the message as already delivered or the topic has no validator. Only this path hashes the payload again.
-		publish.GossipID = []byte(MsgID(&pubsubpb.Message{Data: publish.Data, Topic: &publish.Topic}))
-	}
-	pqtel.AggregatePublished(ctx, publish, signed)
-	return err
 }
 
 // BroadcastForEpoch broadcasts a message using the fork digest for the given epoch.

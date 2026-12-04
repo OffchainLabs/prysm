@@ -54,7 +54,8 @@ func (e *Engine) receive(topic string, from peer.ID, raw *waggle.Message) error 
 
 	// The piece goes first: a valid chunk is used even if the metadata of its message is rejected.
 	if msg.piece != nil {
-		if err := e.receivePiece(agg, ps, msg.piece); err != nil {
+		agg.bytes += len(raw.Pieces)
+		if err := e.receivePiece(agg, from, ps, msg.piece); err != nil {
 			return err
 		}
 	}
@@ -94,10 +95,10 @@ func (e *Engine) aggregateOf(topic string, msg *message) (*aggregate, error) {
 	return e.track(msg.key, msg.id, topic), nil
 }
 
-// receivePiece validates an AggregatePiece of the peer of ps, and keeps its chunk, and its header if needed.
-func (e *Engine) receivePiece(agg *aggregate, ps *peerState, piece *ethpb.AggregatePiece) error {
+// receivePiece validates an AggregatePiece of peer from, whose state is ps, and keeps its chunk, and its header if needed.
+func (e *Engine) receivePiece(agg *aggregate, from peer.ID, ps *peerState, piece *ethpb.AggregatePiece) error {
 	if agg.header == nil {
-		return e.receiveFirstPiece(agg, ps, piece)
+		return e.receiveFirstPiece(agg, from, ps, piece)
 	}
 
 	index, err := e.checkChunk(agg, ps, piece.Chunk, agg.root)
@@ -111,7 +112,7 @@ func (e *Engine) receivePiece(agg *aggregate, ps *peerState, piece *ethpb.Aggreg
 
 // receiveFirstPiece validates a piece of an aggregate whose header the node does not hold.
 // The piece must carry a valid header, and a chunk that verifies against it.
-func (e *Engine) receiveFirstPiece(agg *aggregate, ps *peerState, piece *ethpb.AggregatePiece) error {
+func (e *Engine) receiveFirstPiece(agg *aggregate, from peer.ID, ps *peerState, piece *ethpb.AggregatePiece) error {
 	if len(piece.SignedHeader) == 0 {
 		return fmt.Errorf("%w: chunk without the header of an aggregate whose header is not held", ErrIgnore)
 	}
@@ -146,6 +147,7 @@ func (e *Engine) receiveFirstPiece(agg *aggregate, ps *peerState, piece *ethpb.A
 	}
 
 	e.holdHeader(agg, header, root)
+	agg.from = from
 	e.receiveChunk(agg, ps, index, piece.Chunk)
 	return nil
 }

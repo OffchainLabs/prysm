@@ -25,6 +25,11 @@ func pqValidationOutcome(result pubsub.ValidationResult) string {
 }
 
 func recordPQReceipt(ctx context.Context, msg *pubsub.Message, kind string, data *ethpb.AttestationData, committee primitives.CommitteeIndex, signers uint64, size int) {
+	recordPQReceiptOf(ctx, *msg.Topic, []byte(msg.ID), kind, data, committee, signers, size)
+}
+
+// recordPQReceiptOf records the receipt of a message with the ID id on topic.
+func recordPQReceiptOf(ctx context.Context, topic string, id []byte, kind string, data *ethpb.AttestationData, committee primitives.CommitteeIndex, signers uint64, size int) {
 	receipt := timing.ReceiptFrom(ctx)
 	if receipt == nil {
 		return
@@ -34,13 +39,13 @@ func recordPQReceipt(ctx context.Context, msg *pubsub.Message, kind string, data
 		return
 	}
 	var subnet any
-	if _, rest, ok := strings.Cut(*msg.Topic, "beacon_attestation_"); ok {
+	if _, rest, ok := strings.Cut(topic, "beacon_attestation_"); ok {
 		number, _, _ := strings.Cut(rest, "/")
 		if n, err := strconv.ParseUint(number, 10, 64); err == nil {
 			subnet = n
 		}
 	}
-	receipt.Received(kind, []byte(msg.ID), uint64(data.Slot), uint64(committee), subnet, signers, size, root)
+	receipt.Received(kind, id, uint64(data.Slot), uint64(committee), subnet, signers, size, root)
 }
 
 func (s *Service) receivePQAggregate(msg *pubsub.Message) *pqtel.Attempt {
@@ -51,9 +56,14 @@ func (s *Service) receivePQAggregate(msg *pubsub.Message) *pqtel.Attempt {
 }
 
 func endPQAggregateAttempt(ctx context.Context, attempt *pqtel.Attempt, msg *pubsub.Message, result pubsub.ValidationResult) {
-	signed, ok := msg.ValidatorData.(*ethpb.SignedAggregateAttestationAndProofPQ)
+	signed, _ := msg.ValidatorData.(*ethpb.SignedAggregateAttestationAndProofPQ)
+	endPQAggregateAttemptOf(ctx, attempt, signed, result)
+}
+
+// endPQAggregateAttemptOf ends the attempt of the aggregate signed, nil if it was not decoded, with result.
+func endPQAggregateAttemptOf(ctx context.Context, attempt *pqtel.Attempt, signed *ethpb.SignedAggregateAttestationAndProofPQ, result pubsub.ValidationResult) {
 	switch {
-	case result == pubsub.ValidationAccept && ok:
+	case result == pubsub.ValidationAccept && signed != nil:
 		// The summary waits for the subscriber, which inserts the aggregate into the pool.
 		attempt.Hold(signed)
 	case result == pubsub.ValidationReject && ctx.Err() != nil:
