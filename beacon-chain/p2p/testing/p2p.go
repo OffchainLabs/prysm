@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/partialdatacolumnbroadcaster"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers/scorers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/woof"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
@@ -69,6 +71,9 @@ type TestP2P struct {
 	earliestAvailableSlot primitives.Slot
 	custodyGroupCount     uint64
 	enr                   *enr.Record
+	aggregatesLock        sync.Mutex      // Protects aggregateValidator and aggregateTopics.
+	aggregateValidator    woof.Validator  // Validator of the EIP-8529 aggregates.
+	aggregateTopics       map[string]bool // Waggle topics of EIP-8529 aggregates subscribed to.
 }
 
 // NewTestP2P initializes a new p2p test service.
@@ -601,4 +606,44 @@ func (s *TestP2P) custodyGroupCountFromPeerENR(pid peer.ID) uint64 {
 	}
 
 	return custodyGroupCount
+}
+
+// RegisterAggregateBackend records the backend of the EIP-8529 aggregates.
+func (p *TestP2P) RegisterAggregateBackend(validator woof.Validator) {
+	p.aggregatesLock.Lock()
+	defer p.aggregatesLock.Unlock()
+	p.aggregateValidator = validator
+}
+
+// SubscribeAggregates records the subscription to the Waggle topic of EIP-8529 aggregates.
+func (p *TestP2P) SubscribeAggregates(topic string) error {
+	p.aggregatesLock.Lock()
+	defer p.aggregatesLock.Unlock()
+	if p.aggregateTopics == nil {
+		p.aggregateTopics = make(map[string]bool)
+	}
+
+	p.aggregateTopics[topic] = true
+	return nil
+}
+
+// UnsubscribeAggregates records the unsubscription from the Waggle topic of EIP-8529 aggregates.
+func (p *TestP2P) UnsubscribeAggregates(topic string) error {
+	p.aggregatesLock.Lock()
+	defer p.aggregatesLock.Unlock()
+	delete(p.aggregateTopics, topic)
+	return nil
+}
+
+// AggregateTopics returns the Waggle topics of EIP-8529 aggregates subscribed to.
+func (p *TestP2P) AggregateTopics() []string {
+	p.aggregatesLock.Lock()
+	defer p.aggregatesLock.Unlock()
+	topics := make([]string, 0, len(p.aggregateTopics))
+	for topic := range p.aggregateTopics {
+		topics = append(topics, topic)
+	}
+
+	slices.Sort(topics)
+	return topics
 }

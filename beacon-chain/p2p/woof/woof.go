@@ -60,9 +60,9 @@ type (
 		Send(p peer.ID, topic string, msg *waggle.Message) error
 	}
 
-	// Backend holds the checks of aggregates that need the chain, and processes rebuilt aggregates.
+	// Validator holds the checks of aggregates that need the chain, and processes rebuilt aggregates.
 	// Errors wrapping ErrReject penalize the sender. Other errors make the node ignore the message.
-	Backend interface {
+	Validator interface {
 		// ValidateAggregateID checks that id.slot is not from the future, that topic is the one of the fork digest
 		// of the epoch of id.slot, and that id.aggregator_index is in an aggregation committee of id.slot.
 		ValidateAggregateID(ctx context.Context, topic string, id *ethpb.AggregateID) error
@@ -74,10 +74,25 @@ type (
 		TrackingEnd(slot primitives.Slot) time.Time
 
 		// ProcessAggregate validates and processes a rebuilt aggregate, as the gossip validation of aggregates did.
-		ProcessAggregate(ctx context.Context, aggregate *ethpb.SignedAggregateAttestationAndProofPQ) error
+		ProcessAggregate(ctx context.Context, aggregate *Aggregate) error
+	}
+
+	// Backend is the Validator of the engine, and penalizes peers.
+	Backend interface {
+		Validator
 
 		// Penalize penalizes peer p for err.
 		Penalize(p peer.ID, err error)
+	}
+
+	// Aggregate is an aggregate rebuilt from its chunks.
+	Aggregate struct {
+		Signed     *ethpb.SignedAggregateAttestationAndProofPQ // The aggregate, with the proof rebuilt from its chunks.
+		ID         []byte                                      // Serialized AggregateID.
+		Topic      string                                      // Topic the aggregate was disseminated on.
+		From       peer.ID                                     // Peer that sent the header.
+		FirstChunk time.Time                                   // Time the first valid chunk arrived.
+		Bytes      int                                         // Compressed bytes of the pieces received.
 	}
 
 	// Engine disseminates aggregates over Waggle. It implements waggle.Handler.
@@ -153,21 +168,30 @@ func (e *Engine) PeerUnsubscribed(topic string, p peer.ID) {
 	e.queue(func() { e.peerUnsubscribed(topic, p) })
 }
 
-// Publish disseminates the aggregate of the node on topic. signed.Signature is the aggregator signature
-// of the header of the aggregate. The node tracks the aggregate with every chunk, and pushes them.
-func (e *Engine) Publish(ctx context.Context, topic string, signed *ethpb.SignedAggregateAttestationAndProofPQ) error {
-	errc := make(chan error, 1)
-	if !e.queue(func() { errc <- e.publish(topic, signed) }) {
-		return ErrClosed
+// Publish disseminates the aggregate of the node on topic, and returns its serialized AggregateID.
+// signed.Signature is the aggregator signature of the header of the aggregate.
+// The node tracks the aggregate with every chunk, and pushes them.
+func (e *Engine) Publish(ctx context.Context, topic string, signed *ethpb.SignedAggregateAttestationAndProofPQ) ([]byte, error) {
+	type result struct {
+		id  []byte
+		err error
+	}
+
+	results := make(chan result, 1)
+	if !e.queue(func() {
+		id, err := e.publish(topic, signed)
+		results <- result{id: id, err: err}
+	}) {
+		return nil, ErrClosed
 	}
 
 	select {
-	case err := <-errc:
-		return err
+	case r := <-results:
+		return r.id, r.err
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	case <-e.ctx.Done():
-		return ErrClosed
+		return nil, ErrClosed
 	}
 }
 
@@ -216,12 +240,13 @@ func (e *Engine) tick(now time.Time) {
 	}
 }
 
-// publish starts tracking the aggregate of the node with every chunk, and pushes the chunks.
-func (e *Engine) publish(topic string, signed *ethpb.SignedAggregateAttestationAndProofPQ) error {
+// publish starts tracking the aggregate of the node with every chunk, pushes the chunks,
+// and returns the serialized AggregateID.
+func (e *Engine) publish(topic string, signed *ethpb.SignedAggregateAttestationAndProofPQ) ([]byte, error) {
 	header := &ethpb.SignedAggregateHeaderPQ{Message: pq.AggregateHeader(signed.Message), Signature: signed.Signature}
 	headerRoot, err := header.Message.HashTreeRoot()
 	if err != nil {
-		return fmt.Errorf("header root: %w", err)
+		return nil, fmt.Errorf("header root: %w", err)
 	}
 
 	id := &ethpb.AggregateID{
@@ -232,12 +257,12 @@ func (e *Engine) publish(topic string, signed *ethpb.SignedAggregateAttestationA
 
 	raw, err := id.MarshalSSZ()
 	if err != nil {
-		return fmt.Errorf("aggregate ID: %w", err)
+		return nil, fmt.Errorf("aggregate ID: %w", err)
 	}
 
 	key := aggregateKey(raw)
 	if agg, ok := e.aggregates[key]; ok && agg.header != nil {
-		return ErrAlreadyTracked
+		return raw, ErrAlreadyTracked
 	}
 
 	agg := e.track(key, id, topic)
@@ -250,7 +275,7 @@ func (e *Engine) publish(topic string, signed *ethpb.SignedAggregateAttestationA
 		e.addChunk(agg, i, chunk)
 	}
 
-	return nil
+	return raw, nil
 }
 
 // track starts tracking the aggregate of key.
@@ -362,20 +387,27 @@ func (e *Engine) complete(agg *aggregate) {
 	}
 
 	header := agg.header.Message
-	signed := &ethpb.SignedAggregateAttestationAndProofPQ{
-		Message: &ethpb.AggregateAttestationAndProofPQ{
-			AggregatorIndex: header.AggregatorIndex,
-			Aggregate:       header.Aggregate,
-			Proof:           proof,
+	rebuilt := &Aggregate{
+		Signed: &ethpb.SignedAggregateAttestationAndProofPQ{
+			Message: &ethpb.AggregateAttestationAndProofPQ{
+				AggregatorIndex: header.AggregatorIndex,
+				Aggregate:       header.Aggregate,
+				Proof:           proof,
+			},
+			Signature: agg.header.Signature,
 		},
-		Signature: agg.header.Signature,
+		ID:         agg.key[:],
+		Topic:      agg.topic,
+		From:       agg.from,
+		FirstChunk: agg.firstAt,
+		Bytes:      agg.bytes,
 	}
 
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
 
-		err := e.backend.ProcessAggregate(e.ctx, signed)
+		err := e.backend.ProcessAggregate(e.ctx, rebuilt)
 		if err == nil {
 			return
 		}

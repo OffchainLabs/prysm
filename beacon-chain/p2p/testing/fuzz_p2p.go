@@ -6,6 +6,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/encoder"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/partialdatacolumnbroadcaster"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/woof"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
@@ -231,4 +232,17 @@ func (*FakeP2P) UpdateEarliestAvailableSlot(earliestAvailableSlot primitives.Slo
 // CustodyGroupCountFromPeer -- fake.
 func (*FakeP2P) CustodyGroupCountFromPeer(peer.ID) uint64 {
 	return 0
+}
+
+// RegisterAggregateBackend -- fake.
+func (*FakeP2P) RegisterAggregateBackend(_ woof.Validator) {}
+
+// SubscribeAggregates -- fake.
+func (*FakeP2P) SubscribeAggregates(_ string) error {
+	return nil
+}
+
+// UnsubscribeAggregates -- fake.
+func (*FakeP2P) UnsubscribeAggregates(_ string) error {
+	return nil
 }

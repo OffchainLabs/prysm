@@ -35,24 +35,11 @@ func AggregatorPosition(st state.ReadOnlyBeaconState, slot primitives.Slot, inde
 // Spec: validate_beacon_aggregate_and_proof_gossip, the aggregator, signature and proof checks
 func VerifyAggregateAndProof(ctx context.Context, st state.ReadOnlyBeaconState, signed *ethpb.SignedAggregateAttestationAndProofPQ) (time.Duration, error) {
 	message := signed.Message
-	aggregate := message.Aggregate
-	data := aggregate.Data
-	ok, err := IsAggregator(st, data.Slot, aggregate.GetCommitteeIndex(), message.AggregatorIndex)
-	if err != nil {
+	header := &ethpb.SignedAggregateHeaderPQ{Message: AggregateHeader(message), Signature: signed.Signature}
+	if err := VerifyAggregateHeader(st, header); err != nil {
 		return 0, err
 	}
-	if !ok {
-		return 0, ErrNotAggregator
-	}
-	domain, err := signing.Domain(st.Fork(), data.Target.Epoch, params.BeaconConfig().DomainAggregateAndProof, st.GenesisValidatorsRoot())
-	if err != nil {
-		return 0, err
-	}
-	pubkey := st.PubkeyAtIndex(message.AggregatorIndex)
-	if err := VerifyAggregatorSignature(pubkey[:], domain, signed); err != nil {
-		return 0, err
-	}
-	statements, err := AttestationStatements(ctx, st, aggregate)
+	statements, err := AttestationStatements(ctx, st, message.Aggregate)
 	if err != nil {
 		return 0, err
 	}
@@ -75,17 +62,42 @@ func AggregateHeader(message *ethpb.AggregateAttestationAndProofPQ) *ethpb.Aggre
 	}
 }
 
-// VerifyAggregatorSignature checks the signature of an aggregate by the aggregator of public key pubkey,
-// over the header of the aggregate under domain, at the leaf of the aggregate of its slot.
+// VerifyAggregateHeader checks that the aggregator of header is in the aggregation committee of its committee,
+// and that it signed header.
+//
+// Spec: validate_beacon_aggregate_and_proof_gossip, the aggregator and signature checks, with the header (EIP-8529)
+func VerifyAggregateHeader(st state.ReadOnlyBeaconState, header *ethpb.SignedAggregateHeaderPQ) error {
+	message := header.Message
+	data := message.Aggregate.Data
+	ok, err := IsAggregator(st, data.Slot, message.Aggregate.GetCommitteeIndex(), message.AggregatorIndex)
+	if err != nil {
+		return fmt.Errorf("aggregation committee: %w", err)
+	}
+
+	if !ok {
+		return ErrNotAggregator
+	}
+
+	domain, err := signing.Domain(st.Fork(), data.Target.Epoch, params.BeaconConfig().DomainAggregateAndProof, st.GenesisValidatorsRoot())
+	if err != nil {
+		return fmt.Errorf("domain: %w", err)
+	}
+
+	pubkey := st.PubkeyAtIndex(message.AggregatorIndex)
+	return VerifyAggregatorSignature(pubkey[:], domain, header)
+}
+
+// VerifyAggregatorSignature checks the signature of the header of an aggregate by the aggregator of public key pubkey,
+// under domain, at the leaf of the aggregate of its slot.
 //
 // Spec: get_aggregate_header_signature (EIP-8529), verified
-func VerifyAggregatorSignature(pubkey, domain []byte, signed *ethpb.SignedAggregateAttestationAndProofPQ) error {
-	root, err := AggregateHeader(signed.Message).HashTreeRoot()
+func VerifyAggregatorSignature(pubkey, domain []byte, header *ethpb.SignedAggregateHeaderPQ) error {
+	root, err := header.Message.HashTreeRoot()
 	if err != nil {
 		return fmt.Errorf("aggregate header root: %w", err)
 	}
-	slot := signed.Message.Aggregate.Data.Slot
-	if err := VerifySlotMessage(pubkey, signingprotection.AggregateAndProof, slot, root, domain, signed.Signature); err != nil {
+	slot := header.Message.Aggregate.Data.Slot
+	if err := VerifySlotMessage(pubkey, signingprotection.AggregateAndProof, slot, root, domain, header.Signature); err != nil {
 		return fmt.Errorf("aggregator signature: %w", err)
 	}
 	return nil

@@ -69,6 +69,21 @@ func (s *Service) validateReceivedAggregateAndProof(ctx context.Context, pid pee
 		return pubsub.ValidationReject, errNilMessage
 	}
 
+	result, err := s.validateDecodedAggregate(ctx, pid, m, *msg.Topic, []byte(msg.ID), receivedTime)
+	if result == pubsub.ValidationAccept {
+		msg.ValidatorData = m
+	}
+
+	return result, err
+}
+
+// validateDecodedAggregate validates an aggregate received from peer pid on topic, with the message ID id.
+// Gossip and EIP-8529 aggregates share it, once decoded.
+func (s *Service) validateDecodedAggregate(ctx context.Context, pid peer.ID, m ethpb.SignedAggregateAttAndProof, topic string, id []byte, receivedTime time.Time) (pubsub.ValidationResult, error) {
+	ctx, span := trace.StartSpan(ctx, "sync.validateDecodedAggregate")
+	defer span.End()
+	attempt := pqtel.AttemptFrom(ctx)
+
 	aggregate := m.AggregateAttestationAndProof().AggregateVal()
 	if err := helpers.ValidateNilAttestation(aggregate); err != nil {
 		return pubsub.ValidationReject, err
@@ -76,7 +91,7 @@ func (s *Service) validateReceivedAggregateAndProof(ctx context.Context, pid pee
 	data := aggregate.GetData()
 	signedPQ, isPQ := m.(*ethpb.SignedAggregateAttestationAndProofPQ)
 	if isPQ {
-		recordPQReceipt(ctx, msg, "aggregate", data, aggregate.GetCommitteeIndex(), aggregate.GetAggregationBits().Count(), signedPQ.SizeSSZ())
+		recordPQReceiptOf(ctx, topic, id, "aggregate", data, aggregate.GetCommitteeIndex(), aggregate.GetAggregationBits().Count(), signedPQ.SizeSSZ())
 		attempt.Decoded(signedPQ)
 	}
 	// Do not process slot 0 aggregates.
@@ -179,8 +194,6 @@ func (s *Service) validateReceivedAggregateAndProof(ctx context.Context, pid pee
 		attempt.Note(pqtel.ReasonDuplicate)
 		return pubsub.ValidationIgnore, nil
 	}
-
-	msg.ValidatorData = m
 
 	aggregateAttestationVerificationGossipSummary.Observe(float64(prysmTime.Since(receivedTime).Milliseconds()))
 

@@ -65,6 +65,11 @@ func TestAggregateHeader(t *testing.T) {
 	})
 }
 
+// signedHeader returns the signed header of message, with signature.
+func signedHeader(message *ethpb.AggregateAttestationAndProofPQ, signature []byte) *ethpb.SignedAggregateHeaderPQ {
+	return &ethpb.SignedAggregateHeaderPQ{Message: AggregateHeader(message), Signature: signature}
+}
+
 // TestVerifyAggregatorSignature checks that the aggregator signature covers the header, and through it every proof byte.
 func TestVerifyAggregatorSignature(t *testing.T) {
 	const slot = primitives.Slot(64)
@@ -83,26 +88,26 @@ func TestVerifyAggregatorSignature(t *testing.T) {
 	signature := signAggregate(t, key, slot, headerRoot, domain)
 
 	t.Run("valid", func(t *testing.T) {
-		signed := &ethpb.SignedAggregateAttestationAndProofPQ{Message: message, Signature: signature}
+		signed := signedHeader(message, signature)
 		require.NoError(t, VerifyAggregatorSignature(pubkey[:], domain, signed))
 	})
 
 	t.Run("signature over the aggregate and proof root", func(t *testing.T) {
 		messageRoot, err := message.HashTreeRoot()
 		require.NoError(t, err)
-		signed := &ethpb.SignedAggregateAttestationAndProofPQ{Message: message, Signature: signAggregate(t, key, slot, messageRoot, domain)}
+		signed := signedHeader(message, signAggregate(t, key, slot, messageRoot, domain))
 		require.ErrorIs(t, VerifyAggregatorSignature(pubkey[:], domain, signed), ErrInvalidXMSSSignature)
 	})
 
 	t.Run("changed proof byte", func(t *testing.T) {
 		changed := proto.Clone(message).(*ethpb.AggregateAttestationAndProofPQ)
 		changed.Proof[len(changed.Proof)-1] ^= 1
-		signed := &ethpb.SignedAggregateAttestationAndProofPQ{Message: changed, Signature: signature}
+		signed := signedHeader(changed, signature)
 		require.ErrorIs(t, VerifyAggregatorSignature(pubkey[:], domain, signed), ErrInvalidXMSSSignature)
 	})
 
 	t.Run("other domain", func(t *testing.T) {
-		signed := &ethpb.SignedAggregateAttestationAndProofPQ{Message: message, Signature: signature}
+		signed := signedHeader(message, signature)
 		require.ErrorIs(t, VerifyAggregatorSignature(pubkey[:], bytes.Repeat([]byte{0x05}, 32), signed), ErrInvalidXMSSSignature)
 	})
 }

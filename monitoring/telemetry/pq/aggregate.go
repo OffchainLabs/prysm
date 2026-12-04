@@ -117,11 +117,16 @@ func aggregateKey(signed *ethpb.SignedAggregateAttestationAndProofPQ) any {
 
 // Receive is called at the entry of the gossip validator, before the message is decoded.
 func Receive(topic string, gossipID []byte, compressed int) *Attempt {
+	return ReceiveAt(topic, gossipID, compressed, time.Now())
+}
+
+// ReceiveAt is Receive for a message received at now. EIP-8529 aggregates are received chunk by chunk:
+// their receipt is the arrival of their first chunk, and their gossip ID is their AggregateID.
+func ReceiveAt(topic string, gossipID []byte, compressed int, now time.Time) *Attempt {
 	r := active.Load()
 	if r == nil {
 		return nil
 	}
-	now := time.Now()
 	id := r.nextID("recv")
 	a := &Attempt{
 		r: r, topic: topic, gossipID: hexBytes(gossipID), id: id, receiptID: id, compressed: compressed,

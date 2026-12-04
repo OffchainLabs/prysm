@@ -24,11 +24,11 @@ type (
 	// fakeBackend is a Backend whose checks return preset errors, and that records processed aggregates and penalties.
 	fakeBackend struct {
 		mu        sync.Mutex
-		idErr     error                                            // Error of ValidateAggregateID.
-		headerErr error                                            // Error of ValidateHeader.
-		window    time.Duration                                    // Tracking window, from now.
-		processed chan *ethpb.SignedAggregateAttestationAndProofPQ // Processed aggregates.
-		penalized []peer.ID                                        // Penalized peers.
+		idErr     error           // Error of ValidateAggregateID.
+		headerErr error           // Error of ValidateHeader.
+		window    time.Duration   // Tracking window, from now.
+		processed chan *Aggregate // Processed aggregates.
+		penalized []peer.ID       // Penalized peers.
 	}
 
 	// sentMessage is a message a recordingTransport sent.
@@ -71,7 +71,7 @@ type (
 
 // newFakeBackend returns a backend that accepts everything, with a tracking window of one minute.
 func newFakeBackend() *fakeBackend {
-	return &fakeBackend{window: time.Minute, processed: make(chan *ethpb.SignedAggregateAttestationAndProofPQ, 64)}
+	return &fakeBackend{window: time.Minute, processed: make(chan *Aggregate, 64)}
 }
 
 // ValidateAggregateID returns b.idErr.
@@ -99,7 +99,7 @@ func (b *fakeBackend) TrackingEnd(primitives.Slot) time.Time {
 }
 
 // ProcessAggregate records aggregate.
-func (b *fakeBackend) ProcessAggregate(_ context.Context, aggregate *ethpb.SignedAggregateAttestationAndProofPQ) error {
+func (b *fakeBackend) ProcessAggregate(_ context.Context, aggregate *Aggregate) error {
 	b.processed <- aggregate
 
 	return nil
@@ -575,7 +575,12 @@ func TestHandleMessage(t *testing.T) {
 
 		select {
 		case got := <-backend.processed:
-			require.DeepEqual(t, f.signed, got)
+			require.DeepEqual(t, f.signed, got.Signed)
+			require.DeepEqual(t, f.key[:], got.ID)
+			require.Equal(t, testTopic, got.Topic)
+			require.Equal(t, p1, got.From)
+			require.Equal(t, false, got.FirstChunk.IsZero())
+			require.Equal(t, true, got.Bytes > 0)
 		case <-time.After(5 * time.Second):
 			t.Fatal("aggregate not processed")
 		}
@@ -696,12 +701,14 @@ func TestPublish(t *testing.T) {
 
 			f := newFixture(t, 10, 3, 200000)
 			start := time.Now()
-			require.NoError(t, net.engines[ids[0]].Publish(ctx, testTopic, f.signed))
+			id, err := net.engines[ids[0]].Publish(ctx, testTopic, f.signed)
+			require.NoError(t, err)
+			require.DeepEqual(t, f.key[:], id)
 
 			for i := 1; i < nodes; i++ {
 				select {
 				case got := <-backends[i].processed:
-					require.DeepEqual(t, f.signed, got)
+					require.DeepEqual(t, f.signed, got.Signed)
 				case <-time.After(10 * time.Second):
 					t.Fatalf("node %d did not get the aggregate", i)
 				}
@@ -719,7 +726,9 @@ func TestPublish(t *testing.T) {
 		defer e.Close()
 		f := newFixture(t, 10, 3, 1000)
 
-		require.NoError(t, e.Publish(context.Background(), testTopic, f.signed))
-		require.ErrorIs(t, e.Publish(context.Background(), testTopic, f.signed), ErrAlreadyTracked)
+		_, err := e.Publish(context.Background(), testTopic, f.signed)
+		require.NoError(t, err)
+		_, err = e.Publish(context.Background(), testTopic, f.signed)
+		require.ErrorIs(t, err, ErrAlreadyTracked)
 	})
 }

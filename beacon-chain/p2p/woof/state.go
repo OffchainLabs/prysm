@@ -47,6 +47,8 @@ type (
 		chunks    [pq.TotalProofChunks]*ethpb.ProofChunk // Valid chunks the node holds, with their inclusion proof.
 		have      chunkSet                               // Indices of the valid chunks the node holds.
 		firstAt   time.Time                              // Time the first chunk became valid, zero before.
+		from      peer.ID                                // Peer that sent the header, empty for the aggregate of the node.
+		bytes     int                                    // Compressed bytes of the pieces received.
 		announce  time.Time                              // Time to announce have to the peers, zero if nothing to announce.
 		done      bool                                   // Whether the aggregate was rebuilt and handed over.
 		invalid   bool                                   // Whether the aggregate was found invalid: no more push, request or serve.
