@@ -10,6 +10,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -248,14 +249,15 @@ func (v *validator) submitAggregateAndProofPQ(ctx context.Context, slot primitiv
 		Proof:           proof,
 	}
 
-	root, err := v.pqSigningRoot(ctx, message, slots.ToEpoch(slot), params.BeaconConfig().DomainAggregateAndProof)
+	// EIP-8529: the aggregator signs the header of the aggregate, which commits to the chunks of the proof.
+	root, err := v.pqSigningRoot(ctx, pq.AggregateHeader(message), slots.ToEpoch(slot), params.BeaconConfig().DomainAggregateAndProof)
 	if err != nil {
-		return fmt.Errorf("aggregate and proof signing root: %w", err)
+		return fmt.Errorf("aggregate header signing root: %w", err)
 	}
 
 	signature, err := v.pqSigner.SignSlotMessage(xmssKey, signingprotection.AggregateAndProof, slot, root)
 	if err != nil {
-		return fmt.Errorf("sign aggregate and proof: %w", err)
+		return fmt.Errorf("sign aggregate header: %w", err)
 	}
 
 	signed := &ethpb.SignedAggregateAttestationAndProofPQ{Message: message, Signature: signature[:]}

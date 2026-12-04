@@ -2,6 +2,7 @@ package pq
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -47,13 +48,9 @@ func VerifyAggregateAndProof(ctx context.Context, st state.ReadOnlyBeaconState, 
 	if err != nil {
 		return 0, err
 	}
-	root, err := message.HashTreeRoot()
-	if err != nil {
-		return 0, err
-	}
 	pubkey := st.PubkeyAtIndex(message.AggregatorIndex)
-	if err := VerifySlotMessage(pubkey[:], signingprotection.AggregateAndProof, data.Slot, root, domain, signed.Signature); err != nil {
-		return 0, errors.Wrap(err, "aggregator signature")
+	if err := VerifyAggregatorSignature(pubkey[:], domain, signed); err != nil {
+		return 0, err
 	}
 	statements, err := AttestationStatements(ctx, st, aggregate)
 	if err != nil {
@@ -63,4 +60,33 @@ func VerifyAggregateAndProof(ctx context.Context, st state.ReadOnlyBeaconState, 
 	start := time.Now()
 	err = verifyProof("aggregate", statements, message.Proof)
 	return time.Since(start), err
+}
+
+// AggregateHeader returns the header an aggregator signs for message: message with the root of the chunks
+// of its proof in place of the proof. The one signature thus commits to every chunk of the proof.
+//
+// Spec: get_aggregate_header (EIP-8529)
+func AggregateHeader(message *ethpb.AggregateAttestationAndProofPQ) *ethpb.AggregateHeaderPQ {
+	root := ComputeProofChunksRoot(message.Proof)
+	return &ethpb.AggregateHeaderPQ{
+		AggregatorIndex: message.AggregatorIndex,
+		Aggregate:       message.Aggregate,
+		ProofChunksRoot: root[:],
+	}
+}
+
+// VerifyAggregatorSignature checks the signature of an aggregate by the aggregator of public key pubkey,
+// over the header of the aggregate under domain, at the leaf of the aggregate of its slot.
+//
+// Spec: get_aggregate_header_signature (EIP-8529), verified
+func VerifyAggregatorSignature(pubkey, domain []byte, signed *ethpb.SignedAggregateAttestationAndProofPQ) error {
+	root, err := AggregateHeader(signed.Message).HashTreeRoot()
+	if err != nil {
+		return fmt.Errorf("aggregate header root: %w", err)
+	}
+	slot := signed.Message.Aggregate.Data.Slot
+	if err := VerifySlotMessage(pubkey, signingprotection.AggregateAndProof, slot, root, domain, signed.Signature); err != nil {
+		return fmt.Errorf("aggregator signature: %w", err)
+	}
+	return nil
 }
