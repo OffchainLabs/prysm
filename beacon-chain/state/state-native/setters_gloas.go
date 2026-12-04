@@ -773,7 +773,7 @@ func (b *BeaconState) OnboardBuildersFromPendingDeposits() error {
 		pubkey := bytesutil.ToBytes48(deposit.PublicKey)
 		if builderIdx, ok := b.builderIndexByPubkey(pubkey); ok {
 			if err := b.increaseBuilderBalance(builderIdx, deposit.Amount); err != nil {
-				return fmt.Errorf("increase builder balance: %w", err)
+				return pkgerrors.Wrap(err, "could not increase builder balance")
 			}
 			continue
 		}
@@ -785,11 +785,11 @@ func (b *BeaconState) OnboardBuildersFromPendingDeposits() error {
 			Signature:             deposit.Signature,
 		})
 		if err != nil {
-			return fmt.Errorf("verify builder deposit signature: %w", err)
+			return pkgerrors.Wrap(err, "could not verify builder deposit signature")
 		}
 		if valid {
 			if err := b.applyDepositForNewBuilder(deposit, &insertionCursor); err != nil {
-				return fmt.Errorf("apply deposit for new builder: %w", err)
+				return pkgerrors.Wrap(err, "could not apply deposit for new builder")
 			}
 			continue
 		}
@@ -799,7 +799,7 @@ func (b *BeaconState) OnboardBuildersFromPendingDeposits() error {
 		if !isValidator {
 			isPending, err := pendingIdx.HasValid(deposit.PublicKey)
 			if err != nil {
-				return fmt.Errorf("check pending deposit: %w", err)
+				return pkgerrors.Wrap(err, "could not check pending deposit")
 			}
 			if !isPending {
 				continue
