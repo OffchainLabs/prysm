@@ -99,9 +99,15 @@ func (s *Store) SaveLCData(ctx context.Context,
 		}
 	}
 
+	// An update is only considered when its signature slot is in the period of its attested header.
+	// https://github.com/ethereum/consensus-specs/blob/v1.6.1/specs/altair/light-client/full-node.md#create_light_client_update
+	signaturePeriod := slots.SyncCommitteePeriod(slots.ToEpoch(update.SignatureSlot()))
+
 	// if at a period boundary, no need to compare data, just save new ones
 	if parentItem.period != period {
-		newCacheItem.bestUpdate = update
+		if signaturePeriod == period {
+			newCacheItem.bestUpdate = update
+		}
 		newCacheItem.bestFinalityUpdate = finalityUpdate
 		s.cache.items[blockRoot] = newCacheItem
 
@@ -116,9 +122,12 @@ func (s *Store) SaveLCData(ctx context.Context,
 	}
 
 	// if in the same period, compare updates
-	isUpdateBetter, err := IsBetterUpdate(update, parentItem.bestUpdate)
-	if err != nil {
-		return errors.Wrapf(err, "could not compare light client updates")
+	isUpdateBetter := false
+	if signaturePeriod == period {
+		isUpdateBetter, err = IsBetterUpdate(update, parentItem.bestUpdate)
+		if err != nil {
+			return errors.Wrapf(err, "could not compare light client updates")
+		}
 	}
 	if isUpdateBetter {
 		newCacheItem.bestUpdate = update
@@ -244,7 +253,8 @@ func (s *Store) getCacheUpdatesByPeriod(headBlock interfaces.ReadOnlySignedBeaco
 	}
 
 	for cacheHeadItem != nil {
-		if _, exists := updatesByPeriod[cacheHeadItem.period]; !exists {
+		// An item has no best update when no update of its period has been considered yet.
+		if _, exists := updatesByPeriod[cacheHeadItem.period]; !exists && cacheHeadItem.bestUpdate != nil {
 			updatesByPeriod[cacheHeadItem.period] = cacheHeadItem.bestUpdate
 		}
 		cacheHeadItem = cacheHeadItem.parent
@@ -358,6 +368,10 @@ func (s *Store) MigrateToCold(ctx context.Context, finalizedRoot [32]byte) error
 	for item := finalizedCacheHead; item != nil; item = item.parent {
 		if _, seen := updateByPeriod[item.period]; seen {
 			// We already have an update for this period, skip this item
+			continue
+		}
+		if item.bestUpdate == nil {
+			// No update of this period has been considered yet
 			continue
 		}
 		updateByPeriod[item.period] = item.bestUpdate
