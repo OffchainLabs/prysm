@@ -264,8 +264,6 @@ func attRewardsBalancesAndVals(
 		httputil.HandleError(w, "Could not process epoch participation: "+err.Error(), http.StatusBadRequest)
 		return nil, nil, nil, false
 	}
-	// process_epoch updates justification, finalization and inactivity scores, in place,
-	// before it applies the rewards.
 	if _, err = precompute.ProcessJustificationAndFinalizationPreCompute(st, bal); err != nil {
 		httputil.HandleError(w, "Could not process justification and finalization: "+err.Error(), http.StatusInternalServerError)
 		return nil, nil, nil, false
