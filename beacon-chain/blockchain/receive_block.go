@@ -193,6 +193,9 @@ func (s *Service) updateCheckpoints(
 	}
 	// Send finalized events and finalized deposits in the background
 	if newFinalized {
+		if err := s.wsVerifier.VerifyWeakSubjectivity(ctx, s.cfg.ForkChoiceStore.FinalizedCheckpoint().Epoch); err != nil {
+			log.WithError(err).Fatal("Could not verify weak subjectivity checkpoint")
+		}
 		// hook to process all post state finalization tasks
 		s.executePostFinalizationTasks(ctx, postState)
 	}
