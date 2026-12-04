@@ -1,6 +1,9 @@
 package: "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 types:
   - name: "AggregateAttestationAndProofPQ"
+  - name: "AggregateHeaderPQ"
+  - name: "AggregateID"
+  - name: "AggregatePiece"
   - name: "AttestationPQ"
     progressive:
       inactive_indices: [2]
@@ -43,8 +46,11 @@ types:
     fields:
       AttestingIndices: {type: "ProgressiveList"}
   - name: "PayloadAttestationMessagePQ"
+  - name: "ProofChunk"
+  - name: "ProofChunkMetadata"
   - name: "ProposerSlashingPQ"
   - name: "SignedAggregateAttestationAndProofPQ"
+  - name: "SignedAggregateHeaderPQ"
   - name: "SignedBeaconBlockHeaderPQ"
   - name: "SignedBeaconBlockPQ"
   - name: "SignedBlindedExecutionPayloadEnvelopePQ"

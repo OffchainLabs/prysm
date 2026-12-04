@@ -10,6 +10,7 @@ go_library(
         "log.go",
         "metrics.go",
         "proof.go",
+        "proof_chunks.go",
         "proof_leanvm.go",
         "ptc.go",
         "randao.go",
@@ -40,10 +41,18 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = ["xmss_test.go"],
+    srcs = [
+        "proof_chunks_mainnet_test.go",
+        "proof_chunks_test.go",
+        "xmss_test.go",
+    ],
     embed = [":go_default_library"],
     deps = [
+        "//crypto/hash:go_default_library",
+        "//encoding/ssz:go_default_library",
+        "//proto/prysm/v1alpha1:go_default_library",
         "//testing/require:go_default_library",
+        "@com_github_offchainlabs_go_bitfield//:go_default_library",
         "@org_leanvm_go//:go_default_library",
     ],
 )
