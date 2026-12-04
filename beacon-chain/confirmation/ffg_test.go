@@ -228,3 +228,37 @@ func TestWillNoConflictingCheckpointBeJustified_TargetIsUnrealized(t *testing.T)
 	result := WillNoConflictingCheckpointBeJustified(honest, target, unrealized)
 	require.Equal(t, true, result)
 }
+
+func TestNewHonestFFGSupport_MissingPulledUpHeadState(t *testing.T) {
+	total := 320_000 * eth
+	honest := newHonestFFGSupport(total, func() *FFGStateInfo { return nil }, func(*FFGStateInfo) uint64 {
+		t.Fatal("honest FFG support should not be computed without the pulled up head state")
+		return 0
+	})
+
+	support, gotTotal := honest()
+	require.Equal(t, uint64(0), support)
+	require.Equal(t, total, gotTotal)
+
+	target := forkchoicetypes.Checkpoint{Epoch: 5, Root: [32]byte{5}}
+	unrealized := forkchoicetypes.Checkpoint{Epoch: 4, Root: [32]byte{4}}
+	require.Equal(t, false, WillCurrentTargetBeJustified(honest))
+	require.Equal(t, false, WillNoConflictingCheckpointBeJustified(honest, target, unrealized))
+}
+
+func TestNewHonestFFGSupport_UsesPulledUpHeadState(t *testing.T) {
+	ffg := &FFGStateInfo{TotalActiveBalance: 300 * eth}
+	calls := 0
+	honest := newHonestFFGSupport(100*eth, func() *FFGStateInfo { return ffg }, func(got *FFGStateInfo) uint64 {
+		calls++
+		require.Equal(t, ffg, got)
+		return 200 * eth
+	})
+
+	for range 2 {
+		support, total := honest()
+		require.Equal(t, 200*eth, support)
+		require.Equal(t, 300*eth, total)
+	}
+	require.Equal(t, 1, calls)
+}

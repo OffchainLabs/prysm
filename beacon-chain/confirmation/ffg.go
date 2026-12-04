@@ -2,6 +2,7 @@ package confirmation
 
 import (
 	"context"
+	"sync"
 
 	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -11,6 +12,17 @@ import (
 
 // HonestFFGSupport lazily yields compute_honest_ffg_support_for_current_target and the total active balance.
 type HonestFFGSupport func() (support uint64, totalActiveBalance uint64)
+
+// newHonestFFGSupport reports no honest support without the pulled up head state, which closes the FFG gates.
+func newHonestFFGSupport(totalActiveBalance uint64, getFFG func() *FFGStateInfo, compute func(*FFGStateInfo) uint64) HonestFFGSupport {
+	return sync.OnceValues(func() (uint64, uint64) {
+		ffg := getFFG()
+		if ffg == nil {
+			return 0, totalActiveBalance
+		}
+		return compute(ffg), ffg.TotalActiveBalance
+	})
+}
 
 // GetCurrentTargetScore returns the estimated FFG support for the current epoch
 // target checkpoint by examining LMD-GHOST votes.

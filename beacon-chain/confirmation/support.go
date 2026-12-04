@@ -158,9 +158,6 @@ func (w *committeeWeights) weigher(totalActiveBalance uint64) CommitteeWeigher {
 		}
 
 		spe := primitives.Slot(params.BeaconConfig().SlotsPerEpoch)
-
-		// offsetRange returns the first and last slot offsets of [startSlot, endSlot] in the i-th epoch.
-		// It returns false when the range has no slot in that epoch.
 		offsetRange := func(i int) (primitives.Slot, primitives.Slot, bool) {
 			start := w.start + primitives.Slot(i)*spe
 			if endSlot < start || startSlot >= start+spe {
@@ -178,8 +175,6 @@ func (w *committeeWeights) weigher(totalActiveBalance uint64) CommitteeWeigher {
 		}
 
 		total := uint64(0)
-
-		// First loop: Sum the weights of every slot in range, epoch by epoch.
 		for i := range w.slot {
 			lo, hi, ok := offsetRange(i)
 			if !ok {
@@ -190,8 +185,7 @@ func (w *committeeWeights) weigher(totalActiveBalance uint64) CommitteeWeigher {
 			}
 		}
 
-		// Second loop: A validator in range in two adjacent epochs was summed twice above.
-		// Subtract it once, so that it counts once as in the spec.
+		// A validator in range in two adjacent epochs was summed twice.
 		for i, pair := range w.pair {
 			loI, hiI, okI := offsetRange(i)
 			loJ, hiJ, okJ := offsetRange(i + 1)

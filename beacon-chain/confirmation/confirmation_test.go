@@ -2,6 +2,7 @@ package confirmation
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
@@ -89,12 +90,17 @@ func (m *mockCommitteeAccessor) Seed(_ context.Context, epoch primitives.Epoch) 
 }
 
 // mockBalanceAccessor is a minimal mock of BalanceAccessor.
-type mockBalanceAccessor struct{}
+type mockBalanceAccessor struct {
+	pulledUpErr error
+}
 
 func (m *mockBalanceAccessor) BalanceInfoByCheckpoint(_ context.Context, _ forkchoicetypes.Checkpoint) (*FFGStateInfo, error) {
 	return &FFGStateInfo{}, nil
 }
 func (m *mockBalanceAccessor) PulledUpHeadState(_ context.Context, _ [32]byte) (*FFGStateInfo, error) {
+	if m.pulledUpErr != nil {
+		return nil, m.pulledUpErr
+	}
 	return &FFGStateInfo{}, nil
 }
 
@@ -123,6 +129,21 @@ func TestOnFastConfirmation_NoChange(t *testing.T) {
 
 	// No blocks, no votes. Confirmed root stays at anchor.
 	fcr.OnFastConfirmation(t.Context(), 1)
+	require.Equal(t, anchor, fcr.ConfirmedRoot())
+}
+
+func TestOnFastConfirmation_PulledUpHeadStateError(t *testing.T) {
+	anchor := [fieldparams.RootLength]byte{0x01}
+	anchorCp := forkchoicetypes.Checkpoint{Epoch: 0, Root: anchor}
+	fc := &chainTestFC{
+		mockForkchoiceReader: mockForkchoiceReader{headRoot: anchor},
+		parents:              map[[32]byte][32]byte{},
+		slotsByRoot:          map[[32]byte]primitives.Slot{anchor: 0},
+	}
+	fcr := New(fc, &mockCommitteeAccessor{}, &mockBalanceAccessor{pulledUpErr: errors.New("no state")}, anchorCp)
+
+	// The confirmed root is from the previous epoch, so the run precomputes the pulled up head state.
+	fcr.OnFastConfirmation(t.Context(), primitives.Slot(params.BeaconConfig().SlotsPerEpoch)+1)
 	require.Equal(t, anchor, fcr.ConfirmedRoot())
 }
 
