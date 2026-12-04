@@ -10,7 +10,9 @@ import (
 var (
 	// ErrInvalid indicates a verification failure that should result in peer downscoring.
 	// ErrInvalidPayload is returned when the payload is invalid
-	ErrInvalidPayload = invalidBlock{error: errors.New("received an INVALID payload from execution engine")}
+	ErrInvalidPayload = invalidBlock{error: errInvalidPayloadStatus}
+	// errInvalidPayloadStatus is the underlying error of ErrInvalidPayload, used to detect it in an error chain.
+	errInvalidPayloadStatus = errors.New("received an INVALID payload from execution engine")
 	// ErrInvalidBlockHashPayloadStatus is returned when the payload has invalid block hash.
 	ErrInvalidBlockHashPayloadStatus = invalidBlock{error: errors.New("received an INVALID_BLOCK_HASH payload from execution engine")}
 	// ErrUndefinedExecutionEngineError is returned when the execution engine returns an error that is not defined
@@ -105,6 +107,11 @@ func (e invalidBlock) Unwrap() error {
 		return stderrors.Join(e.error, verification.ErrInvalid)
 	}
 	return e.error
+}
+
+// IsInvalidPayload returns true if the error reports an INVALID payload status from the execution engine.
+func IsInvalidPayload(e error) bool {
+	return errors.Is(e, errInvalidPayloadStatus)
 }
 
 // InvalidBlockLVH returns the invalid block last valid hash root. If the error
