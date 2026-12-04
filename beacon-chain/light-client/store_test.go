@@ -376,6 +376,100 @@ func TestLightClientStore_SaveLCData(t *testing.T) {
 	})
 }
 
+func TestLightClientStore_SaveLCData_SignatureSlotInNextPeriod(t *testing.T) {
+	db := testDB.SetupDB(t)
+	s := NewLightClientStore(&p2pTesting.FakeP2P{}, new(event.Feed), db)
+	require.NotNil(t, s)
+
+	l := util.NewTestLightClient(t, version.Altair)
+	slotsPerPeriod := uint64(params.BeaconConfig().EpochsPerSyncCommitteePeriod) * uint64(params.BeaconConfig().SlotsPerEpoch)
+	// The update of l2 would be better, but its signature slot is in the next period.
+	l2 := util.NewTestLightClient(t, version.Altair, util.WithIncreasedAttestedSlot(1), util.WithSupermajority(0), util.WithIncreasedSignatureSlot(slotsPerPeriod))
+
+	period := slots.SyncCommitteePeriod(slots.ToEpoch(l.AttestedBlock.Block().Slot()))
+	require.Equal(t, period, slots.SyncCommitteePeriod(slots.ToEpoch(l2.AttestedBlock.Block().Slot())))
+	require.Equal(t, period+1, slots.SyncCommitteePeriod(slots.ToEpoch(l2.Block.Block().Slot())))
+
+	update, err := NewLightClientUpdateFromBeaconState(l.Ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock)
+	require.NoError(t, err)
+	finalityUpdate, err := NewLightClientFinalityUpdateFromBeaconState(l.Ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock)
+	require.NoError(t, err)
+	item := &cacheItem{
+		period:             period,
+		bestUpdate:         update,
+		bestFinalityUpdate: finalityUpdate,
+	}
+	s.cache.items[l2.AttestedBlock.Block().ParentRoot()] = item
+
+	blkRoot, err := l2.Block.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, s.SaveLCData(l2.Ctx, l2.State, l2.Block, l2.AttestedState, l2.AttestedBlock, l2.FinalizedBlock, blkRoot), "Failed to save light client data")
+
+	attestedBlkRoot, err := l2.AttestedBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.Equal(t, l.Block.Block().Slot(), s.cache.items[attestedBlkRoot].bestUpdate.SignatureSlot(), "Expected to keep the update whose signature slot is in its attested period")
+}
+
+func TestLightClientStore_SaveLCData_FirstUpdateOfPeriodSignedInNextPeriod(t *testing.T) {
+	db := testDB.SetupDB(t)
+	s := NewLightClientStore(&p2pTesting.FakeP2P{}, new(event.Feed), db)
+	require.NotNil(t, s)
+
+	slotsPerPeriod := uint64(params.BeaconConfig().EpochsPerSyncCommitteePeriod) * uint64(params.BeaconConfig().SlotsPerEpoch)
+	// The first update of the period has its signature slot in the next period.
+	l := util.NewTestLightClient(t, version.Altair, util.WithIncreasedSignatureSlot(slotsPerPeriod))
+	period := slots.SyncCommitteePeriod(slots.ToEpoch(l.AttestedBlock.Block().Slot()))
+	require.Equal(t, period+1, slots.SyncCommitteePeriod(slots.ToEpoch(l.Block.Block().Slot())))
+
+	// The parent item belongs to another period, so the update is the first of its period.
+	s.cache.items[l.AttestedBlock.Block().ParentRoot()] = &cacheItem{period: period + 1}
+
+	blkRoot, err := l.Block.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, s.SaveLCData(l.Ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock, blkRoot), "Failed to save light client data")
+
+	attestedBlkRoot, err := l.AttestedBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.Equal(t, true, s.cache.items[attestedBlkRoot].bestUpdate == nil, "Expected no best update for the period")
+}
+
+func TestLightClientStore_SaveLCData_NoUpdateInPeriod(t *testing.T) {
+	ctx := context.Background()
+	db := testDB.SetupDB(t)
+	s := NewLightClientStore(&p2pTesting.FakeP2P{}, new(event.Feed), db)
+	require.NotNil(t, s)
+
+	slotsPerPeriod := uint64(params.BeaconConfig().EpochsPerSyncCommitteePeriod) * uint64(params.BeaconConfig().SlotsPerEpoch)
+	// The only update of the period has its signature slot in the next period, so the period has no best update.
+	l := util.NewTestLightClient(t, version.Altair, util.WithIncreasedSignatureSlot(slotsPerPeriod))
+	period := slots.SyncCommitteePeriod(slots.ToEpoch(l.AttestedBlock.Block().Slot()))
+
+	blkRoot, err := l.Block.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, s.SaveLCData(ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock, blkRoot), "Failed to save light client data")
+	attestedBlkRoot, err := l.AttestedBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.Equal(t, true, s.cache.items[attestedBlkRoot].bestUpdate == nil, "Expected no best update for the period")
+
+	headBlock := util.NewBeaconBlock()
+	headBlock.Block.Slot = l.Block.Block().Slot()
+	headBlock.Block.ParentRoot = attestedBlkRoot[:]
+	signedHeadBlock, err := blocks.NewSignedBeaconBlock(headBlock)
+	require.NoError(t, err)
+
+	updates, err := s.LightClientUpdates(ctx, period, period, signedHeadBlock)
+	require.NoError(t, err)
+	require.Equal(t, 0, len(updates), "Expected no update for the period")
+
+	require.NoError(t, db.SaveBlock(ctx, signedHeadBlock))
+	headRoot, err := signedHeadBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, s.MigrateToCold(ctx, headRoot))
+	update, err := db.LightClientUpdate(ctx, period)
+	require.NoError(t, err)
+	require.Equal(t, true, update == nil, "Expected no update to be saved for the period")
+}
+
 func TestLightClientStore_MigrateToCold(t *testing.T) {
 	// This tests the scenario where chain advances but the cache is empty.
 	// It should see that there is nothing in the cache to migrate and just update the tail to the new finalized root.
