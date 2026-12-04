@@ -571,6 +571,12 @@ func (s *Server) SubmitSyncCommitteeSubscription(w http.ResponseWriter, r *http.
 			httputil.HandleError(w, "Could not convert request subscription to consensus subscription: "+err.Error(), http.StatusBadRequest)
 			return
 		}
+		for _, idx := range consensusItem.SyncCommitteeIndices {
+			if idx >= params.BeaconConfig().SyncCommitteeSize {
+				httputil.HandleError(w, fmt.Sprintf("Sync committee index %d in subscription %d is out of range", idx, i), http.StatusBadRequest)
+				return
+			}
+		}
 		subscriptions[i] = consensusItem
 		val, err := st.ValidatorAtIndexReadOnly(consensusItem.ValidatorIndex)
 		if err != nil {
