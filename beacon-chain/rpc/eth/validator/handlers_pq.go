@@ -9,6 +9,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -177,7 +178,7 @@ func slotIsPQ(slot primitives.Slot) bool {
 	return isPQEpoch(slots.ToEpoch(slot))
 }
 
-// Self-build needs no preferences on the node, so they are checked and gossiped only.
+// submitProposerPreferencesPQ verifies, broadcasts and caches PQ signed proposer preferences.
 func (s *Server) submitProposerPreferencesPQ(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var (
@@ -215,7 +216,16 @@ func (s *Server) submitProposerPreferencesPQ(w http.ResponseWriter, r *http.Requ
 		}
 		if err := s.Broadcaster.Broadcast(ctx, signed); err != nil {
 			failures = append(failures, &server.IndexedError{Index: i, Message: "could not broadcast: " + err.Error()})
+			continue
 		}
+
+		pref := cache.ProposerPreference{
+			DependentRoot:  bytesutil.ToBytes32(signed.Message.DependentRoot),
+			ValidatorIndex: signed.Message.ValidatorIndex,
+			FeeRecipient:   bytesutil.ToBytes20(signed.Message.FeeRecipient),
+			TargetGasLimit: signed.Message.TargetGasLimit,
+		}
+		s.ProposerPreferencesCache.Add(pref, signed.Message.ProposalSlot)
 	}
 	if len(failures) > 0 {
 		httputil.WriteError(w, &server.IndexedErrorContainer{

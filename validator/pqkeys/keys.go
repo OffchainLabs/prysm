@@ -3,7 +3,7 @@
 // The spec does not say how the keys are derived. Here, they are derived as the ethPandaOps genesis tool
 // (https://github.com/ethpandaops/eth-beacon-genesis/tree/pq) and Lighthouse derive them, from the validator's
 // BLS secret key `sk`. A validator client holding the usual BLS keystore then gets back the keys of the genesis state:
-//   - the XMSS private key is `leanxmss.NewKeyFromSeed(sha256("leanxmss-seed" || sk))`,
+//   - the XMSS private key is the leanVM key of seed `sha256("leanxmss-seed" || sk)`, from `leanpq.XmssSecretKeyFromSeed`,
 //   - the VRF tree is the full tree of package vrftree. Its leaves below 2^20 are derived from `sk`, and the branch
 //     joining them to the VRF root comes from the VRF state the genesis tool publishes.
 package pqkeys
@@ -18,8 +18,8 @@ import (
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
-	leanxmss "github.com/nalepae/go-leanxmss"
 	"github.com/sirupsen/logrus"
+	leanpq "leanvm.org/go"
 )
 
 // xmssSeedDomain separates the XMSS seed from the other secrets derived from the BLS secret key.
@@ -28,7 +28,7 @@ var xmssSeedDomain = []byte("leanxmss-seed")
 // Keys are the post-quantum keys of a validator, except its VRF tree.
 // The VRF tree needs the VRF root of the validator in the state: the registry builds it once the root is known.
 type Keys struct {
-	XMSS *leanxmss.PrivateKey // Signs the messages of the validator.
+	XMSS *leanpq.XmssSecretKey // Signs the messages of the validator.
 
 	cache *xmssDiskCache // Tree cache of XMSS on disk. Nil if there is none.
 }
@@ -59,11 +59,12 @@ func Derive(ctx context.Context, secretKey bls.SecretKey) (*Keys, error) {
 		return nil, err
 	}
 
-	keys := &Keys{
-		XMSS: leanxmss.NewKeyFromSeed(xmssSeed(secretKey.Marshal())),
+	xmssKey, err := leanpq.XmssSecretKeyFromSeed(xmssSeed(secretKey.Marshal()))
+	if err != nil {
+		return nil, fmt.Errorf("build the XMSS key: %w", err)
 	}
 
-	return keys, nil
+	return &Keys{XMSS: xmssKey}, nil
 }
 
 // DeriveAll derives the post-quantum keys of the validators whose BLS secret keys are `secretKeys`,
@@ -75,6 +76,10 @@ func DeriveAll(ctx context.Context, secretKeys []bls.SecretKey) (map[[fieldparam
 
 	for i, secretKey := range secretKeys {
 		if secretKey == nil {
+			for _, derived := range keysByPubkey {
+				derived.XMSS.Close()
+			}
+
 			return nil, fmt.Errorf("nil secret key at index %d", i)
 		}
 
@@ -85,6 +90,10 @@ func DeriveAll(ctx context.Context, secretKeys []bls.SecretKey) (map[[fieldparam
 
 		keys, err := Derive(ctx, secretKey)
 		if err != nil {
+			for _, derived := range keysByPubkey {
+				derived.XMSS.Close()
+			}
+
 			return nil, fmt.Errorf("derive keys of %#x: %w", pubkey, err)
 		}
 
@@ -121,8 +130,15 @@ func (l *XMSSLoader) DeriveAll(ctx context.Context, secretKeys []bls.SecretKey) 
 		pubkey blsPubkey
 		seed   [32]byte
 		disk   *xmssDiskCache
-		key    *leanxmss.PrivateKey
+		key    *leanpq.XmssSecretKey
 		from   string // Where the trees were read from. Empty if the key is to build.
+	}
+
+	// closePending releases the XMSS keys of `all` already loaded or built, when DeriveAll fails.
+	closePending := func(all []*pending) {
+		for _, p := range all {
+			p.key.Close()
+		}
 	}
 
 	all := make([]*pending, 0, len(secretKeys))
@@ -159,6 +175,7 @@ func (l *XMSSLoader) DeriveAll(ctx context.Context, secretKeys []bls.SecretKey) 
 		}
 	}
 
+	l.sourceDown.Store(false)
 	if len(missing) > 0 && l.usesPublished() {
 		if published, err := l.publishedKeys(ctx); err != nil {
 			log.WithError(err).Warn("Could not use the published XMSS tree cache, building the keys")
@@ -177,10 +194,17 @@ func (l *XMSSLoader) DeriveAll(ctx context.Context, secretKeys []bls.SecretKey) 
 		if p.key == nil {
 			// Building the XMSS key cannot be cancelled. Do not start it if the context is already done.
 			if err := ctx.Err(); err != nil {
+				closePending(all)
 				return nil, fmt.Errorf("build the XMSS key of %#x: %w", p.pubkey, err)
 			}
 
-			p.key, p.from = leanxmss.NewKeyFromSeed(p.seed), "seed"
+			key, err := leanpq.XmssSecretKeyFromSeed(p.seed)
+			if err != nil {
+				closePending(all)
+				return nil, fmt.Errorf("build the XMSS key of %#x: %w", p.pubkey, err)
+			}
+
+			p.key, p.from = key, "seed"
 		}
 
 		counts[p.from]++

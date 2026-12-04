@@ -16,6 +16,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -46,7 +47,10 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	s.validateEnvelopeLock.Lock()
 	defer s.validateEnvelopeLock.Unlock()
 
+	attempt := cltel.AttemptFrom(ctx)
+	attempt.DecodeStarted()
 	m, err := s.decodePubsubMessage(msg)
+	attempt.DecodeFinished(err)
 	if err != nil {
 		tracing.AnnotateError(span, err)
 		return pubsub.ValidationReject, err
@@ -71,6 +75,7 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	if err != nil {
 		return pubsub.ValidationIgnore, err
 	}
+	attempt.Validating(cltel.Envelope(env))
 
 	// [IGNORE] The envelope's block root envelope.block_root has been seen (via gossip or non-gossip sources)
 	// (a client MAY queue payload for processing once the block is retrieved).
@@ -80,6 +85,7 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	root := env.BeaconBlockRoot()
 	// [IGNORE] The node has not seen another valid SignedExecutionPayloadEnvelope for this block root from this builder.
 	if s.hasSeenPayloadEnvelope(root, env.BuilderIndex()) || s.cfg.chain.HasFullNode(root) {
+		attempt.Duplicate()
 		return pubsub.ValidationIgnore, nil
 	}
 	finalized := s.cfg.chain.FinalizedCheckpt()
@@ -212,12 +218,15 @@ func (s *Service) queuePendingPayloadEnvelope(
 	s.pendingEnvelopeLock.Lock()
 	defer s.pendingEnvelopeLock.Unlock()
 	inner, rootExists := s.pendingPayloadEnvelopes[root]
+	attempt := cltel.AttemptFrom(ctx)
 	if !isSelfBuild && len(s.pendingPayloadEnvelopes) >= maxPendingPayloadRoots {
 		log.Debug("Too many pending payload roots, ignoring new payload envelope")
+		attempt.Dropped()
 		return pubsub.ValidationIgnore, nil
 	}
 	if !isSelfBuild && len(inner) >= maxPendingBuildersPerRoot {
 		log.Debug("Too many pending builders for root, ignoring new payload envelope")
+		attempt.Dropped()
 		return pubsub.ValidationIgnore, nil
 	}
 
@@ -278,9 +287,11 @@ func (s *Service) queuePendingPayloadEnvelope(
 	}
 	if _, exists := inner[builderIdx]; exists {
 		log.Debug("Already have a pending payload envelope for this builder and root, ignoring")
+		attempt.Duplicate()
 		return pubsub.ValidationIgnore, nil
 	}
 	inner[builderIdx] = signedEnvelope
+	attempt.Deferred()
 
 	s.pendingQueueLock.RLock()
 	inPendingQueue := s.seenPendingBlocks[root]

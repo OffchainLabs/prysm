@@ -6,6 +6,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/pqpool"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -31,7 +32,7 @@ func (vs *Server) GetAggregateAndProofPQ(ctx context.Context, req *ethpb.Aggrega
 	if !ok {
 		return nil, status.Error(codes.InvalidArgument, "Validator is not an aggregator")
 	}
-	aggregate, err := pqpool.BuildAggregate(ctx, st, vs.PQAttPool.All(), req.Slot, req.CommitteeIndex)
+	aggregate, err := pqpool.BuildAggregate(ctx, st, vs.PQAttPool.All(), req.Slot, req.CommitteeIndex, nil)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not build aggregate: %v", err)
 	}
@@ -65,17 +66,31 @@ func (vs *Server) SubmitSignedAggregateAndProofPQ(ctx context.Context, signed *e
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get target state: %v", err)
 	}
-	if err := pq.VerifyAggregateAndProof(ctx, targetState, signed); err != nil {
+	if _, err := pq.VerifyAggregateAndProof(ctx, targetState, signed); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "Invalid aggregate: %v", err)
 	}
 	root, err := data.HashTreeRoot()
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get attestation root: %v", err)
 	}
-	if err := vs.P2P.Broadcast(ctx, signed); err != nil {
+	link, origin := vs.submittedAggregatePQ(signed, root)
+	vs.pqAggregates.submit.Lock()
+	defer vs.pqAggregates.submit.Unlock()
+	// Spec: should_broadcast_aggregate
+	redundant, err := vs.PQAttPool.HasAggregate(aggregate)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "Could not check the seen aggregates: %v", err)
+	}
+	if redundant {
+		link.Duty.Complete("suppressed", pqtel.ReasonAlreadyCovered)
+		return &ethpb.SignedAggregateSubmitResponse{AttestationDataRoot: root[:]}, nil
+	}
+	err = vs.P2P.Broadcast(pqtel.WithPublishLink(ctx, link), signed)
+	link.Duty.Broadcast(err)
+	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not broadcast aggregate: %v", err)
 	}
-	if _, err := vs.PQAttPool.SaveAggregate(aggregate, signed.Message.Proof); err != nil {
+	if _, err := vs.PQAttPool.SaveAggregateFrom(aggregate, signed.Message.Proof, origin); err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not save aggregate: %v", err)
 	}
 	return &ethpb.SignedAggregateSubmitResponse{AttestationDataRoot: root[:]}, nil
@@ -83,20 +98,18 @@ func (vs *Server) SubmitSignedAggregateAndProofPQ(ctx context.Context, signed *e
 
 // The REST aggregate endpoint names the data root, not the aggregator.
 func (vs *Server) AggregateAttestationPQ(ctx context.Context, slot primitives.Slot, index primitives.CommitteeIndex, dataRoot [32]byte) (*ethpb.AttestationPQ, []byte, error) {
-	// Every aggregator of a committee asks for the same aggregate, so it is proven once.
-	vs.RegisterAggregationDutyPQ(slot, index)
-	aggregate, err := vs.precomputedAggregatePQ(ctx, slot, index)
+	// A validator client that did not subscribe is served as the first aggregator.
+	vs.pqAggregates.mu.Lock()
+	registered := len(vs.pqAggregates.entries[pqAggregateKey{slot: slot, index: index}]) != 0
+	vs.pqAggregates.mu.Unlock()
+	if !registered {
+		vs.registerAggregationPositionPQ(slot, index, 0, nil)
+	}
+	aggregate, err := vs.precomputedAggregatePQ(ctx, slot, index, dataRoot)
 	if err != nil {
 		return nil, nil, status.Errorf(codes.Internal, "Could not build aggregate: %v", err)
 	}
 	if aggregate == nil {
-		return nil, nil, status.Error(codes.NotFound, "No attestations to aggregate")
-	}
-	root, err := aggregate.Att.Data.HashTreeRoot()
-	if err != nil {
-		return nil, nil, status.Errorf(codes.Internal, "Could not get attestation root: %v", err)
-	}
-	if root != dataRoot {
 		return nil, nil, status.Error(codes.NotFound, "No matching aggregate found")
 	}
 	return aggregate.Att, aggregate.Proof, nil

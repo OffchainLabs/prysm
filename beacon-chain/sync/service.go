@@ -45,6 +45,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	leakybucket "github.com/OffchainLabs/prysm/v7/container/leaky-bucket"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime"
 	prysmTime "github.com/OffchainLabs/prysm/v7/time"
@@ -273,6 +274,7 @@ func NewService(ctx context.Context, opts ...Option) *Service {
 				continue
 			}
 			delete(r.seenPendingBlocks, root)
+			cltel.Released(cltel.Block(b.Block().Slot(), b.Block().ProposerIndex(), root))
 		}
 	})
 	r.subHandler = newSubTopicHandler()

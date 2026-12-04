@@ -1,0 +1,19 @@
+load("@prysm//tools/go:def.bzl", "go_library")
+
+go_library(
+    name = "go_default_library",
+    srcs = [
+        "publication.go",
+        "receipt.go",
+        "recorder.go",
+        "stage.go",
+    ],
+    importpath = "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//consensus-types/interfaces:go_default_library",
+        "//consensus-types/primitives:go_default_library",
+        "//monitoring/telemetry:go_default_library",
+        "@io_opentelemetry_go_otel_log//:go_default_library",
+    ],
+)

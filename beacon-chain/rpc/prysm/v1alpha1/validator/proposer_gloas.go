@@ -10,6 +10,7 @@ import (
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"google.golang.org/grpc/codes"
@@ -83,6 +84,11 @@ func (vs *Server) buildBlockGloas(ctx context.Context, sBlk interfaces.SignedBea
 		return nil, status.Errorf(codes.Internal, "Could not compute state root: %v", err)
 	}
 	sBlk.SetStateRoot(sr)
+	if cltel.Enabled() {
+		if root, err := sBlk.Block().HashTreeRoot(); err == nil {
+			cltel.Built(cltel.Block(sBlk.Block().Slot(), sBlk.Block().ProposerIndex(), root))
+		}
+	}
 
 	var envelope *ethpb.ExecutionPayloadEnvelope
 	if selfBuilt { // self-build reveals its own payload later, so cache the envelope now

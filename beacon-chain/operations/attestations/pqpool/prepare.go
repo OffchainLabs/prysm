@@ -9,6 +9,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/sirupsen/logrus"
@@ -38,6 +39,10 @@ type Prepared struct {
 	VoteSlots  []primitives.Slot
 	Score      uint64
 	JoinTime   time.Duration
+	// For telemetry, the operations or received messages the proof comes from and the validators of each vote slot.
+	Operations     []string
+	Reused         []pqtel.Message
+	SlotValidators []uint64
 }
 
 type Preparer struct {

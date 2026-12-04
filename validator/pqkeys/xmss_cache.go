@@ -14,11 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/io/file"
-	leanxmss "github.com/nalepae/go-leanxmss"
+	leanpq "leanvm.org/go"
 )
 
 const (
@@ -29,7 +30,7 @@ const (
 	xmssPublicParamSize   = 16               // Public parameter of an XMSS key: the last bytes of its public key.
 	treeCacheTopSize      = 4_096            // Top tree in a leanXMSS tree cache.
 	treeCacheBottomSize   = 5_300            // One bottom tree in a leanXMSS tree cache.
-	maxTreeCacheBottoms   = 8                // Bottom trees in the tree cache of a key on disk. go-leanxmss caches 8 per key.
+	maxTreeCacheBottoms   = 8                // Bottom trees in the tree cache of a key on disk. leanVM caches 8 per key by default.
 	maxXMSSCacheRecords   = 10_000           // Records of the published tree cache: one per devnet-0 genesis key.
 	xmssCacheHTTPTimeout  = 30 * time.Second // Download of one record of the published tree cache.
 	xmssCacheFetchWorkers = 16               // Keys whose trees are read from the tree caches at once.
@@ -70,8 +71,8 @@ type (
 
 	// publishedKey is the record of a key in the published tree cache.
 	publishedKey struct {
-		index  uint32             // Validator index of the key, and index of its record.
-		pubkey leanxmss.PublicKey // Public key the trees of the record are checked against.
+		index  uint32               // Validator index of the key, and index of its record.
+		pubkey [xmssPubkeySize]byte // Public key the trees of the record are checked against.
 	}
 
 	// XMSSLoader gets the XMSS keys of validators from their tree caches: first the one on disk, then the published
@@ -84,6 +85,9 @@ type (
 		dir     string          // Directory of the tree caches on disk. Empty to use none.
 		source  XMSSCacheSource // Published tree cache. Nil to use none.
 		pubkeys XMSSPubkeysFunc // Lists the XMSS public keys of the validator registry. Nil to use no published tree cache.
+
+		// Set once the published tree cache fails to answer, so the keys left are built without waiting on it.
+		sourceDown atomic.Bool
 
 		mu        sync.Mutex
 		published map[[xmssPublicParamSize]byte]*publishedKey // Records of the published tree cache by public parameter. Nil until listed.
@@ -105,7 +109,7 @@ type (
 var _ XMSSCacheSource = (*xmssCacheSource)(nil)
 
 // indexPublishedKeys indexes by public parameter the records of the published tree cache, from the XMSS public keys
-// `pubkeys` of the validator registry. It leaves out the public parameters several keys share, and the invalid keys.
+// `pubkeys` of the validator registry. It leaves out the public parameters several keys share.
 func indexPublishedKeys(pubkeys [][fieldparams.XMSSPubkeyLength]byte) map[[xmssPublicParamSize]byte]*publishedKey {
 	keys := make(map[[xmssPublicParamSize]byte]*publishedKey, len(pubkeys))
 	ambiguous := make(map[[xmssPublicParamSize]byte]bool)
@@ -117,12 +121,7 @@ func indexPublishedKeys(pubkeys [][fieldparams.XMSSPubkeyLength]byte) map[[xmssP
 			continue
 		}
 
-		pubkey, err := leanxmss.PublicKeyFromBytes(raw[:])
-		if err != nil {
-			continue
-		}
-
-		keys[param] = &publishedKey{index: uint32(i), pubkey: pubkey} // #nosec G115 -- Below maxXMSSCacheRecords.
+		keys[param] = &publishedKey{index: uint32(i), pubkey: raw} // #nosec G115 -- Below maxXMSSCacheRecords.
 	}
 
 	for param := range ambiguous {
@@ -317,7 +316,7 @@ func (l *XMSSLoader) publishedKeys(ctx context.Context) (map[[xmssPublicParamSiz
 
 // loadFromDisk returns the XMSS key of `seed`, the validator of BLS public key `pubkey`, with the trees of its tree
 // cache on disk `disk`. It returns nil if there is none, or if it is invalid.
-func (l *XMSSLoader) loadFromDisk(pubkey blsPubkey, seed [32]byte, disk *xmssDiskCache) *leanxmss.PrivateKey {
+func (l *XMSSLoader) loadFromDisk(pubkey blsPubkey, seed [32]byte, disk *xmssDiskCache) *leanpq.XmssSecretKey {
 	if disk == nil {
 		return nil
 	}
@@ -336,22 +335,36 @@ func (l *XMSSLoader) loadFromDisk(pubkey blsPubkey, seed [32]byte, disk *xmssDis
 
 // loadPublished returns the XMSS key of `seed`, the validator of BLS public key `pubkey`, with the trees of its record
 // in the published tree cache, found in `published`. It returns nil if there is none, or if it is invalid.
-func (l *XMSSLoader) loadPublished(ctx context.Context, pubkey blsPubkey, seed [32]byte, published map[[xmssPublicParamSize]byte]*publishedKey) *leanxmss.PrivateKey {
+func (l *XMSSLoader) loadPublished(ctx context.Context, pubkey blsPubkey, seed [32]byte, published map[[xmssPublicParamSize]byte]*publishedKey) *leanpq.XmssSecretKey {
 	logger := log.WithField("pubkey", fmt.Sprintf("%#x", pubkey))
 
-	key, ok := published[leanxmss.SeedPublicParam(seed)]
+	key, ok := published[seedPublicParam(seed)]
 	if !ok {
 		logger.Debug("The validator has no record in the published XMSS tree cache")
 		return nil
 	}
 
-	record, err := l.source.Record(ctx, key.index)
-	if err != nil {
-		logger.WithError(err).Warn("Could not read the published XMSS tree cache, building the key")
+	if l.sourceDown.Load() {
 		return nil
 	}
 
-	xmssKey, err := leanxmss.NewKeyFromCache(seed, key.pubkey, record)
+	record, err := l.source.Record(ctx, key.index)
+	if err != nil {
+		// A request that got no answer fails for every key, a bad record only for its own.
+		var unreachable *url.Error
+		if !errors.As(err, &unreachable) {
+			logger.WithError(err).Warn("Could not read the published XMSS tree cache, building the key")
+			return nil
+		}
+
+		if !l.sourceDown.Swap(true) {
+			logger.WithError(err).Warn("Could not reach the published XMSS tree cache, building the keys")
+		}
+
+		return nil
+	}
+
+	xmssKey, err := leanpq.XmssSecretKeyFromCacheBytes(seed, key.pubkey, record)
 	if err != nil {
 		logger.WithError(err).Warn("The published XMSS tree cache does not match the key, building it")
 		return nil
@@ -378,7 +391,7 @@ func (l *XMSSLoader) newDiskCache(pubkey blsPubkey, seed [32]byte) *xmssDiskCach
 
 // read reads the tree cache from disk, and returns the XMSS key of `seed` with its trees.
 // It returns an error wrapping os.ErrNotExist if there is no tree cache on disk.
-func (c *xmssDiskCache) read(seed [32]byte) (*leanxmss.PrivateKey, error) {
+func (c *xmssDiskCache) read(seed [32]byte) (*leanpq.XmssSecretKey, error) {
 	info, err := os.Lstat(c.path)
 	if err != nil {
 		return nil, fmt.Errorf("stat: %w", err)
@@ -407,13 +420,9 @@ func (c *xmssDiskCache) read(seed [32]byte) (*leanxmss.PrivateKey, error) {
 	}
 
 	payload := body[len(xmssCacheMagic):]
-	pubkey, err := leanxmss.PublicKeyFromBytes(payload[:xmssPubkeySize])
-	if err != nil {
-		return nil, fmt.Errorf("public key: %w", err)
-	}
-
+	pubkey := [xmssPubkeySize]byte(payload[:xmssPubkeySize])
 	trees := payload[xmssPubkeySize:]
-	key, err := leanxmss.NewKeyFromCache(seed, pubkey, trees)
+	key, err := leanpq.XmssSecretKeyFromCacheBytes(seed, pubkey, trees)
 	if err != nil {
 		return nil, fmt.Errorf("trees: %w", err)
 	}
@@ -428,11 +437,20 @@ func (c *xmssDiskCache) read(seed [32]byte) (*leanxmss.PrivateKey, error) {
 
 // write writes the trees of `key` to disk, unless they are those it last wrote or read.
 // It writes to a temporary file and renames it, so that a crash leaves the old file or the new one.
-func (c *xmssDiskCache) write(key *leanxmss.PrivateKey) error {
+func (c *xmssDiskCache) write(key *leanpq.XmssSecretKey) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	trees := key.TreeCache()
+	trees, err := key.CacheBytes()
+	if err != nil {
+		return fmt.Errorf("trees: %w", err)
+	}
+
+	pubkey, err := key.PublicKey()
+	if err != nil {
+		return fmt.Errorf("public key: %w", err)
+	}
+
 	hash := sha256.Sum256(trees)
 	if hash == c.persisted {
 		return nil
@@ -440,7 +458,7 @@ func (c *xmssDiskCache) write(key *leanxmss.PrivateKey) error {
 
 	content := make([]byte, 0, len(xmssCacheMagic)+xmssPubkeySize+len(trees)+xmssCacheTagSize)
 	content = append(content, xmssCacheMagic...)
-	content = append(content, key.PublicKey().Bytes()...)
+	content = append(content, pubkey[:]...)
 	content = append(content, trees...)
 	content = append(content, c.tag(content)...)
 
