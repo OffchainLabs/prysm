@@ -1257,7 +1257,6 @@ func Test_validator_DeleteGraffiti(t *testing.T) {
 				require.ErrorContains(t, tt.wantErr, err)
 			} else {
 				require.NoError(t, err)
-				// Nothing was set for the key: the settings are left as they were.
 				if tt.proposerSettings == nil || tt.proposerSettings.ProposeConfig[pubKey] == nil {
 					require.DeepEqual(t, tt.proposerSettings, v.proposerSettings)
 					return

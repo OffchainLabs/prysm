@@ -620,7 +620,6 @@ func (v *validator) DeleteGraffiti(ctx context.Context, pubKey [fieldparams.BLSP
 	defer span.End()
 
 	return v.UpdateProposerSettings(ctx, func(ps *proposer.Settings) (*proposer.Settings, error) {
-		// No graffiti set for this key: nothing to delete, and nothing is written.
 		if ps == nil || ps.ProposeConfig == nil {
 			return nil, nil
 		}

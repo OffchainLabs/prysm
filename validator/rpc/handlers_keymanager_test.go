@@ -1310,7 +1310,6 @@ func TestServer_DeleteGasLimit(t *testing.T) {
 					},
 				},
 			},
-			// Nothing to delete: 204, and the settings are not written.
 			w: []want{},
 		},
 		{

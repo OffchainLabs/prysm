@@ -778,7 +778,6 @@ func (s *Server) DeleteGasLimit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.validatorService.UpdateProposerSettings(ctx, func(settings *proposer.Settings) (*proposer.Settings, error) {
-		// No gas limit set for this key: nothing to delete, and nothing is written.
 		if !settings.ResetGasLimit(bytesutil.ToBytes48(pubkey)) {
 			return nil, nil
 		}
@@ -787,7 +786,6 @@ func (s *Server) DeleteGasLimit(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, "Could not set proposer settings: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	// 204 also when there was no gas limit to remove, according to the specs.
 	w.WriteHeader(http.StatusNoContent)
 }
 
