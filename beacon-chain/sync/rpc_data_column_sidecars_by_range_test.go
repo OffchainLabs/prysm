@@ -395,6 +395,7 @@ func TestValidateDataColumnsByRange(t *testing.T) {
 		name        string
 		startSlot   primitives.Slot
 		count       uint64
+		columns     []uint64
 		currentSlot primitives.Slot
 		expected    *rangeParams
 		expectErr   bool
@@ -413,6 +414,24 @@ func TestValidateDataColumnsByRange(t *testing.T) {
 			currentSlot: maxUint,
 			expectErr:   true,
 			errContains: "overflow start + count -1",
+		},
+		{
+			name:        "column index too large returns error",
+			startSlot:   350,
+			count:       10,
+			columns:     []uint64{1, fieldparams.NumberOfColumns},
+			currentSlot: 400,
+			expectErr:   true,
+			errContains: "column index 128 is not below 128",
+		},
+		{
+			name:        "largest column index",
+			startSlot:   350,
+			count:       10,
+			columns:     []uint64{fieldparams.NumberOfColumns - 1},
+			currentSlot: 400,
+			expected:    &rangeParams{start: 350, end: 359, size: 10},
+			expectErr:   false,
 		},
 		{
 			name:        "start greater than current returns nil",
@@ -461,6 +480,7 @@ func TestValidateDataColumnsByRange(t *testing.T) {
 			request := &pb.DataColumnSidecarsByRangeRequest{
 				StartSlot: tc.startSlot,
 				Count:     tc.count,
+				Columns:   tc.columns,
 			}
 
 			rangeParameters, err := validateDataColumnsByRange(request, tc.currentSlot)
