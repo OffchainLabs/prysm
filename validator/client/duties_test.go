@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	validatormock "github.com/OffchainLabs/prysm/v7/testing/validator-mock"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/OffchainLabs/prysm/v7/validator/client/iface"
 	logTest "github.com/sirupsen/logrus/hooks/test"
 	"go.uber.org/mock/gomock"
@@ -66,6 +68,7 @@ func TestUpdateDuties_OK(t *testing.T) {
 				CommitteeLength: 4,
 				PublicKey:       []byte("testPubKey_1"),
 				ProposerSlots:   []primitives.Slot{params.BeaconConfig().SlotsPerEpoch + 1},
+				Status:          ethpb.ValidatorStatus_ACTIVE,
 			},
 		},
 	}
@@ -78,7 +81,10 @@ func TestUpdateDuties_OK(t *testing.T) {
 			kp.pub: {publicKey: kp.pub[:], status: &ethpb.ValidatorStatusResponse{Status: ethpb.ValidatorStatus_ACTIVE}},
 		},
 	}
-	v.aggSelector = testLocalSelector(t, &v)
+	// A canned proof lets the subnet subscription of the attester duty go through.
+	v.aggSelector = &stubAggregatorSelector{proofs: map[pubkey][]byte{
+		bytesutil.ToBytes48([]byte("testPubKey_1")): []byte("proof"),
+	}}
 	client.EXPECT().Duties(
 		gomock.Any(),
 		gomock.Any(),
@@ -226,17 +232,60 @@ func TestUpdateDuties_PreGloasRetainsExitedSyncCommitteeKey(t *testing.T) {
 		},
 	)
 
-	var subscribed sync.WaitGroup
-	subscribed.Add(1)
-	client.EXPECT().SubscribeCommitteeSubnets(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(context.Context, *ethpb.CommitteeSubnetsSubscribeRequest) (*emptypb.Empty, error) {
-			subscribed.Done()
-			return &emptypb.Empty{}, nil
-		},
-	)
+	// No attester assignment, so no attestation subnet to subscribe to.
+	expectNoSubnetSubscription(t, client)
 
 	require.NoError(t, v.UpdateDuties(t.Context()))
-	util.WaitTimeout(&subscribed, 2*time.Second)
+
+	roles, err := v.RolesAt(t.Context(), 1)
+	require.NoError(t, err)
+	require.Equal(t, 2, len(roles[kp.pub]))
+	assert.Equal(t, roleSyncCommittee, roles[kp.pub][0])
+	assert.Equal(t, roleSyncCommitteeAggregator, roles[kp.pub][1])
+}
+
+func TestUpdateDuties_PostGloasRetainsExitedSyncCommitteeKey(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.AltairForkEpoch = 0
+	cfg.FuluForkEpoch = 0
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	ctrl := gomock.NewController(t)
+	client := validatormock.NewMockValidatorClient(ctrl)
+	kp := randKeypair(t)
+	v := validator{
+		km:              newMockKeymanager(t, kp),
+		validatorClient: client,
+		duties:          &dutyStore{},
+		genesisTime:     time.Now(),
+		pubkeyToStatus: map[pubkey]*validatorStatus{
+			kp.pub: {
+				publicKey: kp.pub[:],
+				status:    &ethpb.ValidatorStatusResponse{Status: ethpb.ValidatorStatus_EXITED},
+				index:     42,
+			},
+		},
+		aggSelector: &stubAggregatorSelector{proofs: make(map[pubkey][]byte)},
+	}
+
+	// The exited key has no attester assignment, only its sync committee seat.
+	exited := []primitives.ValidatorIndex{42}
+	client.EXPECT().AttesterDuties(gomock.Any(), gomock.Any(), exited).Return(
+		&ethpb.AttesterDutiesResponse{DependentRoot: make([]byte, 32)}, nil)
+	client.EXPECT().ProposerDuties(gomock.Any(), gomock.Any()).Return(
+		&ethpb.ProposerDutiesResponse{DependentRoot: make([]byte, 32)}, nil)
+	client.EXPECT().SyncCommitteeDuties(gomock.Any(), gomock.Any(), exited).Return(
+		&ethpb.SyncCommitteeDutiesResponse{
+			Duties: []*ethpb.SyncCommitteeDuty{{Pubkey: kp.pub[:], ValidatorIndex: 42}},
+		}, nil)
+	client.EXPECT().PTCDuties(gomock.Any(), gomock.Any(), exited).Return(&ethpb.PTCDutiesResponse{}, nil)
+
+	// No attester assignment, so no attestation subnet to subscribe to.
+	expectNoSubnetSubscription(t, client)
+
+	require.NoError(t, v.UpdateDuties(t.Context()))
 
 	roles, err := v.RolesAt(t.Context(), 1)
 	require.NoError(t, err)
@@ -1481,6 +1530,45 @@ func TestIsActiveForDuties(t *testing.T) {
 	}
 }
 
+func TestMayHoldSyncDuty(t *testing.T) {
+	assert.Equal(t, false, mayHoldSyncDuty(nil))
+	for status := range ethpb.ValidatorStatus_name {
+		s := ethpb.ValidatorStatus(status)
+		assert.Equal(t, s == ethpb.ValidatorStatus_EXITED, mayHoldSyncDuty(&ethpb.ValidatorStatusResponse{Status: s}), s.String())
+	}
+}
+
+func TestAppendSyncOnlyDuties(t *testing.T) {
+	pkAttester := bytesutil.ToBytes48([]byte{1})
+	pkExited := bytesutil.ToBytes48([]byte{2})
+	pkStranger := bytesutil.ToBytes48([]byte{3}) // not in pubkeyToStatus
+	v := &validator{
+		pubkeyToStatus: map[pubkey]*validatorStatus{
+			pkAttester: {status: &ethpb.ValidatorStatusResponse{Status: ethpb.ValidatorStatus_ACTIVE}, index: 1},
+			pkExited:   {status: &ethpb.ValidatorStatusResponse{Status: ethpb.ValidatorStatus_EXITED}, index: 2},
+		},
+	}
+	existing := []*ethpb.ValidatorDuty{{PublicKey: pkAttester[:], ValidatorIndex: 1, AttesterSlot: 9, IsSyncCommittee: true}}
+
+	require.Equal(t, 1, len(v.appendSyncOnlyDuties(existing, nil)))
+
+	// A key the client does not hold is skipped without ending the scan, a member
+	// with a row keeps it, and a member listed twice gets a single row.
+	got := v.appendSyncOnlyDuties(existing, &ethpb.SyncCommitteeDutiesResponse{Duties: []*ethpb.SyncCommitteeDuty{
+		{Pubkey: pkStranger[:], ValidatorIndex: 3},
+		{Pubkey: pkAttester[:], ValidatorIndex: 1},
+		{Pubkey: pkExited[:], ValidatorIndex: 2},
+		{Pubkey: pkExited[:], ValidatorIndex: 2},
+	}})
+
+	require.Equal(t, 2, len(got))
+	assert.Equal(t, primitives.Slot(9), got[0].AttesterSlot)
+	assert.DeepEqual(t, pkExited[:], got[1].PublicKey)
+	assert.Equal(t, primitives.ValidatorIndex(2), got[1].ValidatorIndex)
+	assert.Equal(t, true, got[1].IsSyncCommittee)
+	assert.Equal(t, ethpb.ValidatorStatus_EXITED, got[1].Status)
+}
+
 func TestFilteredKeysAndIndices(t *testing.T) {
 	pkActive := bytesutil.ToBytes48([]byte{1})
 	pkPending := bytesutil.ToBytes48([]byte{2})
@@ -1498,17 +1586,535 @@ func TestFilteredKeysAndIndices(t *testing.T) {
 		},
 	}
 
-	// At epoch 5, pkPending's activation epoch (10) hasn't been reached.
+	// At epoch 5, pkPending's activation epoch (10) hasn't been reached. pkExited
+	// (7) stays in: it may still have a sync committee duty to serve.
 	keys, idx := v.filteredKeysAndIndices([][fieldparams.BLSPubkeyLength]byte{pkActive, pkPending, pkExited, pkUnknown, pkActive2}, 5)
 
-	// Indices are sorted; pkActive2 (3) precedes pkActive (99).
-	require.DeepEqual(t, []primitives.ValidatorIndex{3, 99}, idx)
-	require.Equal(t, 2, len(keys))
+	// Indices are sorted; pkActive2 (3) precedes pkExited (7) and pkActive (99).
+	require.DeepEqual(t, []primitives.ValidatorIndex{3, 7, 99}, idx)
+	require.Equal(t, 3, len(keys))
 
 	// At epoch 10, pkPending qualifies (activation epoch reached).
 	keys, idx = v.filteredKeysAndIndices([][fieldparams.BLSPubkeyLength]byte{pkActive, pkPending, pkExited, pkUnknown, pkActive2}, 10)
-	require.DeepEqual(t, []primitives.ValidatorIndex{3, 50, 99}, idx)
-	require.Equal(t, 3, len(keys))
+	require.DeepEqual(t, []primitives.ValidatorIndex{3, 7, 50, 99}, idx)
+	require.Equal(t, 4, len(keys))
+}
+
+// expectNoSubnetSubscription fails the test on any SubscribeCommitteeSubnets call.
+// The subscription runs in its own goroutine, so cleanup leaves it time to land.
+func expectNoSubnetSubscription(t *testing.T, client *validatormock.MockValidatorClient) {
+	client.EXPECT().SubscribeCommitteeSubnets(gomock.Any(), gomock.Any()).Times(0)
+	t.Cleanup(func() { time.Sleep(100 * time.Millisecond) })
+}
+
+// A validator that exits keeps its sync committee seat until the period ends, so
+// the split duties path must carry that duty without an attester assignment.
+func TestSplitDuties_ExitedSyncCommitteeMember(t *testing.T) {
+	const (
+		epoch     = primitives.Epoch(5)
+		activeIdx = primitives.ValidatorIndex(42)
+		exitedIdx = primitives.ValidatorIndex(7)
+	)
+	spe := params.BeaconConfig().SlotsPerEpoch
+	indices := []primitives.ValidatorIndex{exitedIdx, activeIdx}
+	root := make([]byte, 32)
+
+	// setup returns a validator holding an active key and a second key whose cached
+	// status is exitedStatus.
+	setup := func(t *testing.T, exitedStatus ethpb.ValidatorStatus) (*validator, *validatormock.MockValidatorClient, keypair, keypair) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.AltairForkEpoch = 0
+		cfg.FuluForkEpoch = 0
+		cfg.GloasForkEpoch = 0
+		params.OverrideBeaconConfig(cfg)
+
+		ctrl := gomock.NewController(t)
+		client := validatormock.NewMockValidatorClient(ctrl)
+		active, exited := randKeypair(t), randKeypair(t)
+		v := &validator{
+			validatorClient: client,
+			duties:          &dutyStore{},
+			pubkeyToStatus: map[pubkey]*validatorStatus{
+				active.pub: {publicKey: active.pub[:], status: &ethpb.ValidatorStatusResponse{Status: ethpb.ValidatorStatus_ACTIVE}, index: activeIdx},
+				exited.pub: {publicKey: exited.pub[:], status: &ethpb.ValidatorStatusResponse{Status: exitedStatus}, index: exitedIdx},
+			},
+			// Canned proofs let the async subnet subscription run without a keymanager.
+			aggSelector: &stubAggregatorSelector{proofs: map[pubkey][]byte{active.pub: []byte("proof")}},
+		}
+		return v, client, active, exited
+	}
+
+	// expectDuties arms the four split endpoints for e: only the active key has an
+	// attester assignment, and syncMembers sit in the sync committee.
+	expectDuties := func(client *validatormock.MockValidatorClient, e primitives.Epoch, active keypair, syncMembers ...*ethpb.SyncCommitteeDuty) {
+		client.EXPECT().AttesterDuties(gomock.Any(), e, indices).Return(&ethpb.AttesterDutiesResponse{
+			DependentRoot: root,
+			Duties: []*ethpb.AttesterDuty{{
+				Pubkey: active.pub[:], ValidatorIndex: activeIdx,
+				Slot: primitives.Slot(e)*spe + 3, CommitteeIndex: 1, CommitteeLength: 64, CommitteesAtSlot: 4,
+			}},
+		}, nil)
+		client.EXPECT().ProposerDuties(gomock.Any(), e).Return(&ethpb.ProposerDutiesResponse{DependentRoot: root}, nil)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), e, indices).Return(&ethpb.SyncCommitteeDutiesResponse{Duties: syncMembers}, nil)
+		client.EXPECT().PTCDuties(gomock.Any(), e, indices).Return(&ethpb.PTCDutiesResponse{DependentRoot: root}, nil)
+	}
+
+	// expectResubscribe arms one SubscribeCommitteeSubnets call and waits for the
+	// async subscription goroutine at cleanup, so it can't leak into the next subtest.
+	expectResubscribe := func(t *testing.T, client *validatormock.MockValidatorClient) {
+		var wg sync.WaitGroup
+		wg.Add(1)
+		client.EXPECT().SubscribeCommitteeSubnets(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, req *ethpb.CommitteeSubnetsSubscribeRequest) (*emptypb.Empty, error) {
+				// An exited key has no attestation subnet to subscribe to.
+				for _, idx := range req.ValidatorIndices {
+					assert.Equal(t, activeIdx, idx)
+				}
+				wg.Done()
+				return &emptypb.Empty{}, nil
+			})
+		t.Cleanup(func() { util.WaitTimeout(&wg, 2*time.Second) })
+	}
+
+	// seedMissingNext writes current as the epoch's duties with every next-epoch
+	// type still to fetch: the shape promoteDuties and fetchAllDuties leave behind.
+	seedMissingNext := func(v *validator, idx []primitives.ValidatorIndex, current ...*ethpb.ValidatorDuty) {
+		var data dutyStoreData
+		data.setFromContainer(&ethpb.ValidatorDutiesContainer{CurrentEpochDuties: current})
+		data.epoch = epoch
+		data.indices = idx
+		data.missingNext = missingNextAll
+		v.duties.write(data)
+	}
+
+	requireSyncRoles := func(t *testing.T, roles []validatorRole) {
+		require.Equal(t, 2, len(roles))
+		assert.Equal(t, roleSyncCommittee, roles[0])
+		assert.Equal(t, roleSyncCommitteeAggregator, roles[1])
+	}
+
+	t.Run("gets a sync-only duty for the current epoch", func(t *testing.T) {
+		v, client, active, exited := setup(t, ethpb.ValidatorStatus_EXITED)
+		expectDuties(client, epoch, active,
+			&ethpb.SyncCommitteeDuty{Pubkey: active.pub[:], ValidatorIndex: activeIdx},
+			&ethpb.SyncCommitteeDuty{Pubkey: exited.pub[:], ValidatorIndex: exitedIdx},
+		)
+
+		require.NoError(t, v.updateDutiesSplit(t.Context(), epoch, indices))
+
+		require.Equal(t, 2, v.duties.snapshot().currentDutyCount())
+		d, ok := v.duties.currentDuty(exited.pub)
+		require.Equal(t, true, ok)
+		assert.Equal(t, exitedIdx, d.ValidatorIndex)
+		assert.Equal(t, true, d.IsSyncCommittee)
+		assert.Equal(t, ethpb.ValidatorStatus_EXITED, d.Status)
+		assert.Equal(t, uint64(0), d.CommitteeLength)
+
+		// The active key is untouched: a single row carrying both of its duties.
+		d, ok = v.duties.currentDuty(active.pub)
+		require.Equal(t, true, ok)
+		assert.Equal(t, primitives.Slot(epoch)*spe+3, d.AttesterSlot)
+		assert.Equal(t, true, d.IsSyncCommittee)
+		assert.Equal(t, ethpb.ValidatorStatus_ACTIVE, d.Status)
+
+		roles, err := v.RolesAt(t.Context(), primitives.Slot(epoch)*spe+1)
+		require.NoError(t, err)
+		requireSyncRoles(t, roles[exited.pub])
+	})
+
+	t.Run("is recorded as exited while the status cache lags behind the exit", func(t *testing.T) {
+		// The cache is refreshed after the duties at an epoch boundary, so during the
+		// exit epoch it still reports the validator as exiting.
+		v, client, active, exited := setup(t, ethpb.ValidatorStatus_EXITING)
+		expectDuties(client, epoch, active, &ethpb.SyncCommitteeDuty{Pubkey: exited.pub[:], ValidatorIndex: exitedIdx})
+
+		require.NoError(t, v.updateDutiesSplit(t.Context(), epoch, indices))
+
+		d, ok := v.duties.currentDuty(exited.pub)
+		require.Equal(t, true, ok)
+		assert.Equal(t, true, d.IsSyncCommittee)
+		// An exiting status would have the row handled as an attester's.
+		assert.Equal(t, ethpb.ValidatorStatus_EXITED, d.Status)
+	})
+
+	t.Run("is carried into the next epoch and across promotion", func(t *testing.T) {
+		v, client, active, exited := setup(t, ethpb.ValidatorStatus_EXITING)
+		// The exited key's committee only starts at epoch+1.
+		expectDuties(client, epoch, active)
+		require.NoError(t, v.updateDutiesSplit(t.Context(), epoch, indices))
+		require.Equal(t, 1, v.duties.snapshot().currentDutyCount())
+
+		expectDuties(client, epoch+1, active, &ethpb.SyncCommitteeDuty{Pubkey: exited.pub[:], ValidatorIndex: exitedIdx})
+		expectResubscribe(t, client)
+		require.NoError(t, v.ensureNextEpochDuties(t.Context()))
+
+		snap := v.duties.snapshot()
+		assert.Equal(t, missingNextDuties(0), snap.missingNext())
+		require.Equal(t, 2, snap.nextDutyCount())
+		assert.Equal(t, true, v.duties.isNextSyncCommittee(exitedIdx))
+		assert.Equal(t, false, v.duties.isSyncCommittee(exitedIdx))
+
+		// No role before the boundary, except at the last slot: that sync message
+		// belongs to the next epoch's committee.
+		roles, err := v.RolesAt(t.Context(), primitives.Slot(epoch)*spe+1)
+		require.NoError(t, err)
+		require.Equal(t, 1, len(roles[exited.pub]))
+		assert.Equal(t, roleUnknown, roles[exited.pub][0])
+		roles, err = v.RolesAt(t.Context(), primitives.Slot(epoch+1)*spe-1)
+		require.NoError(t, err)
+		requireSyncRoles(t, roles[exited.pub])
+
+		// The boundary promotes the cached duties without any request. The cache
+		// still says exiting; the promoted row must not go back to it.
+		require.Equal(t, true, v.duties.canPromote(epoch+1, indices))
+		require.NoError(t, v.updateDutiesSplit(t.Context(), epoch+1, indices))
+
+		d, ok := v.duties.currentDuty(exited.pub)
+		require.Equal(t, true, ok)
+		assert.Equal(t, true, d.IsSyncCommittee)
+		assert.Equal(t, ethpb.ValidatorStatus_EXITED, d.Status)
+		roles, err = v.RolesAt(t.Context(), primitives.Slot(epoch+1)*spe+1)
+		require.NoError(t, err)
+		requireSyncRoles(t, roles[exited.pub])
+	})
+
+	t.Run("is added when only the sync duties were still missing", func(t *testing.T) {
+		v, client, active, exited := setup(t, ethpb.ValidatorStatus_EXITED)
+		// The attester spine is cached for both epochs; the sync fetch had failed.
+		{
+			var data dutyStoreData
+			data.setFromContainer(&ethpb.ValidatorDutiesContainer{
+				CurrentEpochDuties: []*ethpb.ValidatorDuty{{
+					PublicKey: active.pub[:], ValidatorIndex: activeIdx, CommitteeLength: 64,
+					AttesterSlot: primitives.Slot(epoch)*spe + 3, Status: ethpb.ValidatorStatus_ACTIVE,
+				}},
+				NextEpochDuties: []*ethpb.ValidatorDuty{{
+					PublicKey: active.pub[:], ValidatorIndex: activeIdx, CommitteeLength: 64,
+					AttesterSlot: primitives.Slot(epoch+1)*spe + 7, Status: ethpb.ValidatorStatus_ACTIVE,
+				}},
+			})
+			data.epoch = epoch
+			data.indices = indices
+			data.missingNext = missingNextSync
+			v.duties.write(data)
+		}
+
+		// Only the sync duties are re-fetched.
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), epoch+1, indices).Return(&ethpb.SyncCommitteeDutiesResponse{
+			Duties: []*ethpb.SyncCommitteeDuty{{Pubkey: exited.pub[:], ValidatorIndex: exitedIdx}},
+		}, nil)
+		expectResubscribe(t, client)
+
+		require.NoError(t, v.ensureNextEpochDuties(t.Context()))
+
+		snap := v.duties.snapshot()
+		assert.Equal(t, missingNextDuties(0), snap.missingNext())
+		require.Equal(t, 2, snap.nextDutyCount())
+		assert.Equal(t, true, v.duties.isNextSyncCommittee(exitedIdx))
+		assert.Equal(t, false, v.duties.isNextSyncCommittee(activeIdx))
+	})
+
+	t.Run("alone in the wallet, empty attester duties are final", func(t *testing.T) {
+		v, client, active, _ := setup(t, ethpb.ValidatorStatus_EXITED)
+		delete(v.pubkeyToStatus, active.pub)
+		only := []primitives.ValidatorIndex{exitedIdx}
+		seedMissingNext(v, only)
+
+		client.EXPECT().AttesterDuties(gomock.Any(), epoch+1, only).Return(&ethpb.AttesterDutiesResponse{DependentRoot: root}, nil)
+		client.EXPECT().ProposerDuties(gomock.Any(), epoch+1).Return(&ethpb.ProposerDutiesResponse{DependentRoot: root}, nil)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), epoch+1, only).Return(&ethpb.SyncCommitteeDutiesResponse{}, nil)
+		client.EXPECT().PTCDuties(gomock.Any(), epoch+1, only).Return(&ethpb.PTCDutiesResponse{DependentRoot: root}, nil)
+		// With no duty at all there is no subnet to subscribe to.
+		expectNoSubnetSubscription(t, client)
+
+		require.NoError(t, v.ensureNextEpochDuties(t.Context()))
+
+		// Settled: nothing is left to re-fetch on every remaining slot of the epoch.
+		assert.Equal(t, missingNextDuties(0), v.duties.snapshot().missingNext())
+		assert.Equal(t, false, v.duties.needsNextFetch())
+	})
+
+	t.Run("an active key outside the requested set does not force a retry", func(t *testing.T) {
+		// The active key is held but not requested (quarantined pending its
+		// doppelganger check, say), so no attester duty can come back for it.
+		v, client, _, _ := setup(t, ethpb.ValidatorStatus_EXITED)
+		only := []primitives.ValidatorIndex{exitedIdx}
+		seedMissingNext(v, only)
+
+		client.EXPECT().AttesterDuties(gomock.Any(), epoch+1, only).Return(&ethpb.AttesterDutiesResponse{DependentRoot: root}, nil)
+		client.EXPECT().ProposerDuties(gomock.Any(), epoch+1).Return(&ethpb.ProposerDutiesResponse{DependentRoot: root}, nil)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), epoch+1, only).Return(&ethpb.SyncCommitteeDutiesResponse{}, nil)
+		client.EXPECT().PTCDuties(gomock.Any(), epoch+1, only).Return(&ethpb.PTCDutiesResponse{DependentRoot: root}, nil)
+		expectNoSubnetSubscription(t, client)
+
+		require.NoError(t, v.ensureNextEpochDuties(t.Context()))
+
+		assert.Equal(t, missingNextDuties(0), v.duties.snapshot().missingNext())
+	})
+
+	t.Run("empty attester duties are still retried while a key is active", func(t *testing.T) {
+		// No assignment for a key that counts as active: a wrong answer, or the
+		// last attester of the wallet exiting at the next epoch.
+		v, client, _, exited := setup(t, ethpb.ValidatorStatus_EXITED)
+		seedMissingNext(v, indices)
+
+		client.EXPECT().AttesterDuties(gomock.Any(), epoch+1, indices).Return(&ethpb.AttesterDutiesResponse{DependentRoot: root}, nil).Times(2)
+		client.EXPECT().ProposerDuties(gomock.Any(), epoch+1).Return(&ethpb.ProposerDutiesResponse{DependentRoot: root}, nil).Times(2)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), epoch+1, indices).Return(&ethpb.SyncCommitteeDutiesResponse{
+			Duties: []*ethpb.SyncCommitteeDuty{{Pubkey: exited.pub[:], ValidatorIndex: exitedIdx}},
+		}, nil).Times(2)
+		client.EXPECT().PTCDuties(gomock.Any(), epoch+1, indices).Return(&ethpb.PTCDutiesResponse{DependentRoot: root}, nil).Times(2)
+		expectNoSubnetSubscription(t, client)
+
+		require.NoError(t, v.ensureNextEpochDuties(t.Context()))
+
+		// The attester duties stay flagged: fetched again next slot, never promoted.
+		snap := v.duties.snapshot()
+		assert.Equal(t, missingNextAttester, snap.missingNext())
+		assert.Equal(t, true, v.duties.needsNextFetch())
+		assert.Equal(t, false, v.duties.canPromote(epoch+1, indices))
+		// An answer that may be wrong does not set the dependent root to compare
+		// head events against.
+		assert.Equal(t, 0, len(v.duties.currDependentRoot()))
+		// The sync committee seat is kept: the epoch's last slot signs for it.
+		assert.Equal(t, true, v.duties.isNextSyncCommittee(exitedIdx))
+		roles, err := v.RolesAt(t.Context(), primitives.Slot(epoch+1)*spe-1)
+		require.NoError(t, err)
+		requireSyncRoles(t, roles[exited.pub])
+
+		// The next slot fetches again and, with nothing new, leaves the store alone.
+		require.NoError(t, v.ensureNextEpochDuties(t.Context()))
+		assert.Equal(t, snap.revision, v.duties.snapshot().revision)
+	})
+
+	t.Run("empty attester duties do not hide another type that failed", func(t *testing.T) {
+		v, client, _, _ := setup(t, ethpb.ValidatorStatus_EXITED)
+		seedMissingNext(v, indices)
+
+		client.EXPECT().AttesterDuties(gomock.Any(), epoch+1, indices).Return(&ethpb.AttesterDutiesResponse{DependentRoot: root}, nil)
+		client.EXPECT().ProposerDuties(gomock.Any(), epoch+1).Return(&ethpb.ProposerDutiesResponse{DependentRoot: root}, nil)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), epoch+1, indices).Return(&ethpb.SyncCommitteeDutiesResponse{}, nil)
+		client.EXPECT().PTCDuties(gomock.Any(), epoch+1, indices).Return(nil, errors.New("unavailable"))
+		expectNoSubnetSubscription(t, client)
+
+		require.NoError(t, v.ensureNextEpochDuties(t.Context()))
+
+		// Flagging the attester duties keeps the PTC duties flagged too.
+		assert.Equal(t, missingNextAttester|missingNextPtc, v.duties.snapshot().missingNext())
+	})
+
+	t.Run("a sync duty for a key the client does not hold is ignored", func(t *testing.T) {
+		v, client, active, _ := setup(t, ethpb.ValidatorStatus_EXITED)
+		stranger := randKeypair(t)
+		expectDuties(client, epoch, active, &ethpb.SyncCommitteeDuty{Pubkey: stranger.pub[:], ValidatorIndex: 99})
+
+		require.NoError(t, v.updateDutiesSplit(t.Context(), epoch, indices))
+
+		require.Equal(t, 1, v.duties.snapshot().currentDutyCount())
+		_, ok := v.duties.currentDuty(stranger.pub)
+		assert.Equal(t, false, ok)
+	})
+}
+
+// Drives the split duties path through an exit and a sync committee period
+// boundary the way the runner does (duties at the epoch boundary, the status cache
+// refreshed after them and an epoch behind, next-epoch duties fetched during the
+// epoch) and checks the roles of every slot against the protocol: a validator
+// attests while it is active, and signs for the sync committee of the next slot's
+// epoch whether it is active or not.
+func TestSplitDuties_RolesAcrossExitAndSyncPeriodBoundary(t *testing.T) {
+	type member struct {
+		kp         keypair
+		index      primitives.ValidatorIndex
+		exits      bool
+		syncPeriod uint64 // the one period it sits in the sync committee for
+	}
+
+	run := func(t *testing.T, members []*member) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.AltairForkEpoch = 0
+		cfg.FuluForkEpoch = 0
+		cfg.GloasForkEpoch = 0
+		params.OverrideBeaconConfig(cfg)
+
+		spe := params.BeaconConfig().SlotsPerEpoch
+		// The first epoch of the second sync committee period.
+		boundary := params.BeaconConfig().EpochsPerSyncCommitteePeriod
+		exitEpoch := boundary - 4
+
+		byIndex := make(map[primitives.ValidatorIndex]*member, len(members))
+		keys := make([][fieldparams.BLSPubkeyLength]byte, 0, len(members))
+		proofs := make(map[pubkey][]byte, len(members))
+		for _, m := range members {
+			byIndex[m.index] = m
+			keys = append(keys, m.kp.pub)
+			proofs[m.kp.pub] = []byte("proof")
+		}
+
+		// The chain as the beacon node sees it at an epoch.
+		active := func(m *member, e primitives.Epoch) bool { return !m.exits || e < exitEpoch }
+		inSyncCommittee := func(m *member, e primitives.Epoch) bool {
+			return slots.SyncCommitteePeriod(e) == m.syncPeriod
+		}
+		attesterSlot := func(m *member, e primitives.Epoch) primitives.Slot {
+			return primitives.Slot(e)*spe + primitives.Slot(m.index)%spe
+		}
+		status := func(m *member, e primitives.Epoch) ethpb.ValidatorStatus {
+			switch {
+			case !m.exits:
+				return ethpb.ValidatorStatus_ACTIVE
+			case e < exitEpoch:
+				return ethpb.ValidatorStatus_EXITING
+			default:
+				return ethpb.ValidatorStatus_EXITED
+			}
+		}
+
+		ctrl := gomock.NewController(t)
+		client := validatormock.NewMockValidatorClient(ctrl)
+		root := make([]byte, 32)
+		client.EXPECT().AttesterDuties(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, e primitives.Epoch, indices []primitives.ValidatorIndex) (*ethpb.AttesterDutiesResponse, error) {
+				resp := &ethpb.AttesterDutiesResponse{DependentRoot: root}
+				for _, idx := range indices {
+					m := byIndex[idx]
+					if !active(m, e) {
+						continue
+					}
+					resp.Duties = append(resp.Duties, &ethpb.AttesterDuty{
+						Pubkey: m.kp.pub[:], ValidatorIndex: idx, Slot: attesterSlot(m, e),
+						CommitteeIndex: 1, CommitteeLength: 64, CommitteesAtSlot: 4,
+					})
+				}
+				return resp, nil
+			}).AnyTimes()
+		client.EXPECT().ProposerDuties(gomock.Any(), gomock.Any()).Return(&ethpb.ProposerDutiesResponse{DependentRoot: root}, nil).AnyTimes()
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, e primitives.Epoch, indices []primitives.ValidatorIndex) (*ethpb.SyncCommitteeDutiesResponse, error) {
+				resp := &ethpb.SyncCommitteeDutiesResponse{}
+				for _, idx := range indices {
+					if m := byIndex[idx]; inSyncCommittee(m, e) {
+						resp.Duties = append(resp.Duties, &ethpb.SyncCommitteeDuty{Pubkey: m.kp.pub[:], ValidatorIndex: idx})
+					}
+				}
+				return resp, nil
+			}).AnyTimes()
+		client.EXPECT().PTCDuties(gomock.Any(), gomock.Any(), gomock.Any()).Return(&ethpb.PTCDutiesResponse{DependentRoot: root}, nil).AnyTimes()
+		// Subscriptions are sent from their own goroutines. Each one is waited for
+		// below, so that none outlives the test.
+		subscribed := make(chan struct{}, 1)
+		client.EXPECT().SubscribeCommitteeSubnets(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, req *ethpb.CommitteeSubnetsSubscribeRequest) (*emptypb.Empty, error) {
+				// The beacon node rejects an empty subscription, and only an attester
+				// has a subnet to subscribe to, for the slot it attests in.
+				assert.Equal(t, true, len(req.ValidatorIndices) > 0, "Sent an empty subnet subscription")
+				for i, idx := range req.ValidatorIndices {
+					m, e := byIndex[idx], slots.ToEpoch(req.Slots[i])
+					assert.Equal(t, true, active(m, e) && req.Slots[i] == attesterSlot(m, e), "Subscribed a validator to a slot it does not attest in")
+				}
+				subscribed <- struct{}{}
+				return &emptypb.Empty{}, nil
+			}).AnyTimes()
+		attesting := func(e primitives.Epoch) bool {
+			return slices.ContainsFunc(members, func(m *member) bool { return active(m, e) })
+		}
+
+		v := &validator{
+			validatorClient: client,
+			duties:          &dutyStore{},
+			aggSelector:     &stubAggregatorSelector{proofs: proofs},
+		}
+		// refreshStatuses fills the status cache with the statuses as of epoch e.
+		refreshStatuses := func(e primitives.Epoch) {
+			cache := make(map[pubkey]*validatorStatus, len(members))
+			for _, m := range members {
+				cache[m.kp.pub] = &validatorStatus{
+					publicKey: m.kp.pub[:],
+					status:    &ethpb.ValidatorStatusResponse{Status: status(m, e)},
+					index:     m.index,
+				}
+			}
+			v.pubkeyToStatusLock.Lock()
+			v.pubkeyToStatus = cache
+			v.pubkeyToStatusLock.Unlock()
+		}
+
+		start, end := exitEpoch-2, boundary+2
+		refreshStatuses(start - 2)
+		for e := start; e <= end; e++ {
+			// The runner updates the duties at the epoch boundary and only then
+			// refreshes the status cache, from a head state still in the last epoch.
+			_, indices := v.filteredKeysAndIndices(keys, e)
+			require.NoError(t, v.updateDutiesSplit(t.Context(), e, indices))
+			refreshStatuses(e - 1)
+
+			first := primitives.Slot(e) * spe
+			for s := first; s < first+spe; s++ {
+				// Next-epoch duties are fetched in the background, slot after slot
+				// until none is missing.
+				if s >= first+nextDutiesFetchSlot() && v.duties.needsNextFetch() {
+					revision := v.duties.snapshot().revision
+					require.NoError(t, v.ensureNextEpochDuties(t.Context()))
+					// Newly stored duties are followed by a subnet subscription for
+					// the attesters among them.
+					if v.duties.snapshot().revision != revision && attesting(e) {
+						select {
+						case <-subscribed:
+						case <-time.After(2 * time.Second):
+							t.Fatalf("No subnet subscription after fetching the duties of epoch %d", e+1)
+						}
+					}
+				}
+				roles, err := v.RolesAt(t.Context(), s)
+				require.NoError(t, err)
+				rewarded := false
+				for _, m := range members {
+					got := roles[m.kp.pub]
+					wantAttester := active(m, e) && s == attesterSlot(m, e)
+					// A sync message is included in the next slot, so the committee of
+					// that slot's epoch signs it.
+					wantSync := inSyncCommittee(m, slots.ToEpoch(s+1))
+					if slices.Contains(got, roleAttester) != wantAttester {
+						t.Fatalf("Validator %d at slot %d of epoch %d: attester role is %t, want %t", m.index, s-first, e, !wantAttester, wantAttester)
+					}
+					if slices.Contains(got, roleSyncCommittee) != wantSync {
+						t.Fatalf("Validator %d at slot %d of epoch %d: sync committee role is %t, want %t", m.index, s-first, e, !wantSync, wantSync)
+					}
+					rewarded = rewarded || wantAttester || wantSync
+				}
+				// The duty-aware shutdown must see the same duties.
+				if v.hasRewardedDutyAt(s) != rewarded {
+					t.Fatalf("Slot %d of epoch %d: rewarded duty reported as %t, want %t", s-first, e, !rewarded, rewarded)
+				}
+			}
+		}
+		select {
+		case <-subscribed:
+			t.Fatal("A subnet subscription was sent with no attester among the duties")
+		default:
+		}
+	}
+
+	t.Run("beside a validator that stays active", func(t *testing.T) {
+		run(t, []*member{
+			{kp: randKeypair(t), index: 11, syncPeriod: 1},              // stays active
+			{kp: randKeypair(t), index: 22, exits: true, syncPeriod: 0}, // exits during its period
+			{kp: randKeypair(t), index: 33, exits: true, syncPeriod: 1}, // exits before its period
+		})
+	})
+
+	t.Run("when every validator exits", func(t *testing.T) {
+		run(t, []*member{
+			{kp: randKeypair(t), index: 22, exits: true, syncPeriod: 0},
+			{kp: randKeypair(t), index: 33, exits: true, syncPeriod: 1},
+		})
+	})
+
+	t.Run("a single validator exiting during its period", func(t *testing.T) {
+		run(t, []*member{{kp: randKeypair(t), index: 22, exits: true, syncPeriod: 0}})
+	})
 }
 
 func TestUpdateDutiesSplit_NoEligibleKeysStoresEmptySet(t *testing.T) {
