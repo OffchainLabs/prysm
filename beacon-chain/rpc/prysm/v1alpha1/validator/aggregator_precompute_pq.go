@@ -59,6 +59,10 @@ func (vs *Server) aggregatorPositionPQ(slot primitives.Slot, index primitives.Co
 
 // Proving starts at the cutoff of the aggregator so the aggregate is ready when the validator client asks for it.
 func (vs *Server) RegisterAggregationDutyPQ(slot primitives.Slot, index primitives.CommitteeIndex, validator primitives.ValidatorIndex) {
+	// The validator client subscribes its whole epoch again mid epoch, a slot the cache already forgot must not come back as a new duty.
+	if slot+2 < vs.TimeFetcher.CurrentSlot() {
+		return
+	}
 	vs.registerAggregationPositionPQ(slot, index, vs.aggregatorPositionPQ(slot, index, validator), &validator)
 }
 
