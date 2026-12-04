@@ -24,6 +24,7 @@ func directoryPermissions() os.FileMode {
 
 var (
 	errIndexOutOfBounds    = errors.New("blob index in file name >= MAX_BLOBS_PER_BLOCK")
+	errEpochMismatch       = errors.New("blob epoch differs from the epoch cached for its block root")
 	errSidecarEmptySSZData = errors.New("sidecar marshalled to an empty ssz byte slice")
 	errNoBlobBasePath      = errors.New("BlobStorage base path not specified in init")
 )

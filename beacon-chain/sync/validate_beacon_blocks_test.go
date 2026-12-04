@@ -19,6 +19,7 @@ import (
 	coreTime "github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
 	slashingsmock "github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings/mock"
@@ -36,6 +37,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -360,7 +362,7 @@ func TestValidateBeaconBlockPubSub_CanRecoverStateSummary(t *testing.T) {
 		seenBlockCache:      lruwrpr.New(10),
 		badBlockCache:       lruwrpr.New(10),
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	opChannel := make(chan *feed.Event, 1)
 	opSub := r.cfg.operationNotifier.OperationFeed().Subscribe(opChannel)
@@ -441,7 +443,7 @@ func TestValidateBeaconBlockPubSub_IsInCache(t *testing.T) {
 		seenBlockCache:      lruwrpr.New(10),
 		badBlockCache:       lruwrpr.New(10),
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	opChannel := make(chan *feed.Event, 1)
 	opSub := r.cfg.operationNotifier.OperationFeed().Subscribe(opChannel)
@@ -522,7 +524,7 @@ func TestValidateBeaconBlockPubSub_ValidProposerSignature(t *testing.T) {
 		seenBlockCache:      lruwrpr.New(10),
 		badBlockCache:       lruwrpr.New(10),
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	opChannel := make(chan *feed.Event, 1)
 	opSub := r.cfg.operationNotifier.OperationFeed().Subscribe(opChannel)
@@ -605,7 +607,7 @@ func TestValidateBeaconBlockPubSub_WithLookahead(t *testing.T) {
 		seenBlockCache:      lruwrpr.New(10),
 		badBlockCache:       lruwrpr.New(10),
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 		subHandler:          newSubTopicHandler(),
 	}
 	opChannel := make(chan *feed.Event, 1)
@@ -689,7 +691,7 @@ func TestValidateBeaconBlockPubSub_AdvanceEpochsForState(t *testing.T) {
 		seenBlockCache:      lruwrpr.New(10),
 		badBlockCache:       lruwrpr.New(10),
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	opChannel := make(chan *feed.Event, 1)
 	opSub := r.cfg.operationNotifier.OperationFeed().Subscribe(opChannel)
@@ -805,7 +807,7 @@ func TestValidateBeaconBlockPubSub_RejectBlocksFromFuture(t *testing.T) {
 		seenBlockCache:      lruwrpr.New(10),
 		badBlockCache:       lruwrpr.New(10),
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	opChannel := make(chan *feed.Event, 1)
 	opSub := r.cfg.operationNotifier.OperationFeed().Subscribe(opChannel)
@@ -950,7 +952,7 @@ func TestValidateBeaconBlockPubSub_SeenProposerSlot(t *testing.T) {
 		seenBlockCache:      lruwrpr.New(10),
 		badBlockCache:       lruwrpr.New(10),
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	opChannel := make(chan *feed.Event, 1)
 	opSub := r.cfg.operationNotifier.OperationFeed().Subscribe(opChannel)
@@ -1047,6 +1049,12 @@ func TestValidateBeaconBlockPubSub_FilterByFinalizedEpoch(t *testing.T) {
 	_ = err
 	assert.Equal(t, pubsub.ValidationIgnore, res)
 
+	// The finalized slot check now runs before the bad parent check, so this block is ignored, not rejected.
+	r.setBadBlock(t.Context(), parentRoot)
+	res, err = r.validateBeaconBlockPubSub(t.Context(), "", m)
+	assert.ErrorContains(t, "finalized slot", err)
+	assert.Equal(t, pubsub.ValidationIgnore, res)
+
 	hook.Reset()
 	b.Block.Slot = params.BeaconConfig().SlotsPerEpoch
 	buf = new(bytes.Buffer)
@@ -1119,7 +1127,7 @@ func TestValidateBeaconBlockPubSub_ParentNotFinalizedDescendant(t *testing.T) {
 		seenBlockCache:      lruwrpr.New(10),
 		badBlockCache:       lruwrpr.New(10),
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	opChannel := make(chan *feed.Event, 1)
 	opSub := r.cfg.operationNotifier.OperationFeed().Subscribe(opChannel)
@@ -1196,7 +1204,7 @@ func TestValidateBeaconBlockPubSub_InvalidParentBlock(t *testing.T) {
 		seenBlockCache:      lruwrpr.New(10),
 		badBlockCache:       lruwrpr.New(10),
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	opChannel := make(chan *feed.Event, 1)
 	opSub := r.cfg.operationNotifier.OperationFeed().Subscribe(opChannel)
@@ -1300,7 +1308,7 @@ func TestValidateBeaconBlockPubSub_InsertValidPendingBlock(t *testing.T) {
 		seenBlockCache:      lruwrpr.New(10),
 		badBlockCache:       lruwrpr.New(10),
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	opChannel := make(chan *feed.Event, 1)
 	opSub := r.cfg.operationNotifier.OperationFeed().Subscribe(opChannel)
@@ -1323,7 +1331,7 @@ func TestValidateBeaconBlockPubSub_InsertValidPendingBlock(t *testing.T) {
 	assert.Equal(t, res, pubsub.ValidationIgnore, "block with unknown parent should be ignored")
 	bRoot, err = msg.Block.HashTreeRoot()
 	assert.NoError(t, err)
-	assert.Equal(t, true, r.seenPendingBlocks[bRoot])
+	assert.Equal(t, true, r.hasPendingBlock(bRoot))
 
 	select {
 	case event := <-opChannel:
@@ -1334,92 +1342,123 @@ func TestValidateBeaconBlockPubSub_InsertValidPendingBlock(t *testing.T) {
 }
 
 func TestValidateBeaconBlockPubSub_RequestsUnknownParentBlock(t *testing.T) {
-	db := dbtest.SetupDB(t)
-	p1 := p2ptest.NewTestP2P(t)
-	p2 := p2ptest.NewTestP2P(t)
-	p1.Connect(p2)
-	assert.Equal(t, 1, len(p1.BHost.Network().Peers()), "Expected peers to be connected")
-	ctx := t.Context()
+	gap := [32]byte{'g'}
 
-	beaconState, privKeys := util.DeterministicGenesisState(t, 100)
-	parentBlock := util.NewBeaconBlock()
-	util.SaveBlock(t, ctx, db, parentBlock)
-	parentRoot, err := parentBlock.Block.HashTreeRoot()
-	require.NoError(t, err)
-	require.NoError(t, db.SaveState(ctx, beaconState, parentRoot))
-	require.NoError(t, db.SaveStateSummary(ctx, &ethpb.StateSummary{Root: parentRoot[:]}))
-
-	copied := beaconState.Copy()
-	require.NoError(t, copied.SetSlot(1))
-	proposerIdx, err := helpers.BeaconProposerIndex(ctx, copied)
-	require.NoError(t, err)
-	msg := util.NewBeaconBlock()
-	msg.Block.ProposerIndex = proposerIdx
-	msg.Block.Slot = 1
-	msg.Block.ParentRoot = parentRoot[:]
-	msg.Signature, err = signing.ComputeDomainAndSign(beaconState, 0, msg.Block, params.BeaconConfig().DomainBeaconProposer, privKeys[proposerIdx])
-	require.NoError(t, err)
-
-	chainService := &mock.ChainService{
-		Genesis:             time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
-		State:               beaconState,
-		FinalizedCheckPoint: &ethpb.Checkpoint{Epoch: 0, Root: make([]byte, 32)},
-	}
-	r := &Service{
-		ctx: ctx,
-		cfg: &config{
-			beaconDB:      db,
-			p2p:           p1,
-			initialSync:   &mockSync.Sync{IsSyncing: false},
-			chain:         chainService,
-			blockNotifier: chainService.BlockNotifier(),
-			clock:         startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot),
-			stateGen:      stategen.New(db, doublylinkedtree.New()),
-		},
-		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
-	}
-	r.initCaches()
-
-	p1.Peers().Add(new(enr.Record), p2.PeerID(), nil, network.DirOutbound)
-	p1.Peers().SetConnectionState(p2.PeerID(), peers.Connected)
-	p1.Peers().SetChainState(p2.PeerID(), &ethpb.StatusV2{FinalizedEpoch: 2})
-
-	pcl := protocol.ID("/eth2/beacon_chain/req/beacon_blocks_by_root/1/ssz_snappy")
-	var wg sync.WaitGroup
-	wg.Add(1)
-	var once sync.Once
-	p2.BHost.SetStreamHandler(pcl, func(stream network.Stream) {
-		defer once.Do(wg.Done)
-		var out p2ptypes.BeaconBlockByRootsReq
-		assert.NoError(t, p2.Encoding().DecodeWithMaxLength(stream, &out))
-		assert.DeepEqual(t, p2ptypes.BeaconBlockByRootsReq{parentRoot}, out, "Expected a by-root request for the unknown parent")
-		_, err := stream.Write([]byte{responseCodeSuccess})
-		assert.NoError(t, err)
-		_, err = p2.Encoding().EncodeWithMaxLength(stream, parentBlock)
-		assert.NoError(t, err)
-		assert.NoError(t, stream.Close())
-	})
-
-	buf := new(bytes.Buffer)
-	_, err = p1.Encoding().EncodeGossip(buf, msg)
-	require.NoError(t, err)
-	topic := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.SignedBeaconBlock]()]
-	digest := r.currentForkDigest()
-	topic = r.addDigestToTopic(topic, digest)
-	m := &pubsub.Message{
-		Message: &pubsubpb.Message{
-			Data:  buf.Bytes(),
-			Topic: &topic,
-		},
+	testCases := []struct {
+		name          string
+		pendingParent bool
+	}{
+		{name: "parent"},
+		{name: "first missing ancestor of a pending parent", pendingParent: true},
 	}
 
-	res, err := r.validateBeaconBlockPubSub(ctx, "", m)
-	require.ErrorContains(t, "unknown parent for block", err)
-	require.Equal(t, pubsub.ValidationIgnore, res)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := dbtest.SetupDB(t)
+			p1 := p2ptest.NewTestP2P(t)
+			p2 := p2ptest.NewTestP2P(t)
+			p1.Connect(p2)
+			assert.Equal(t, 1, len(p1.BHost.Network().Peers()), "Expected peers to be connected")
+			ctx := t.Context()
 
-	if util.WaitTimeout(&wg, 1*time.Second) {
-		t.Fatal("Did not receive by-root request for unknown parent within 1 sec")
+			beaconState, privKeys := util.DeterministicGenesisState(t, 100)
+			parentBlock := util.NewBeaconBlock()
+			if tc.pendingParent {
+				parentBlock.Block.ParentRoot = gap[:]
+			}
+			util.SaveBlock(t, ctx, db, parentBlock)
+			parentRoot, err := parentBlock.Block.HashTreeRoot()
+			require.NoError(t, err)
+
+			expected := parentRoot
+			if tc.pendingParent {
+				expected = gap
+			}
+			require.NoError(t, db.SaveState(ctx, beaconState, parentRoot))
+			require.NoError(t, db.SaveStateSummary(ctx, &ethpb.StateSummary{Root: parentRoot[:]}))
+
+			copied := beaconState.Copy()
+			require.NoError(t, copied.SetSlot(1))
+			proposerIdx, err := helpers.BeaconProposerIndex(ctx, copied)
+			require.NoError(t, err)
+			msg := util.NewBeaconBlock()
+			msg.Block.ProposerIndex = proposerIdx
+			msg.Block.Slot = 1
+			msg.Block.ParentRoot = parentRoot[:]
+			msg.Signature, err = signing.ComputeDomainAndSign(beaconState, 0, msg.Block, params.BeaconConfig().DomainBeaconProposer, privKeys[proposerIdx])
+			require.NoError(t, err)
+
+			chainService := &mock.ChainService{
+				Genesis:             time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
+				State:               beaconState,
+				FinalizedCheckPoint: &ethpb.Checkpoint{Epoch: 0, Root: make([]byte, 32)},
+			}
+			r := &Service{
+				ctx: ctx,
+				cfg: &config{
+					beaconDB:      db,
+					p2p:           p1,
+					initialSync:   &mockSync.Sync{IsSyncing: false},
+					chain:         chainService,
+					blockNotifier: chainService.BlockNotifier(),
+					clock:         startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot),
+					stateGen:      stategen.New(db, doublylinkedtree.New()),
+				},
+				slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
+				seenPendingBlocks:   make(map[[32]byte]parentLink),
+			}
+			r.initCaches()
+
+			if tc.pendingParent {
+				signedParent, err := blocks.NewSignedBeaconBlock(parentBlock)
+				require.NoError(t, err)
+				r.pendingQueueLock.Lock()
+				require.NoError(t, r.insertBlockToPendingQueue(signedParent.Block().Slot(), signedParent, parentRoot))
+				r.pendingQueueLock.Unlock()
+			}
+
+			p1.Peers().Add(new(enr.Record), p2.PeerID(), nil, network.DirOutbound)
+			p1.Peers().SetConnectionState(p2.PeerID(), peers.Connected)
+			p1.Peers().SetChainState(p2.PeerID(), &ethpb.StatusV2{FinalizedEpoch: 2})
+
+			pcl := protocol.ID("/eth2/beacon_chain/req/beacon_blocks_by_root/1/ssz_snappy")
+			var wg sync.WaitGroup
+			wg.Add(1)
+			var once sync.Once
+			p2.BHost.SetStreamHandler(pcl, func(stream network.Stream) {
+				defer once.Do(wg.Done)
+				var out p2ptypes.BeaconBlockByRootsReq
+				assert.NoError(t, p2.Encoding().DecodeWithMaxLength(stream, &out))
+				assert.DeepEqual(t, p2ptypes.BeaconBlockByRootsReq{expected}, out, "Expected a by-root request for the first missing ancestor")
+				_, err := stream.Write([]byte{responseCodeSuccess})
+				assert.NoError(t, err)
+				_, err = p2.Encoding().EncodeWithMaxLength(stream, parentBlock)
+				assert.NoError(t, err)
+				assert.NoError(t, stream.Close())
+			})
+
+			buf := new(bytes.Buffer)
+			_, err = p1.Encoding().EncodeGossip(buf, msg)
+			require.NoError(t, err)
+			topic := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.SignedBeaconBlock]()]
+			digest := r.currentForkDigest()
+			topic = r.addDigestToTopic(topic, digest)
+			m := &pubsub.Message{
+				Message: &pubsubpb.Message{
+					Data:  buf.Bytes(),
+					Topic: &topic,
+				},
+			}
+
+			// The head state does not expect this proposer, so the parent is requested only from the sender.
+			res, err := r.validateBeaconBlockPubSub(ctx, p2.PeerID(), m)
+			require.ErrorContains(t, "unknown parent for block", err)
+			require.Equal(t, pubsub.ValidationIgnore, res)
+
+			if util.WaitTimeout(&wg, 1*time.Second) {
+				t.Fatal("Did not receive by-root request for unknown parent within 1 sec")
+			}
+		})
 	}
 }
 
@@ -1482,7 +1521,7 @@ func TestValidateBeaconBlockPubSub_RejectBlocksFromBadParent(t *testing.T) {
 		seenBlockCache:      lruwrpr.New(10),
 		badBlockCache:       lruwrpr.New(10),
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	opChannel := make(chan *feed.Event, 1)
 	opSub := r.cfg.operationNotifier.OperationFeed().Subscribe(opChannel)
@@ -1574,7 +1613,7 @@ func TestValidateBeaconBlockPubSub_RejectBlockSlotNotAfterParent(t *testing.T) {
 				seenBlockCache:      lruwrpr.New(10),
 				badBlockCache:       lruwrpr.New(10),
 				slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-				seenPendingBlocks:   make(map[[32]byte]bool),
+				seenPendingBlocks:   make(map[[32]byte]parentLink),
 			}
 
 			buf := new(bytes.Buffer)
@@ -1604,7 +1643,7 @@ func TestService_setBadBlock_DoesntSetWithContextErr(t *testing.T) {
 	}
 }
 
-func TestValidateBeaconBlockPubSub_ValidExecutionPayload(t *testing.T) {
+func validateBellatrixGossipBlock(t *testing.T, mutate func(*enginev1.ExecutionPayload)) (pubsub.ValidationResult, chan *feed.Event, error) {
 	params.SetupTestConfigCleanup(t)
 	params.BeaconConfig().InitializeForkSchedule()
 	db := dbtest.SetupDB(t)
@@ -1634,6 +1673,10 @@ func TestValidateBeaconBlockPubSub_ValidExecutionPayload(t *testing.T) {
 	msg.Block.Body.ExecutionPayload.BlockHash = bytesutil.PadTo([]byte("blockHash"), 32)
 	msg.Block.Body.ExecutionPayload.ParentHash = bytesutil.PadTo([]byte("parentHash"), 32)
 	msg.Block.Body.ExecutionPayload.Transactions = append(msg.Block.Body.ExecutionPayload.Transactions, []byte("transaction 1"), []byte("transaction 2"))
+	setExecutionBlockHash(t, msg.Block.Body.ExecutionPayload)
+	if mutate != nil {
+		mutate(msg.Block.Body.ExecutionPayload)
+	}
 	msg.Signature, err = signing.ComputeDomainAndSign(beaconState, 0, msg.Block, params.BeaconConfig().DomainBeaconProposer, privKeys[proposerIdx])
 	require.NoError(t, err)
 
@@ -1682,9 +1725,13 @@ func TestValidateBeaconBlockPubSub_ValidExecutionPayload(t *testing.T) {
 	}
 
 	res, err := r.validateBeaconBlockPubSub(ctx, "", m)
+	return res, opChannel, err
+}
+
+func TestValidateBeaconBlockPubSub_ValidExecutionPayload(t *testing.T) {
+	res, opChannel, err := validateBellatrixGossipBlock(t, nil)
 	require.NoError(t, err)
-	result := res == pubsub.ValidationAccept
-	require.Equal(t, true, result)
+	require.Equal(t, pubsub.ValidationAccept, res)
 
 	blockGossipFound := false
 	select {
@@ -1693,9 +1740,14 @@ func TestValidateBeaconBlockPubSub_ValidExecutionPayload(t *testing.T) {
 			blockGossipFound = true
 		}
 	default:
-		// this case is needed, otherwise the test will never finish
 	}
 	assert.Equal(t, true, blockGossipFound, "BlockGossipReceived event should be sent")
+}
+
+func TestValidateBeaconBlockPubSub_ExecutionBlockHashMismatch(t *testing.T) {
+	res, _, err := validateBellatrixGossipBlock(t, func(p *enginev1.ExecutionPayload) { p.GasUsed++ })
+	require.ErrorIs(t, err, blockhash.ErrMismatch)
+	require.Equal(t, pubsub.ValidationReject, res)
 }
 
 func TestValidateBeaconBlockPubSub_InvalidPayloadTimestamp(t *testing.T) {
@@ -1725,6 +1777,7 @@ func TestValidateBeaconBlockPubSub_InvalidPayloadTimestamp(t *testing.T) {
 	msg.Block.Body.ExecutionPayload.BlockHash = bytesutil.PadTo([]byte("blockHash"), 32)
 	msg.Block.Body.ExecutionPayload.ParentHash = bytesutil.PadTo([]byte("parentHash"), 32)
 	msg.Block.Body.ExecutionPayload.Transactions = append(msg.Block.Body.ExecutionPayload.Transactions, []byte("transaction 1"), []byte("transaction 2"))
+	setExecutionBlockHash(t, msg.Block.Body.ExecutionPayload)
 	msg.Signature, err = signing.ComputeDomainAndSign(beaconState, 0, msg.Block, params.BeaconConfig().DomainBeaconProposer, privKeys[proposerIdx])
 	require.NoError(t, err)
 
@@ -1839,6 +1892,7 @@ func Test_validateBellatrixBeaconBlockParentValidation(t *testing.T) {
 	msg.Block.Body.ExecutionPayload.BlockHash = bytesutil.PadTo([]byte("blockHash"), 32)
 	msg.Block.Body.ExecutionPayload.ParentHash = bytesutil.PadTo([]byte("parentHash"), 32)
 	msg.Block.Body.ExecutionPayload.Transactions = append(msg.Block.Body.ExecutionPayload.Transactions, []byte("transaction 1"), []byte("transaction 2"))
+	setExecutionBlockHash(t, msg.Block.Body.ExecutionPayload)
 	msg.Signature, err = signing.ComputeDomainAndSign(beaconState, 0, msg.Block, params.BeaconConfig().DomainBeaconProposer, privKeys[proposerIdx])
 	require.NoError(t, err)
 
@@ -1898,6 +1952,7 @@ func Test_validateBeaconBlockProcessingWhenParentIsOptimistic(t *testing.T) {
 	msg.Block.Body.ExecutionPayload.BlockHash = bytesutil.PadTo([]byte("blockHash"), 32)
 	msg.Block.Body.ExecutionPayload.ParentHash = bytesutil.PadTo([]byte("parentHash"), 32)
 	msg.Block.Body.ExecutionPayload.Transactions = append(msg.Block.Body.ExecutionPayload.Transactions, []byte("transaction 1"), []byte("transaction 2"))
+	setExecutionBlockHash(t, msg.Block.Body.ExecutionPayload)
 	msg.Signature, err = signing.ComputeDomainAndSign(beaconState, 0, msg.Block, params.BeaconConfig().DomainBeaconProposer, privKeys[proposerIdx])
 	require.NoError(t, err)
 
@@ -2493,7 +2548,7 @@ func TestValidateBeaconBlockPubSub_GloasDeposits(t *testing.T) {
 				seenBlockCache:      lruwrpr.New(10),
 				badBlockCache:       lruwrpr.New(10),
 				slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-				seenPendingBlocks:   make(map[[32]byte]bool),
+				seenPendingBlocks:   make(map[[32]byte]parentLink),
 			}
 
 			msg := util.NewBeaconBlockGloas()
@@ -2522,4 +2577,106 @@ func TestValidateBeaconBlockPubSub_GloasDeposits(t *testing.T) {
 			require.Equal(t, pubsub.ValidationIgnore, res)
 		})
 	}
+}
+
+func TestIsExpectedProposer(t *testing.T) {
+	fuluState, _ := util.DeterministicGenesisStateFulu(t, 64)
+	electraState, _ := util.DeterministicGenesisStateElectra(t, 64)
+
+	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+	expectedAt := func(t *testing.T, slot primitives.Slot) primitives.ValidatorIndex {
+		proposer, err := helpers.BeaconProposerIndexAtSlot(t.Context(), fuluState, slot)
+		require.NoError(t, err)
+		return proposer
+	}
+
+	for _, tc := range []struct {
+		expected bool
+		useFulu  bool
+		proposer func(t *testing.T, slot primitives.Slot) primitives.ValidatorIndex
+		slot     primitives.Slot
+		name     string
+	}{
+		{
+			name:     "expected proposer in the head epoch",
+			useFulu:  true,
+			slot:     1,
+			proposer: expectedAt,
+			expected: true,
+		},
+		{
+			name:     "expected proposer in the next epoch",
+			useFulu:  true,
+			slot:     slotsPerEpoch + 1,
+			proposer: expectedAt,
+			expected: true,
+		},
+		{
+			name:    "other proposer",
+			useFulu: true,
+			slot:    1,
+			proposer: func(t *testing.T, slot primitives.Slot) primitives.ValidatorIndex {
+				return (expectedAt(t, slot) + 1) % 64
+			},
+			expected: false,
+		},
+		{
+			name:     "beyond the lookahead",
+			useFulu:  true,
+			slot:     2*slotsPerEpoch + 1,
+			proposer: func(*testing.T, primitives.Slot) primitives.ValidatorIndex { return 0 },
+			expected: false,
+		},
+		{
+			name:     "pre-Fulu head state",
+			useFulu:  false,
+			slot:     1,
+			proposer: expectedAt,
+			expected: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			headState := electraState
+			if tc.useFulu {
+				headState = fuluState
+			}
+
+			s := &Service{cfg: &config{chain: &mock.ChainService{State: headState}}}
+
+			blk := util.NewBeaconBlock()
+			blk.Block.Slot = tc.slot
+			blk.Block.ProposerIndex = tc.proposer(t, tc.slot)
+			signed, err := blocks.NewSignedBeaconBlock(blk)
+			require.NoError(t, err)
+
+			require.Equal(t, tc.expected, s.isExpectedProposer(t.Context(), signed))
+		})
+	}
+}
+
+func setExecutionBlockHash(t *testing.T, p *enginev1.ExecutionPayload) {
+	payload, err := blocks.WrappedExecutionPayload(p)
+	require.NoError(t, err)
+	h, err := blockhash.Compute(payload, nil, nil)
+	require.NoError(t, err)
+	p.BlockHash = h[:]
+}
+
+func TestValidateExecutionBlockHash(t *testing.T) {
+	msg := util.NewBeaconBlockBellatrix()
+	msg.Block.Body.ExecutionPayload.GasLimit = 11
+	msg.Block.Body.ExecutionPayload.Transactions = [][]byte{[]byte("transaction 1")}
+	setExecutionBlockHash(t, msg.Block.Body.ExecutionPayload)
+	blk, err := blocks.NewBeaconBlock(msg.Block)
+	require.NoError(t, err)
+	require.NoError(t, validateExecutionBlockHash(blk))
+
+	msg.Block.Body.ExecutionPayload.GasUsed = 1
+	blk, err = blocks.NewBeaconBlock(msg.Block)
+	require.NoError(t, err)
+	require.ErrorIs(t, validateExecutionBlockHash(blk), blockhash.ErrMismatch)
+
+	resetCfg := features.InitWithReset(&features.Flags{DisableGossipBlockHashCheck: true})
+	defer resetCfg()
+	require.NoError(t, validateExecutionBlockHash(blk))
 }
