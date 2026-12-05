@@ -1,7 +1,7 @@
 # Telemetry events
 
 The beacon node can export measurement events as OpenTelemetry log records, following the
-[eth.telemetry 0.5 contract](https://github.com/ethDreamer/pq-measurement-spec). Two event families are defined: `pq` for aggregates, proofs and duties, and `cl` for signed beacon blocks and signed execution payload envelopes.
+[eth.telemetry 0.6 contract](https://github.com/ethDreamer/pq-measurement-spec). Two event families are defined: `pq` for aggregates, proofs and duties, and `cl` for signed beacon blocks and signed execution payload envelopes.
 
 ## Enabling
 
@@ -40,6 +40,7 @@ Validation runs inline in the gossipsub validator callback, so `submitted` and `
 - An aggregation duty or a proposal whose validator client never submits stays without a `pq.duty_completed`. The node cannot tell a missed duty from one served by another node.
 - An aggregate built for a validator client that did not register the duty, through the gRPC `GetAggregateAndProofPQ` call or an unregistered REST request, has no duty and so no operation events.
 - A publish that returns without error is `accepted`, which does not prove that a peer was sent the message. Gossipsub also returns without error when it skips a message it already delivered, and reports that to nobody for a local publish, so `duplicate_suppressed` is never used and the duty closes as `published`.
+- `origin_dispatch` is `not_exposed` on an accepted publication. Gossipsub pushes the message to its peer queues on its own event loop and that push is not tied back to the publish call. The context declares `acceptance` as `unknown` for the same reason.
 - Messages dropped before the aggregate validator runs, for a wrong fork digest or before chain start, have no receipt event.
 - `committee.state_root`, proof parameters and prover queue counters are not exposed. The effective prover thread count is known only with `--pq-prover-threads`.
 

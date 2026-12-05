@@ -150,7 +150,7 @@ func Receive(topic string, gossipID []byte, compressed int) *Attempt {
 }
 
 func (a *Attempt) message() otellog.KeyValue {
-	return otellog.Map("pq.message", otellog.String("topic", a.topic), otellog.String("gossip_id", a.gossipID))
+	return gossipMessage(a.topic, a.gossipID)
 }
 
 func (a *Attempt) Malformed() {
@@ -524,9 +524,14 @@ func AggregatePublished(ctx context.Context, p *Publish, signed *ethpb.SignedAgg
 	case p.Peers == 0:
 		reason = ReasonZeroRecipients
 	}
-	message := otellog.Map("pq.message", otellog.String("topic", p.Topic), otellog.String("missing", "not_created"))
+	message := otellog.Map("pq.message", otellog.String("topic", p.Topic), otellog.String("transport", transportGossipsub), otellog.String("missing", "not_created"))
 	if p.GossipID != nil {
-		message = otellog.Map("pq.message", otellog.String("topic", p.Topic), otellog.String("gossip_id", hexBytes(p.GossipID)))
+		message = gossipMessage(p.Topic, hexBytes(p.GossipID))
+	}
+	// Gossipsub hands the message to its peer queues on its own loop, which this path does not observe.
+	dispatch := "not_exposed"
+	if outcome != "accepted" {
+		dispatch = "not_reached"
 	}
 	now := time.Now()
 	id := r.nextID("pub")
@@ -536,6 +541,7 @@ func AggregatePublished(ctx context.Context, p *Publish, signed *ethpb.SignedAgg
 		r.ref("pq.publication", id),
 		r.point("pq.handoff", p.Handoff),
 		r.pointOr("pq.invoked", p.Requested, "not_reached"),
+		{Key: "pq.origin_dispatch", Value: missing(dispatch)},
 		otellog.Map("pq.result",
 			otellog.String("outcome", outcome),
 			otellog.String("stage", stage),

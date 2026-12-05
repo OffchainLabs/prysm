@@ -394,7 +394,7 @@ func (d *ProposalDuty) Published(p *Publish, parentRoot [32]byte, proof []byte) 
 			operations = append(operations, r.em.Ref(id))
 		}
 		for _, m := range chosen.Reused {
-			reused = append(reused, otellog.MapValue(otellog.String("topic", m.Topic), otellog.String("gossip_id", m.GossipID)))
+			reused = append(reused, gossipMessage(m.Topic, m.GossipID).Value)
 		}
 		for _, c := range chosen.Claims {
 			claims = append(claims, otellog.MapValue(count("slot", c.Slot), count("claims", c.Claims)))
