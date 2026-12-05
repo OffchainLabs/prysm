@@ -180,7 +180,8 @@ func (s *Service) SyncCommitteeDuties(ctx context.Context, st state.ReadOnlyBeac
 				return nil, &RpcError{Err: errors.Wrapf(err, "could not register sync subnet for validator %d", index), Reason: Internal}
 			}
 		} else {
-			if err := RegisterSyncSubnetNextPeriod(st, requestedEpoch, pubkey[:], syncDutyStatus(st, index)); err != nil {
+			// The next period is relative to the current epoch, not to the requested one.
+			if err := RegisterSyncSubnetNextPeriod(st, currentEpoch, pubkey[:], syncDutyStatus(st, index)); err != nil {
 				return nil, &RpcError{Err: errors.Wrapf(err, "could not register sync subnet for validator %d", index), Reason: Internal}
 			}
 		}
