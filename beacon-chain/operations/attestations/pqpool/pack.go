@@ -15,6 +15,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/sirupsen/logrus"
@@ -316,8 +317,8 @@ func localCandidate(committee []primitives.ValidatorIndex, signatures map[primit
 	return c
 }
 
-// BuildAggregate proves the largest set of matching single attestations of one committee.
-func BuildAggregate(ctx context.Context, st state.ReadOnlyBeaconState, singles []*ethpb.SingleAttestationPQ, slot primitives.Slot, index primitives.CommitteeIndex) (*Aggregate, error) {
+// BuildAggregate proves the largest set of matching single attestations of one committee, unless covering has an aggregate with all of them.
+func BuildAggregate(ctx context.Context, st state.ReadOnlyBeaconState, singles []*ethpb.SingleAttestationPQ, slot primitives.Slot, index primitives.CommitteeIndex, covering func(*ethpb.AttestationPQ) (*Aggregate, error)) (*Aggregate, error) {
 	type votes struct {
 		data       *ethpb.AttestationData
 		signatures map[primitives.ValidatorIndex][]byte
@@ -356,18 +357,47 @@ func BuildAggregate(ctx context.Context, st state.ReadOnlyBeaconState, singles [
 	committeeBits := ethpb.NewCommitteeBitsPQ()
 	committeeBits.SetBitAt(uint64(index), true)
 	att := &ethpb.AttestationPQ{AggregationBits: c.bits, Data: best.data, CommitteeBits: committeeBits}
+	duty := pqtel.CommitteeDutyFrom(ctx)
+	if covering != nil {
+		covered, err := covering(att)
+		if err != nil {
+			return nil, err
+		}
+		if covered != nil {
+			// The covering aggregate has every local signer, so all of its signers were available.
+			signers := int(covered.Att.AggregationBits.Count()) // lint:ignore uintcast -- a committee size
+			duty.Signers(signers, signers)
+			return covered, nil
+		}
+	}
 	statements, err := pq.AttestationStatements(ctx, st, att)
 	if err != nil {
 		return nil, err
 	}
+	duty.Signers(len(c.signatures), len(c.signatures))
+	op := pqtel.AdmitCommittee(ctx, len(committee), len(c.signatures))
+	// A nil observer tells the backend that nobody is measuring.
+	var observe pq.BackendObserver
+	if op != nil {
+		observe = op.Observe
+	}
 	start := time.Now()
 	job := timing.NewJob(ctx, "committee", uint64(slot), uint64(slot))
 	proof, err := job.Run(map[string]any{"committee": uint64(index), "signatures": len(c.signatures), "committee_size": len(committee)}, func() ([]byte, error) {
-		return pq.Proofs.Prove(statements, [][][]byte{c.signatures})
+		return pq.ProveObserved(statements, [][][]byte{c.signatures}, observe)
 	})
+	signers := uint64(len(c.signatures))
+	result := pqtel.Result{
+		ProofBytes: len(proof), Err: err, ReadyKind: pqtel.ReadyCommittee,
+		Claims: &pqtel.Claims{InputSum: signers, InputUnique: signers, OutputUnique: signers, AddedUnique: signers},
+	}
 	if err != nil {
+		op.Complete(result)
 		return nil, err
 	}
+	// The proof is ready once the caller has it where its consumers look, so the duty closes the operation there.
+	duty.Hold(op, result)
+	observeProof("committee", start, float64(len(c.signatures)))
 	log.WithFields(logrus.Fields{
 		"slot":           slot,
 		"committeeIndex": index,
@@ -376,5 +406,5 @@ func BuildAggregate(ctx context.Context, st state.ReadOnlyBeaconState, singles [
 		"proveTime":      time.Since(start),
 		"proofSizeBytes": len(proof),
 	}).Info("Aggregated PQ attestation signatures")
-	return &Aggregate{Att: att, Proof: proof}, nil
+	return &Aggregate{Att: att, Proof: proof, Origin: pqtel.Origin{Operation: op.ID()}}, nil
 }

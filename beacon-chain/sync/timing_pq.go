@@ -6,8 +6,11 @@ import (
 	"strings"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq/timing"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 )
 
@@ -38,4 +41,27 @@ func recordPQReceipt(ctx context.Context, msg *pubsub.Message, kind string, data
 		}
 	}
 	receipt.Received(kind, []byte(msg.ID), uint64(data.Slot), uint64(committee), subnet, signers, size, root)
+}
+
+func (s *Service) receivePQAggregate(msg *pubsub.Message) *pqtel.Attempt {
+	if !pqtel.Enabled() || msg.Topic == nil || slots.ToEpoch(s.cfg.clock.CurrentSlot()) < params.BeaconConfig().PQForkEpoch {
+		return nil
+	}
+	return pqtel.Receive(*msg.Topic, []byte(msg.ID), len(msg.Data))
+}
+
+func endPQAggregateAttempt(ctx context.Context, attempt *pqtel.Attempt, msg *pubsub.Message, result pubsub.ValidationResult) {
+	signed, ok := msg.ValidatorData.(*ethpb.SignedAggregateAttestationAndProofPQ)
+	switch {
+	case result == pubsub.ValidationAccept && ok:
+		// The summary waits for the subscriber, which inserts the aggregate into the pool.
+		attempt.Hold(signed)
+	case result == pubsub.ValidationReject && ctx.Err() != nil:
+		// The gossip validator turns this rejection into an ignore, a validation that ran out of time proves nothing about the message.
+		attempt.Expired()
+	case result == pubsub.ValidationReject:
+		attempt.Rejected()
+	default:
+		attempt.Ignored()
+	}
 }

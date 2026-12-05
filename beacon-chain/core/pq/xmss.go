@@ -1,6 +1,9 @@
 package pq
 
 import (
+	"encoding/binary"
+	"fmt"
+
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -11,8 +14,8 @@ import (
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
 	"github.com/OffchainLabs/prysm/v7/validator/xmsssigner"
-	"github.com/nalepae/go-leanxmss"
 	"github.com/pkg/errors"
+	leanpq "leanvm.org/go"
 )
 
 const xmssPubkeyLength = 32
@@ -24,18 +27,34 @@ func VerifyXMSS(pubkey []byte, leafIndex uint32, message [32]byte, sig []byte) e
 	if len(pubkey) == fieldparams.BLSPubkeyLength {
 		pubkey = pubkey[fieldparams.BLSPubkeyLength-xmssPubkeyLength:]
 	}
-	pk, err := leanxmss.PublicKeyFromBytes(pubkey)
+
+	if len(pubkey) != xmssPubkeyLength {
+		return fmt.Errorf("%w: public key of %d bytes, want %d", ErrInvalidXMSSSignature, len(pubkey), xmssPubkeyLength)
+	}
+
+	signedLeaf, err := signatureLeafIndex(sig)
 	if err != nil {
-		return errors.Wrap(ErrInvalidXMSSSignature, err.Error())
+		return fmt.Errorf("signature leaf index: %w", err)
 	}
-	s, err := leanxmss.SignatureFromBytes(sig)
-	if err != nil {
-		return errors.Wrap(ErrInvalidXMSSSignature, err.Error())
+
+	// The leanVM verification takes the leaf from the signature. The spec verifies at the expected leaf.
+	if signedLeaf != leafIndex {
+		return fmt.Errorf("%w: signature at leaf %d, want leaf %d", ErrInvalidXMSSSignature, signedLeaf, leafIndex)
 	}
-	if !leanxmss.Verify(pk, leafIndex, message, s) {
-		return ErrInvalidXMSSSignature
+
+	if err := leanpq.XmssVerify([32]byte(pubkey), message, leanpq.XmssSignature(sig)); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidXMSSSignature, err)
 	}
+
 	return nil
+}
+
+// signatureLeafIndex returns the leaf index an XMSS signature was made at: its first 4 bytes, little endian.
+func signatureLeafIndex(sig []byte) (uint32, error) {
+	if len(sig) != len(leanpq.XmssSignature{}) {
+		return 0, fmt.Errorf("%w: signature of %d bytes, want %d", ErrInvalidXMSSSignature, len(sig), len(leanpq.XmssSignature{}))
+	}
+	return binary.LittleEndian.Uint32(sig[:4]), nil
 }
 
 // Spec: compute_xmss_leaf_index, for messages signed at a leaf of their slot
@@ -85,11 +104,10 @@ func VerifyBlockHeaderSignature(st state.ReadOnlyBeaconState, header *ethpb.Sign
 // Spec: verify_execution_payload_bid_signature
 func VerifyBuilderBidSignature(st state.ReadOnlyBeaconState, signedBid interfaces.ROSignedExecutionPayloadBid, sig []byte) error {
 	bid := signedBid.Bid()
-	s, err := leanxmss.SignatureFromBytes(sig)
+	leafIndex, err := signatureLeafIndex(sig)
 	if err != nil {
-		return errors.Wrap(ErrInvalidXMSSSignature, err.Error())
+		return fmt.Errorf("signature leaf index: %w", err)
 	}
-	leafIndex := s.LeafIndex()
 	start := xmsssigner.ReservedLeafCount + xmsssigner.AttestationLeafCount
 	if uint64(leafIndex) < start || uint64(leafIndex) >= start+xmsssigner.BuilderBidLeafCount {
 		return errors.Wrapf(ErrInvalidXMSSSignature, "leaf %d is not a builder bid leaf", leafIndex)

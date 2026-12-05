@@ -102,7 +102,10 @@ func (r *Registry) Load(ctx context.Context, secretKeys []bls.SecretKey) error {
 	defer r.mu.Unlock()
 
 	for blsKey, keys := range keysByBLS {
-		xmssKey := xmssPubkey(keys.XMSS.PublicKey().Bytes())
+		xmssKey, err := keys.XMSS.PublicKey()
+		if err != nil {
+			return fmt.Errorf("XMSS public key of %#x: %w", blsKey, err)
+		}
 
 		if other, ok := r.blsByXMSS[xmssKey]; ok && other != blsKey {
 			return fmt.Errorf("BLS public keys %#x and %#x derive the same XMSS public key %#x", other, blsKey, xmssKey)

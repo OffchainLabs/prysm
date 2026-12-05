@@ -24,7 +24,7 @@ state registered for it.
               │                          │                               │
         sk.PublicKey()       sha256("leanxmss-seed" || sk)    sha256("vrf-seed" || sk)
               │                          │                               │
-              │            leanxmss.NewKeyFromSeed(seed)             VRF seed
+              │       leanpq.XmssSecretKeyFromSeed(seed)          VRF seed
               │                          │                               │
        BLS public key             XMSS secret key              VRF tree (package vrftree)
                                          │                               │
@@ -33,7 +33,9 @@ state registered for it.
 
 - The XMSS seed is `sha256("leanxmss-seed" || sk)`, where `sk` is the 32-byte
   serialized BLS secret key. The XMSS secret key is
-  `leanxmss.NewKeyFromSeed(seed)`, from `github.com/nalepae/go-leanxmss`.
+  `leanpq.XmssSecretKeyFromSeed(seed)`, from the leanVM Go binding
+  `leanvm.org/go`. It derives the same keys as `go-leanxmss`, the genesis tool's
+  library.
 - The VRF seed is `sha256("vrf-seed" || sk)`. Package `vrftree` builds the VRF
   tree from it.
 
@@ -42,12 +44,12 @@ key and the VRF root only. The link is that both come from the same BLS secret
 key: the validator client derives the XMSS public key of each of its BLS keys,
 and finds its validators in the state by it.
 
-| Step           | Genesis tool                                     | This package                      |
-| -------------- | ------------------------------------------------ | --------------------------------- |
-| BLS secret key | `m/12381/3600/<index>/0/0` of the mnemonic       | the BLS keystore                  |
-| XMSS seed      | `sha256("leanxmss-seed" \|\| sk)`                | `sha256("leanxmss-seed" \|\| sk)` |
-| XMSS key       | `leanxmss.NewKeyFromSeed(seed)`                  | `leanxmss.NewKeyFromSeed(seed)`   |
-| Library        | `go-leanxmss v0.0.0-20261116143821-bafbae50fe8b` | same version                      |
+| Step           | Genesis tool                                     | This package                           |
+| -------------- | ------------------------------------------------ | -------------------------------------- |
+| BLS secret key | `m/12381/3600/<index>/0/0` of the mnemonic       | the BLS keystore                       |
+| XMSS seed      | `sha256("leanxmss-seed" \|\| sk)`                | `sha256("leanxmss-seed" \|\| sk)`      |
+| XMSS key       | `leanxmss.NewKeyFromSeed(seed)`                  | `leanpq.XmssSecretKeyFromSeed(seed)`   |
+| Library        | `go-leanxmss v0.0.0-20261116143821-bafbae50fe8b` | `leanvm.org/go v0.19.0`                |
 
 The genesis tool builds the XMSS secret key only to take its public key. It
 never stores or outputs an XMSS secret key.
@@ -127,7 +129,7 @@ next load.
 
 ### Checks
 
-go-leanxmss checks the trees against the public key: a cache that loads gives
+leanVM checks the trees against the public key: a cache that loads gives
 valid signatures, and a corrupt or foreign one falls back to the next step. The
 trees hold no secret. Loading a key from a tree cache takes well under a
 millisecond.
