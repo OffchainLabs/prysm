@@ -1336,6 +1336,18 @@ func (s *Server) GetBlockHeaders(w http.ResponseWriter, r *http.Request) {
 			httputil.HandleError(w, errors.Wrapf(err, "Could not retrieve blocks for parent root %s", parentRoot).Error(), http.StatusInternalServerError)
 			return
 		}
+		// When both filters are given, a header must match the slot as well as the parent root.
+		if rawSlot != "" {
+			filteredBlks := make([]interfaces.ReadOnlySignedBeaconBlock, 0, len(blks))
+			filteredRoots := make([][32]byte, 0, len(blkRoots))
+			for i, blk := range blks {
+				if blk.Block().Slot() == primitives.Slot(slot) {
+					filteredBlks = append(filteredBlks, blk)
+					filteredRoots = append(filteredRoots, blkRoots[i])
+				}
+			}
+			blks, blkRoots = filteredBlks, filteredRoots
+		}
 	} else {
 		if rawSlot == "" {
 			slot = uint64(s.ChainInfoFetcher.HeadSlot())

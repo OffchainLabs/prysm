@@ -3415,6 +3415,14 @@ func TestGetBlockHeaders(t *testing.T) {
 					b4,
 				},
 			},
+			{
+				name:       "slot and parent root",
+				slot:       "30",
+				parentRoot: hexutil.Encode(b1.Block.ParentRoot),
+				want: []*eth.SignedBeaconBlock{
+					b1,
+				},
+			},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
