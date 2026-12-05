@@ -53,6 +53,7 @@ go_test(
         "churn_test.go",
         "consolidations_test.go",
         "deposit_fuzz_test.go",
+        "deposits_pq_test.go",
         "deposits_test.go",
         "effective_balance_updates_test.go",
         "error_test.go",

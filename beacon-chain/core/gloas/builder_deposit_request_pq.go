@@ -1,6 +1,7 @@
 package gloas
 
 import (
+	"bytes"
 	"context"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -16,7 +17,21 @@ func processBuilderDepositRequestsPQ(ctx context.Context, st state.BeaconState, 
 			continue
 		}
 		pubkey := helpers.DepositPubkeyPQ(request.Pubkey)
-		_, known := st.BuilderIndexByPubkey(pubkey)
+		index, known := st.BuilderIndexByPubkey(pubkey)
+		// Anyone can deposit for the XMSS key derived from a BLS key.
+		// So a legacy deposit tops up only a builder with the same execution address, and is discarded otherwise.
+		if known && helpers.IsLegacyPubkey(request.Pubkey) {
+			builder, err := st.Builder(index)
+			if err != nil {
+				return errors.Wrap(err, "could not get builder")
+			}
+			if builder == nil {
+				return errors.Errorf("builder at index %d is nil", index)
+			}
+			if !bytes.Equal(request.WithdrawalCredentials[12:], builder.ExecutionAddress) {
+				continue
+			}
+		}
 		padded := &enginev1.BuilderDepositRequest{
 			Pubkey:                pubkey[:],
 			WithdrawalCredentials: request.WithdrawalCredentials,
