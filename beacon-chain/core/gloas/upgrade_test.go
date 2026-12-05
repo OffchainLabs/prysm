@@ -24,6 +24,7 @@ func TestUpgradeToGloas_Basic(t *testing.T) {
 	st, _ := util.DeterministicGenesisStateFulu(t, params.BeaconConfig().MaxValidatorsPerCommittee)
 
 	require.NoError(t, st.SetHistoricalRoots([][]byte{{1}}))
+	require.NoError(t, st.SetSlot(10))
 
 	lookaheadSize := int(params.BeaconConfig().MinSeedLookahead+1) * int(params.BeaconConfig().SlotsPerEpoch)
 	lookahead := make([]primitives.ValidatorIndex, lookaheadSize)
@@ -78,8 +79,12 @@ func TestUpgradeToGloas_Basic(t *testing.T) {
 
 	expectedAvailLen := int((params.BeaconConfig().SlotsPerHistoricalRoot + 7) / 8)
 	require.Equal(t, expectedAvailLen, len(container.ExecutionPayloadAvailability))
-	for _, b := range container.ExecutionPayloadAvailability {
-		require.Equal(t, byte(0xff), b)
+	for i, b := range container.ExecutionPayloadAvailability {
+		want := byte(0xff)
+		if i == 1 {
+			want = 0xfb
+		}
+		require.Equal(t, want, b)
 	}
 
 	require.Equal(t, 0, len(container.Builders))
