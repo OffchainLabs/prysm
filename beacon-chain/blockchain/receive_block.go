@@ -616,14 +616,8 @@ func (s *Service) updateFinalizationOnBlock(ctx context.Context, preState, postS
 // sendNewFinalizedEvent sends a new finalization checkpoint event over the
 // event feed. It needs to be called on the background
 func (s *Service) sendNewFinalizedEvent(ctx context.Context, postState state.BeaconState) {
-	isValidPayload := false
-	s.headLock.RLock()
-	if s.head != nil {
-		isValidPayload = s.head.optimistic
-	}
-	s.headLock.RUnlock()
-
-	blk, err := s.cfg.BeaconDB.Block(ctx, bytesutil.ToBytes32(postState.FinalizedCheckpoint().Root))
+	finalizedRoot := bytesutil.ToBytes32(postState.FinalizedCheckpoint().Root)
+	blk, err := s.cfg.BeaconDB.Block(ctx, finalizedRoot)
 	if err != nil {
 		log.WithError(err).Debug("Could not retrieve block for finalized checkpoint root. Finalized event will not be emitted")
 		return
@@ -633,14 +627,20 @@ func (s *Service) sendNewFinalizedEvent(ctx context.Context, postState state.Bea
 		return
 	}
 	stateRoot := blk.Block().StateRoot()
+	// The event references the finalized checkpoint block, so its optimistic status is the one reported.
+	optimistic, err := s.IsOptimisticForRoot(ctx, finalizedRoot)
+	if err != nil {
+		log.WithError(err).Debug("Could not check if the finalized checkpoint block is optimistic. Reporting it as optimistic")
+		optimistic = true
+	}
 	// Send an event regarding the new finalized checkpoint over a common event feed.
 	s.cfg.StateNotifier.StateFeed().Send(&feed.Event{
 		Type: statefeed.FinalizedCheckpoint,
 		Data: &statefeed.FinalizedCheckpointData{
 			Epoch:               postState.FinalizedCheckpoint().Epoch,
-			Block:               bytesutil.ToBytes32(postState.FinalizedCheckpoint().Root),
+			Block:               finalizedRoot,
 			State:               stateRoot,
-			ExecutionOptimistic: isValidPayload,
+			ExecutionOptimistic: optimistic,
 		},
 	})
 }
