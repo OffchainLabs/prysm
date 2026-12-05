@@ -3128,8 +3128,8 @@ func TestGetCommittees(t *testing.T) {
 			assert.Equal(t, epoch, slots.ToEpoch(primitives.Slot(slot)))
 		}
 	})
-	t.Run("Head all committees of epoch 10", func(t *testing.T) {
-		query := url + "?epoch=10"
+	t.Run("Head all committees of the next epoch", func(t *testing.T) {
+		query := url + "?epoch=1"
 		request := httptest.NewRequest(http.MethodGet, query, nil)
 		request.SetPathValue("state_id", "head")
 		writer := httptest.NewRecorder()
@@ -3142,8 +3142,22 @@ func TestGetCommittees(t *testing.T) {
 		for _, datum := range resp.Data {
 			slot, err := strconv.ParseUint(datum.Slot, 10, 32)
 			require.NoError(t, err)
-			assert.Equal(t, true, slot >= 320 && slot <= 351)
+			assert.Equal(t, true, slot >= 32 && slot <= 63)
 		}
+	})
+	t.Run("Epoch after the next epoch of the state", func(t *testing.T) {
+		query := url + "?epoch=2"
+		request := httptest.NewRequest(http.MethodGet, query, nil)
+		request.SetPathValue("state_id", "head")
+		writer := httptest.NewRecorder()
+
+		writer.Body = &bytes.Buffer{}
+		s.GetCommittees(writer, request)
+		assert.Equal(t, http.StatusBadRequest, writer.Code)
+		e := &httputil.DefaultJsonError{}
+		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), e))
+		assert.Equal(t, http.StatusBadRequest, e.Code)
+		assert.StringContains(t, "Epoch 2 is more than one epoch after the state epoch 0", e.Message)
 	})
 	t.Run("Head all committees of slot 4", func(t *testing.T) {
 		query := url + "?slot=4"
@@ -3301,15 +3315,15 @@ func TestGetCommittees(t *testing.T) {
 		}{
 			{
 				name:      "Slot after the specified epoch",
-				epoch:     "10",
-				slot:      "400",
-				expectMsg: "Slot 400 does not belong in epoch 10",
+				epoch:     "1",
+				slot:      "64",
+				expectMsg: "Slot 64 does not belong in epoch 1",
 			},
 			{
 				name:      "Slot before the specified epoch",
-				epoch:     "10",
-				slot:      "300",
-				expectMsg: "Slot 300 does not belong in epoch 10",
+				epoch:     "1",
+				slot:      "31",
+				expectMsg: "Slot 31 does not belong in epoch 1",
 			},
 		}
 
