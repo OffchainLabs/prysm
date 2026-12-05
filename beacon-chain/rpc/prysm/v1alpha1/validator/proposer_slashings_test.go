@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -47,4 +48,25 @@ func TestServer_getSlashings(t *testing.T) {
 	require.Equal(t, len(a), int(params.BeaconConfig().MaxAttesterSlashings))
 	require.DeepEqual(t, p, proposerSlashings)
 	require.DeepEqual(t, a, attSlashings)
+}
+
+func TestServer_getSlashings_RejectAttesterSlashings(t *testing.T) {
+	resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
+	defer resetCfg()
+	beaconState, privKeys := util.DeterministicGenesisState(t, 64)
+
+	proposerServer := &Server{
+		SlashingsPool: slashings.NewPool(),
+	}
+
+	proposerSlashing, err := util.GenerateProposerSlashingForValidator(beaconState, privKeys[0], 0)
+	require.NoError(t, err)
+	require.NoError(t, proposerServer.SlashingsPool.InsertProposerSlashing(t.Context(), beaconState, proposerSlashing))
+	attesterSlashing, err := util.GenerateAttesterSlashingForValidator(beaconState, privKeys[1], 1)
+	require.NoError(t, err)
+	require.NoError(t, proposerServer.SlashingsPool.InsertAttesterSlashing(t.Context(), beaconState, attesterSlashing))
+
+	p, a := proposerServer.getSlashings(t.Context(), beaconState)
+	require.DeepEqual(t, []*ethpb.ProposerSlashing{proposerSlashing}, p)
+	require.Equal(t, 0, len(a))
 }

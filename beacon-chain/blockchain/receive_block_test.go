@@ -182,6 +182,36 @@ func TestService_ReceiveBlock(t *testing.T) {
 	}
 	wg.Wait()
 }
+func TestService_ReceiveBlock_RejectAttesterSlashings(t *testing.T) {
+	resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
+	defer resetCfg()
+
+	s, tr := minimalTestService(t,
+		WithExitPool(voluntaryexits.NewPool()),
+		WithStateNotifier(&blockchainTesting.MockStateNotifier{RecordEvents: true}))
+	ctx, beaconDB := tr.ctx, tr.db
+	genesis, keys := util.DeterministicGenesisState(t, 64)
+	require.NoError(t, beaconDB.SaveState(ctx, genesis, bytesutil.ToBytes32(nil)))
+	_ = s.cfg.StateNotifier.StateFeed()
+	require.NoError(t, s.saveGenesisData(ctx, genesis))
+
+	conf := util.DefaultBlockGenConfig()
+	conf.NumAttesterSlashings = 1
+	b, err := util.GenerateFullBlock(genesis.Copy(), keys, conf, 1)
+	require.NoError(t, err)
+	root, err := b.Block.HashTreeRoot()
+	require.NoError(t, err)
+	wsb, err := blocks.NewSignedBeaconBlock(b)
+	require.NoError(t, err)
+
+	err = s.ReceiveBlock(ctx, wsb, root, nil)
+	require.ErrorIs(t, err, errAttesterSlashingsRejected)
+	require.Equal(t, true, IsInvalidBlock(err))
+	require.Equal(t, root, InvalidBlockRoot(err))
+	require.Equal(t, false, s.InForkchoice(root))
+	require.Equal(t, false, beaconDB.HasBlock(ctx, root))
+}
+
 func TestHandleDA(t *testing.T) {
 	signedBeaconBlock, err := blocks.NewSignedBeaconBlock(&ethpb.SignedBeaconBlock{
 		Block: &ethpb.BeaconBlock{
