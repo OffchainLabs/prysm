@@ -27,7 +27,6 @@ import (
 	validatormock "github.com/OffchainLabs/prysm/v7/testing/validator-mock"
 	testing2 "github.com/OffchainLabs/prysm/v7/validator/db/testing"
 	"github.com/OffchainLabs/prysm/v7/validator/graffiti"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	logTest "github.com/sirupsen/logrus/hooks/test"
 	"go.uber.org/mock/gomock"
 )
@@ -1227,7 +1226,6 @@ func Test_validator_DeleteGraffiti(t *testing.T) {
 					},
 				},
 			},
-			wantErr: "attempted to delete graffiti without proposer settings, graffiti will default to flag options",
 		},
 		{
 			name: "delete with proposer settings but without the specific public key setting",
@@ -1243,11 +1241,9 @@ func Test_validator_DeleteGraffiti(t *testing.T) {
 					return config
 				}(),
 			},
-			wantErr: fmt.Sprintf("graffiti not found in proposer settings for pubkey:%s", hexutil.Encode(pubKey[:])),
 		},
 		{
-			name:    "delete without proposer settings",
-			wantErr: "attempted to delete graffiti without proposer settings, graffiti will default to flag options",
+			name: "delete without proposer settings",
 		},
 	}
 	for _, tt := range tests {
@@ -1261,6 +1257,10 @@ func Test_validator_DeleteGraffiti(t *testing.T) {
 				require.ErrorContains(t, tt.wantErr, err)
 			} else {
 				require.NoError(t, err)
+				if tt.proposerSettings == nil || tt.proposerSettings.ProposeConfig[pubKey] == nil {
+					require.DeepEqual(t, tt.proposerSettings, v.proposerSettings)
+					return
+				}
 				require.Equal(t, v.proposerSettings.ProposeConfig[pubKey].GraffitiConfig == nil, true)
 			}
 		})
