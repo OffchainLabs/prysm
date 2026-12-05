@@ -197,6 +197,42 @@ func TestStore_OnBlockBatch_NotifyNewPayload(t *testing.T) {
 	require.NoError(t, service.onBlockBatch(ctx, blks, nil, &das.MockAvailabilityStore{}))
 }
 
+func TestStore_OnBlockBatch_RejectAttesterSlashings(t *testing.T) {
+	resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
+	defer resetCfg()
+	service, tr := minimalTestService(t)
+	ctx := tr.ctx
+
+	st, keys := util.DeterministicGenesisState(t, 64)
+	require.NoError(t, service.saveGenesisData(ctx, st))
+	bState := st.Copy()
+
+	var blks []consensusblocks.ROBlock
+	for i := 1; i <= 3; i++ {
+		conf := util.DefaultBlockGenConfig()
+		if i == 2 {
+			conf.NumAttesterSlashings = 1
+		}
+		b, err := util.GenerateFullBlock(bState, keys, conf, primitives.Slot(i))
+		require.NoError(t, err)
+		wsb, err := consensusblocks.NewSignedBeaconBlock(b)
+		require.NoError(t, err)
+		bState, err = transition.ExecuteStateTransition(ctx, bState, wsb)
+		require.NoError(t, err)
+		rwsb, err := consensusblocks.NewROBlock(wsb)
+		require.NoError(t, err)
+		require.NoError(t, service.saveInitSyncBlock(ctx, rwsb.Root(), wsb))
+		blks = append(blks, rwsb)
+	}
+	err := service.onBlockBatch(ctx, blks, nil, &das.MockAvailabilityStore{})
+	require.ErrorIs(t, err, errAttesterSlashingsRejected)
+	require.Equal(t, true, IsInvalidBlock(err))
+	require.Equal(t, blks[1].Root(), InvalidBlockRoot(err))
+	for _, b := range blks {
+		require.Equal(t, false, service.InForkchoice(b.Root()))
+	}
+}
+
 func TestGetBatchPrestate(t *testing.T) {
 	parentRoot, ancestorRoot := [32]byte{0xa2}, [32]byte{0xa1}
 	parentHash, ancestorHash := [32]byte{0xb2}, [32]byte{0xb1}
