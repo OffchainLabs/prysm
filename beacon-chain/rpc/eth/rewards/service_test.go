@@ -40,13 +40,13 @@ func TestGetStateForRewards_NextSlotCacheHit(t *testing.T) {
 	require.NoError(t, transition.UpdateNextSlotCache(ctx, r[:], st))
 
 	s := &BlockRewardService{
-		Replayer: nil, // setting to nil because replayer must not be invoked
-		DB:       db,
+		StateGen: nil, // setting to nil because the state generator must not be invoked
 	}
 	b = util.HydrateSignedBeaconBlockDeneb(util.NewBeaconBlockDeneb())
 	sbb, err := blocks.NewSignedBeaconBlock(b)
 	require.NoError(t, err)
 	sbb.SetSlot(parent.Block().Slot() + 1)
+	sbb.SetParentRoot(r[:])
 	result, err := s.GetStateForRewards(ctx, sbb.Block())
 	require.NoError(t, err)
 	_, lcs := transition.LastCachedState()
@@ -55,6 +55,54 @@ func TestGetStateForRewards_NextSlotCacheHit(t *testing.T) {
 	actual, err := result.HashTreeRoot(ctx)
 	require.NoError(t, err)
 	assert.DeepEqual(t, expected, actual)
+}
+
+func TestGetStateForRewards_UsesParentNotPreviousSlotBlock(t *testing.T) {
+	ctx := t.Context()
+	db := dbutil.SetupDB(t)
+
+	// Block X at slot 2 is in the database and in the next slot cache, but it is not the parent of the block.
+	other := util.HydrateSignedBeaconBlockDeneb(util.NewBeaconBlockDeneb())
+	other.Block.Slot = 2
+	otherBlk, err := blocks.NewSignedBeaconBlock(other)
+	require.NoError(t, err)
+	require.NoError(t, db.SaveBlock(ctx, otherBlk))
+	otherRoot, err := otherBlk.Block().HashTreeRoot()
+	require.NoError(t, err)
+	otherSt, err := util.NewBeaconStateDeneb()
+	require.NoError(t, err)
+	require.NoError(t, otherSt.SetSlot(2))
+	require.NoError(t, otherSt.SetLatestBlockHeader(util.HydrateBeaconHeader(&ethpb.BeaconBlockHeader{Slot: 2, BodyRoot: otherRoot[:]})))
+	require.NoError(t, transition.UpdateNextSlotCache(ctx, otherRoot[:], otherSt))
+
+	// The parent P is at slot 1, so the block at slot 3 re-orgs X out.
+	parentRoot := [32]byte{'p'}
+	parentSt, err := util.NewBeaconStateDeneb()
+	require.NoError(t, err)
+	require.NoError(t, parentSt.SetSlot(1))
+	require.NoError(t, parentSt.SetLatestBlockHeader(util.HydrateBeaconHeader(&ethpb.BeaconBlockHeader{Slot: 1, BodyRoot: parentRoot[:]})))
+	sg := mockstategen.NewService()
+	sg.AddStateForRoot(parentSt.Copy(), parentRoot)
+
+	b := util.HydrateSignedBeaconBlockDeneb(util.NewBeaconBlockDeneb())
+	b.Block.Slot = 3
+	b.Block.ParentRoot = parentRoot[:]
+	sbb, err := blocks.NewSignedBeaconBlock(b)
+	require.NoError(t, err)
+
+	s := &BlockRewardService{StateGen: sg}
+	result, httpErr := s.GetStateForRewards(ctx, sbb.Block())
+	require.Equal(t, (*httputil.DefaultJsonError)(nil), httpErr)
+
+	// The pre-state is the parent's state advanced to the block's slot.
+	expected, err := transition.ProcessSlots(ctx, parentSt.Copy(), 3)
+	require.NoError(t, err)
+	expectedRoot, err := expected.HashTreeRoot(ctx)
+	require.NoError(t, err)
+	actualRoot, err := result.HashTreeRoot(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, primitives.Slot(3), result.Slot())
+	assert.Equal(t, expectedRoot, actualRoot)
 }
 
 func TestGetBlockRewardsData_GloasParentPayload(t *testing.T) {
@@ -156,9 +204,9 @@ func TestGetBlockRewardsData_GloasParentPayload(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, true, staleBalance < postBalance)
 
-	rb := mockstategen.NewReplayerBuilder()
-	rb.SetMockStateForSlot(st.Copy(), blockSlot-1)
-	s := &BlockRewardService{Replayer: rb, DB: dbutil.SetupDB(t)}
+	sg := mockstategen.NewService()
+	sg.AddStateForRoot(st.Copy(), parentRoot)
+	s := &BlockRewardService{StateGen: sg}
 	rewards, httpErr := s.GetBlockRewardsData(ctx, sbb.Block())
 	require.Equal(t, (*httputil.DefaultJsonError)(nil), httpErr)
 
@@ -207,9 +255,9 @@ func TestGetBlockRewardsData_SlashingsCountEachValidatorOnce(t *testing.T) {
 	sbb, err := blocks.NewSignedBeaconBlock(b)
 	require.NoError(t, err)
 
-	rb := mockstategen.NewReplayerBuilder()
-	rb.SetMockStateForSlot(st.Copy(), blockSlot-1)
-	s := &BlockRewardService{Replayer: rb, DB: dbutil.SetupDB(t)}
+	sg := mockstategen.NewService()
+	sg.AddStateForRoot(st.Copy(), bytesutil.ToBytes32(b.Block.ParentRoot))
+	s := &BlockRewardService{StateGen: sg}
 	rewards, httpErr := s.GetBlockRewardsData(ctx, sbb.Block())
 	require.Equal(t, (*httputil.DefaultJsonError)(nil), httpErr)
 

@@ -11,14 +11,12 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/validators"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/db"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
-	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
 // BlockRewardsFetcher is a interface that provides access to reward related responses
@@ -29,8 +27,7 @@ type BlockRewardsFetcher interface {
 
 // BlockRewardService implements BlockRewardsFetcher and can be declared to access the underlying functions
 type BlockRewardService struct {
-	Replayer stategen.ReplayerBuilder
-	DB       db.HeadAccessDatabase
+	StateGen stategen.StateManager
 }
 
 // GetBlockRewardsData returns the BlockRewards object which is used for the BlockRewardsResponse and ProduceBlockV3.
@@ -138,31 +135,37 @@ func (rs *BlockRewardService) GetBlockRewardsData(ctx context.Context, blk inter
 	}, nil
 }
 
-// GetStateForRewards returns the state replayed up to the block's slot
+// GetStateForRewards returns the block's pre-state: the post-state of its parent advanced to the block's slot.
 func (rs *BlockRewardService) GetStateForRewards(ctx context.Context, blk interfaces.ReadOnlyBeaconBlock) (state.BeaconState, *httputil.DefaultJsonError) {
 	// We want to run several block processing functions that update the proposer's balance.
 	// This will allow us to calculate proposer rewards for each operation (atts, slashings etc).
-	// To do this, we replay the state up to the block's slot, but before processing the block.
+	// To do this, we take the state of the block's parent and advance it to the block's slot, but before processing the block.
+	// The parent is looked up by root, as it is not always the block at the previous slot (skipped slots, re-orgs).
+	parentRoot := blk.ParentRoot()
 
 	// Try getting the state from the next slot cache first.
-	_, prevSlotRoots, err := rs.DB.BlockRootsBySlot(ctx, slots.PrevSlot(blk.Slot()))
-	if err != nil {
-		return nil, &httputil.DefaultJsonError{
-			Message: "Could not get roots for previous slot: " + err.Error(),
-			Code:    http.StatusInternalServerError,
+	st := transition.NextSlotState(parentRoot[:], blk.Slot())
+	if st == nil {
+		var err error
+		st, err = rs.StateGen.StateByRoot(ctx, parentRoot)
+		if err != nil {
+			return nil, &httputil.DefaultJsonError{
+				Message: "Could not get parent state: " + err.Error(),
+				Code:    http.StatusInternalServerError,
+			}
 		}
-	}
-	for _, r := range prevSlotRoots {
-		s := transition.NextSlotState(r[:], blk.Slot())
-		if s != nil {
-			return s, nil
+		if st == nil || st.IsNil() {
+			return nil, &httputil.DefaultJsonError{
+				Message: "Could not get parent state: nil state",
+				Code:    http.StatusInternalServerError,
+			}
 		}
 	}
 
-	st, err := rs.Replayer.ReplayerForSlot(slots.PrevSlot(blk.Slot())).ReplayToSlot(ctx, blk.Slot())
+	st, err := transition.ProcessSlotsIfPossible(ctx, st, blk.Slot())
 	if err != nil {
 		return nil, &httputil.DefaultJsonError{
-			Message: "Could not get state: " + err.Error(),
+			Message: "Could not process slots: " + err.Error(),
 			Code:    http.StatusInternalServerError,
 		}
 	}
