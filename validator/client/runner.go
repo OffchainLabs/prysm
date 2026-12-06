@@ -135,6 +135,9 @@ func (r *runner) run(ctx context.Context) {
 				v.MaybeFetchNextDuties(ctx, slot)
 			}
 
+			// Build in the background the XMSS bottom trees the next epoch signs in for the first time.
+			v.prepareNextEpochPQKeys(ctx, slot)
+
 			// Background doppelganger check for keys quarantined by a key reload.
 			v.CheckDoppelGangerMidEpoch(ctx, slot)
 
@@ -180,6 +183,10 @@ func shouldFetchNextDuties(slot primitives.Slot) bool {
 func onAccountsChanged(ctx context.Context, v *validator, current [][48]byte) {
 	ctx, span := prysmTrace.StartSpan(ctx, "validator.accountsChanged")
 	defer span.End()
+
+	if err := v.loadPQKeys(ctx); err != nil {
+		log.WithError(err).Error("Could not derive the post-quantum keys of the reloaded keys")
+	}
 
 	anyActive, err := v.HandleKeyReload(ctx, current)
 	if err != nil {
@@ -279,6 +286,11 @@ func performRoles(slotCtx context.Context, allRoles map[[48]byte][]validatorRole
 			wg.Go(func() {
 				if rewarded {
 					defer rewardedWg.Done()
+				}
+
+				if v.pqKeys != nil {
+					v.performRolePQ(slotCtx, role, slot, pubKey)
+					return
 				}
 
 				switch role {

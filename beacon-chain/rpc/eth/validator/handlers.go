@@ -261,6 +261,11 @@ func (s *Server) SubmitSignedProposerPreferences(w http.ResponseWriter, r *http.
 		return
 	}
 
+	if v >= version.PQ {
+		s.submitProposerPreferencesPQ(w, r)
+		return
+	}
+
 	var (
 		prefs     []*ethpbalpha.SignedProposerPreferences
 		failures  []*server.IndexedError
@@ -1014,7 +1019,7 @@ func (s *Server) GetAttesterDuties(w http.ResponseWriter, r *http.Request) {
 	duties := make([]*structs.AttesterDuty, 0, len(coreDuties))
 	for _, d := range coreDuties {
 		duties = append(duties, &structs.AttesterDuty{
-			Pubkey:                  hexutil.Encode(d.Pubkey[:]),
+			Pubkey:                  dutyPubkey(requestedEpoch, d.Pubkey[:]),
 			ValidatorIndex:          strconv.FormatUint(uint64(d.ValidatorIndex), 10),
 			CommitteeIndex:          strconv.FormatUint(uint64(d.CommitteeIndex), 10),
 			CommitteeLength:         strconv.FormatUint(d.CommitteeLength, 10),
@@ -1104,7 +1109,7 @@ func (s *Server) GetProposerDuties(w http.ResponseWriter, r *http.Request) {
 	duties := make([]*structs.ProposerDuty, 0, len(coreDuties))
 	for _, d := range coreDuties {
 		duties = append(duties, &structs.ProposerDuty{
-			Pubkey:         hexutil.Encode(d.Pubkey[:]),
+			Pubkey:         dutyPubkey(requestedEpoch, d.Pubkey[:]),
 			ValidatorIndex: strconv.FormatUint(uint64(d.ValidatorIndex), 10),
 			Slot:           strconv.FormatUint(uint64(d.Slot), 10),
 		})
@@ -1193,7 +1198,7 @@ func (s *Server) GetProposerDutiesV2(w http.ResponseWriter, r *http.Request) {
 	duties := make([]*structs.ProposerDuty, 0, len(coreDuties))
 	for _, d := range coreDuties {
 		duties = append(duties, &structs.ProposerDuty{
-			Pubkey:         hexutil.Encode(d.Pubkey[:]),
+			Pubkey:         dutyPubkey(requestedEpoch, d.Pubkey[:]),
 			ValidatorIndex: strconv.FormatUint(uint64(d.ValidatorIndex), 10),
 			Slot:           strconv.FormatUint(uint64(d.Slot), 10),
 		})
@@ -1255,6 +1260,11 @@ func (s *Server) GetSyncCommitteeDuties(w http.ResponseWriter, r *http.Request) 
 	requestedEpoch := primitives.Epoch(requestedEpochUint)
 	if requestedEpoch < params.BeaconConfig().AltairForkEpoch {
 		httputil.HandleError(w, "Sync committees are not supported for Phase0", http.StatusBadRequest)
+		return
+	}
+	// PQ has no sync committees, an empty list keeps validator clients quiet.
+	if isPQEpoch(requestedEpoch) {
+		httputil.WriteJson(w, &structs.GetSyncCommitteeDutiesResponse{Data: []*structs.SyncCommitteeDuty{}})
 		return
 	}
 	var indices []string
@@ -1512,7 +1522,7 @@ func (s *Server) GetPTCDuties(w http.ResponseWriter, r *http.Request) {
 	for _, duty := range computedDuties {
 		pubkey := st.PubkeyAtIndex(duty.validatorIndex)
 		duties = append(duties, &structs.PTCDuty{
-			Pubkey:         hexutil.Encode(pubkey[:]),
+			Pubkey:         dutyPubkey(requestedEpoch, pubkey[:]),
 			ValidatorIndex: strconv.FormatUint(uint64(duty.validatorIndex), 10),
 			Slot:           strconv.FormatUint(uint64(duty.slot), 10),
 		})

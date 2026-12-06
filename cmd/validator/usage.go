@@ -124,6 +124,8 @@ var appHelpFlagGroups = []flagGroup{
 			flags.BuilderMaxExecutionPaymentFlag,
 			flags.ValidatorsRegistrationBatchSizeFlag,
 			flags.EnableStatelessFlag,
+			flags.VRFStateURLFlag,
+			flags.XMSSCacheURLFlag,
 			flags.GraffitiFlag,
 			flags.GraffitiFileFlag,
 		},

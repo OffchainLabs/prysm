@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
@@ -44,6 +45,9 @@ func initializeFromProviders(ctx context.Context, dir string, providers ...Provi
 		gd, err := newGenesisData(gs, dir)
 		if err != nil {
 			return errors.Wrapf(err, "new genesis data")
+		}
+		if err := blocks.SetPQGenesisBodyRoot(ctx, gd.State); err != nil {
+			return errors.Wrap(err, "set pq genesis body root")
 		}
 		return Store(gd)
 	}

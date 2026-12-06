@@ -14,6 +14,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	consensus_types "github.com/OffchainLabs/prysm/v7/consensus-types"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -849,7 +850,7 @@ func downscorePeer(p2p p2p.P2P, peerID peer.ID, reason string, fields ...logrus.
 func SendExecutionPayloadEnvelopesByRootRequest(
 	ctx context.Context, tor blockchain.TemporalOracle, p2pApi p2p.P2P, pid peer.ID,
 	ctxMap ContextByteVersions, req *p2ptypes.ExecutionPayloadEnvelopesByRootReq,
-) ([]*ethpb.SignedExecutionPayloadEnvelope, error) {
+) ([]interfaces.ROSignedExecutionPayloadEnvelope, error) {
 	if uint64(len(*req)) > params.BeaconConfig().MaxRequestPayloads {
 		return nil, errors.Wrapf(p2ptypes.ErrMaxPayloadEnvelopeReqExceeded, "length=%d", len(*req))
 	}
@@ -875,9 +876,9 @@ func SendExecutionPayloadEnvelopesByRootRequest(
 		pendingRoots[root]++
 	}
 
-	envelopes := make([]*ethpb.SignedExecutionPayloadEnvelope, 0, len(*req))
+	envelopes := make([]interfaces.ROSignedExecutionPayloadEnvelope, 0, len(*req))
 	for i := range max + 1 {
-		envelope, err := readChunkedExecutionPayloadEnvelope(stream, p2pApi.Encoding(), ctxMap)
+		envelope, err := readChunkedROExecutionPayloadEnvelope(stream, p2pApi.Encoding(), ctxMap)
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -888,49 +889,42 @@ func SendExecutionPayloadEnvelopesByRootRequest(
 			return nil, errors.New("peer returned more execution payload envelopes than requested")
 		}
 		// Validate that the returned envelope was actually requested and not a duplicate.
-		if envelope.Message != nil {
-			root := bytesutil.ToBytes32(envelope.Message.BeaconBlockRoot)
-			remaining, ok := pendingRoots[root]
-			if !ok || remaining <= 0 {
-				return nil, errors.Errorf("received unrequested or duplicate execution payload envelope for root %#x", root)
-			}
-			pendingRoots[root] = remaining - 1
+		message, err := envelope.Envelope()
+		if err != nil {
+			return nil, err
 		}
+		root := message.BeaconBlockRoot()
+		remaining, ok := pendingRoots[root]
+		if !ok || remaining <= 0 {
+			return nil, errors.Errorf("received unrequested or duplicate execution payload envelope for root %#x", root)
+		}
+		pendingRoots[root] = remaining - 1
 		envelopes = append(envelopes, envelope)
 	}
 
 	return envelopes, nil
 }
 
-func readChunkedExecutionPayloadEnvelope(
-	stream network.Stream,
-	encoding encoder.NetworkEncoding,
-	ctxMap ContextByteVersions,
-) (*ethpb.SignedExecutionPayloadEnvelope, error) {
+func readEnvelopeChunkVersion(stream network.Stream, encoding encoder.NetworkEncoding, ctxMap ContextByteVersions) (int, error) {
 	code, msg, err := ReadStatusCode(stream, encoding)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	if code != 0 {
-		return nil, errors.New(msg)
+		return 0, errors.New(msg)
 	}
 	ctxb, err := readContextFromStream(stream)
 	if err != nil {
-		return nil, errors.Wrap(err, "error reading chunk context bytes from stream")
+		return 0, errors.Wrap(err, "error reading chunk context bytes from stream")
 	}
 	v, found := ctxMap[bytesutil.ToBytes4(ctxb)]
 	if !found {
-		return nil, errors.Errorf("unrecognized fork digest %#x for execution payload envelope", ctxb)
+		return 0, errors.Errorf("unrecognized fork digest %#x for execution payload envelope", ctxb)
 	}
-
 	if v < version.Gloas {
-		return nil, errors.Errorf("unexpected context bytes for ExecutionPayloadEnvelope, ctx=%#x, v=%s", ctxb, version.String(v))
+		return 0, errors.Errorf("unexpected context bytes for ExecutionPayloadEnvelope, ctx=%#x, v=%s", ctxb, version.String(v))
 	}
-	envelope := &ethpb.SignedExecutionPayloadEnvelope{}
-	if err := encoding.DecodeWithMaxLength(stream, envelope); err != nil {
-		return nil, errors.Wrap(err, "failed to decode execution payload envelope from RPC chunk stream")
-	}
-	return envelope, nil
+	return v, nil
 }
 
 func DataColumnSidecarsByRangeRequest(columns []uint64, start, end primitives.Slot) (*ethpb.DataColumnSidecarsByRangeRequest, error) {
@@ -952,7 +946,7 @@ func SendExecutionPayloadEnvelopesByRangeRequest(
 	pid peer.ID,
 	ctxMap ContextByteVersions,
 	req *ethpb.ExecutionPayloadEnvelopesByRangeRequest,
-) ([]*ethpb.SignedExecutionPayloadEnvelope, error) {
+) ([]interfaces.ROSignedExecutionPayloadEnvelope, error) {
 	topic, err := p2p.TopicFromMessage(p2p.ExecutionPayloadEnvelopesByRangeName, slots.ToEpoch(tor.CurrentSlot()))
 	if err != nil {
 		return nil, err
@@ -970,13 +964,16 @@ func SendExecutionPayloadEnvelopesByRangeRequest(
 
 	max := min(req.Count, params.BeaconConfig().MaxRequestPayloads)
 
-	envelopes := make([]*ethpb.SignedExecutionPayloadEnvelope, 0, max)
+	envelopes := make([]interfaces.ROSignedExecutionPayloadEnvelope, 0, max)
 	var prevSlot primitives.Slot
 	var prevHash []byte
 	for i := uint64(0); i < max+1; i++ {
-		env, err := readChunkedExecutionPayloadEnvelope(stream, p2pProvider.Encoding(), ctxMap)
+		env, err := readChunkedROExecutionPayloadEnvelope(stream, p2pProvider.Encoding(), ctxMap)
 		if errors.Is(err, io.EOF) {
 			break
+		}
+		if errors.Is(err, consensus_types.ErrNilObjectWrapped) {
+			return nil, errors.Wrap(ErrInvalidFetchedData, "invalid execution payload envelope")
 		}
 		if err != nil {
 			return nil, err
@@ -997,25 +994,30 @@ func SendExecutionPayloadEnvelopesByRangeRequest(
 }
 
 func validateExecutionPayloadEnvelopeByRangeResponse(
-	env *ethpb.SignedExecutionPayloadEnvelope,
+	signed interfaces.ROSignedExecutionPayloadEnvelope,
 	req *ethpb.ExecutionPayloadEnvelopesByRangeRequest,
 	prevSlot primitives.Slot,
 	prevHash []byte,
 	hasPrevious bool,
 ) (primitives.Slot, []byte, error) {
-	if _, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env); err != nil {
+	env, err := signed.Envelope()
+	if err != nil {
+		return 0, nil, errors.Wrap(ErrInvalidFetchedData, "invalid execution payload envelope")
+	}
+	payload, err := env.Execution()
+	if err != nil {
 		return 0, nil, errors.Wrap(ErrInvalidFetchedData, "invalid execution payload envelope")
 	}
 
-	envSlot := primitives.Slot(env.Message.Payload.SlotNumber)
+	envSlot := env.Slot()
 	if envSlot < req.StartSlot || uint64(envSlot-req.StartSlot) >= req.Count {
 		return 0, nil, errors.Wrapf(ErrInvalidFetchedData, "envelope slot %d outside requested range (start %d, count %d)", envSlot, req.StartSlot, req.Count)
 	}
 	if hasPrevious && envSlot <= prevSlot {
 		return 0, nil, errors.Wrapf(ErrInvalidFetchedData, "envelope slot %d not greater than previous slot %d", envSlot, prevSlot)
 	}
-	if len(prevHash) != 0 && !bytes.Equal(env.Message.Payload.ParentHash, prevHash) {
-		return 0, nil, errors.Wrapf(ErrInvalidFetchedData, "envelope parent hash %x does not match previous hash %x", env.Message.Payload.ParentHash, prevHash)
+	if len(prevHash) != 0 && !bytes.Equal(payload.ParentHash(), prevHash) {
+		return 0, nil, errors.Wrapf(ErrInvalidFetchedData, "envelope parent hash %x does not match previous hash %x", payload.ParentHash(), prevHash)
 	}
-	return envSlot, env.Message.Payload.BlockHash, nil
+	return envSlot, payload.BlockHash(), nil
 }

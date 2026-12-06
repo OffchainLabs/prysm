@@ -16,6 +16,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/pkg/errors"
@@ -309,11 +310,16 @@ func queueExcessActiveBalance(st state.BeaconState, idx primitives.ValidatorInde
 			return err
 		}
 		pk := val.PublicKey()
+		// Spec: queue_excess_active_balance, the placeholder is an empty signature on PQ
+		signature := common.InfiniteSignature[:]
+		if st.Version() >= version.PQ {
+			signature = make([]byte, len(signature))
+		}
 		return st.AppendPendingDeposit(&eth.PendingDeposit{
 			PublicKey:             pk[:],
 			WithdrawalCredentials: val.GetWithdrawalCredentials(),
 			Amount:                excessBalance,
-			Signature:             common.InfiniteSignature[:],
+			Signature:             signature,
 			Slot:                  params.BeaconConfig().GenesisSlot,
 		})
 	}

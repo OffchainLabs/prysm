@@ -102,7 +102,7 @@ func ComputeSubnetForAttestation(activeValCount uint64, att ethpb.Att) uint64 {
 //
 //	return uint64((committees_since_epoch_start + committee_index) % ATTESTATION_SUBNET_COUNT)
 func ComputeSubnetFromCommitteeAndSlot(activeValCount uint64, comIdx primitives.CommitteeIndex, attSlot primitives.Slot) uint64 {
-	return ComputeSubnetForCommitteesPerSlot(SlotCommitteeCount(activeValCount), comIdx, attSlot)
+	return ComputeSubnetForCommitteesPerSlot(SlotCommitteeCountAtEpoch(activeValCount, slots.ToEpoch(attSlot)), comIdx, attSlot)
 }
 
 // ComputeSubnetForCommitteesPerSlot is ComputeSubnetFromCommitteeAndSlot with the
@@ -110,7 +110,7 @@ func ComputeSubnetFromCommitteeAndSlot(activeValCount uint64, comIdx primitives.
 func ComputeSubnetForCommitteesPerSlot(committeesPerSlot uint64, comIdx primitives.CommitteeIndex, attSlot primitives.Slot) uint64 {
 	slotSinceStart := slots.SinceEpochStarts(attSlot)
 	commsSinceStart := uint64(slotSinceStart.Mul(committeesPerSlot))
-	return (commsSinceStart + uint64(comIdx)) % params.BeaconConfig().AttestationSubnetCount
+	return (commsSinceStart + uint64(comIdx)) % params.BeaconConfig().AttestationSubnetCountAtEpoch(slots.ToEpoch(attSlot))
 }
 
 // ValidateAttestationTime Validates that the incoming attestation is in the desired time range.

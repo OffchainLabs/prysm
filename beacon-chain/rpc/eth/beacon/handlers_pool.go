@@ -147,6 +147,11 @@ func (s *Server) SubmitAttestationsV2(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if v >= version.PQ {
+		s.submitAttestationsPQ(ctx, w, r)
+		return
+	}
+
 	var attFailures, failedBroadcasts, decodeFailures []*server.IndexedError
 	if v >= version.Electra {
 		currentEpoch := slots.ToEpoch(s.TimeFetcher.CurrentSlot())
@@ -972,6 +977,11 @@ func (s *Server) SubmitPayloadAttestations(w http.ResponseWriter, r *http.Reques
 	versionHeader := r.Header.Get(api.VersionHeader)
 	if versionHeader == "" {
 		httputil.HandleError(w, api.VersionHeader+" header is required", http.StatusBadRequest)
+		return
+	}
+
+	if v, err := version.FromString(versionHeader); err == nil && v >= version.PQ {
+		s.submitPayloadAttestationsPQ(ctx, w, r)
 		return
 	}
 

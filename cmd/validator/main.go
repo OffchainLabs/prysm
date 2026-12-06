@@ -89,6 +89,8 @@ var appFlags = []cli.Flag{
 	flags.BuilderMaxExecutionPaymentFlag,
 	flags.ValidatorsRegistrationBatchSizeFlag,
 	flags.EnableStatelessFlag,
+	flags.VRFStateURLFlag,
+	flags.XMSSCacheURLFlag,
 	////////////////////
 	cmd.DisableMonitoringFlag,
 	cmd.MonitoringHostFlag,

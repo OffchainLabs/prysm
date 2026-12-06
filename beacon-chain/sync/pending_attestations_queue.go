@@ -265,6 +265,11 @@ func (s *Service) processAttestationBucket(ctx context.Context, bucket *attestat
 			continue
 		}
 
+		if singlePQ, ok := att.(*ethpb.SingleAttestationPQ); ok {
+			s.processPendingAttestationPQ(ctx, singlePQ, preState)
+			continue
+		}
+
 		var conv ethpb.Att
 		if att.Version() >= version.Electra {
 			single, ok := att.(*ethpb.SingleAttestation)

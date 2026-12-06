@@ -221,9 +221,11 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 	s.spawn(func() {
 		s.subscribe(p2p.BlockSubnetTopicFormat, s.validateBeaconBlockPubSub, s.beaconBlockSubscriber, nse)
 	})
-	s.spawn(func() {
-		s.subscribe(p2p.AggregateAndProofSubnetTopicFormat, s.validateAggregateAndProof, s.beaconAggregateProofSubscriber, nse)
-	})
+	if nse.Epoch < params.BeaconConfig().PQForkEpoch {
+		s.spawn(func() {
+			s.subscribe(p2p.AggregateAndProofSubnetTopicFormat, s.validateAggregateAndProof, s.beaconAggregateProofSubscriber, nse)
+		})
+	}
 	s.spawn(func() {
 		s.subscribe(p2p.ExitSubnetTopicFormat, s.validateVoluntaryExit, s.voluntaryExitSubscriber, nse)
 	})
@@ -803,6 +805,14 @@ func (s *Service) samplingSize() (uint64, error) {
 }
 
 func (s *Service) persistentAndAggregatorSubnetIndices(currentSlot primitives.Slot) map[uint64]bool {
+	// PQ has no aggregator registration to put a node on a subnet, so every node joins all of them.
+	if epoch := slots.ToEpoch(currentSlot); epoch >= params.BeaconConfig().PQForkEpoch {
+		subnets := make(map[uint64]bool)
+		for i := range params.BeaconConfig().AttestationSubnetCountAtEpoch(epoch) {
+			subnets[i] = true
+		}
+		return subnets
+	}
 	persistentSubnetIndices := persistentSubnetIndices()
 	aggregatorSubnetIndices := aggregatorSubnetIndices(currentSlot)
 

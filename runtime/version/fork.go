@@ -15,6 +15,7 @@ const (
 	Electra
 	Fulu
 	Gloas
+	PQ
 	Heze
 )
 
@@ -27,6 +28,7 @@ var versionToString = map[int]string{
 	Electra:   "electra",
 	Fulu:      "fulu",
 	Gloas:     "gloas",
+	PQ:        "pq",
 	Heze:      "heze",
 }
 

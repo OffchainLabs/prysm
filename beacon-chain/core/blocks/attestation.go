@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -87,12 +88,17 @@ func VerifyAttestationNoVerifySignature(
 	}
 
 	s := att.GetData().Slot
-	minInclusionCheck := s+params.BeaconConfig().MinAttestationInclusionDelay <= beaconState.Slot()
-	if !minInclusionCheck {
+	minInclusionDelay := params.BeaconConfig().MinAttestationInclusionDelay
+	maxCommittees := params.BeaconConfig().MaxCommitteesPerSlot
+	if beaconState.Version() == version.PQ {
+		minInclusionDelay = params.BeaconConfig().MinAttestationInclusionDelayPQ
+		maxCommittees = params.BeaconConfig().MaxCommitteesPerSlotPQ
+	}
+	if s+minInclusionDelay > beaconState.Slot() {
 		return fmt.Errorf(
 			"attestation slot %d + inclusion delay %d > state slot %d",
 			s,
-			params.BeaconConfig().MinAttestationInclusionDelay,
+			minInclusionDelay,
 			beaconState.Slot(),
 		)
 	}
@@ -112,7 +118,7 @@ func VerifyAttestationNoVerifySignature(
 	if err != nil {
 		return err
 	}
-	committeeCount := helpers.SlotCommitteeCount(activeValidatorCount)
+	committeeCount := helpers.SlotCommitteeCountAtEpoch(activeValidatorCount, att.GetData().Target.Epoch)
 
 	var indexedAtt ethpb.IndexedAtt
 
@@ -195,7 +201,7 @@ func VerifyAttestationNoVerifySignature(
 		}
 	}
 
-	return attestation.IsValidAttestationIndices(ctx, indexedAtt, params.BeaconConfig().MaxValidatorsPerCommittee, params.BeaconConfig().MaxCommitteesPerSlot)
+	return attestation.IsValidAttestationIndices(ctx, indexedAtt, params.BeaconConfig().MaxValidatorsPerCommittee, maxCommittees)
 }
 
 // ProcessAttestationNoVerifySignature processes the attestation without verifying the attestation signature. This
@@ -260,6 +266,12 @@ func VerifyIndexedAttestation(ctx context.Context, beaconState state.ReadOnlyBea
 	ctx, span := trace.StartSpan(ctx, "core.VerifyIndexedAttestation")
 	defer span.End()
 
+	if pqAtt, ok := indexedAtt.(*ethpb.IndexedAttestationPQ); ok {
+		if err := attestation.IsValidAttestationIndices(ctx, indexedAtt, params.BeaconConfig().MaxValidatorsPerCommittee, params.BeaconConfig().MaxCommitteesPerSlotPQ); err != nil {
+			return err
+		}
+		return pq.VerifyIndexedAttestationProof(beaconState, pqAtt)
+	}
 	if err := attestation.IsValidAttestationIndices(ctx, indexedAtt, params.BeaconConfig().MaxValidatorsPerCommittee, params.BeaconConfig().MaxCommitteesPerSlot); err != nil {
 		return err
 	}

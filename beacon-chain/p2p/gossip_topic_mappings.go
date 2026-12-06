@@ -37,9 +37,37 @@ var gossipTopicMappings = map[string]func() proto.Message{
 // versioned by epoch.
 func GossipTopicMappings(topic string, epoch primitives.Epoch) proto.Message {
 	switch topic {
+	case ProposerSlashingSubnetTopicFormat:
+		if epoch >= params.BeaconConfig().PQForkEpoch {
+			return &ethpb.ProposerSlashingPQ{}
+		}
+		return &ethpb.ProposerSlashing{}
+	case ExecutionPayloadBidTopicFormat:
+		if epoch >= params.BeaconConfig().PQForkEpoch {
+			return &ethpb.SignedExecutionPayloadBidPQ{}
+		}
+		return &ethpb.SignedExecutionPayloadBid{}
+	case PayloadAttestationMessageTopicFormat:
+		if epoch >= params.BeaconConfig().PQForkEpoch {
+			return &ethpb.PayloadAttestationMessagePQ{}
+		}
+		return &ethpb.PayloadAttestationMessage{}
+	case SignedProposerPreferencesTopicFormat:
+		if epoch >= params.BeaconConfig().PQForkEpoch {
+			return &ethpb.SignedProposerPreferencesPQ{}
+		}
+		return &ethpb.SignedProposerPreferences{}
+	case ExecutionPayloadEnvelopeTopicFormat:
+		if epoch >= params.BeaconConfig().PQForkEpoch && epoch < params.BeaconConfig().HezeForkEpoch {
+			return &ethpb.SignedExecutionPayloadEnvelopePQ{}
+		}
+		return &ethpb.SignedExecutionPayloadEnvelope{}
 	case BlockSubnetTopicFormat:
 		if epoch >= params.BeaconConfig().HezeForkEpoch {
 			return &ethpb.SignedBeaconBlockHeze{}
+		}
+		if epoch >= params.BeaconConfig().PQForkEpoch {
+			return &ethpb.SignedBeaconBlockPQ{}
 		}
 		if epoch >= params.BeaconConfig().GloasForkEpoch {
 			return &ethpb.SignedBeaconBlockGloas{}
@@ -64,11 +92,17 @@ func GossipTopicMappings(topic string, epoch primitives.Epoch) proto.Message {
 		}
 		return gossipMessage(topic)
 	case AttestationSubnetTopicFormat:
+		if epoch >= params.BeaconConfig().PQForkEpoch {
+			return &ethpb.SingleAttestationPQ{}
+		}
 		if epoch >= params.BeaconConfig().ElectraForkEpoch {
 			return &ethpb.SingleAttestation{}
 		}
 		return gossipMessage(topic)
 	case AttesterSlashingSubnetTopicFormat:
+		if epoch >= params.BeaconConfig().PQForkEpoch {
+			return &ethpb.AttesterSlashingPQ{}
+		}
 		if epoch >= params.BeaconConfig().ElectraForkEpoch {
 			return &ethpb.AttesterSlashingElectra{}
 		}
@@ -172,6 +206,15 @@ func init() {
 	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedAggregateAttestationAndProofGloas]()] = AggregateAndProofSubnetTopicFormat
 	GossipTypeMapping[reflect.TypeFor[*ethpb.LightClientOptimisticUpdateGloas]()] = LightClientOptimisticUpdateTopicFormat
 	GossipTypeMapping[reflect.TypeFor[*ethpb.LightClientFinalityUpdateGloas]()] = LightClientFinalityUpdateTopicFormat
+
+	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedBeaconBlockPQ]()] = BlockSubnetTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.SingleAttestationPQ]()] = AttestationSubnetTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.AttesterSlashingPQ]()] = AttesterSlashingSubnetTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedExecutionPayloadEnvelopePQ]()] = ExecutionPayloadEnvelopeTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.PayloadAttestationMessagePQ]()] = PayloadAttestationMessageTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.ProposerSlashingPQ]()] = ProposerSlashingSubnetTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedExecutionPayloadBidPQ]()] = ExecutionPayloadBidTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedProposerPreferencesPQ]()] = SignedProposerPreferencesTopicFormat
 
 	// Specially handle Heze objects.
 	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedBeaconBlockHeze]()] = BlockSubnetTopicFormat

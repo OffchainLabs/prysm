@@ -12,6 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/pkg/errors"
 )
 
@@ -65,6 +66,10 @@ func gloasOperations(ctx context.Context, st state.BeaconState, block interfaces
 
 	bb := block.Body()
 	st, err = blocks.ProcessProposerSlashings(ctx, st, bb.ProposerSlashings(), nil /* post-Electra */)
+	if err != nil {
+		return nil, errors.Wrap(ErrProcessProposerSlashingsFailed, err.Error())
+	}
+	st, err = blocks.ProcessProposerSlashingsPQ(ctx, st, bb.ProposerSlashingsPQ())
 	if err != nil {
 		return nil, errors.Wrap(ErrProcessProposerSlashingsFailed, err.Error())
 	}
@@ -187,9 +192,11 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 	if err != nil {
 		return err
 	}
-	_, err = electra.ProcessSyncCommitteeUpdates(ctx, state)
-	if err != nil {
-		return err
+	if state.Version() != version.PQ {
+		_, err = electra.ProcessSyncCommitteeUpdates(ctx, state)
+		if err != nil {
+			return err
+		}
 	}
 	if err := gloas.ProcessProposerLookahead(ctx, state); err != nil {
 		return err
