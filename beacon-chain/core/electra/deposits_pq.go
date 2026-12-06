@@ -25,6 +25,10 @@ func applyPendingDepositPQ(st state.BeaconState, deposit *ethpb.PendingDeposit) 
 	if index, ok := st.ValidatorIndexByPubkey(pubkey); ok {
 		return helpers.IncreaseBalance(st, index, deposit.Amount)
 	}
+	// A deposit with BLS withdrawal credentials creates no validator and is not refunded.
+	if len(deposit.WithdrawalCredentials) > 0 && deposit.WithdrawalCredentials[0] == params.BeaconConfig().BLSWithdrawalPrefixByte {
+		return nil
+	}
 	val, err := GetValidatorFromDeposit(pubkey[:], deposit.WithdrawalCredentials, deposit.Amount)
 	if err != nil {
 		return errors.Wrap(err, "could not get validator from deposit")
