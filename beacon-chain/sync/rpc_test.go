@@ -51,7 +51,7 @@ func TestRPCHandlerByTopicFromFork_LightClient(t *testing.T) {
 					require.NoError(t, err)
 					for topic, handler := range want {
 						got, exists := handlers[topic]
-						require.Equal(t, enabled && fork >= version.Altair, exists, "topic %s", topic)
+						require.Equal(t, enabled && fork >= version.Altair && fork < version.PQ, exists, "topic %s", topic)
 						if exists {
 							require.Equal(t, reflect.ValueOf(handler).Pointer(), reflect.ValueOf(got).Pointer(), "wrong handler for %s", topic)
 						}
