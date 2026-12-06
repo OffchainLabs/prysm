@@ -41,7 +41,6 @@ type (
 		topic     string                                 // Topic the aggregate is disseminated on.
 		end       time.Time                              // End of the tracking window.
 		trackedAt time.Time                              // Time the node started tracking the aggregate.
-		own       bool                                   // Whether the node is the aggregator: PUSH_PHASE does not apply.
 		header    *ethpb.SignedAggregateHeaderPQ         // Header, nil until the node holds a valid chunk.
 		root      [32]byte                               // proof_chunks_root of the header.
 		chunks    [pq.TotalProofChunks]*ethpb.ProofChunk // Valid chunks the node holds, with their inclusion proof.
@@ -50,6 +49,7 @@ type (
 		from      peer.ID                                // Peer that sent the header, empty for the aggregate of the node.
 		bytes     int                                    // Compressed bytes of the pieces received.
 		announce  time.Time                              // Time to announce have to the peers, zero if nothing to announce.
+		own       bool                                   // Whether the node is the aggregator: PUSH_PHASE does not apply.
 		done      bool                                   // Whether the aggregate was rebuilt and handed over.
 		invalid   bool                                   // Whether the aggregate was found invalid: no more push, request or serve.
 		peers     map[peer.ID]*peerState                 // State per peer.
