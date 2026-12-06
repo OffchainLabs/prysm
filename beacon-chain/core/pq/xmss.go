@@ -23,7 +23,7 @@ const xmssPubkeyLength = 32
 var ErrInvalidXMSSSignature = errors.New("invalid XMSS signature")
 
 // The state keeps keys as 48 bytes in memory, 16 zero bytes then the XMSS key.
-func VerifyXMSS(pubkey []byte, leafIndex uint32, message [32]byte, sig []byte) error {
+func VerifyXMSS(pubkey []byte, leafIndex uint64, message [32]byte, sig []byte) error {
 	if len(pubkey) == fieldparams.BLSPubkeyLength {
 		pubkey = pubkey[fieldparams.BLSPubkeyLength-xmssPubkeyLength:]
 	}
@@ -38,7 +38,7 @@ func VerifyXMSS(pubkey []byte, leafIndex uint32, message [32]byte, sig []byte) e
 	}
 
 	// The leanVM verification takes the leaf from the signature. The spec verifies at the expected leaf.
-	if signedLeaf != leafIndex {
+	if uint64(signedLeaf) != leafIndex {
 		return fmt.Errorf("%w: signature at leaf %d, want leaf %d", ErrInvalidXMSSSignature, signedLeaf, leafIndex)
 	}
 
@@ -67,7 +67,7 @@ func VerifySlotMessage(pubkey []byte, message signingprotection.SlotMessage, slo
 	if err != nil {
 		return err
 	}
-	return VerifyXMSS(pubkey, leafIndex, signingRoot, sig)
+	return VerifyXMSS(pubkey, uint64(leafIndex), signingRoot, sig)
 }
 
 func verifyProposerSignature(st state.ReadOnlyBeaconState, proposer primitives.ValidatorIndex, slot primitives.Slot, root [32]byte, sig []byte) error {
@@ -124,7 +124,7 @@ func VerifyBuilderBidSignature(st state.ReadOnlyBeaconState, signedBid interface
 	if err != nil {
 		return err
 	}
-	return VerifyXMSS(pubkey[:], leafIndex, signingRoot, sig)
+	return VerifyXMSS(pubkey[:], uint64(leafIndex), signingRoot, sig)
 }
 
 // Spec: verify_execution_payload_envelope_signature
@@ -157,7 +157,7 @@ func VerifyEnvelopeSignature(st state.ReadOnlyBeaconState, signed interfaces.ROS
 	if err != nil {
 		return err
 	}
-	if err := VerifyXMSS(pubkey, leafIndex, signingRoot, signed.XMSSSignature()); err != nil {
+	if err := VerifyXMSS(pubkey, uint64(leafIndex), signingRoot, signed.XMSSSignature()); err != nil {
 		return errors.Wrap(err, "envelope signature")
 	}
 	return nil

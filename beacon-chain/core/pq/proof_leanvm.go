@@ -133,7 +133,7 @@ func (l *leanVM) prove(statements []Statement, signatures [][][]byte, observe Ba
 				return nil, errors.Errorf("signature has length %d", len(sig))
 			}
 			// leanVM does not check the leaf, so it is checked here.
-			if binary.LittleEndian.Uint32(sig) != st.LeafIndex {
+			if uint64(binary.LittleEndian.Uint32(sig)) != st.LeafIndex {
 				return nil, errors.Errorf("signature %d of statement %d is at another leaf", j, i)
 			}
 			pubkey := st.Pubkeys[j]

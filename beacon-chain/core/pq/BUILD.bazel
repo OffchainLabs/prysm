@@ -40,9 +40,17 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = ["xmss_test.go"],
+    srcs = [
+        "proof_test.go",
+        "xmss_test.go",
+    ],
     embed = [":go_default_library"],
     deps = [
+        "//beacon-chain/core/signing:go_default_library",
+        "//beacon-chain/state/state-native:go_default_library",
+        "//config/params:go_default_library",
+        "//consensus-types/primitives:go_default_library",
+        "//proto/prysm/v1alpha1:go_default_library",
         "//testing/require:go_default_library",
         "@org_leanvm_go//:go_default_library",
     ],
