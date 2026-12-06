@@ -43,7 +43,8 @@ func (s *Service) rpcHandlerByTopicFromFork(forkIndex int) (map[string]rpcHandle
 	if err != nil {
 		return nil, err
 	}
-	if forkIndex >= version.Altair && features.Get().EnableLightClient {
+	// PQ removes the light client protocol along with sync committees.
+	if forkIndex >= version.Altair && forkIndex < version.PQ && features.Get().EnableLightClient {
 		handlers[p2p.RPCLightClientBootstrapTopicV1] = s.lightClientBootstrapRPCHandler
 		handlers[p2p.RPCLightClientUpdatesByRangeTopicV1] = s.lightClientUpdatesByRangeRPCHandler
 		handlers[p2p.RPCLightClientFinalityUpdateTopicV1] = s.lightClientFinalityUpdateRPCHandler

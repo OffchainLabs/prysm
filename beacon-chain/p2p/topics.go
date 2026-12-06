@@ -158,6 +158,8 @@ func (s *Service) allTopics() []topic {
 	// bellatrix: no special topics; electra: blobs topics handled all together
 	genesis, altair, capella := cfg.GenesisEpoch, cfg.AltairForkEpoch, cfg.CapellaForkEpoch
 	deneb, fulu, gloas, future := cfg.DenebForkEpoch, cfg.FuluForkEpoch, cfg.GloasForkEpoch, cfg.FarFutureEpoch
+	// PQ removes voluntary exits, BLS to execution changes, sync committees and the light client topics.
+	pq := cfg.PQForkEpoch
 	// Templates are starter topics - they have a placeholder digest and the subnet is set to the maximum value
 	// for the subnet (see how this is used in allSubnetsBelow). These are not directly returned by the method,
 	// they are copied and modified for each digest where they apply based on the start and end epochs.
@@ -165,16 +167,16 @@ func (s *Service) allTopics() []topic {
 	templates := []topic{
 		newTopic(genesis, future, empty, GossipBlockMessage),
 		newTopic(genesis, future, empty, GossipAggregateAndProofMessage),
-		newTopic(genesis, future, empty, GossipExitMessage),
+		newTopic(genesis, pq, empty, GossipExitMessage),
 		newTopic(genesis, future, empty, GossipProposerSlashingMessage),
 		newTopic(genesis, future, empty, GossipAttesterSlashingMessage),
-		newSubnetTopic(genesis, cfg.PQForkEpoch, empty, GossipAttestationMessage, cfg.AttestationSubnetCount),
-		newSubnetTopic(cfg.PQForkEpoch, future, empty, GossipAttestationMessage, cfg.AttestationSubnetCountPQ),
-		newSubnetTopic(altair, future, empty, GossipSyncCommitteeMessage, cfg.SyncCommitteeSubnetCount),
-		newTopic(altair, future, empty, GossipContributionAndProofMessage),
-		newTopic(altair, future, empty, GossipLightClientOptimisticUpdateMessage),
-		newTopic(altair, future, empty, GossipLightClientFinalityUpdateMessage),
-		newTopic(capella, future, empty, GossipBlsToExecutionChangeMessage),
+		newSubnetTopic(genesis, pq, empty, GossipAttestationMessage, cfg.AttestationSubnetCount),
+		newSubnetTopic(pq, future, empty, GossipAttestationMessage, cfg.AttestationSubnetCountPQ),
+		newSubnetTopic(altair, pq, empty, GossipSyncCommitteeMessage, cfg.SyncCommitteeSubnetCount),
+		newTopic(altair, pq, empty, GossipContributionAndProofMessage),
+		newTopic(altair, pq, empty, GossipLightClientOptimisticUpdateMessage),
+		newTopic(altair, pq, empty, GossipLightClientFinalityUpdateMessage),
+		newTopic(capella, pq, empty, GossipBlsToExecutionChangeMessage),
 		newTopic(gloas, future, empty, GossipPayloadAttestationMessageMessage),
 		newTopic(gloas, future, empty, GossipExecutionPayloadEnvelopeMessage),
 		newTopic(gloas, future, empty, GossipExecutionPayloadBidMessage),
