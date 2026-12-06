@@ -73,3 +73,34 @@ func TestAllTopics(t *testing.T) {
 		require.Equal(t, false, ok)
 	}
 }
+
+func TestAllTopics_PQRemovesTopics(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.MainnetConfig()
+	cfg.FuluForkEpoch = cfg.ElectraForkEpoch + 4096*2
+	cfg.GloasForkEpoch = cfg.FuluForkEpoch + 4096
+	cfg.PQForkEpoch = cfg.GloasForkEpoch + 4096
+	params.OverrideBeaconConfig(cfg)
+	s := &Service{}
+	tops := map[string]struct{}{}
+	for _, t := range s.allTopicStrings() {
+		tops[t] = struct{}{}
+	}
+	// PQ removes voluntary exits, BLS to execution changes, sync committees and the light client protocol.
+	removed := []string{
+		GossipExitMessage,
+		GossipContributionAndProofMessage,
+		GossipSyncCommitteeMessage + "_0",
+		GossipLightClientOptimisticUpdateMessage,
+		GossipLightClientFinalityUpdateMessage,
+		GossipBlsToExecutionChangeMessage,
+	}
+	for _, epoch := range []primitives.Epoch{cfg.GloasForkEpoch, cfg.PQForkEpoch} {
+		digest := params.ForkDigest(epoch)
+		for _, message := range removed {
+			topic := "/eth2/" + hex.EncodeToString(digest[:]) + "/" + message + "/ssz_snappy"
+			_, ok := tops[topic]
+			require.Equal(t, epoch < cfg.PQForkEpoch, ok, topic)
+		}
+	}
+}

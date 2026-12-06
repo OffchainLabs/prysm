@@ -15,6 +15,7 @@ import (
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -77,6 +78,37 @@ func TestRegisterSubscriptions_Idempotent(t *testing.T) {
 	// the goal of this callback is just to assert that spawn is never called.
 	s.subscriptionSpawner = func(func()) { t.Error("registration routines spawned twice for the same digest") }
 	require.NoError(t, s.ensureRegistrationsForEpoch(fulu))
+}
+
+func TestRegisterSubscribers_PQRemovesTopics(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	t.Cleanup(features.InitWithReset(&features.Flags{EnableLightClient: true}))
+	genesis.StoreEmbeddedDuringTest(t, params.BeaconConfig().ConfigName)
+	cfg := params.BeaconConfig()
+	cfg.FuluForkEpoch = cfg.ElectraForkEpoch + 4096*2
+	cfg.GloasForkEpoch = cfg.FuluForkEpoch + 4096
+	cfg.PQForkEpoch = cfg.GloasForkEpoch + 4096
+	cfg.InitializeForkSchedule()
+
+	// PQ removes voluntary exits, BLS to execution changes, sync committees and the light client protocol.
+	removed := []string{
+		p2p.ExitSubnetTopicFormat,
+		p2p.SyncContributionAndProofSubnetTopicFormat,
+		p2p.LightClientOptimisticUpdateTopicFormat,
+		p2p.LightClientFinalityUpdateTopicFormat,
+		p2p.BlsToExecutionChangeSubnetTopicFormat,
+	}
+	s := testForkWatcherService(t, cfg.PQForkEpoch-1)
+	for _, epoch := range []primitives.Epoch{cfg.GloasForkEpoch, cfg.PQForkEpoch} {
+		wg := attachSpawner(s)
+		require.Equal(t, true, s.registerSubscribers(params.GetNetworkScheduleEntry(epoch)))
+		wg.Wait()
+		digest := params.ForkDigest(epoch)
+		for _, format := range removed {
+			topic := fmt.Sprintf(format, digest) + s.cfg.p2p.Encoding().ProtocolSuffix()
+			assert.Equal(t, epoch < cfg.PQForkEpoch, s.subHandler.topicExists(topic), topic)
+		}
+	}
 }
 
 func TestService_CheckForNextEpochFork(t *testing.T) {
