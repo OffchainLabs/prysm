@@ -13,6 +13,7 @@ import (
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/peerdas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/das"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/db"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/filesystem"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/kv"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
@@ -329,6 +330,136 @@ func TestService_Start_DoesNotMarkSyncedWhenStillBehindInSameEpoch(t *testing.T)
 	case <-time.After(6 * time.Second):
 		t.Fatal("initial sync did not stop after context cancellation")
 	}
+}
+
+// useNoRequiredPeers sets the number of peers required for sync to 0 for the duration of the test.
+func useNoRequiredPeers(t *testing.T) {
+	t.Helper()
+	prev := *flags.Get()
+	next := prev
+	next.MinimumSyncPeers = 0
+	if next.BlockBatchLimit == 0 {
+		next.BlockBatchLimit = 64
+	}
+	if next.BlockBatchLimitBurstFactor == 0 {
+		next.BlockBatchLimitBurstFactor = 10
+	}
+	flags.Init(&next)
+	t.Cleanup(func() { flags.Init(&prev) })
+}
+
+func TestService_Start_NoRequiredPeers(t *testing.T) {
+	useNoRequiredPeers(t)
+
+	// startBehind starts the service of a node whose head is at genesis, while the current slot is 160, and returns
+	// it once Start returned.
+	startBehind := func(t *testing.T, p *p2ptest.TestP2P, beaconDB db.Database, genesisRoot [32]byte) *Service {
+		st, err := util.NewBeaconState()
+		require.NoError(t, err)
+		currentSlot := primitives.Slot(160)
+		genesis := makeGenesisTime(currentSlot)
+		require.NoError(t, st.SetGenesisTime(genesis))
+		mc := &mock.ChainService{
+			State:               st,
+			Root:                genesisRoot[:],
+			DB:                  beaconDB,
+			FinalizedCheckPoint: &eth.Checkpoint{Epoch: 0},
+			Genesis:             genesis,
+			ValidatorsRoot:      [32]byte{},
+		}
+
+		gs := startup.NewClockSynchronizer()
+		require.NoError(t, gs.SetClock(startup.NewClock(genesis, [32]byte{})))
+		s := NewService(t.Context(), &Config{
+			DB:                  beaconDB,
+			P2P:                 p,
+			Chain:               mc,
+			ClockWaiter:         gs,
+			StateNotifier:       mc.StateNotifier(),
+			InitialSyncComplete: make(chan struct{}),
+			BlobStorage:         filesystem.NewEphemeralBlobStorage(t),
+		})
+		s.verifierWaiter = verification.NewInitializerWaiter(gs, nil, nil, nil)
+		s.blobRetentionChecker = func(primitives.Slot) bool { return true }
+
+		wg := &sync.WaitGroup{}
+		wg.Go(s.Start)
+		if util.WaitTimeout(wg, 10*time.Second) {
+			t.Fatalf("Start should have returned by now")
+		}
+		return s
+	}
+
+	t.Run("no peer", func(t *testing.T) {
+		prevWait := noRequiredPeersWait
+		noRequiredPeersWait = 100 * time.Millisecond
+		t.Cleanup(func() { noRequiredPeersWait = prevWait })
+
+		hook := logTest.NewGlobal()
+		beaconDB := dbtest.SetupDB(t)
+		s := startBehind(t, p2ptest.NewTestP2P(t), beaconDB, [32]byte{})
+
+		require.LogsContain(t, hook, "No peer to sync from and number of peers required for sync set at 0, entering regular sync")
+		require.Equal(t, true, s.Synced())
+		require.Equal(t, primitives.Slot(0), s.cfg.Chain.HeadSlot())
+	})
+
+	t.Run("peer ahead", func(t *testing.T) {
+		hook := logTest.NewGlobal()
+		p := p2ptest.NewTestP2P(t)
+		connectPeers(t, p, []*peerData{
+			{blocks: makeSequence(1, 160), finalizedEpoch: 5, headSlot: 160},
+		}, p.Peers())
+		cache.initializeRootCache(makeSequence(1, 160), t)
+		beaconDB := dbtest.SetupDB(t)
+		util.SaveBlock(t, t.Context(), beaconDB, util.NewBeaconBlock())
+		cache.RLock()
+		genesisRoot := cache.rootCache[0]
+		cache.RUnlock()
+
+		s := startBehind(t, p, beaconDB, genesisRoot)
+
+		require.LogsDoNotContain(t, hook, "No peer to sync from")
+		require.LogsContain(t, hook, "Synced up to")
+		require.Equal(t, true, s.Synced())
+		require.Equal(t, primitives.Slot(160), s.cfg.Chain.HeadSlot())
+	})
+}
+
+func TestService_waitForSuitablePeer(t *testing.T) {
+	mc := &mock.ChainService{FinalizedCheckPoint: &eth.Checkpoint{Epoch: 0}}
+
+	t.Run("peer ahead", func(t *testing.T) {
+		p := p2ptest.NewTestP2P(t)
+		p.Peers().Add(nil, "a", nil, network.DirOutbound)
+		p.Peers().SetConnectionState("a", peers.Connected)
+		p.Peers().SetChainState("a", &ethpb.StatusV2{HeadSlot: 10})
+		s := NewService(t.Context(), &Config{Chain: mc, P2P: p})
+
+		found, err := s.waitForSuitablePeer(time.Minute)
+		require.NoError(t, err)
+		require.Equal(t, true, found)
+	})
+
+	t.Run("no peer before the timeout", func(t *testing.T) {
+		p := p2ptest.NewTestP2P(t)
+		synctest.Test(t, func(t *testing.T) {
+			s := NewService(t.Context(), &Config{Chain: mc, P2P: p})
+			found, err := s.waitForSuitablePeer(time.Minute)
+			require.NoError(t, err)
+			require.Equal(t, false, found)
+		})
+	})
+
+	t.Run("service stopped", func(t *testing.T) {
+		p := p2ptest.NewTestP2P(t)
+		synctest.Test(t, func(t *testing.T) {
+			s := NewService(t.Context(), &Config{Chain: mc, P2P: p})
+			require.NoError(t, s.Stop())
+			_, err := s.waitForSuitablePeer(time.Minute)
+			require.ErrorIs(t, err, context.Canceled)
+		})
+	})
 }
 
 func TestService_waitForStateInitialization(t *testing.T) {

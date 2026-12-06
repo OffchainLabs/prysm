@@ -37,7 +37,11 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-var _ runtime.Service = (*Service)(nil)
+var (
+	_ runtime.Service = (*Service)(nil)
+
+	noRequiredPeersWait = 30 * time.Second // How long a node behind its peers waits for a peer to sync from, with 0 required peers.
+)
 
 // blockchainService defines the interface for interaction with block chain service.
 type blockchainService interface {
@@ -178,12 +182,6 @@ func (s *Service) Start() {
 		return
 	}
 	s.genesisTime = gt
-	// Exit entering round-robin sync if we require 0 peers to sync.
-	if flags.Get().MinimumSyncPeers == 0 {
-		s.markSynced()
-		log.WithField("genesisTime", s.genesisTime).Info("Due to number of peers required for sync being set at 0, entering regular sync immediately.")
-		return
-	}
 	if s.genesisTime.After(prysmTime.Now()) {
 		s.markSynced()
 		log.WithField("genesisTime", s.genesisTime).Info("Genesis time has not arrived - not syncing")
@@ -204,6 +202,21 @@ func (s *Service) Start() {
 		log.Info("Already synced to the current chain head")
 		s.markSynced()
 		return
+	}
+
+	// With 0 required peers, sync from the peers available shortly, or enter regular sync without them.
+	if flags.Get().MinimumSyncPeers == 0 {
+		found, err := s.waitForSuitablePeer(noRequiredPeersWait)
+		if err != nil {
+			log.WithError(err).Error("Error waiting for a suitable peer")
+			return
+		}
+
+		if !found {
+			log.Info("No peer to sync from and number of peers required for sync set at 0, entering regular sync")
+			s.markSynced()
+			return
+		}
 	}
 
 	peers, err := s.waitForMinimumPeers()
@@ -351,6 +364,28 @@ func (s *Service) waitForMinimumPeers() ([]peer.ID, error) {
 		select {
 		case <-s.ctx.Done():
 			return nil, s.ctx.Err()
+		case <-time.After(handshakePollingInterval):
+		}
+	}
+}
+
+// waitForSuitablePeer waits up to `timeout` for a peer suitable to sync from, and reports whether one is connected.
+// It returns an error if the service stops first.
+func (s *Service) waitForSuitablePeer(timeout time.Duration) (bool, error) {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+
+	for {
+		cp := s.cfg.Chain.FinalizedCheckpt()
+		if _, peers := s.cfg.P2P.Peers().BestNonFinalized(1, cp.Epoch); len(peers) > 0 {
+			return true, nil
+		}
+
+		select {
+		case <-s.ctx.Done():
+			return false, fmt.Errorf("wait for a suitable peer: %w", s.ctx.Err())
+		case <-deadline.C:
+			return false, nil
 		case <-time.After(handshakePollingInterval):
 		}
 	}
