@@ -1,6 +1,8 @@
 package electra
 
 import (
+	"bytes"
+
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -23,6 +25,17 @@ func depositVRFRootPQ(deposit *ethpb.PendingDeposit) [32]byte {
 func applyPendingDepositPQ(st state.BeaconState, deposit *ethpb.PendingDeposit) error {
 	pubkey := helpers.DepositPubkeyPQ(deposit.PublicKey)
 	if index, ok := st.ValidatorIndexByPubkey(pubkey); ok {
+		// Anyone can deposit for the XMSS key derived from a BLS key.
+		// So a legacy deposit tops up only a validator with the same withdrawal credentials, and is discarded otherwise.
+		if helpers.IsLegacyPubkey(deposit.PublicKey) {
+			val, err := st.ValidatorAtIndexReadOnly(index)
+			if err != nil {
+				return errors.Wrap(err, "could not get validator")
+			}
+			if !bytes.Equal(deposit.WithdrawalCredentials, val.GetWithdrawalCredentials()) {
+				return nil
+			}
+		}
 		return helpers.IncreaseBalance(st, index, deposit.Amount)
 	}
 	val, err := GetValidatorFromDeposit(pubkey[:], deposit.WithdrawalCredentials, deposit.Amount)
@@ -85,8 +98,9 @@ func processPendingDepositsPQ(st state.BeaconState, activeBalance primitives.Gwe
 			isExited = val.ExitEpoch() < params.BeaconConfig().FarFutureEpoch
 			isWithdrawn = val.WithdrawableEpoch() < nextEpoch
 		}
+		// A legacy deposit consumes churn like any other deposit.
 		switch {
-		case isWithdrawn || helpers.IsLegacyPubkey(deposit.PublicKey):
+		case isWithdrawn:
 			if err := applyPendingDepositPQ(st, deposit); err != nil {
 				return errors.Wrap(err, "could not apply pending deposit")
 			}
