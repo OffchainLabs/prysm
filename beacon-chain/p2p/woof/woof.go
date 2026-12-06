@@ -111,15 +111,15 @@ type (
 	}
 )
 
-// DefaultConfig returns the "WOOF with pushes" profile: PUSH_PHASE of 250ms, REQUEST_DELAY of 100ms.
-// The other parameters take the values the EIP recommends.
+// DefaultConfig returns the announce-and-pull profile the EIP recommends: PUSH_PHASE and REQUEST_DELAY of 0.
+// Only the aggregator pushes its chunks. The other nodes announce the chunks they hold, and request those they miss.
 func DefaultConfig() Config {
 	return Config{
 		PushPeers:             2,
-		PushPhase:             250 * time.Millisecond,
+		PushPhase:             0,
 		AnnounceInterval:      50 * time.Millisecond,
 		MaxRequestsPerPeer:    1,
-		RequestDelay:          100 * time.Millisecond,
+		RequestDelay:          0,
 		RequestTimeout:        500 * time.Millisecond,
 		RequestTimeoutPerByte: 16 * time.Microsecond,
 		TickInterval:          10 * time.Millisecond,

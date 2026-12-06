@@ -679,9 +679,9 @@ func TestTick(t *testing.T) {
 func TestPublish(t *testing.T) {
 	const nodes = 12
 
-	pushes := DefaultConfig()
 	pull := DefaultConfig()
-	pull.PushPhase, pull.RequestDelay = 0, 0
+	pushes := DefaultConfig()
+	pushes.PushPhase, pushes.RequestDelay = 250*time.Millisecond, 100*time.Millisecond
 
 	for name, cfg := range map[string]Config{"with pushes": pushes, "announce and pull": pull} {
 		t.Run(name, func(t *testing.T) {
