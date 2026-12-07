@@ -3,6 +3,7 @@ package light_client
 import (
 	"context"
 	"maps"
+	"slices"
 	"sync"
 
 	"github.com/OffchainLabs/prysm/v7/async/event"
@@ -98,9 +99,15 @@ func (s *Store) SaveLCData(ctx context.Context,
 		}
 	}
 
+	// An update is only considered when its signature slot is in the period of its attested header.
+	// https://github.com/ethereum/consensus-specs/blob/v1.6.1/specs/altair/light-client/full-node.md#create_light_client_update
+	signaturePeriod := slots.SyncCommitteePeriod(slots.ToEpoch(update.SignatureSlot()))
+
 	// if at a period boundary, no need to compare data, just save new ones
 	if parentItem.period != period {
-		newCacheItem.bestUpdate = update
+		if signaturePeriod == period {
+			newCacheItem.bestUpdate = update
+		}
 		newCacheItem.bestFinalityUpdate = finalityUpdate
 		s.cache.items[blockRoot] = newCacheItem
 
@@ -115,9 +122,12 @@ func (s *Store) SaveLCData(ctx context.Context,
 	}
 
 	// if in the same period, compare updates
-	isUpdateBetter, err := IsBetterUpdate(update, parentItem.bestUpdate)
-	if err != nil {
-		return errors.Wrapf(err, "could not compare light client updates")
+	isUpdateBetter := false
+	if signaturePeriod == period {
+		isUpdateBetter, err = IsBetterUpdate(update, parentItem.bestUpdate)
+		if err != nil {
+			return errors.Wrapf(err, "could not compare light client updates")
+		}
 	}
 	if isUpdateBetter {
 		newCacheItem.bestUpdate = update
@@ -243,7 +253,8 @@ func (s *Store) getCacheUpdatesByPeriod(headBlock interfaces.ReadOnlySignedBeaco
 	}
 
 	for cacheHeadItem != nil {
-		if _, exists := updatesByPeriod[cacheHeadItem.period]; !exists {
+		// An item has no best update when no update of its period has been considered yet.
+		if _, exists := updatesByPeriod[cacheHeadItem.period]; !exists && cacheHeadItem.bestUpdate != nil {
 			updatesByPeriod[cacheHeadItem.period] = cacheHeadItem.bestUpdate
 		}
 		cacheHeadItem = cacheHeadItem.parent
@@ -316,6 +327,8 @@ func (s *Store) LastOptimisticUpdate() interfaces.LightClientOptimisticUpdate {
 	return s.lastOptimisticUpdate
 }
 
+// MigrateToCold saves periods in ascending order and returns save errors without pruning for retry at the next finalization.
+// Retries are best-effort if the cached chain breaks.
 func (s *Store) MigrateToCold(ctx context.Context, finalizedRoot [32]byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -357,14 +370,17 @@ func (s *Store) MigrateToCold(ctx context.Context, finalizedRoot [32]byte) error
 			// We already have an update for this period, skip this item
 			continue
 		}
+		if item.bestUpdate == nil {
+			// No update of this period has been considered yet
+			continue
+		}
 		updateByPeriod[item.period] = item.bestUpdate
 	}
 
 	// save updates to db
-	for period, update := range updateByPeriod {
-		err = s.beaconDB.SaveLightClientUpdate(ctx, period, update)
-		if err != nil {
-			log.WithError(err).Errorf("failed to save light client update for period %d. Skipping this period.", period)
+	for _, period := range slices.Sorted(maps.Keys(updateByPeriod)) {
+		if err := s.beaconDB.SaveLightClientUpdate(ctx, period, updateByPeriod[period]); err != nil {
+			return errors.Wrapf(err, "failed to save light client update for period %d", period)
 		}
 	}
 

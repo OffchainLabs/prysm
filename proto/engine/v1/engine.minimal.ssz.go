@@ -260,7 +260,7 @@ func (c *BlobsBundleV2) MarshalSSZTo(dst []byte) ([]byte, error) {
 	}
 
 	// Field 1: Proofs
-	if len(c.Proofs) > 33554432 {
+	if len(c.Proofs) > 524288 {
 		return nil, ssz.ErrListTooBig
 	}
 	for _, o := range c.Proofs {
@@ -335,8 +335,8 @@ func (c *BlobsBundleV2) UnmarshalSSZ(buf []byte) error {
 			return fmt.Errorf("misaligned bytes: c.Proofs length is %d, which is not a multiple of 48: %w", len(sszSlice1), ssz.ErrIncorrectListSize)
 		}
 		numElem := len(sszSlice1) / 48
-		if numElem > 33554432 {
-			return fmt.Errorf("ssz-max exceeded: c.Proofs has %d elements, ssz-max is 33554432: %w", numElem, ssz.ErrListTooBig)
+		if numElem > 524288 {
+			return fmt.Errorf("ssz-max exceeded: c.Proofs has %d elements, ssz-max is 524288: %w", numElem, ssz.ErrListTooBig)
 		}
 		c.Proofs = make([][]byte, numElem)
 		for i := 0; i < numElem; i++ {
@@ -400,7 +400,7 @@ func (c *BlobsBundleV2) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	}
 	// Field 1: Proofs
 	{
-		if len(c.Proofs) > 33554432 {
+		if len(c.Proofs) > 524288 {
 			return ssz.ErrListTooBig
 		}
 		subIndx := hh.Index()
@@ -410,7 +410,7 @@ func (c *BlobsBundleV2) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 			}
 			hh.PutBytes(o)
 		}
-		hh.MerkleizeWithMixin(subIndx, uint64(len(c.Proofs)), 33554432)
+		hh.MerkleizeWithMixin(subIndx, uint64(len(c.Proofs)), 524288)
 	}
 	// Field 2: Blobs
 	{

@@ -4,6 +4,72 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog, and this project adheres to Semantic Versioning.
 
+## [v7.3.3](https://github.com/OffchainLabs/prysm/compare/v7.3.2...v7.3.3) - 2026-12-03
+
+This release schedules the Gloas (Glamsterdam) fork on Hoodi at epoch 143616 (2026-12-15 19:12:24 UTC). **It is a mandatory update for all Hoodi beacon nodes and validator clients, and must be running before the fork.** Hoodi operators also need an execution client release that schedules Amsterdam on Hoodi at the same time. There are no fork scheduling changes for mainnet or Sepolia.
+
+For other networks this is a maintenance release with bug fixes for block gossip validation, block production, the attestation and slashing pools, data column storage, light-client P2P and the validator client's minimal slashing protection database.
+
+The beacon node now computes the execution block hash of payloads received over gossip itself and rejects blocks and Gloas payload envelopes whose hash does not match, without waiting for the execution client. The check is on by default. `--disable-gossip-block-hash-check` turns it off.
+
+Several beacon node metrics change type from summary to histogram: `db_beacon_state_reading_milliseconds`, `db_beacon_state_saving_milliseconds`, `replay_blocks_milliseconds`, `replay_to_slot_milliseconds`, `save_state_to_cold_milliseconds`, `on_block_processing_milliseconds` and `chain_service_processing_milliseconds`. Dashboards and alerts that select these by the `quantile` label need to switch to `histogram_quantile` over the `_bucket` series.
+
+Release highlights:
+
+- Hoodi Gloas fork scheduled at epoch 143616 (2026-12-15 19:12:24 UTC). [[PR]](https://github.com/OffchainLabs/prysm/pull/17939)
+- Execution block hashes of gossiped blocks and payload envelopes are verified locally; mismatches are rejected. [[PR]](https://github.com/OffchainLabs/prysm/pull/17786)
+- A block with an unknown parent is requested from the best peers only when it descends from a block by the proposer the head state expects. Otherwise the parent is requested from the peer that referenced it, and that peer is downscored if it does not serve it. [[PR]](https://github.com/OffchainLabs/prysm/pull/17871)
+- Block production packs slashings on a copy of the head state instead of the shared head state. [[PR]](https://github.com/OffchainLabs/prysm/pull/17857)
+- Sync aggregates in proposed blocks no longer drop sync committee messages because of a pool contribution for a different block root. [[PR]](https://github.com/OffchainLabs/prysm/pull/17872)
+- Memory: expired fork choice attestations are pruned from the pool ([[PR]](https://github.com/OffchainLabs/prysm/pull/17873)), and committees no longer keep the whole shuffled validator list alive ([[PR]](https://github.com/OffchainLabs/prysm/pull/17606)).
+- Blocks with voluntary exits or slashings are processed without walking the whole validator set on Electra and later. [[PR]](https://github.com/OffchainLabs/prysm/pull/17868)
+- Gossiped slashings: validators are marked seen before pool insertion, and attester slashings are checked for slashability before signature verification. See the Fixed section below.
+- Gloas: gossiped payload envelopes are bounded by a transaction count derived from the parent gas limit. [[PR]](https://github.com/OffchainLabs/prysm/pull/17940)
+- New metrics for state migration, state diffs, archive regeneration and backfill progress. See the Added section below.
+
+### Added
+
+- Schedule the Gloas fork on Hoodi at epoch 143616 (2026-12-15 19:12:24 UTC). [[PR]](https://github.com/OffchainLabs/prysm/pull/17939)
+- Verify the execution block hash of payloads received over gossip locally and reject payloads whose hash does not match. The check can be turned off with `--disable-gossip-block-hash-check`. [[PR]](https://github.com/OffchainLabs/prysm/pull/17786)
+- Reject gossiped execution payload envelopes whose transaction count exceeds the limit implied by the parent payload gas limit. [[PR]](https://github.com/OffchainLabs/prysm/pull/17940)
+- Archive regeneration and backfill progress metrics. [[PR]](https://github.com/OffchainLabs/prysm/pull/17891)
+- `migrate_to_cold_*`, `stategen_archive_pending`, and `stategen_load_state_milliseconds` metrics. [[PR]](https://github.com/OffchainLabs/prysm/pull/17892)
+- Migration latency is recorded for successful, non-no-op calls; failed calls increment `migrate_to_cold_failures_total`. [[PR]](https://github.com/OffchainLabs/prysm/pull/17892)
+- State-diff metrics for writes, reads, anchor cache, startup, pruning, hot snapshots and errors. [[PR]](https://github.com/OffchainLabs/prysm/pull/17893)
+
+### Changed
+
+- Do not walk all validators with `ExitInformation` for Electra and later blocks with voluntary exits or slashings. Slashings now read the total active balance from the cache. [[PR]](https://github.com/OffchainLabs/prysm/pull/17868)
+- Ignore proposer preferences on long forks. [[PR]](https://github.com/OffchainLabs/prysm/pull/17787)
+- `replay_blocks_milliseconds`, `replay_to_slot_milliseconds`, `save_state_to_cold_milliseconds`, `on_block_processing_milliseconds`, and `chain_service_processing_milliseconds` are now histograms; `replay_blocks_count` covers all replay paths. [[PR]](https://github.com/OffchainLabs/prysm/pull/17892)
+- The two `db_beacon_state_*` summaries are now histograms. [[PR]](https://github.com/OffchainLabs/prysm/pull/17893)
+- The `state_diff_get_anchor_state_*` histograms use millisecond buckets. [[PR]](https://github.com/OffchainLabs/prysm/pull/17893)
+- `StateBySlotFromDiffTree` reports a missing level-0 snapshot as state not found. [[PR]](https://github.com/OffchainLabs/prysm/pull/17893)
+- `archive_regenerated_through_slot` is now also set on resume. [[PR]](https://github.com/OffchainLabs/prysm/pull/17891)
+
+### Fixed
+
+- Request a missing block from the best peers if it is an ancestor of a block from the proposer expected by the head state. Otherwise, request it only from the peer that referenced it, and downscore that peer if it does not serve it. [[PR]](https://github.com/OffchainLabs/prysm/pull/17871)
+- Block production no longer applies pending slashings to the shared head state. [[PR]](https://github.com/OffchainLabs/prysm/pull/17857)
+- Build the block's sync aggregate without dropping sync committee messages whose bit is set in a pool contribution for a different block root. [[PR]](https://github.com/OffchainLabs/prysm/pull/17872)
+- Prune expired fork choice attestations from the attestation pool, so attestations for blocks the node never imports no longer stay in memory until restart. [[PR]](https://github.com/OffchainLabs/prysm/pull/17873)
+- `ComputeCommittee` now copies the committee out of the shuffled validator list instead of returning a sub-slice, which kept the whole per-validator array (~9 MB on Hoodi, ~19 MB on mainnet) alive for every committee a caller held. [[PR]](https://github.com/OffchainLabs/prysm/pull/17606)
+- Reject a block batch during initial sync when the first block's parent is a stored block at or below the finalized slot that is not the finalized root. Before, the batch skipped the finalized-descendant check and ran the state transition from that old state. [[PR]](https://github.com/OffchainLabs/prysm/pull/17856)
+- Check whether a gossiped block is from a finalized slot or builds on a canonical parent from before the justified checkpoint before hashing it, so these cheap ignore checks no longer wait behind the block hash. [[PR]](https://github.com/OffchainLabs/prysm/pull/17902)
+- Check whether a gossiped attester slashing's validators are already slashed before verifying its signatures, as proposer slashing validation does. [[PR]](https://github.com/OffchainLabs/prysm/pull/17896)
+- Mark a gossiped attester slashing's validators as seen before inserting it into the pool, so later slashings for those validators are ignored even when the pool already holds one. [[PR]](https://github.com/OffchainLabs/prysm/pull/17888)
+- Mark a gossiped proposer slashing's proposer as seen before inserting it into the pool, so later slashings for that proposer are ignored even when the pool already holds one. [[PR]](https://github.com/OffchainLabs/prysm/pull/17861)
+- Read and send each data column sidecar once per identifier in `DataColumnSidecarsByRoot` responses, even when the identifier lists the same column index more than once. [[PR]](https://github.com/OffchainLabs/prysm/pull/17895)
+- Return early from data column `Get` when nothing is stored for the root, instead of first creating a per-root file mutex that stays until a later prune clears them all. [[PR]](https://github.com/OffchainLabs/prysm/pull/17894)
+- Fixed a panic when validating an execution payload envelopes by range response for a request whose start slot plus count overflows. [[PR]](https://github.com/OffchainLabs/prysm/pull/17859)
+- Minimal slashing protection database: a `null` entry in `signed_blocks` of an imported EIP-3076 file no longer stops the import of later blocks for that key, and a `null` entry in `signed_attestations` no longer panics. [[PR]](https://github.com/OffchainLabs/prysm/pull/17869)
+- Return the decode error from the remote web3signer client's response unmarshalling. A shadowed variable made it return `nil` on malformed responses, so `GetPublicKeys` reported zero public keys and no error. [[PR]](https://github.com/OffchainLabs/prysm/pull/17321)
+- Fixed light client bootstrap P2P requests being reset before reaching the handler, because the request type lacked SSZ decoding. [[PR]](https://github.com/OffchainLabs/prysm/pull/17885)
+- Fixed light client bootstrap P2P requests returning ServerError instead of ResourceUnavailable when the bootstrap is missing. [[PR]](https://github.com/OffchainLabs/prysm/pull/17885)
+- Fixed light client updates-by-range P2P requests being reset before reaching the handler, because the request type lacked SSZ decoding. [[PR]](https://github.com/OffchainLabs/prysm/pull/17885)
+- Reject light-client updates-by-range requests whose period-to-epoch conversion or end period overflows. [[PR]](https://github.com/OffchainLabs/prysm/pull/17884)
+- Fix Gloas light client gossip timing. [[PR]](https://github.com/OffchainLabs/prysm/pull/17886)
+
 ## [v7.3.2](https://github.com/OffchainLabs/prysm/compare/v7.3.1...v7.3.2) - 2026-11-18
 
 This release has no fork scheduling changes. It is a maintenance release with bug fixes and hardening for the beacon node and the validator client on all networks, along with continued Gloas, light-client and backfill work. We recommend that mainnet operators update their beacon nodes and validator clients to this release.
