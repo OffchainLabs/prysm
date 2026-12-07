@@ -382,7 +382,19 @@ func batchProcessNewPendingDeposits(ctx context.Context, state state.BeaconState
 		return nil
 	}
 
-	allSignaturesVerified, err := helpers.BatchVerifyPendingDepositsSignatures(ctx, pendingDeposits)
+	// From Heze, a deposit with BLS withdrawal credentials is either a top-up or skipped,
+	// so its signature is never used and is left out of the batch verification.
+	toVerify := pendingDeposits
+	if state.Version() >= version.Heze {
+		toVerify = make([]*ethpb.PendingDeposit, 0, len(pendingDeposits))
+		for _, pd := range pendingDeposits {
+			if !hasBLSWithdrawalPrefix(pd.WithdrawalCredentials) {
+				toVerify = append(toVerify, pd)
+			}
+		}
+	}
+
+	allSignaturesVerified, err := helpers.BatchVerifyPendingDepositsSignatures(ctx, toVerify)
 	if err != nil {
 		return errors.Wrap(err, "batch signature verification failed")
 	}

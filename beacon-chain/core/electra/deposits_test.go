@@ -797,4 +797,37 @@ func TestProcessPendingDeposits_EIP8365(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, minActivationBalance+smallAmount, b)
 	})
+
+	t.Run("deposit with BLS credentials and an invalid signature is skipped", func(t *testing.T) {
+		st := hezeStateWithActiveBalanceETH(t, 0)
+		validKey, err := bls.RandKey()
+		require.NoError(t, err)
+		blsKey, err := bls.RandKey()
+		require.NoError(t, err)
+		blsInvalidSigDep := stateTesting.GeneratePendingDeposit(t, blsKey, smallAmount, blsCreds, 0)
+		blsInvalidSigDep.Signature = make([]byte, fieldparams.BLSSignatureLength)
+		process(t, st,
+			stateTesting.GeneratePendingDeposit(t, validKey, minActivationBalance, execCreds, 0),
+			blsInvalidSigDep,
+		)
+		// The deposit with BLS credentials is skipped, and the other one still creates a validator.
+		require.Equal(t, 1, len(st.Validators()))
+		require.DeepEqual(t, validKey.PublicKey().Marshal(), st.Validators()[0].PublicKey)
+	})
+
+	t.Run("batch with only BLS credentials creates no validator", func(t *testing.T) {
+		st := hezeStateWithActiveBalanceETH(t, 0)
+		blsKey, err := bls.RandKey()
+		require.NoError(t, err)
+		blsInvalidSigKey, err := bls.RandKey()
+		require.NoError(t, err)
+		blsInvalidSigDep := stateTesting.GeneratePendingDeposit(t, blsInvalidSigKey, smallAmount, blsCreds, 0)
+		blsInvalidSigDep.Signature = make([]byte, fieldparams.BLSSignatureLength)
+		process(t, st,
+			stateTesting.GeneratePendingDeposit(t, blsKey, smallAmount, blsCreds, 0),
+			blsInvalidSigDep,
+		)
+		// No signature is left to verify, and every deposit is skipped.
+		require.Equal(t, 0, len(st.Validators()))
+	})
 }
