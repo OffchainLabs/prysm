@@ -283,6 +283,23 @@ func TestBlobsErrorHandling(t *testing.T) {
 	ctx := t.Context()
 	db := testDB.SetupDB(t)
 
+	t.Run("legacy sidecars reject Gloas and later", func(t *testing.T) {
+		gloas := util.NewBeaconBlockGloas()
+		gloas.Block.Slot = util.SlotAtEpoch(t, cfg.DenebForkEpoch)
+		heze := util.NewBeaconBlockHeze()
+		heze.Block.Slot = gloas.Block.Slot
+
+		for _, block := range []any{gloas, heze} {
+			signedBlock, err := blocks.NewSignedBeaconBlock(block)
+			require.NoError(t, err)
+			blocker := &BeaconDbBlocker{ChainInfoFetcher: &mockChain.ChainService{Block: signedBlock}}
+			_, rpcErr := blocker.BlobSidecars(ctx, "head")
+			require.NotNil(t, rpcErr)
+			require.Equal(t, core.ErrorReason(core.BadRequest), rpcErr.Reason)
+			require.StringContains(t, "/eth/v1/beacon/blobs/{block_id}", rpcErr.Err.Error())
+		}
+	})
+
 	t.Run("non-existent block by root returns 404", func(t *testing.T) {
 		blocker := &BeaconDbBlocker{
 			BeaconDB: db,
