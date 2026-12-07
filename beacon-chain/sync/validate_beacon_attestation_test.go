@@ -29,6 +29,7 @@ import (
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	pubsubpb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/pkg/errors"
 )
 
 func TestService_validateCommitteeIndexBeaconAttestation(t *testing.T) {
@@ -1016,5 +1017,147 @@ func TestService_validateCommitteeIndexBeaconAttestation_UnknownBlockKnownTarget
 				t.Fatal("block was not requested from the sender")
 			}
 		})
+	}
+}
+
+func Test_validateCommitteeIndexAndCount_GloasUnknownBlock(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	bs, _ := util.DeterministicGenesisState(t, 64)
+	s := &Service{cfg: &config{chain: &mockChain.ChainService{RecentBlockSlotErr: errors.New("unknown block")}}}
+	att := &ethpb.SingleAttestation{Data: &ethpb.AttestationData{Slot: 1, CommitteeIndex: 1}}
+
+	_, _, res, err := s.validateCommitteeIndexAndCount(t.Context(), att, bs)
+	require.NoError(t, err)
+	require.Equal(t, pubsub.ValidationAccept, res)
+
+	att.Data.CommitteeIndex = 2
+	_, _, res, err = s.validateCommitteeIndexAndCount(t.Context(), att, bs)
+	require.ErrorIs(t, err, errGloasCommitteeIndex)
+	require.Equal(t, pubsub.ValidationReject, res)
+}
+
+func Test_validateGloasCommitteeIndexForKnownBlock(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+
+	gloasSlot := cfg.SlotsPerEpoch
+	s := &Service{
+		cfg:             &config{chain: &mockChain.ChainService{BlockSlot: gloasSlot}},
+		badPayloadCache: lruwrpr.New(10),
+	}
+	data := func(slot primitives.Slot) *ethpb.AttestationData {
+		return &ethpb.AttestationData{Slot: slot, CommitteeIndex: 1, BeaconBlockRoot: make([]byte, fieldparams.RootLength)}
+	}
+
+	res, err := s.validateGloasCommitteeIndexForKnownBlock(&ethpb.SingleAttestation{Data: data(gloasSlot - 1)})
+	require.NoError(t, err)
+	require.Equal(t, pubsub.ValidationAccept, res)
+
+	res, err = s.validateGloasCommitteeIndexForKnownBlock(&ethpb.Attestation{Data: data(gloasSlot)})
+	require.NoError(t, err)
+	require.Equal(t, pubsub.ValidationAccept, res)
+
+	res, err = s.validateGloasCommitteeIndexForKnownBlock(&ethpb.SingleAttestation{Data: data(gloasSlot)})
+	require.ErrorContains(t, "same slot attestations must use committee index 0", err)
+	require.Equal(t, pubsub.ValidationReject, res)
+}
+
+func TestService_validateCommitteeIndexBeaconAttestation_GloasPayloadPresentVoteForUnknownBlock(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = cfg.FuluForkEpoch + 4096*2
+	params.OverrideBeaconConfig(cfg)
+	params.BeaconConfig().InitializeForkSchedule()
+	helpers.ClearCache()
+
+	p := p2ptest.NewTestP2P(t)
+	sender := p2ptest.NewTestP2P(t)
+	p.Connect(sender)
+	requested := blocksByRootRecorder(sender)
+
+	currentSlot := 1 + primitives.Slot(cfg.GloasForkEpoch)*cfg.SlotsPerEpoch
+	db := dbtest.SetupDB(t)
+	blk := util.NewBeaconBlock()
+	blk.Block.Slot = currentSlot
+	util.SaveBlock(t, t.Context(), db, blk)
+	targetRoot, err := blk.Block.HashTreeRoot()
+	require.NoError(t, err)
+	st, keys := util.DeterministicGenesisState(t, 64)
+	require.NoError(t, st.SetSlot(currentSlot))
+	require.NoError(t, db.SaveState(t.Context(), st, targetRoot))
+
+	chain := &mockChain.ChainService{
+		Genesis:            time.Now().Add(-time.Duration(currentSlot) * time.Duration(cfg.SecondsPerSlot) * time.Second),
+		ValidatorsRoot:     params.BeaconConfig().GenesisValidatorsRoot,
+		DB:                 db,
+		State:              st,
+		ForkchoiceRoots:    map[[32]byte]bool{targetRoot: true},
+		RecentBlockSlotErr: errors.New("unknown block"),
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctxMap, err := ContextByteVersionsForValRoot(chain.ValidatorsRoot)
+	require.NoError(t, err)
+	s := &Service{
+		ctx: ctx,
+		cfg: &config{
+			initialSync:         &mockSync.Sync{IsSyncing: false},
+			p2p:                 p,
+			beaconDB:            db,
+			chain:               chain,
+			clock:               startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
+			attestationNotifier: (&mockChain.ChainService{}).OperationNotifier(),
+		},
+		ctxMap:                           ctxMap,
+		blkRootToPendingAtts:             make(map[[32]byte][]any),
+		seenPendingBlocks:                make(map[[32]byte]bool),
+		pendingPayloadEnvelopes:          make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope),
+		seenUnAggregatedAttestationCache: lruwrpr.New(10),
+		signatureChan:                    make(chan *signatureVerifier, verifierLimit),
+	}
+	require.Equal(t, currentSlot, s.cfg.clock.CurrentSlot())
+	s.initCaches()
+	go s.verifierRoutine()
+
+	unknownRoot := [32]byte{'U'}
+	committee, err := helpers.BeaconCommitteeFromState(ctx, st, currentSlot, 0)
+	require.NoError(t, err)
+	att := &ethpb.SingleAttestation{
+		Data: &ethpb.AttestationData{
+			BeaconBlockRoot: unknownRoot[:],
+			CommitteeIndex:  1,
+			Slot:            currentSlot,
+			Target:          &ethpb.Checkpoint{Epoch: slots.ToEpoch(currentSlot), Root: targetRoot[:]},
+			Source:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength)},
+		},
+		AttesterIndex: committee[0],
+	}
+	domain, err := signing.Domain(st.Fork(), att.Data.Target.Epoch, params.BeaconConfig().DomainBeaconAttester, st.GenesisValidatorsRoot())
+	require.NoError(t, err)
+	signingRoot, err := signing.ComputeSigningRoot(att.Data, domain)
+	require.NoError(t, err)
+	att.Signature = keys[committee[0]].Sign(signingRoot[:]).Marshal()
+
+	buf := new(bytes.Buffer)
+	_, err = p.Encoding().EncodeGossip(buf, att)
+	require.NoError(t, err)
+	topic := fmt.Sprintf("/eth2/%x/beacon_attestation_1", s.currentForkDigest()) + p.Encoding().ProtocolSuffix()
+	msg := &pubsub.Message{Message: &pubsubpb.Message{Data: buf.Bytes(), Topic: &topic}}
+
+	res, err := s.validateCommitteeIndexBeaconAttestation(ctx, sender.PeerID(), msg)
+	require.NoError(t, err)
+	require.Equal(t, pubsub.ValidationIgnore, res)
+	require.Equal(t, 1, len(s.blkRootToPendingAtts[unknownRoot]))
+	select {
+	case got := <-requested:
+		require.Equal(t, unknownRoot, got)
+	case <-time.After(5 * time.Second):
+		t.Fatal("block was not requested from the sender")
 	}
 }

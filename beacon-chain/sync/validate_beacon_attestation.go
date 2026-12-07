@@ -30,6 +30,8 @@ import (
 	"github.com/pkg/errors"
 )
 
+var errGloasCommitteeIndex = errors.New("attestation data's committee index must be < 2")
+
 // Validation
 // - The block being voted for (attestation.data.beacon_block_root) passes validation.
 // - The attestation's committee index (attestation.data.index) is for the correct subnet.
@@ -141,6 +143,9 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 		tracing.AnnotateError(span, err)
 		attBadLmdConsistencyCount.Inc()
 		return pubsub.ValidationReject, wrapAttestationError(err, att)
+	}
+	if res, err := s.validateGloasCommitteeIndexForKnownBlock(att); res != pubsub.ValidationAccept {
+		return res, wrapAttestationError(err, att)
 	}
 
 	attForValidation, validationRes, err := s.validateUnaggregatedAttWithTargetState(ctx, att, *msg.Topic)
@@ -291,8 +296,8 @@ func (s *Service) validateCommitteeIndexAndCount(
 		attEpoch := slots.ToEpoch(data.Slot)
 		postGloas := attEpoch >= params.BeaconConfig().GloasForkEpoch
 		if postGloas {
-			if result, err := s.validateGloasCommitteeIndex(data); result != pubsub.ValidationAccept {
-				return 0, 0, result, err
+			if data.CommitteeIndex >= 2 {
+				return 0, 0, pubsub.ValidationReject, errGloasCommitteeIndex
 			}
 		} else {
 			// [REJECT] attestation.data.index == 0 (New in Electra, removed in Gloas)
@@ -386,6 +391,14 @@ func validateAttestingIndex(
 	return pubsub.ValidationAccept, nil
 }
 
+func (s *Service) validateGloasCommitteeIndexForKnownBlock(a eth.Att) (pubsub.ValidationResult, error) {
+	data := a.GetData()
+	if a.Version() < version.Electra || slots.ToEpoch(data.Slot) < params.BeaconConfig().GloasForkEpoch {
+		return pubsub.ValidationAccept, nil
+	}
+	return s.validateGloasCommitteeIndex(data)
+}
+
 // validateGloasCommitteeIndex validates committee index rules for Gloas fork.
 // [REJECT] attestation.data.index < 2. (New in Gloas)
 // [REJECT] attestation.data.index == 0 if block.slot == attestation.data.slot. (New in Gloas)
@@ -393,7 +406,7 @@ func validateAttestingIndex(
 // [IGNORE] When attestation.data.index == 1, the execution payload for the block has been seen. (New in Gloas)
 func (s *Service) validateGloasCommitteeIndex(data *eth.AttestationData) (pubsub.ValidationResult, error) {
 	if data.CommitteeIndex >= 2 {
-		return pubsub.ValidationReject, errors.New("attestation data's committee index must be < 2")
+		return pubsub.ValidationReject, errGloasCommitteeIndex
 	}
 
 	// Same-slot attestations must use committee index 0

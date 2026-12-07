@@ -181,6 +181,11 @@ func (s *Service) validateAggregatedAtt(ctx context.Context, signed ethpb.Signed
 		return pubsub.ValidationIgnore, blockchain.ErrNotDescendantOfFinalized
 	}
 
+	if result, err := s.validateGloasCommitteeIndexForKnownBlock(aggregate); result != pubsub.ValidationAccept {
+		tracing.AnnotateError(span, err)
+		return result, err
+	}
+
 	return s.validateAggregatedAttWithTargetState(ctx, signed)
 }
 
