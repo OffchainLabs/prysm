@@ -147,6 +147,21 @@ func TestBlobIndicesBounds(t *testing.T) {
 	require.ErrorIs(t, warmCache(bs.layout, bs.cache), errIndexOutOfBounds)
 }
 
+func TestWarmCacheSkipsRootStoredUnderTwoEpochs(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	ds := util.SlotAtEpoch(t, params.BeaconConfig().DenebForkEpoch)
+	spe := params.BeaconConfig().SlotsPerEpoch
+	poisoned, healthy := [32]byte{'a'}, [32]byte{'b'}
+	// A store written before the cache rejected epoch mismatches can hold one root under two epochs.
+	writeFakeSSZ(t, fs, poisoned, ds, 0)
+	writeFakeSSZ(t, fs, poisoned, ds+spe, 0)
+	writeFakeSSZ(t, fs, healthy, ds+2*spe, 0)
+
+	bs := NewWarmedEphemeralBlobStorageUsingFs(t, fs, WithLayout(LayoutNameByEpoch))
+	require.Equal(t, slots.ToEpoch(ds), bs.Summary(poisoned).epoch)
+	require.Equal(t, true, bs.Summary(healthy).HasIndex(0))
+}
+
 func writeFakeSSZ(t *testing.T, fs afero.Fs, root [32]byte, slot primitives.Slot, idx uint64) {
 	epoch := slots.ToEpoch(slot)
 	namer := newBlobIdent(root, epoch, idx)
