@@ -52,7 +52,7 @@ func (c *BeaconBlockContentsFulu) MarshalSSZTo(dst []byte) ([]byte, error) {
 	}
 
 	// Field 1: KzgProofs
-	if len(c.KzgProofs) > 33554432 {
+	if len(c.KzgProofs) > 524288 {
 		return nil, ssz.ErrListTooBig
 	}
 	for _, o := range c.KzgProofs {
@@ -113,8 +113,8 @@ func (c *BeaconBlockContentsFulu) UnmarshalSSZ(buf []byte) error {
 			return fmt.Errorf("misaligned bytes: c.KzgProofs length is %d, which is not a multiple of 48: %w", len(sszSlice1), ssz.ErrIncorrectListSize)
 		}
 		numElem := len(sszSlice1) / 48
-		if numElem > 33554432 {
-			return fmt.Errorf("ssz-max exceeded: c.KzgProofs has %d elements, ssz-max is 33554432: %w", numElem, ssz.ErrListTooBig)
+		if numElem > 524288 {
+			return fmt.Errorf("ssz-max exceeded: c.KzgProofs has %d elements, ssz-max is 524288: %w", numElem, ssz.ErrListTooBig)
 		}
 		c.KzgProofs = make([][]byte, numElem)
 		for i := 0; i < numElem; i++ {
@@ -168,7 +168,7 @@ func (c *BeaconBlockContentsFulu) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	}
 	// Field 1: KzgProofs
 	{
-		if len(c.KzgProofs) > 33554432 {
+		if len(c.KzgProofs) > 524288 {
 			return ssz.ErrListTooBig
 		}
 		subIndx := hh.Index()
@@ -178,7 +178,7 @@ func (c *BeaconBlockContentsFulu) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 			}
 			hh.PutBytes(o)
 		}
-		hh.MerkleizeWithMixin(subIndx, uint64(len(c.KzgProofs)), 33554432)
+		hh.MerkleizeWithMixin(subIndx, uint64(len(c.KzgProofs)), 524288)
 	}
 	// Field 2: Blobs
 	{
@@ -2439,7 +2439,7 @@ func (c *SignedBeaconBlockContentsFulu) MarshalSSZTo(dst []byte) ([]byte, error)
 	}
 
 	// Field 1: KzgProofs
-	if len(c.KzgProofs) > 33554432 {
+	if len(c.KzgProofs) > 524288 {
 		return nil, ssz.ErrListTooBig
 	}
 	for _, o := range c.KzgProofs {
@@ -2500,8 +2500,8 @@ func (c *SignedBeaconBlockContentsFulu) UnmarshalSSZ(buf []byte) error {
 			return fmt.Errorf("misaligned bytes: c.KzgProofs length is %d, which is not a multiple of 48: %w", len(sszSlice1), ssz.ErrIncorrectListSize)
 		}
 		numElem := len(sszSlice1) / 48
-		if numElem > 33554432 {
-			return fmt.Errorf("ssz-max exceeded: c.KzgProofs has %d elements, ssz-max is 33554432: %w", numElem, ssz.ErrListTooBig)
+		if numElem > 524288 {
+			return fmt.Errorf("ssz-max exceeded: c.KzgProofs has %d elements, ssz-max is 524288: %w", numElem, ssz.ErrListTooBig)
 		}
 		c.KzgProofs = make([][]byte, numElem)
 		for i := 0; i < numElem; i++ {
@@ -2555,7 +2555,7 @@ func (c *SignedBeaconBlockContentsFulu) HashTreeRootWith(hh *ssz.Hasher) (err er
 	}
 	// Field 1: KzgProofs
 	{
-		if len(c.KzgProofs) > 33554432 {
+		if len(c.KzgProofs) > 524288 {
 			return ssz.ErrListTooBig
 		}
 		subIndx := hh.Index()
@@ -2565,7 +2565,7 @@ func (c *SignedBeaconBlockContentsFulu) HashTreeRootWith(hh *ssz.Hasher) (err er
 			}
 			hh.PutBytes(o)
 		}
-		hh.MerkleizeWithMixin(subIndx, uint64(len(c.KzgProofs)), 33554432)
+		hh.MerkleizeWithMixin(subIndx, uint64(len(c.KzgProofs)), 524288)
 	}
 	// Field 2: Blobs
 	{

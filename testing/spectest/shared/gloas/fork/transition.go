@@ -29,6 +29,7 @@ type Config struct {
 
 // RunForkTransitionTest is a helper function that runs gloas's transition core tests.
 func RunForkTransitionTest(t *testing.T, config string) {
+	t.Skip("Requires the consensus-specs v1.7.0-beta.5 test vectors")
 	params.SetupTestConfigCleanup(t)
 	require.NoError(t, utils.SetConfig(t, config))
 
