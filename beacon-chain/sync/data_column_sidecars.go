@@ -694,10 +694,8 @@ func selectPeers(
 	return indicesByRootByPeerToQuery, nil
 }
 
-// updateResults updates the missing indices and verified sidecars maps based on the newly verified sidecars.
-// WARNING: This function alters `missingIndicesByRoot` by removing verified sidecars.
-// After running this function, the user can check the content of the (modified) `missingIndicesByRoot` map
-// to check if some sidecars are still missing.
+// updateResults returns, by root, the verified sidecars whose index is still missing, at most one per (root, index).
+// WARNING: it removes those indices from `missingIndicesByRoot`, and a root once none of its indices are missing.
 func updateResults(
 	verifiedSidecars []blocks.VerifiedRODataColumn,
 	missingIndicesByRoot map[[fieldparams.RootLength]byte]map[uint64]bool,
@@ -707,14 +705,16 @@ func updateResults(
 		blockRoot := verifiedSidecar.BlockRoot()
 		index := verifiedSidecar.Index()
 
-		// Add to the result map grouped by block root
+		indices := missingIndicesByRoot[blockRoot]
+		if !indices[index] {
+			continue
+		}
+
 		verifiedSidecarsByRoot[blockRoot] = append(verifiedSidecarsByRoot[blockRoot], verifiedSidecar)
 
-		if indices, ok := missingIndicesByRoot[blockRoot]; ok {
-			delete(indices, index)
-			if len(indices) == 0 {
-				delete(missingIndicesByRoot, blockRoot)
-			}
+		delete(indices, index)
+		if len(indices) == 0 {
+			delete(missingIndicesByRoot, blockRoot)
 		}
 	}
 
