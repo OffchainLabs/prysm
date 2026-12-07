@@ -88,9 +88,8 @@ func (s *Service) dataColumnSidecarsByRangeRPCHandler(ctx context.Context, msg a
 		return errors.Wrap(err, "new block range batcher")
 	}
 
-	// Derive the wanted columns for the request.
-	wantedColumns := make([]uint64, len(request.Columns))
-	copy(wantedColumns, request.Columns)
+	// Derive the wanted columns for the request, once per distinct index.
+	wantedColumns := slice.SetUint64(request.Columns)
 
 	// Sort the wanted columns.
 	slices.Sort(wantedColumns)
