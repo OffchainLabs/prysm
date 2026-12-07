@@ -138,21 +138,19 @@ func (s *Service) shouldVerifyForUnknownBlock(root [32]byte, target *ethpb.Check
 // requestBlockForPendingAtt requests the unknown block root from pid, which sent us a valid attestation for it.
 func (s *Service) requestBlockForPendingAtt(pid peer.ID, root [32]byte) {
 	s.pendingAttsLock.Lock()
+	defer s.pendingAttsLock.Unlock()
+
 	if s.pendingAttVerifiedRoots[root] || s.pendingAttRequestPeers[pid] {
-		s.pendingAttsLock.Unlock()
 		return
 	}
 	s.pendingQueueLock.RLock()
 	seen := s.seenPendingBlocks[root]
 	s.pendingQueueLock.RUnlock()
 	if seen || s.cfg.chain.InForkchoice(root) || s.cfg.chain.BlockBeingSynced(root) {
-		s.pendingAttsLock.Unlock()
 		return
 	}
 	s.pendingAttVerifiedRoots[root] = true
 	s.pendingAttRequestPeers[pid] = true
-	s.pendingAttsLock.Unlock()
-
 	s.requestPendingAttBlocks(pid, [][32]byte{root})
 }
 
