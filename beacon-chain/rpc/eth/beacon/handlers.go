@@ -1245,8 +1245,6 @@ func (s *Server) GetCommittees(w http.ResponseWriter, r *http.Request) {
 	if rawEpoch != "" {
 		epoch = primitives.Epoch(e)
 	}
-	// The shuffling of an epoch is known one epoch ahead: a later epoch's seed reads a RANDAO mix
-	// that the state has not settled yet.
 	if epoch > stateEpoch+1 {
 		httputil.HandleError(w, fmt.Sprintf("Epoch %d is more than one epoch after the state epoch %d", epoch, stateEpoch), http.StatusBadRequest)
 		return
