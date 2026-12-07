@@ -679,7 +679,6 @@ exceptions:
     - should_extend_payload#heze
     - upgrade_to_heze#heze
     - get_inclusion_list_due_ms#heze
-    - apply_pending_deposit#heze
     - process_block#heze
     - process_epoch#heze
     - process_operations#heze
