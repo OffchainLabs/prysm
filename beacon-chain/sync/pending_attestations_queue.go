@@ -73,6 +73,7 @@ func (s *Service) processPendingAttsForBlock(ctx context.Context, bRoot [32]byte
 	delete(s.blkRootToPendingAtts, bRoot)
 	delete(s.pendingAttSenders, bRoot)
 	delete(s.pendingAttVerifiedRoots, bRoot)
+	delete(s.pendingAttRequestedRoots, bRoot)
 
 	maxRoots := params.MaxRequestBlock(slots.ToEpoch(s.cfg.clock.CurrentSlot()))
 	randGen := rand.NewGenerator()
@@ -129,27 +130,34 @@ func (s *Service) shouldVerifyForUnknownBlock(root [32]byte, target *ethpb.Check
 	s.pendingAttsLock.RLock()
 	verified := s.pendingAttVerifiedRoots[root]
 	s.pendingAttsLock.RUnlock()
-	if verified {
+	if verified || s.pendingAttBlockIncoming(root) {
 		return false
 	}
 	return s.cfg.chain.InForkchoice(bytesutil.ToBytes32(target.Root))
 }
 
-// requestBlockForPendingAtt requests the unknown block root from pid, which sent us a valid attestation for it.
-func (s *Service) requestBlockForPendingAtt(pid peer.ID, root [32]byte) {
+func (s *Service) pendingAttBlockIncoming(root [32]byte) bool {
+	return s.isBlockInQueue(root) || s.cfg.chain.InForkchoice(root) || s.cfg.chain.BlockBeingSynced(root)
+}
+
+// requestBlockForPendingAtt requests the unknown block root from pid once a valid attestation for it has been seen.
+func (s *Service) requestBlockForPendingAtt(pid peer.ID, root [32]byte, verified bool) {
 	s.pendingAttsLock.Lock()
 	defer s.pendingAttsLock.Unlock()
 
-	if s.pendingAttVerifiedRoots[root] || s.pendingAttRequestPeers[pid] {
+	if len(s.blkRootToPendingAtts[root]) == 0 {
 		return
 	}
-	s.pendingQueueLock.RLock()
-	seen := s.seenPendingBlocks[root]
-	s.pendingQueueLock.RUnlock()
-	if seen || s.cfg.chain.InForkchoice(root) || s.cfg.chain.BlockBeingSynced(root) {
+	if verified {
+		s.pendingAttVerifiedRoots[root] = true
+	}
+	if !s.pendingAttVerifiedRoots[root] || s.pendingAttRequestedRoots[root] || s.pendingAttRequestPeers[pid] {
 		return
 	}
-	s.pendingAttVerifiedRoots[root] = true
+	if s.pendingAttBlockIncoming(root) {
+		return
+	}
+	s.pendingAttRequestedRoots[root] = true
 	s.pendingAttRequestPeers[pid] = true
 	s.requestPendingAttBlocks(pid, [][32]byte{root})
 }
@@ -187,7 +195,7 @@ func (s *Service) requestPendingAttBlocks(pid peer.ID, roots [][32]byte) {
 		delete(s.pendingAttRequestPeers, pid)
 
 		for _, root := range missing {
-			delete(s.pendingAttVerifiedRoots, root)
+			delete(s.pendingAttRequestedRoots, root)
 			delete(s.pendingAttSenders[root], pid)
 			if len(s.pendingAttSenders[root]) == 0 {
 				delete(s.pendingAttSenders, root)
@@ -638,6 +646,7 @@ func (s *Service) validatePendingAtts(ctx context.Context, slot primitives.Slot)
 			delete(s.blkRootToPendingAtts, bRoot)
 			delete(s.pendingAttSenders, bRoot)
 			delete(s.pendingAttVerifiedRoots, bRoot)
+			delete(s.pendingAttRequestedRoots, bRoot)
 		}
 	}
 }

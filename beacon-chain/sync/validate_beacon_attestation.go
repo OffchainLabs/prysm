@@ -120,18 +120,16 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 	// Verify the block being voted and the processed state is in beaconDB and the block has passed validation if it's in the beaconDB.
 	blockRoot := bytesutil.ToBytes32(data.BeaconBlockRoot)
 	if !s.hasBlockAndState(ctx, blockRoot) {
-		if !s.shouldVerifyForUnknownBlock(blockRoot, data.Target) {
-			s.savePendingAtt(pid, att)
-			return pubsub.ValidationIgnore, nil
-		}
-		_, res, err := s.validateUnaggregatedAttWithTargetState(ctx, att, *msg.Topic)
-		if res == pubsub.ValidationReject {
-			return res, err
+		verified := false
+		if s.shouldVerifyForUnknownBlock(blockRoot, data.Target) {
+			_, res, err := s.validateUnaggregatedAttWithTargetState(ctx, att, *msg.Topic)
+			if res == pubsub.ValidationReject {
+				return res, err
+			}
+			verified = res == pubsub.ValidationAccept
 		}
 		s.savePendingAtt(pid, att)
-		if res == pubsub.ValidationAccept {
-			s.requestBlockForPendingAtt(pid, blockRoot)
-		}
+		s.requestBlockForPendingAtt(pid, blockRoot, verified)
 		return pubsub.ValidationIgnore, nil
 	}
 	// Block exists - verify it's in forkchoice (i.e., it's a descendant of the finalized checkpoint)

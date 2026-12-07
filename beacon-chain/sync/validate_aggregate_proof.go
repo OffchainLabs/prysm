@@ -129,18 +129,16 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 	// Verify the block being voted on is in the beacon chain.
 	// If not, store this attestation in the map of pending attestations.
 	if blockRoot := bytesutil.ToBytes32(data.BeaconBlockRoot); !s.hasBlockAndState(ctx, blockRoot) {
-		if !s.shouldVerifyForUnknownBlock(blockRoot, data.Target) {
-			s.savePendingAggregate(pid, m)
-			return pubsub.ValidationIgnore, nil
-		}
-		res, err := s.validateAggregatedAttWithTargetState(ctx, m)
-		if res == pubsub.ValidationReject {
-			return res, err
+		verified := false
+		if s.shouldVerifyForUnknownBlock(blockRoot, data.Target) {
+			res, err := s.validateAggregatedAttWithTargetState(ctx, m)
+			if res == pubsub.ValidationReject {
+				return res, err
+			}
+			verified = res == pubsub.ValidationAccept
 		}
 		s.savePendingAggregate(pid, m)
-		if res == pubsub.ValidationAccept {
-			s.requestBlockForPendingAtt(pid, blockRoot)
-		}
+		s.requestBlockForPendingAtt(pid, blockRoot, verified)
 		return pubsub.ValidationIgnore, nil
 	}
 
