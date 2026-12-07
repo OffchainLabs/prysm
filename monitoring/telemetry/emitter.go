@@ -25,9 +25,9 @@ import (
 )
 
 const (
-	SchemaVersion = "eth.telemetry/0.5"
+	SchemaVersion = "eth.telemetry/0.6"
 	ScopeName     = "github.com/OffchainLabs/prysm/monitoring/telemetry"
-	ScopeVersion  = "0.5.0"
+	ScopeVersion  = "0.6.0"
 	ModeAttribute = "production"
 
 	nodeIDAttribute     = "eth.node.id"

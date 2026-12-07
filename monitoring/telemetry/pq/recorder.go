@@ -14,8 +14,12 @@ import (
 )
 
 const (
-	InstrumentationRevision = "prysm-pq-telemetry/2"
-	contextID               = "ctx-1"
+	InstrumentationRevision = "prysm-pq-telemetry/3"
+
+	transportGossipsub = "gossipsub"
+	// The same text as the other clients, the rule is part of the key that joins a message across them.
+	gossipIdentityRule = "ethereum-altair:sha256(domain4||topic_len_le_u64||topic||uncompressed_ssz)[0..20]"
+	contextID          = "ctx-1"
 
 	heldLimit      = 2048
 	receiptLimit   = 8192
@@ -139,6 +143,10 @@ func unixNanos(t time.Time) string {
 	return strconv.FormatInt(t.UnixNano(), 10)
 }
 
+func gossipMessage(topic, id string) otellog.KeyValue {
+	return otellog.Map("pq.message", otellog.String("topic", topic), otellog.String("transport", transportGossipsub), otellog.String("gossip_message_id", id))
+}
+
 func hexBytes(b []byte) string {
 	return "0x" + hex.EncodeToString(b)
 }
@@ -169,18 +177,30 @@ func (r *recorder) emitContext(c Context) {
 		otellog.String("pq.hardware_ref", "deployment/"+r.em.NodeID()),
 		otellog.String("pq.metrics_node_ref", r.em.NodeID()),
 		otellog.String("pq.schedule_ref", "chain-config/"+c.Network),
-		otellog.String("pq.gossip_id_algorithm", "consensus-specs altair message-id: sha256(MESSAGE_DOMAIN_VALID_SNAPPY + uint64_le(len(topic)) + topic + snappy_decompress(data))[:20]"),
+		otellog.Map("pq.aggregate_transports",
+			otellog.Map(transportGossipsub,
+				otellog.String("identity_rule", gossipIdentityRule),
+				otellog.Map("receipt",
+					otellog.String("code_location", "beacon-chain/sync validateAggregateAndProof entry, the gossipsub topic validator callback. Gossipsub has already decompressed the payload once to compute the message ID, the application decodes snappy and SSZ again after the timestamp"),
+					otellog.String("decompression", "before"),
+					otellog.String("deduplication", "before"),
+				),
+				otellog.Map("incomplete_receive",
+					otellog.String("coverage", "not_applicable"),
+					otellog.String("code_location", "Not applicable: gossipsub delivers a complete payload or nothing, there is no tracking before delivery"),
+				),
+				otellog.Map("publish",
+					otellog.String("code_location", "beacon-chain/p2p PublishToTopic, around pubsub Topic.Publish after the wait for a topic peer. handoff is the entry of p2p Broadcast, invoked is immediately before Topic.Publish and result.at is its return. A failure before the call, which is the wait for a topic peer running out or an encoding or topic error, is a local result with invoked not_reached. The library is go-libp2p-pubsub v0.19.0. A nil return is accepted, which means the call was accepted and proves no transmission. Gossipsub also returns nil when it skips a publish of a message it already delivered (validation.go L329 to L332) and when the message is delivered between validation and send (pubsub.go L1686 to L1689), and it hides both from raw tracers for a local publish (trace.go L141 to L150). Neither can be told from a send, so duplicate_suppressed is never used and such a call is reported as accepted. The message ID is the one gossipsub hands to the topic validator inside that call, it is recomputed with the same rule when gossipsub skipped validation or the topic has no validator"),
+					otellog.String("acceptance", "unknown"),
+					otellog.String("origin_dispatch", "Not exposed: gossipsub pushes the message to its peer queues on its own event loop, before or after Topic.Publish returns. The raw tracer sees each accepted push in SendRPC but it is not tied back to the publish call, so an accepted publication carries not_exposed and a failed or cancelled one not_reached"),
+				),
+			),
+		),
 		otellog.String("pq.instrumentation_revision", InstrumentationRevision),
 		otellog.Map("pq.hooks",
-			otellog.Map("receipt",
-				otellog.String("code_location", "beacon-chain/sync validateAggregateAndProof entry, the gossipsub topic validator callback. Gossipsub has already decompressed the payload once to compute the message ID, the application decodes snappy and SSZ again after the timestamp"),
-				otellog.String("decompression", "before"),
-				otellog.String("deduplication", "before"),
-			),
 			otellog.String("validation_start", "beacon-chain/sync validateAggregatedAtt entry, after SSZ decoding and the cheap gates. Validation runs inline in the gossipsub validator callback with no application validation queue, so submitted and admission are not_applicable. The one queue is the pending queue for an aggregate whose block is unknown: that attempt carries submitted at the handoff to it and admission at its answer, accepted ends the attempt as deferred and a full queue is a rejected admission. The reprocessing is a new attempt on the same receipt"),
 			otellog.String("validation_finish", "beacon-chain/sync validateAggregatedAtt return"),
 			otellog.String("usable", "pqpool.Pool.SaveAggregate return with a new entry, from the aggregate subscriber or the pending attestation queue"),
-			otellog.String("publish", "beacon-chain/p2p PublishToTopic, around pubsub Topic.Publish after the wait for a topic peer. handoff is the entry of p2p Broadcast, invoked is immediately before Topic.Publish and result.at is its return. A failure before the call, which is the wait for a topic peer running out or an encoding or topic error, is a local result with invoked not_reached. The library is go-libp2p-pubsub v0.19.0. A nil return is accepted, which means the call was accepted and proves no transmission. Gossipsub also returns nil when it skips a publish of a message it already delivered (validation.go L329 to L332) and when the message is delivered between validation and send (pubsub.go L1686 to L1689), and it hides both from raw tracers for a local publish (trace.go L141 to L150). Neither can be told from a send, so duplicate_suppressed is never used and such a call is reported as accepted. The message ID is the one gossipsub hands to the topic validator inside that call, it is recomputed with the same rule when gossipsub skipped validation or the topic has no validator"),
 			otellog.String("backend_start", "beacon-chain/core/pq leanVM.aggregate, after the Go prover lock and immediately before leanpq.AggregateSignatures"),
 			otellog.String("backend_finish", "beacon-chain/core/pq leanVM.aggregate, when leanpq.AggregateSignatures returns"),
 			otellog.String("backend_scope", "One synchronous cgo call of leanpq.AggregateSignatures in leanvm.org/go, with the native conversion and internal waiting it does. Signature and claim conversion in Go and the Go prover lock are before started. A merge of more than 16 proofs makes several calls, each is its own operation of one plan. A merge of one proof makes no call and is reported as reuse. No prover queue counters are exposed, so no concurrency snapshot is sent"),
