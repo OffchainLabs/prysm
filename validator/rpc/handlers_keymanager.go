@@ -776,24 +776,18 @@ func (s *Server) DeleteGasLimit(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, "Validator service not ready", http.StatusServiceUnavailable)
 		return
 	}
-	rawPubkey, pubkey, ok := shared.HexFromRoute(w, r, "pubkey", fieldparams.BLSPubkeyLength)
+	_, pubkey, ok := shared.HexFromRoute(w, r, "pubkey", fieldparams.BLSPubkeyLength)
 	if !ok {
 		return
 	}
 
-	reset := false
 	if err := s.validatorService.UpdateProposerSettings(ctx, func(settings *proposer.Settings) (*proposer.Settings, error) {
 		if !settings.ResetGasLimit(bytesutil.ToBytes48(pubkey)) {
 			return nil, nil
 		}
-		reset = true
 		return settings, nil
 	}); err != nil {
 		httputil.HandleError(w, "Could not set proposer settings: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	if !reset {
-		httputil.HandleError(w, fmt.Sprintf("No gas limit found for pubkey %q", rawPubkey), http.StatusNotFound)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
