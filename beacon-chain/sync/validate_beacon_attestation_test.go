@@ -941,11 +941,12 @@ func TestService_validateCommitteeIndexBeaconAttestation_UnknownBlockKnownTarget
 			require.NoError(t, db.SaveState(t.Context(), st, targetRoot))
 
 			chain := &mockChain.ChainService{
-				Genesis:         time.Now().Add(-time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second),
-				ValidatorsRoot:  [32]byte{'A'},
-				DB:              db,
-				State:           st,
-				ForkchoiceRoots: map[[32]byte]bool{targetRoot: true},
+				Genesis:             time.Now().Add(-time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second),
+				ValidatorsRoot:      [32]byte{'A'},
+				DB:                  db,
+				State:               st,
+				FinalizedCheckPoint: &ethpb.Checkpoint{},
+				ForkchoiceRoots:     map[[32]byte]bool{targetRoot: true},
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -960,7 +961,7 @@ func TestService_validateCommitteeIndexBeaconAttestation_UnknownBlockKnownTarget
 					attestationNotifier: (&mockChain.ChainService{}).OperationNotifier(),
 				},
 				blkRootToPendingAtts:             make(map[[32]byte][]any),
-				seenPendingBlocks:                make(map[[32]byte]bool),
+				seenPendingBlocks:                make(map[[32]byte]parentLink),
 				seenUnAggregatedAttestationCache: lruwrpr.New(10),
 				signatureChan:                    make(chan *signatureVerifier, verifierLimit),
 			}
@@ -1093,12 +1094,13 @@ func TestService_validateCommitteeIndexBeaconAttestation_GloasPayloadPresentVote
 	require.NoError(t, db.SaveState(t.Context(), st, targetRoot))
 
 	chain := &mockChain.ChainService{
-		Genesis:            time.Now().Add(-time.Duration(currentSlot) * time.Duration(cfg.SecondsPerSlot) * time.Second),
-		ValidatorsRoot:     params.BeaconConfig().GenesisValidatorsRoot,
-		DB:                 db,
-		State:              st,
-		ForkchoiceRoots:    map[[32]byte]bool{targetRoot: true},
-		RecentBlockSlotErr: errors.New("unknown block"),
+		Genesis:             time.Now().Add(-time.Duration(currentSlot) * time.Duration(cfg.SecondsPerSlot) * time.Second),
+		ValidatorsRoot:      params.BeaconConfig().GenesisValidatorsRoot,
+		DB:                  db,
+		State:               st,
+		FinalizedCheckPoint: &ethpb.Checkpoint{},
+		ForkchoiceRoots:     map[[32]byte]bool{targetRoot: true},
+		RecentBlockSlotErr:  errors.New("unknown block"),
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -1116,7 +1118,7 @@ func TestService_validateCommitteeIndexBeaconAttestation_GloasPayloadPresentVote
 		},
 		ctxMap:                           ctxMap,
 		blkRootToPendingAtts:             make(map[[32]byte][]any),
-		seenPendingBlocks:                make(map[[32]byte]bool),
+		seenPendingBlocks:                make(map[[32]byte]parentLink),
 		pendingPayloadEnvelopes:          make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope),
 		seenUnAggregatedAttestationCache: lruwrpr.New(10),
 		signatureChan:                    make(chan *signatureVerifier, verifierLimit),

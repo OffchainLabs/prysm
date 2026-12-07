@@ -986,10 +986,11 @@ func TestValidateAggregateAndProof_UnknownBlockKnownTarget(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			chain := &mock.ChainService{
-				Genesis:         time.Now().Add(-oneEpoch()),
-				DB:              db,
-				State:           beaconState,
-				ForkchoiceRoots: map[[32]byte]bool{targetRoot: true},
+				Genesis:             time.Now().Add(-oneEpoch()),
+				DB:                  db,
+				State:               beaconState,
+				FinalizedCheckPoint: &ethpb.Checkpoint{},
+				ForkchoiceRoots:     map[[32]byte]bool{targetRoot: true},
 			}
 			r := &Service{
 				ctx: ctx,
@@ -1003,7 +1004,7 @@ func TestValidateAggregateAndProof_UnknownBlockKnownTarget(t *testing.T) {
 					attestationNotifier: (&mock.ChainService{}).OperationNotifier(),
 				},
 				blkRootToPendingAtts:           make(map[[32]byte][]any),
-				seenPendingBlocks:              make(map[[32]byte]bool),
+				seenPendingBlocks:              make(map[[32]byte]parentLink),
 				seenAggregatedAttestationCache: lruwrpr.New(10),
 				signatureChan:                  make(chan *signatureVerifier, verifierLimit),
 			}

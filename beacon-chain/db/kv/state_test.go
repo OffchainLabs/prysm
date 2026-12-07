@@ -202,13 +202,7 @@ func TestSaveStatesEfficient_AllVersions(t *testing.T) {
 	})
 	defer resetCfg()
 
-	// Gloas is included explicitly since it is not yet in version.All().
-	versions := append([]int{}, version.All()...)
-	if version.IsUnsupported(version.Gloas) {
-		versions = append(versions, version.Gloas)
-	}
-
-	for _, v := range versions {
+	for _, v := range version.All() {
 		t.Run(version.String(v), func(t *testing.T) {
 			db := setupDB(t)
 			st, _ := createState(t, 100, v)
@@ -1499,10 +1493,12 @@ func TestStore_CanSaveRetrieveStateUsingStateDiff(t *testing.T) {
 		r, err := signedBlk.Block().HashTreeRoot()
 		require.NoError(t, err)
 
+		beforeVerify := histogramCount(t, stateDiffHTRVerifyTime)
 		got, err := db.getStateUsingStateDiff(t.Context(), r)
 		require.ErrorContains(t, "state root mismatch for block", err)
 		require.ErrorIs(t, err, ErrNotFoundState)
 		require.IsNil(t, got)
+		require.Equal(t, beforeVerify+1, histogramCount(t, stateDiffHTRVerifyTime))
 	})
 
 	t.Run("Full state snapshot", func(t *testing.T) {

@@ -349,6 +349,9 @@ func (f *blocksFetcher) findAncestor(ctx context.Context, pid peer.ID, b interfa
 		if len(blocks) == 0 {
 			break
 		}
+		if blocks[0].Block().Slot() >= outBlocks[len(outBlocks)-1].Block().Slot() {
+			return nil, fmt.Errorf("parent block slot %d is not lower than child slot %d", blocks[0].Block().Slot(), outBlocks[len(outBlocks)-1].Block().Slot())
+		}
 		outBlocks = append(outBlocks, blocks[0])
 	}
 	return nil, errors.New("no common ancestor found")
@@ -384,7 +387,8 @@ func (f *blocksFetcher) bestNonFinalizedSlot() primitives.Slot {
 		}
 	}
 
-	return targetSlot
+	// Peers may claim a head past the current slot, where no block exists yet to sync to.
+	return min(targetSlot, f.clock.CurrentSlot())
 }
 
 // calculateHeadAndTargetEpochs return node's current head epoch, along with the best known target

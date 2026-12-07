@@ -338,7 +338,7 @@ type BeaconStateHeze struct {
 	ExecutionPayloadAvailability  []byte                      `ssz-size:"8"`
 	BuilderPendingPayments        []*BuilderPendingPayment    `ssz-size:"16"`
 	BuilderPendingWithdrawals     []*BuilderPendingWithdrawal `ssz-max:"1048576"`
-	LatestExecutionPayloadBid     *ExecutionPayloadBidHeze
+	LatestExecutionPayloadBid     *ExecutionPayloadBid
 	PayloadExpectedWithdrawals    []*enginev1.Withdrawal `ssz-max:"4"`
 	PtcWindow                     []*PTCs                `ssz-size:"24"`
 }

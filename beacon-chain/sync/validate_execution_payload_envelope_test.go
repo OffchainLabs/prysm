@@ -3,6 +3,7 @@ package sync
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	opfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
@@ -112,6 +114,24 @@ func TestValidateExecutionPayloadEnvelope_ErrorPathsWithMock(t *testing.T) {
 			name:      "withdrawals over limit",
 			verifier:  mockExecutionPayloadEnvelopeVerifier{errWithdrawalsLimit: errors.New("too many withdrawals")},
 			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
+			name:      "transactions over limit",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errTransactionsLimit: errors.New("too many transactions")},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
+			name:      "execution block hash mismatch",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errExecutionBlockHash: fmt.Errorf("%w: %w", verification.ErrEnvelopeExecutionBlockHash, blockhash.ErrMismatch)},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
+			name:      "execution block hash not computable",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errExecutionBlockHash: errors.New("could not compute block hash")},
+			result:    pubsub.ValidationIgnore,
 			wantError: true,
 		},
 		{
@@ -252,6 +272,8 @@ type mockExecutionPayloadEnvelopeVerifier struct {
 	errPayloadHash             error
 	errExecutionRequestsLimits error
 	errWithdrawalsLimit        error
+	errTransactionsLimit       error
+	errExecutionBlockHash      error
 	errSignature               error
 }
 
@@ -291,6 +313,14 @@ func (m *mockExecutionPayloadEnvelopeVerifier) VerifyExecutionRequestsLimits() e
 
 func (m *mockExecutionPayloadEnvelopeVerifier) VerifyWithdrawalsLimit() error {
 	return m.errWithdrawalsLimit
+}
+
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ uint64, _ bool) error {
+	return m.errTransactionsLimit
+}
+
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyExecutionBlockHash() error {
+	return m.errExecutionBlockHash
 }
 
 func (m *mockExecutionPayloadEnvelopeVerifier) VerifySignature(_ context.Context, _ state.ReadOnlyBeaconState) error {
@@ -351,6 +381,16 @@ func (r *recordingEnvelopeVerifier) VerifyExecutionRequestsLimits() error {
 
 func (r *recordingEnvelopeVerifier) VerifyWithdrawalsLimit() error {
 	r.recorded[verification.RequireWithdrawalsLimitValid] = true
+	return nil
+}
+
+func (r *recordingEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ uint64, _ bool) error {
+	r.recorded[verification.RequireTransactionsLimitValid] = true
+	return nil
+}
+
+func (r *recordingEnvelopeVerifier) VerifyExecutionBlockHash() error {
+	r.recorded[verification.RequireExecutionBlockHashValid] = true
 	return nil
 }
 
