@@ -499,6 +499,9 @@ func (s *Service) prunePostBlockOperationPools(ctx context.Context, blk interfac
 	for _, ps := range blk.Block().Body().ProposerSlashings() {
 		s.cfg.SlashingPool.MarkIncludedProposerSlashing(ps)
 	}
+	for _, ps := range blk.Block().Body().ProposerSlashingsPQ() {
+		s.cfg.SlashingPool.MarkIncludedProposerSlashingPQ(ps)
+	}
 
 	return nil
 }

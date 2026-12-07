@@ -36,6 +36,12 @@ func (vs *Server) buildBlockPQ(ctx context.Context, sBlk interfaces.SignedBeacon
 	}
 	sBlk.SetAttestationProof(proof)
 
+	proposerSlashings, attSlashings := vs.getSlashingsPQ(ctx, head)
+	sBlk.SetProposerSlashingsPQ(proposerSlashings)
+	if err := sBlk.SetAttesterSlashings(attSlashings); err != nil {
+		return nil, status.Errorf(codes.Internal, "Could not set attester slashings: %v", err)
+	}
+
 	local, err := vs.getLocalPayload(ctx, sBlk.Block(), head, parentFull)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get local payload: %v", err)

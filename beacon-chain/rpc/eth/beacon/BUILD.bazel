@@ -7,6 +7,7 @@ go_library(
         "handlers_builders.go",
         "handlers_gloas.go",
         "handlers_pool.go",
+        "handlers_slashing_pq.go",
         "handlers_pq.go",
         "handlers_state.go",
         "handlers_validator.go",

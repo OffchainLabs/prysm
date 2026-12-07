@@ -22,9 +22,10 @@ import (
 // NewPool returns an initialized attester slashing and proposer slashing pool.
 func NewPool() *Pool {
 	return &Pool{
-		pendingProposerSlashing: make([]*ethpb.ProposerSlashing, 0),
-		pendingAttesterSlashing: make([]*PendingAttesterSlashing, 0),
-		included:                make(map[primitives.ValidatorIndex]bool),
+		pendingProposerSlashing:   make([]*ethpb.ProposerSlashing, 0),
+		pendingProposerSlashingPQ: make([]*ethpb.ProposerSlashingPQ, 0),
+		pendingAttesterSlashing:   make([]*PendingAttesterSlashing, 0),
+		included:                  make(map[primitives.ValidatorIndex]bool),
 	}
 }
 

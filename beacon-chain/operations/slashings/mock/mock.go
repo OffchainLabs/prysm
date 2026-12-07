@@ -9,8 +9,9 @@ import (
 
 // PoolMock is a fake implementation of PoolManager.
 type PoolMock struct {
-	PendingAttSlashings  []ethpb.AttSlashing
-	PendingPropSlashings []*ethpb.ProposerSlashing
+	PendingAttSlashings    []ethpb.AttSlashing
+	PendingPropSlashings   []*ethpb.ProposerSlashing
+	PendingPropSlashingsPQ []*ethpb.ProposerSlashingPQ
 }
 
 // PendingAttesterSlashings --
@@ -33,6 +34,22 @@ func (m *PoolMock) InsertAttesterSlashing(_ context.Context, _ state.ReadOnlyBea
 func (m *PoolMock) InsertProposerSlashing(_ context.Context, _ state.ReadOnlyBeaconState, slashing *ethpb.ProposerSlashing) error {
 	m.PendingPropSlashings = append(m.PendingPropSlashings, slashing)
 	return nil
+}
+
+// PendingProposerSlashingsPQ returns the PQ proposer slashings inserted into the mock.
+func (m *PoolMock) PendingProposerSlashingsPQ(_ context.Context, _ state.ReadOnlyBeaconState, _ bool) []*ethpb.ProposerSlashingPQ {
+	return m.PendingPropSlashingsPQ
+}
+
+// InsertProposerSlashingPQ appends `slashing` to the PQ proposer slashings of the mock.
+func (m *PoolMock) InsertProposerSlashingPQ(_ context.Context, _ state.ReadOnlyBeaconState, slashing *ethpb.ProposerSlashingPQ) error {
+	m.PendingPropSlashingsPQ = append(m.PendingPropSlashingsPQ, slashing)
+	return nil
+}
+
+// MarkIncludedProposerSlashingPQ is not implemented by the mock.
+func (*PoolMock) MarkIncludedProposerSlashingPQ(_ *ethpb.ProposerSlashingPQ) {
+	panic("implement me") // lint:nopanic -- Test / mock code.
 }
 
 // ConvertToElectra --

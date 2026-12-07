@@ -227,9 +227,14 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 	s.spawn(func() {
 		s.subscribe(p2p.AggregateAndProofSubnetTopicFormat, s.validateAggregateAndProof, s.beaconAggregateProofSubscriber, nse)
 	})
-	s.spawn(func() {
-		s.subscribe(p2p.ExitSubnetTopicFormat, s.validateVoluntaryExit, s.voluntaryExitSubscriber, nse)
-	})
+
+	// Removed in PQ: voluntary exits are execution layer requests.
+	if nse.Epoch < params.BeaconConfig().PQForkEpoch {
+		s.spawn(func() {
+			s.subscribe(p2p.ExitSubnetTopicFormat, s.validateVoluntaryExit, s.voluntaryExitSubscriber, nse)
+		})
+	}
+
 	s.spawn(func() {
 		s.subscribe(p2p.ProposerSlashingSubnetTopicFormat, s.validateProposerSlashing, s.proposerSlashingSubscriber, nse)
 	})
@@ -247,8 +252,8 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 		})
 	})
 
-	// New gossip topic in Altair
-	if params.BeaconConfig().AltairForkEpoch <= nse.Epoch {
+	// New gossip topic in Altair, removed in PQ with the sync committees
+	if params.BeaconConfig().AltairForkEpoch <= nse.Epoch && nse.Epoch < params.BeaconConfig().PQForkEpoch {
 		s.spawn(func() {
 			s.subscribe(
 				p2p.SyncContributionAndProofSubnetTopicFormat,
@@ -287,8 +292,8 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 		}
 	}
 
-	// New gossip topic in Capella
-	if params.BeaconConfig().CapellaForkEpoch <= nse.Epoch {
+	// New gossip topic in Capella, removed in PQ where BLSToExecutionChange is disabled
+	if params.BeaconConfig().CapellaForkEpoch <= nse.Epoch && nse.Epoch < params.BeaconConfig().PQForkEpoch {
 		s.spawn(func() {
 			s.subscribe(
 				p2p.BlsToExecutionChangeSubnetTopicFormat,

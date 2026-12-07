@@ -38,9 +38,17 @@ func (s *Service) validateProposerSlashing(ctx context.Context, pid peer.ID, msg
 		return pubsub.ValidationReject, err
 	}
 
-	// PQ proposer slashings decode but have no pool yet, so they are dropped without a penalty.
-	if _, ok := m.(*ethpb.ProposerSlashingPQ); ok {
-		return pubsub.ValidationIgnore, nil
+	if slashingPQ, ok := m.(*ethpb.ProposerSlashingPQ); ok {
+		result, err := s.validateProposerSlashingPQ(ctx, slashingPQ)
+		if err != nil {
+			return result, fmt.Errorf("validate PQ proposer slashing: %w", err)
+		}
+
+		if result == pubsub.ValidationAccept {
+			msg.ValidatorData = slashingPQ // Used in downstream subscriber
+		}
+
+		return result, nil
 	}
 	slashing, ok := m.(*ethpb.ProposerSlashing)
 	if !ok {

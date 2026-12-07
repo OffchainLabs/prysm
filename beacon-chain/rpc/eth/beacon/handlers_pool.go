@@ -895,6 +895,9 @@ func (s *Server) GetProposerSlashings(w http.ResponseWriter, r *http.Request) {
 	}
 	sourceSlashings := s.SlashingsPool.PendingProposerSlashings(ctx, headState, true /* return unlimited slashings */)
 	slashings := structs.ProposerSlashingsFromConsensus(sourceSlashings)
+	for _, slashing := range s.SlashingsPool.PendingProposerSlashingsPQ(ctx, headState, true /* return unlimited slashings */) {
+		slashings = append(slashings, structs.ProposerSlashingPQFromConsensus(slashing))
+	}
 
 	httputil.WriteJson(w, &structs.GetProposerSlashingsResponse{Data: slashings})
 }
@@ -916,14 +919,18 @@ func (s *Server) SubmitProposerSlashing(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	slashing, err := req.ToConsensus()
-	if err != nil {
-		httputil.HandleError(w, "Could not convert request slashing to consensus slashing: "+err.Error(), http.StatusBadRequest)
-		return
-	}
 	headState, err := s.ChainInfoFetcher.HeadState(ctx)
 	if err != nil {
 		httputil.HandleError(w, "Could not get head state: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if headState.Version() >= version.PQ {
+		s.submitProposerSlashingPQ(ctx, w, &req, headState)
+		return
+	}
+	slashing, err := req.ToConsensus()
+	if err != nil {
+		httputil.HandleError(w, "Could not convert request slashing to consensus slashing: "+err.Error(), http.StatusBadRequest)
 		return
 	}
 	headState, err = transition.ProcessSlotsIfPossible(ctx, headState, slashing.Header_1.Header.Slot)

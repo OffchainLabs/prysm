@@ -22,6 +22,11 @@ type PoolInserter interface {
 		state state.ReadOnlyBeaconState,
 		slashing *ethpb.ProposerSlashing,
 	) error
+	InsertProposerSlashingPQ(
+		ctx context.Context,
+		state state.ReadOnlyBeaconState,
+		slashing *ethpb.ProposerSlashingPQ,
+	) error
 }
 
 // PoolManager maintains a pool of pending and recently included attester and proposer slashings.
@@ -30,8 +35,10 @@ type PoolManager interface {
 	PoolInserter
 	PendingAttesterSlashings(ctx context.Context, state state.ReadOnlyBeaconState, noLimit bool) []ethpb.AttSlashing
 	PendingProposerSlashings(ctx context.Context, state state.ReadOnlyBeaconState, noLimit bool) []*ethpb.ProposerSlashing
+	PendingProposerSlashingsPQ(ctx context.Context, state state.ReadOnlyBeaconState, noLimit bool) []*ethpb.ProposerSlashingPQ
 	MarkIncludedAttesterSlashing(as ethpb.AttSlashing)
 	MarkIncludedProposerSlashing(ps *ethpb.ProposerSlashing)
+	MarkIncludedProposerSlashingPQ(ps *ethpb.ProposerSlashingPQ)
 	ConvertToElectra()
 }
 
@@ -51,10 +58,11 @@ type PoolService struct {
 
 // Pool is a concrete implementation of PoolManager.
 type Pool struct {
-	lock                    sync.RWMutex
-	pendingProposerSlashing []*ethpb.ProposerSlashing
-	pendingAttesterSlashing []*PendingAttesterSlashing
-	included                map[primitives.ValidatorIndex]bool
+	lock                      sync.RWMutex
+	pendingProposerSlashing   []*ethpb.ProposerSlashing
+	pendingProposerSlashingPQ []*ethpb.ProposerSlashingPQ // Sorted by proposer index, at most one per proposer.
+	pendingAttesterSlashing   []*PendingAttesterSlashing
+	included                  map[primitives.ValidatorIndex]bool
 }
 
 // PendingAttesterSlashing represents an attester slashing in the operation pool.

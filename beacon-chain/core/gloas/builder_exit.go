@@ -5,10 +5,12 @@ import (
 	"context"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -78,7 +80,12 @@ func processBuilderExitRequest(s state.BeaconState, request *enginev1.BuilderExi
 		return errors.New("nil builder exit request")
 	}
 
-	idx, isBuilder := s.BuilderIndexByPubkey(bytesutil.ToBytes48(request.Pubkey))
+	pubkey := bytesutil.ToBytes48(request.Pubkey)
+	if s.Version() >= version.PQ {
+		// Spec (PQ): pubkey = XMSSPubkey(request.pubkey[16:]). The first 16 bytes are ignored, whatever they hold.
+		pubkey = stateutil.PadXMSSPubkey(pubkey[stateutil.XMSSPubkeyPrefixLength:])
+	}
+	idx, isBuilder := s.BuilderIndexByPubkey(pubkey)
 	if !isBuilder {
 		return nil
 	}

@@ -7,6 +7,7 @@ go_library(
         "log.go",
         "metrics.go",
         "pool.go",
+        "pool_pq.go",
         "service.go",
         "types.go",
     ],
@@ -42,6 +43,7 @@ go_test(
     name = "go_default_test",
     size = "small",
     srcs = [
+        "pool_pq_test.go",
         "service_attester_test.go",
         "service_new_test.go",
         "service_proposer_test.go",
@@ -61,5 +63,6 @@ go_test(
         "//testing/assert:go_default_library",
         "//testing/require:go_default_library",
         "//testing/util:go_default_library",
+        "@org_golang_google_protobuf//proto:go_default_library",
     ],
 )

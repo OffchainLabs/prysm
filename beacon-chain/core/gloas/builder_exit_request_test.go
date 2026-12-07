@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -57,4 +60,51 @@ func TestProcessBuilderExitRequest_WrongSourceAddressNoOp(t *testing.T) {
 	got, err := st.Builder(idx)
 	require.NoError(t, err)
 	require.Equal(t, params.BeaconConfig().FarFutureEpoch, got.WithdrawableEpoch)
+}
+
+func TestProcessBuilderExitRequestPQ(t *testing.T) {
+	addr := bytes.Repeat([]byte{0x44}, 20)
+	xmssPubkey := bytes.Repeat([]byte{0x77}, 32)
+
+	newState := func(t *testing.T) state.BeaconState {
+		st, err := state_native.New(&ethpb.BeaconStatePQ{
+			DepositRequestsStartIndex: params.BeaconConfig().UnsetDepositRequestsStartIndex,
+			Builders: []*ethpb.BuilderPQ{{
+				Pubkey:            xmssPubkey,
+				Version:           []byte{params.BeaconConfig().BuilderWithdrawalPrefixByte},
+				ExecutionAddress:  addr,
+				Balance:           100,
+				WithdrawableEpoch: params.BeaconConfig().FarFutureEpoch,
+			}},
+			FinalizedCheckpoint: &ethpb.Checkpoint{Epoch: 1, Root: make([]byte, 32)},
+		})
+		require.NoError(t, err)
+		return st
+	}
+	withdrawableEpoch := func(t *testing.T, st state.BeaconState) primitives.Epoch {
+		builder, err := st.Builder(0)
+		require.NoError(t, err)
+		return builder.WithdrawableEpoch
+	}
+
+	t.Run("zero prefix", func(t *testing.T) {
+		st := newState(t)
+		req := &enginev1.BuilderExitRequest{SourceAddress: addr, Pubkey: append(make([]byte, 16), xmssPubkey...)}
+		require.NoError(t, processBuilderExitRequest(st, req))
+		require.Equal(t, params.BeaconConfig().MinBuilderWithdrawabilityDelay, withdrawableEpoch(t, st))
+	})
+
+	t.Run("non-zero prefix is ignored", func(t *testing.T) {
+		st := newState(t)
+		req := &enginev1.BuilderExitRequest{SourceAddress: addr, Pubkey: append(bytes.Repeat([]byte{0xab}, 16), xmssPubkey...)}
+		require.NoError(t, processBuilderExitRequest(st, req))
+		require.Equal(t, params.BeaconConfig().MinBuilderWithdrawabilityDelay, withdrawableEpoch(t, st))
+	})
+
+	t.Run("unknown key", func(t *testing.T) {
+		st := newState(t)
+		req := &enginev1.BuilderExitRequest{SourceAddress: addr, Pubkey: append(make([]byte, 16), bytes.Repeat([]byte{0x78}, 32)...)}
+		require.NoError(t, processBuilderExitRequest(st, req))
+		require.Equal(t, params.BeaconConfig().FarFutureEpoch, withdrawableEpoch(t, st))
+	})
 }
