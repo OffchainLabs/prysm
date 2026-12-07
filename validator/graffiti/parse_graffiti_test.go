@@ -185,6 +185,31 @@ func TestParseHexGraffiti(t *testing.T) {
 			input: "hex:",
 		},
 		{
+			name:  "hex without a separator",
+			want:  "hex",
+			input: "hex",
+		},
+		{
+			name:  "uppercase hex without a separator",
+			want:  "HEX",
+			input: "HEX",
+		},
+		{
+			name:  "single byte without 0x prefix",
+			want:  "A",
+			input: "hex:41",
+		},
+		{
+			name:  "single byte with 0x prefix",
+			want:  "A",
+			input: "hex:0x41",
+		},
+		{
+			name:  "multiple bytes with 0x prefix",
+			want:  "AB",
+			input: "hex:0x4142",
+		},
+		{
 			name:  "Passing non-hex data with hex tag",
 			want:  "hex:hola mundo!",
 			input: "hex:hola mundo!",

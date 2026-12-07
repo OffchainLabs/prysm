@@ -61,16 +61,13 @@ func ParseGraffitiFile(f string) (*Graffiti, error) {
 
 // ParseHexGraffiti checks if a graffiti input is being represented in hex and converts it to ASCII if so
 func ParseHexGraffiti(rawGraffiti string) string {
-	splitGraffiti := strings.SplitN(rawGraffiti, ":", 2)
-	if strings.ToLower(splitGraffiti[0]) == hexGraffitiPrefix {
-		target := splitGraffiti[1]
+	tag, target, hasSeparator := strings.Cut(rawGraffiti, ":")
+	if hasSeparator && strings.EqualFold(tag, hexGraffitiPrefix) {
 		if target == "" {
 			log.WithField("graffiti", rawGraffiti).Debug("Blank hex tag to be interpreted as itself")
 			return rawGraffiti
 		}
-		if len(target) > 3 && target[:2] == hex0xPrefix {
-			target = target[2:]
-		}
+		target = strings.TrimPrefix(target, hex0xPrefix)
 		if target == "" {
 			log.WithField("graffiti", rawGraffiti).Debug("Nothing after 0x prefix, hex tag to be interpreted as itself")
 			return rawGraffiti
