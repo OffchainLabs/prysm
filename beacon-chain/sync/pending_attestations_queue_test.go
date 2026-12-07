@@ -462,8 +462,8 @@ func TestShouldVerifyForUnknownBlock(t *testing.T) {
 	rootB := [32]byte{'B'}
 	tests := []struct {
 		name          string
-		unknownTarget bool
 		setup         func(r *Service)
+		unknownTarget bool
 		want          bool
 	}{
 		{name: "known target", want: true},
