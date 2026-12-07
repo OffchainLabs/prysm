@@ -157,7 +157,7 @@ func TestComputeHonestFFGSupport_CurrentSlotZero(t *testing.T) {
 	}
 	target := forkchoicetypes.Checkpoint{Epoch: 0, Root: root0}
 
-	result := ComputeHonestFFGSupport(context.Background(), fc, ffg, perSlotWeigher(ffg.TotalActiveBalance), votes, nil, target, 0, zeroEquivScorer)
+	result := ComputeHonestFFGSupport(context.Background(), fc, ffg, perSlotWeigher(ffg.TotalActiveBalance), votes, nil, target, 0, nil)
 	require.Equal(t, uint64(0), result)
 }
 
@@ -195,7 +195,7 @@ func TestWillCurrentTargetBeJustified(t *testing.T) {
 		Balances:           []uint64{100, 100, 100},
 	}
 	honest := func() (uint64, uint64) {
-		return ComputeHonestFFGSupport(context.Background(), fc, ffg, perSlotWeigher(ffg.TotalActiveBalance), votes, nil, target, 2, zeroEquivScorer), ffg.TotalActiveBalance
+		return ComputeHonestFFGSupport(context.Background(), fc, ffg, perSlotWeigher(ffg.TotalActiveBalance), votes, nil, target, 2, nil), ffg.TotalActiveBalance
 	}
 	result := WillCurrentTargetBeJustified(honest)
 	require.Equal(t, true, result)
@@ -208,7 +208,7 @@ func TestWillCurrentTargetBeJustified(t *testing.T) {
 	}
 	lastSlot := spe - 1
 	honestLate := func() (uint64, uint64) {
-		return ComputeHonestFFGSupport(context.Background(), fc, ffgLate, perSlotWeigher(ffgLate.TotalActiveBalance), votes, nil, target, lastSlot, zeroEquivScorer), ffgLate.TotalActiveBalance
+		return ComputeHonestFFGSupport(context.Background(), fc, ffgLate, perSlotWeigher(ffgLate.TotalActiveBalance), votes, nil, target, lastSlot, nil), ffgLate.TotalActiveBalance
 	}
 	result = WillCurrentTargetBeJustified(honestLate)
 	require.Equal(t, false, result)
@@ -261,4 +261,55 @@ func TestNewHonestFFGSupport_UsesPulledUpHeadState(t *testing.T) {
 		require.Equal(t, 300*eth, total)
 	}
 	require.Equal(t, 1, calls)
+}
+
+// TestComputeHonestFFGSupport_EquivocationScoreUsesPulledUpHeadState tests that the
+// equivocation score reads the same balance source as the committee weight.
+//
+// Validator 1 equivocates in slot 1. It is not active in the checkpoint state,
+// but it holds 32 ETH in the pulled up head state, which is the balance source.
+func TestComputeHonestFFGSupport_EquivocationScoreUsesPulledUpHeadState(t *testing.T) {
+	root0 := [32]byte{0x10}
+	root1 := [32]byte{1}
+
+	fc := &ffgTestFC{
+		safetyTestFC: safetyTestFC{
+			testForkchoiceReader: testForkchoiceReader{
+				parents: map[[32]byte][32]byte{root1: root0},
+			},
+			slotsByRoot: map[[32]byte]primitives.Slot{root0: 0, root1: 1},
+		},
+	}
+	committees := &testCommitteeAccessor{
+		committees: map[primitives.Slot][]primitives.ValidatorIndex{
+			0: {0}, 1: {1}, 2: {2}, 3: {3},
+		},
+	}
+	tables := buildTestTables(t, committees, []primitives.Epoch{0}, 4)
+
+	checkpointBalances := []uint64{32 * eth, 0, 32 * eth, 32 * eth}
+	ffg := &FFGStateInfo{
+		TotalActiveBalance: 128 * eth,
+		Balances:           []uint64{32 * eth, 32 * eth, 32 * eth, 32 * eth},
+	}
+	equivocating := map[primitives.ValidatorIndex]bool{1: true}
+	votes := []forkchoicetypes.VoteData{
+		{Root: root1, Slot: 1},
+		{Root: root1, Slot: 1},
+		{Root: root1, Slot: 1},
+		{},
+	}
+	target := forkchoicetypes.Checkpoint{Epoch: 0, Root: root0}
+	weigh := newCommitteeWeights(ffg.Balances, ffg.SlashedBalances, tables).weigher(ffg.TotalActiveBalance)
+
+	// The checkpoint state counts no equivocation weight, which would leave the 24 ETH budget.
+	sm := NewSupportMap()
+	sm.Build(votes, checkpointBalances, nil, tables, equivocating)
+	require.Equal(t, uint64(0), sm.EquivocationScore(0, 2))
+
+	// Slots 0 to 2 weigh 96 ETH, so the adversarial budget is 24 ETH.
+	// The 32 ETH equivocation score of validator 1 consumes all of it.
+	// The target score is 64 ETH, and the remaining honest weight is 32 ETH * 75 / 100.
+	result := ComputeHonestFFGSupport(context.Background(), fc, ffg, weigh, votes, equivocating, target, 3, tables)
+	require.Equal(t, 64*eth+24*eth, result)
 }
