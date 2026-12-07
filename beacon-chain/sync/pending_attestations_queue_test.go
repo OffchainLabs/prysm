@@ -324,7 +324,8 @@ func TestProcessPendingAtts_SkipsDisconnectedSender(t *testing.T) {
 
 		r.pendingAttsLock.RLock()
 		defer r.pendingAttsLock.RUnlock()
-		require.Equal(t, false, r.pendingAttSenders[rootB][gone.PeerID()])
+		_, known := r.pendingAttSenders[rootB][gone.PeerID()]
+		require.Equal(t, false, known)
 	})
 }
 
@@ -347,8 +348,9 @@ func TestProcessPendingAtts_DownscoresSenderNotServingBlock(t *testing.T) {
 	t.Run("block not served", func(t *testing.T) {
 		r, p1, sender, rootA := setup(t)
 		senderRoots := blocksByRootRecorder(sender)
-		r.savePendingAtt(sender.PeerID(), pendingAttFor([32]byte{'B'}, 1))
-		r.savePendingAtt(sender.PeerID(), pendingAttFor([32]byte{'C'}, 1))
+		rootB, rootC := [32]byte{'B'}, [32]byte{'C'}
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 1))
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootC, 1))
 
 		require.NoError(t, r.processPendingAttsForBlock(r.ctx, rootA))
 		<-senderRoots
@@ -362,7 +364,41 @@ func TestProcessPendingAtts_DownscoresSenderNotServingBlock(t *testing.T) {
 		// The sender is no longer asked for the blocks it did not serve.
 		r.pendingAttsLock.RLock()
 		defer r.pendingAttsLock.RUnlock()
-		require.Equal(t, 0, len(r.pendingAttSenders))
+		require.DeepEqual(t, map[peer.ID]bool{sender.PeerID(): false}, r.pendingAttSenders[rootB])
+		require.DeepEqual(t, map[peer.ID]bool{sender.PeerID(): false}, r.pendingAttSenders[rootC])
+	})
+
+	t.Run("failing sender is not asked again for the same root", func(t *testing.T) {
+		r, p1, sender, rootA := setup(t)
+		senderRoots := blocksByRootRecorder(sender)
+		rootB := [32]byte{'B'}
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 1))
+		r.requestBlockForPendingAtt(sender.PeerID(), rootB, true)
+		<-senderRoots
+		waitRequestDone(t, r)
+
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 2))
+		r.requestBlockForPendingAtt(sender.PeerID(), rootB, true)
+		require.NoError(t, r.processPendingAttsForBlock(r.ctx, rootA))
+		select {
+		case got := <-senderRoots:
+			t.Fatalf("block %#x was requested again from the sender that did not serve it", got)
+		case <-time.After(200 * time.Millisecond):
+		}
+
+		count, err := p1.Peers().Scorers().BadResponsesScorer().Count(sender.PeerID())
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+
+		rootC := [32]byte{'C'}
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootC, 1))
+		r.requestBlockForPendingAtt(sender.PeerID(), rootC, true)
+		select {
+		case got := <-senderRoots:
+			require.Equal(t, rootC, got)
+		case <-time.After(5 * time.Second):
+			t.Fatal("another root was not requested from the sender")
+		}
 	})
 
 	t.Run("other sender asked next", func(t *testing.T) {

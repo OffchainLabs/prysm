@@ -86,13 +86,13 @@ func (s *Service) processPendingAttsForBlock(ctx context.Context, bRoot [32]byte
 		}
 
 		available := make([]peer.ID, 0, len(senders))
-		for sender := range senders {
+		for sender, eligible := range senders {
 			if s.cfg.p2p.Host().Network().Connectedness(sender) != network.Connected {
 				delete(senders, sender)
 				continue
 			}
 
-			if !s.pendingAttRequestPeers[sender] && uint64(len(requests[sender])) < maxRoots {
+			if eligible && !s.pendingAttRequestPeers[sender] && uint64(len(requests[sender])) < maxRoots {
 				available = append(available, sender)
 			}
 		}
@@ -151,7 +151,7 @@ func (s *Service) requestBlockForPendingAtt(pid peer.ID, root [32]byte, verified
 	if verified {
 		s.pendingAttVerifiedRoots[root] = true
 	}
-	if !s.pendingAttVerifiedRoots[root] || s.pendingAttRequestedRoots[root] || s.pendingAttRequestPeers[pid] {
+	if !s.pendingAttVerifiedRoots[root] || s.pendingAttRequestedRoots[root] || s.pendingAttRequestPeers[pid] || !s.pendingAttSenders[root][pid] {
 		return
 	}
 	if s.pendingAttBlockIncoming(root) {
@@ -196,9 +196,8 @@ func (s *Service) requestPendingAttBlocks(pid peer.ID, roots [][32]byte) {
 
 		for _, root := range missing {
 			delete(s.pendingAttRequestedRoots, root)
-			delete(s.pendingAttSenders[root], pid)
-			if len(s.pendingAttSenders[root]) == 0 {
-				delete(s.pendingAttSenders, root)
+			if senders := s.pendingAttSenders[root]; senders != nil {
+				senders[pid] = false
 			}
 		}
 		s.pendingAttsLock.Unlock()
@@ -563,7 +562,9 @@ func (s *Service) savePending(root [32]byte, pid peer.ID, pending any, isEqual f
 	if s.pendingAttSenders[root] == nil {
 		s.pendingAttSenders[root] = make(map[peer.ID]bool)
 	}
-	s.pendingAttSenders[root][pid] = true
+	if _, known := s.pendingAttSenders[root][pid]; !known {
+		s.pendingAttSenders[root][pid] = true
+	}
 }
 
 // pendingAggregatesAreEqual checks if two pending aggregate attestations are equal.
