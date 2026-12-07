@@ -4,6 +4,50 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog, and this project adheres to Semantic Versioning.
 
+## [v7.4.0](https://github.com/OffchainLabs/prysm/compare/v7.3.3...v7.4.0) - 2026-12-07
+
+Hoodi operators running v7.3.3 must update now. This release is mandatory for all Hoodi beacon nodes and validator clients. It must be running before Gloas (Glamsterdam) activates at epoch 143616 (2026-12-15 19:12:24 UTC). v7.3.3 schedules the fork at the correct epoch but uses the earlier upgrade logic. This release applies the updated consensus spec. Hoodi operators must also run an execution client release that schedules Amsterdam on Hoodi at the same time.
+
+For other networks this is a small maintenance release with bug fixes for block production, the sync committee cache, the slasher, the rewards APIs, the light client server and the validator client's Web3Signer and keymanager handling.
+
+The non-standard Beacon API endpoint `/prysm/v1/beacon/blobs`, deprecated since Fulu, is removed. If your tooling calls it, switch to the standard blobs endpoint before updating.
+
+Release highlights:
+
+- Gloas fork upgrade follows the latest spec: builders are onboarded only from deposits with builder withdrawal credentials, and the fork slot's payload availability is unset. [[PR]](https://github.com/OffchainLabs/prysm/pull/18000)
+- Block production no longer deletes attestations from the pool when they could still be included in a later block. [[PR]](https://github.com/OffchainLabs/prysm/pull/17825)
+- The sync committee cache no longer overwrites entries for consecutive sync committee periods across skipped slots. [[PR]](https://github.com/OffchainLabs/prysm/pull/17835)
+- Validator client: the web UI login URL with its auth token is no longer written to the logs ([[PR]](https://github.com/OffchainLabs/prysm/pull/17831)), Web3Signer sign requests for keys outside the client's key set are refused ([[PR]](https://github.com/OffchainLabs/prysm/pull/17951)), and the keymanager API refuses the zero fee recipient address ([[PR]](https://github.com/OffchainLabs/prysm/pull/17984)).
+- Slasher surround slashings are no longer rejected by the slashing pool. [[PR]](https://github.com/OffchainLabs/prysm/pull/17950)
+- Rewards API fixes for attestation rewards, block rewards and the sync aggregate proposer reward. See the Fixed section below.
+- The deprecated `/prysm/v1/beacon/blobs` endpoint is removed. [[PR]](https://github.com/OffchainLabs/prysm/pull/17948)
+
+### Changed
+
+- Gloas fork onboards builders only from deposits with builder withdrawal credentials and unsets the fork slot payload availability. [[PR]](https://github.com/OffchainLabs/prysm/pull/18000)
+- Read only the effective balance in `BaseRewardWithTotalBalance`, instead of building a full read-only validator. [[PR]](https://github.com/OffchainLabs/prysm/pull/17914)
+
+### Removed
+
+- Remove the `/prysm/v1/beacon/blobs` endpoint, deprecated since Fulu. [[PR]](https://github.com/OffchainLabs/prysm/pull/17948)
+- Rolled back the FOCIL (EIP-7805) types and config from [#17741](https://github.com/OffchainLabs/prysm/pull/17741). [[PR]](https://github.com/OffchainLabs/prysm/pull/17993)
+
+### Fixed
+
+- Block production no longer deletes attestations from the pool when they could still be included in a later block, or when the requested slot is ahead of the clock. Found by the Anthropic OSS scanner. [[PR]](https://github.com/OffchainLabs/prysm/pull/17825)
+- Key the sync committee cache by the state's slot instead of the latest block header's slot, so entries for consecutive sync committee periods no longer overwrite each other when the header does not change across skipped slots. Discovered by Anthropic's OSS Scanner. [[PR]](https://github.com/OffchainLabs/prysm/pull/17835)
+- The validator web UI login URL, which contains the auth token, is now printed to the console instead of being written to the logs, so it no longer reaches the log files or the log stream endpoint. Discovered by Anthropic's OSS Scanner. [[PR]](https://github.com/OffchainLabs/prysm/pull/17831)
+- Refuse Web3Signer sign requests for public keys outside the validator client's key set. [[PR]](https://github.com/OffchainLabs/prysm/pull/17951)
+- Keymanager API: `POST /eth/v1/validator/{pubkey}/feerecipient` refuses the zero fee recipient address with 400. [[PR]](https://github.com/OffchainLabs/prysm/pull/17984)
+- Put the surrounding attestation first in slasher surround slashings, so the slashing pool no longer rejects them as not slashable. [[PR]](https://github.com/OffchainLabs/prysm/pull/17950)
+- Return an explicit error when an API client's GET response exceeds its configured maximum body size instead of silently returning a truncated body. [[PR]](https://github.com/OffchainLabs/prysm/pull/17900)
+- Stop the blob storage cache from mixing epochs under one block root. [[PR]](https://github.com/OffchainLabs/prysm/pull/17948)
+- Attestation rewards API: apply justification, finalization and inactivity score updates before computing the rewards, as epoch processing does. [[PR]](https://github.com/OffchainLabs/prysm/pull/17966)
+- Block rewards API: process proposer slashings before attester slashings, so a validator covered by both is rewarded once. [[PR]](https://github.com/OffchainLabs/prysm/pull/17965)
+- Credit the sync aggregate proposer reward seat by seat, as in `process_sync_aggregate`, so the penalty of a proposer that misses its own seat saturates at the right balance. [[PR]](https://github.com/OffchainLabs/prysm/pull/17964)
+- Keep light client updates cached for retry when migration to cold storage fails. [[PR]](https://github.com/OffchainLabs/prysm/pull/17883)
+- Light client server: consider an update for the best update of a period only when its signature slot is in the period of its attested header. [[PR]](https://github.com/OffchainLabs/prysm/pull/17963)
+
 ## [v7.3.3](https://github.com/OffchainLabs/prysm/compare/v7.3.2...v7.3.3) - 2026-12-03
 
 This release schedules the Gloas (Glamsterdam) fork on Hoodi at epoch 143616 (2026-12-15 19:12:24 UTC). **It is a mandatory update for all Hoodi beacon nodes and validator clients, and must be running before the fork.** Hoodi operators also need an execution client release that schedules Amsterdam on Hoodi at the same time. There are no fork scheduling changes for mainnet or Sepolia.
