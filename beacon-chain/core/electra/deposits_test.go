@@ -728,6 +728,7 @@ func TestProcessPendingDeposits_EIP8365(t *testing.T) {
 	blsCreds[0] = params.BeaconConfig().BLSWithdrawalPrefixByte
 	execCreds[0] = params.BeaconConfig().ETH1AddressWithdrawalPrefixByte
 	minActivationBalance := params.BeaconConfig().MinActivationBalance
+	smallAmount := params.BeaconConfig().EffectiveBalanceIncrement
 
 	process := func(t *testing.T, st state.BeaconState, deps ...*eth.PendingDeposit) {
 		require.NoError(t, st.SetPendingDeposits(deps))
@@ -769,5 +770,31 @@ func TestProcessPendingDeposits_EIP8365(t *testing.T) {
 		b, err := st.BalanceAtIndex(0)
 		require.NoError(t, err)
 		require.Equal(t, minActivationBalance+topUpAmount, b)
+	})
+
+	t.Run("invalid signature in the batch falls back to individual verification", func(t *testing.T) {
+		st := hezeStateWithActiveBalanceETH(t, 0)
+		validKey, err := bls.RandKey()
+		require.NoError(t, err)
+		invalidSigKey, err := bls.RandKey()
+		require.NoError(t, err)
+		blsKey, err := bls.RandKey()
+		require.NoError(t, err)
+		// An invalid signature on a deposit with execution credentials fails the batch verification.
+		invalidSigDep := stateTesting.GeneratePendingDeposit(t, invalidSigKey, smallAmount, execCreds, 0)
+		invalidSigDep.Signature = make([]byte, fieldparams.BLSSignatureLength)
+		process(t, st,
+			stateTesting.GeneratePendingDeposit(t, validKey, minActivationBalance, execCreds, 0),
+			invalidSigDep,
+			stateTesting.GeneratePendingDeposit(t, blsKey, smallAmount, blsCreds, 0),
+			stateTesting.GeneratePendingDeposit(t, validKey, smallAmount, blsCreds, 0),
+		)
+		// Only the deposit with execution credentials and a valid signature creates a validator.
+		require.Equal(t, 1, len(st.Validators()))
+		require.DeepEqual(t, validKey.PublicKey().Marshal(), st.Validators()[0].PublicKey)
+		// The last deposit has BLS credentials, and tops up the validator created by the first one.
+		b, err := st.BalanceAtIndex(0)
+		require.NoError(t, err)
+		require.Equal(t, minActivationBalance+smallAmount, b)
 	})
 }
