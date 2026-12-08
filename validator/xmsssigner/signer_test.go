@@ -1,38 +1,39 @@
 package xmsssigner
 
 import (
+	"encoding/binary"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
-	leanxmss "github.com/nalepae/go-leanxmss"
+	leanpq "leanvm.org/go"
 )
 
 // fakeKey is a private key recording the leaves it signs at, without computing real signatures.
 type fakeKey struct {
-	pubkey leanxmss.PublicKey
+	pubkey [signingprotection.PubkeyLength]byte
 	leaves []uint32
 }
 
-func newFakeKey(t *testing.T, b byte) *fakeKey {
-	encoded := [signingprotection.PubkeyLength]byte{b}
-	pubkey, err := leanxmss.PublicKeyFromBytes(encoded[:])
-	require.NoError(t, err)
-
-	return &fakeKey{pubkey: pubkey}
+// newFakeKey returns a fake key whose public key starts with `b`.
+func newFakeKey(_ *testing.T, b byte) *fakeKey {
+	return &fakeKey{pubkey: [signingprotection.PubkeyLength]byte{b}}
 }
 
-func (k *fakeKey) PublicKey() leanxmss.PublicKey {
-	return k.pubkey
+// PublicKey returns the public key of the fake key.
+func (k *fakeKey) PublicKey() ([signingprotection.PubkeyLength]byte, error) {
+	return k.pubkey, nil
 }
 
-func (k *fakeKey) Sign(leafIndex uint32, _ [32]byte) (*leanxmss.Signature, error) {
+// Sign records `leafIndex` and returns an empty signature.
+func (k *fakeKey) Sign(_ [32]byte, leafIndex uint32) (leanpq.XmssSignature, error) {
 	k.leaves = append(k.leaves, leafIndex)
-	return &leanxmss.Signature{}, nil
+	return leanpq.XmssSignature{}, nil
 }
 
+// pubkeyArray returns the public key of the fake key.
 func (k *fakeKey) pubkeyArray() [signingprotection.PubkeyLength]byte {
-	return [signingprotection.PubkeyLength]byte(k.pubkey.Bytes())
+	return k.pubkey
 }
 
 func newSigner(t *testing.T, keys ...PrivateKey) (*Signer, *signingprotection.Store) {
@@ -262,10 +263,13 @@ func TestSignReserved(t *testing.T) {
 }
 
 func TestRealKey(t *testing.T) {
-	key := leanxmss.NewKeyFromSeed([32]byte{0x01})
+	key, err := leanpq.XmssSecretKeyFromSeed([32]byte{0x01})
+	require.NoError(t, err)
+	defer key.Close()
+
 	signer, _ := newSigner(t, key)
 
-	pubkey, err := pubkeyArray(key.PublicKey())
+	pubkey, err := key.PublicKey()
 	require.NoError(t, err)
 
 	signingRoot := [32]byte{0x02}
@@ -274,6 +278,6 @@ func TestRealKey(t *testing.T) {
 
 	leafIndex, err := SlotLeafIndex(38450, signingprotection.Block)
 	require.NoError(t, err)
-	require.Equal(t, leafIndex, signature.LeafIndex())
-	require.Equal(t, true, leanxmss.Verify(key.PublicKey(), leafIndex, signingRoot, signature))
+	require.Equal(t, leafIndex, binary.LittleEndian.Uint32(signature[:4]))
+	require.NoError(t, leanpq.XmssVerify(pubkey, signingRoot, signature))
 }

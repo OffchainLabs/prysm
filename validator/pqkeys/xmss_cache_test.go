@@ -16,7 +16,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	leanxmss "github.com/nalepae/go-leanxmss"
+	leanpq "leanvm.org/go"
 )
 
 // The BLS secret key of the devnet-0 mnemonic's key 0, as in Lighthouse's xmss_cache tests, and its record in the
@@ -54,10 +54,38 @@ func devnetZeroPubkeys(_ context.Context, count int) ([][fieldparams.XMSSPubkeyL
 	return pubkeys[:min(count, len(pubkeys))], nil
 }
 
+// xmssPubkeyBytes returns the public key of `key`.
+func xmssPubkeyBytes(t *testing.T, key *leanpq.XmssSecretKey) []byte {
+	pubkey, err := key.PublicKey()
+	require.NoError(t, err)
+
+	return pubkey[:]
+}
+
+// treeCache returns the tree cache of `key`.
+func treeCache(t *testing.T, key *leanpq.XmssSecretKey) []byte {
+	trees, err := key.CacheBytes()
+	require.NoError(t, err)
+
+	return trees
+}
+
+func TestSeedPublicParam(t *testing.T) {
+	for _, seed := range [][32]byte{{}, {0x01}, {0xff, 0x42}} {
+		key, err := leanpq.XmssSecretKeyFromSeed(seed)
+		require.NoError(t, err)
+
+		pubkey, err := key.PublicKey()
+		key.Close()
+		require.NoError(t, err)
+		require.Equal(t, [xmssPublicParamSize]byte(pubkey[xmssPubkeySize-xmssPublicParamSize:]), seedPublicParam(seed))
+	}
+}
+
 func TestIndexPublishedKeys(t *testing.T) {
 	secretKey, _ := devnetZero(t)
 	param := [xmssPublicParamSize]byte(hexutil.MustDecode(devnetZeroPubkey)[xmssPubkeySize-xmssPublicParamSize:])
-	require.Equal(t, param, leanxmss.SeedPublicParam(xmssSeed(secretKey.Marshal())))
+	require.Equal(t, param, seedPublicParam(xmssSeed(secretKey.Marshal())))
 
 	zero := [fieldparams.XMSSPubkeyLength]byte(hexutil.MustDecode(devnetZeroPubkey))
 	other := zero
@@ -67,7 +95,7 @@ func TestIndexPublishedKeys(t *testing.T) {
 		keys := indexPublishedKeys([][fieldparams.XMSSPubkeyLength]byte{{}, zero})
 		require.Equal(t, 2, len(keys))
 		require.Equal(t, uint32(1), keys[param].index)
-		require.DeepEqual(t, zero[:], keys[param].pubkey.Bytes())
+		require.Equal(t, zero, keys[param].pubkey)
 	})
 
 	t.Run("leaves out shared public parameters", func(t *testing.T) {
@@ -190,7 +218,7 @@ func TestXMSSLoader(t *testing.T) {
 		keys, err := loader.DeriveAll(t.Context(), []bls.SecretKey{secretKey, secretKey})
 		require.NoError(t, err)
 		require.Equal(t, 1, len(keys))
-		require.DeepEqual(t, hexutil.MustDecode(devnetZeroPubkey), keys[blsKey].XMSS.PublicKey().Bytes())
+		require.DeepEqual(t, hexutil.MustDecode(devnetZeroPubkey), xmssPubkeyBytes(t, keys[blsKey].XMSS))
 
 		return keys[blsKey]
 	}
@@ -200,7 +228,7 @@ func TestXMSSLoader(t *testing.T) {
 
 	// From the published tree cache, which holds bottom trees 0 and 24,576: no tree to build.
 	keys := derive(t, NewXMSSLoader(dir, source, devnetZeroPubkeys))
-	require.DeepEqual(t, record, keys.XMSS.TreeCache())
+	require.DeepEqual(t, record, treeCache(t, keys.XMSS))
 	require.NoError(t, keys.PersistXMSS())
 
 	content, err := os.ReadFile(cachePath)
@@ -216,7 +244,7 @@ func TestXMSSLoader(t *testing.T) {
 
 	// From disk, without the published tree cache.
 	keys = derive(t, NewXMSSLoader(dir, nil, nil))
-	require.DeepEqual(t, record, keys.XMSS.TreeCache())
+	require.DeepEqual(t, record, treeCache(t, keys.XMSS))
 
 	// Another seed cannot authenticate the tree cache on disk.
 	other := NewXMSSLoader(dir, nil, nil).newDiskCache(blsKey, [32]byte{1})
@@ -228,7 +256,7 @@ func TestXMSSLoader(t *testing.T) {
 	tampered[len(xmssCacheMagic)+xmssPubkeySize+10] ^= 1
 	require.NoError(t, os.WriteFile(cachePath, tampered, 0o600))
 	keys = derive(t, NewXMSSLoader(dir, source, devnetZeroPubkeys))
-	require.DeepEqual(t, record, keys.XMSS.TreeCache())
+	require.DeepEqual(t, record, treeCache(t, keys.XMSS))
 
 	// A published record that does not match the key falls back to building it, without bottom trees.
 	require.NoError(t, os.Remove(cachePath))
@@ -237,7 +265,7 @@ func TestXMSSLoader(t *testing.T) {
 	wrongSource, err := NewXMSSCacheSource(writeXMSSCache(t, wrong, 0))
 	require.NoError(t, err)
 	keys = derive(t, NewXMSSLoader(dir, wrongSource, devnetZeroPubkeys))
-	require.DeepEqual(t, record[:treeCacheTopSize], keys.XMSS.TreeCache())
+	require.DeepEqual(t, record[:treeCacheTopSize], treeCache(t, keys.XMSS))
 
 	// A registry that cannot be listed falls back to building the key, and is listed again on the next load.
 	calls := 0
@@ -248,7 +276,7 @@ func TestXMSSLoader(t *testing.T) {
 
 	loader := NewXMSSLoader(dir, source, failing)
 	keys = derive(t, loader)
-	require.DeepEqual(t, record[:treeCacheTopSize], keys.XMSS.TreeCache())
+	require.DeepEqual(t, record[:treeCacheTopSize], treeCache(t, keys.XMSS))
 
 	derive(t, loader)
 	require.Equal(t, 2, calls)
@@ -262,7 +290,7 @@ func TestXMSSLoader(t *testing.T) {
 
 	loader = NewXMSSLoader(dir, source, counting)
 	keys = derive(t, loader)
-	require.DeepEqual(t, record, keys.XMSS.TreeCache())
+	require.DeepEqual(t, record, treeCache(t, keys.XMSS))
 	require.NoError(t, keys.PersistXMSS())
 
 	derive(t, loader)

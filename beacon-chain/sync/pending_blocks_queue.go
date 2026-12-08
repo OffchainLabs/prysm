@@ -18,6 +18,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/encoding/ssz/equality"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	prysmTrace "github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -236,11 +237,12 @@ var errNoPeersForPending = errors.New("no suitable peers to process pending bloc
 // processAndBroadcastBlock validates, processes, and broadcasts a block.
 // Part of the function is to request missing sidecars from peers if the block contains kzg commitments.
 func (s *Service) processAndBroadcastBlock(ctx context.Context, b interfaces.ReadOnlySignedBeaconBlock, blkRoot [fieldparams.RootLength]byte) error {
-	if err := s.processBlock(ctx, b, blkRoot); err != nil {
+	retry := cltel.Retry(cltel.Block(b.Block().Slot(), b.Block().ProposerIndex(), blkRoot))
+	if err := s.processBlock(cltel.WithAttempt(ctx, retry), b, blkRoot); err != nil {
 		return errors.Wrap(err, "process block")
 	}
 
-	if err := s.receiveAndBroadCastBlock(ctx, b, blkRoot, b.Block().Slot()); err != nil {
+	if err := s.receiveAndBroadCastBlock(retry.Linked(ctx), b, blkRoot, b.Block().Slot()); err != nil {
 		return errors.Wrap(err, "receive and broadcast block")
 	}
 
@@ -250,7 +252,11 @@ func (s *Service) processAndBroadcastBlock(ctx context.Context, b interfaces.Rea
 func (s *Service) processBlock(ctx context.Context, b interfaces.ReadOnlySignedBeaconBlock, blkRoot [fieldparams.RootLength]byte) error {
 	blockSlot := b.Block().Slot()
 
-	if err := s.validateBeaconBlock(ctx, b, blkRoot); err != nil {
+	retry := cltel.AttemptFrom(ctx)
+	retry.Validating(cltel.Block(b.Block().Slot(), b.Block().ProposerIndex(), blkRoot))
+	err := s.validateBeaconBlock(ctx, b, blkRoot)
+	retry.End(s.clBlockRetryOutcome(err, blkRoot), ctx.Err())
+	if err != nil {
 		if !errors.Is(err, ErrOptimisticParent) {
 			log.WithError(err).WithField("slot", blockSlot).Debug("Could not validate block")
 			return err
@@ -312,7 +318,7 @@ func (s *Service) receiveAndBroadCastBlock(ctx context.Context, b interfaces.Rea
 
 	// Use the block's own fork digest: a pending block resolved after a fork transition
 	// must not go out on the current fork's topic, where peers cannot decode it.
-	if err := s.cfg.p2p.BroadcastForEpoch(ctx, pb, slots.ToEpoch(blockSlot)); err != nil {
+	if err := s.cfg.p2p.BroadcastForEpoch(cltel.Republished(ctx, cltel.Block(b.Block().Slot(), b.Block().ProposerIndex(), blkRoot)), pb, slots.ToEpoch(blockSlot)); err != nil {
 		log.WithError(err).Debug("Could not broadcast block")
 		return err
 	}
@@ -646,6 +652,7 @@ func (s *Service) clearPendingSlots() {
 	defer s.pendingQueueLock.Unlock()
 	s.slotToPendingBlocks.Flush()
 	s.seenPendingBlocks = make(map[[32]byte]bool)
+	cltel.ReleasedAll(cltel.KindBlock)
 }
 
 // Delete block from the list from the pending queue using the slot as key.
@@ -678,6 +685,7 @@ func (s *Service) deleteBlockFromPendingQueue(slot primitives.Slot, b interfaces
 		}
 		newBlks = append(newBlks, blk)
 	}
+	cltel.Released(cltel.Block(slot, b.Block().ProposerIndex(), r))
 	if len(newBlks) == 0 {
 		s.slotToPendingBlocks.Delete(slotToCacheKey(slot))
 		delete(s.seenPendingBlocks, r)

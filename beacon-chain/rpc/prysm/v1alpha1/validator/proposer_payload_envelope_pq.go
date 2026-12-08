@@ -10,6 +10,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/pkg/errors"
@@ -50,6 +51,9 @@ func (vs *Server) storeExecutionPayloadEnvelopePQ(sBlk interfaces.SignedBeaconBl
 		BuilderIndex:          params.BeaconConfig().BuilderIndexSelfBuild,
 		BeaconBlockRoot:       blockRoot[:],
 		ParentBeaconBlockRoot: parentRoot[:],
+	}
+	if payload := vs.pqEnvelopes.envelope.Payload; payload != nil {
+		cltel.Built(cltel.Object{Kind: cltel.KindEnvelope, Slot: uint64(sBlk.Block().Slot()), BuilderIndex: uint64(params.BeaconConfig().BuilderIndexSelfBuild), Root: blockRoot, BlockHash: bytesutil.ToBytes32(payload.BlockHash)})
 	}
 	return nil
 }
@@ -119,7 +123,8 @@ func (vs *Server) PublishExecutionPayloadEnvelopeContentsPQ(ctx context.Context,
 			log.WithError(err).Error("Failed to broadcast PQ data column sidecars")
 		}
 	}
-	if err := vs.P2P.Broadcast(ctx, req); err != nil {
+	object := cltel.Object{Kind: cltel.KindEnvelope, Slot: uint64(req.Message.Payload.SlotNumber), BuilderIndex: uint64(req.Message.BuilderIndex), Root: bytesutil.ToBytes32(req.Message.BeaconBlockRoot), BlockHash: bytesutil.ToBytes32(req.Message.Payload.BlockHash)}
+	if err := vs.P2P.Broadcast(cltel.Submitted(ctx, object), req); err != nil {
 		return status.Errorf(codes.Internal, "Could not broadcast envelope: %v", err)
 	}
 	// The DA check on import needs the columns first.
@@ -128,7 +133,7 @@ func (vs *Server) PublishExecutionPayloadEnvelopeContentsPQ(ctx context.Context,
 			return status.Errorf(codes.Internal, "Could not import data columns: %v", err)
 		}
 	}
-	if err := vs.ExecutionPayloadEnvelopeReceiver.ReceiveExecutionPayloadEnvelope(ctx, signed); err != nil {
+	if err := vs.ExecutionPayloadEnvelopeReceiver.ReceiveExecutionPayloadEnvelope(cltel.Local(ctx), signed); err != nil {
 		return status.Errorf(codes.Internal, "Could not import envelope: %v", err)
 	}
 	return nil

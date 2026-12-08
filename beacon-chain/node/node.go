@@ -398,6 +398,11 @@ func startBaseServices(cliCtx *cli.Context, beacon *BeaconNode, depositAddress s
 }
 
 func registerServices(cliCtx *cli.Context, beacon *BeaconNode, synchronizer *startup.ClockSynchronizer, bfs *backfill.Store) error {
+	// Services stop in reverse order, so this one is registered before those that emit events and drains after them.
+	if err := beacon.registerTelemetryService(); err != nil {
+		return errors.Wrap(err, "could not register telemetry events service")
+	}
+
 	log.Debugln("Registering P2P Service")
 	if err := beacon.registerP2P(cliCtx); err != nil {
 		return errors.Wrap(err, "could not register P2P service")

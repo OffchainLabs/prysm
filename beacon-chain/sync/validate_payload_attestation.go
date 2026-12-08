@@ -7,6 +7,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	payloadattestation "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attestation"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	prysmTime "github.com/OffchainLabs/prysm/v7/time"
@@ -47,6 +48,7 @@ func (s *Service) validatePayloadAttestation(ctx context.Context, pid peer.ID, m
 		}
 		att = payloadAttestationStandIn(pqMsg)
 	}
+	cltel.VoteReceived(ctx, cltel.PTCVote(m))
 	pa, err := payloadattestation.NewReadOnly(att)
 	if err != nil {
 		return pubsub.ValidationIgnore, err

@@ -7,6 +7,7 @@ import (
 	payloadattestation "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attestation"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 )
@@ -101,7 +102,7 @@ func (s *Service) processPendingPayloadAttestation(ctx context.Context, root [32
 			log.WithError(err).Debug("Could not process pending payload attestation")
 			continue
 		}
-		if err := s.cfg.p2p.Broadcast(ctx, att); err != nil {
+		if err := s.cfg.p2p.Broadcast(cltel.VoteHandoff(ctx, cltel.PTCVote(att), true), att); err != nil {
 			log.WithError(err).Warn("Could not broadcast pending payload attestation")
 		}
 	}

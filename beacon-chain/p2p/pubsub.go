@@ -10,6 +10,8 @@ import (
 	p2ptypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/cmd/beacon-chain/flags"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	pbrpc "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	pubsubpb "github.com/libp2p/go-libp2p-pubsub/pb"
@@ -87,8 +89,15 @@ func (s *Service) PublishToTopic(ctx context.Context, topic string, data []byte,
 
 	// Wait for at least 1 peer to be available to receive the published message.
 	for {
-		if len(topicHandle.ListPeers()) > 0 || flags.Get().MinimumSyncPeers == 0 {
-			return topicHandle.Publish(ctx, data, opts...)
+		if peers := len(topicHandle.ListPeers()); peers > 0 || flags.Get().MinimumSyncPeers == 0 {
+			publish := pqtel.PublishFrom(ctx)
+			publish.Before(topic, data, peers)
+			publication := cltel.PublicationFrom(ctx)
+			publication.Before(topic, data)
+			err := topicHandle.Publish(ctx, data, opts...)
+			publication.After()
+			publish.After(err)
+			return err
 		}
 		select {
 		case <-ctx.Done():

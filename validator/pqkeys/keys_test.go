@@ -24,7 +24,7 @@ func vectorKey(t *testing.T) bls.SecretKey {
 }
 
 func requireVectorKeys(t *testing.T, keys *Keys) {
-	require.DeepEqual(t, hexutil.MustDecode(vectorXMSSPubkey), keys.XMSS.PublicKey().Bytes())
+	require.DeepEqual(t, hexutil.MustDecode(vectorXMSSPubkey), xmssPubkeyBytes(t, keys.XMSS))
 }
 
 func TestDerive(t *testing.T) {

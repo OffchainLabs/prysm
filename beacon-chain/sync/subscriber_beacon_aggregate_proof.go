@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/config/features"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"google.golang.org/protobuf/proto"
 )
@@ -25,7 +26,9 @@ func (s *Service) beaconAggregateProofSubscriber(_ context.Context, msg proto.Me
 	}
 
 	if signedPQ, ok := a.(*ethpb.SignedAggregateAttestationAndProofPQ); ok {
-		_, err := s.cfg.pqAttPool.SaveAggregate(signedPQ.Message.Aggregate, signedPQ.Message.Proof)
+		attempt := pqtel.Held(signedPQ)
+		inserted, err := s.cfg.pqAttPool.SaveAggregateFrom(signedPQ.Message.Aggregate, signedPQ.Message.Proof, attempt.Origin())
+		attempt.Pooled(inserted, err)
 		return err
 	}
 

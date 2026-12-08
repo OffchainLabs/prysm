@@ -362,9 +362,9 @@ var (
 			"WARNING: This flag should be used only if you have a clear understanding that community has decided to override the terminal block hash activation epoch. " +
 			"Incorrect usage will result in your node experience consensus failure.",
 	}
-	PQProverSocket = &cli.StringFlag{
-		Name:  "pq-prover-socket",
-		Usage: "Unix socket of the leanVM sidecar that builds and verifies attestation proofs on a PQ network. Without it the spec reference proofs are used, which only work if every client on the network does the same.",
+	PQProverThreads = &cli.IntFlag{
+		Name:  "pq-prover-threads",
+		Usage: "Threads of the leanVM prover that builds attestation proofs on a PQ network. Zero means one per physical core.",
 	}
 	PQMeasurement = &cli.BoolFlag{
 		Name:  "pq-measurement",
@@ -373,6 +373,20 @@ var (
 	PQTimingOutput = &cli.StringFlag{
 		Name:  "pq-timing-output",
 		Usage: "Directory for local PQ timing events, one folder per run. With --pq-measurement it defaults to pq-timing under the data directory.",
+	}
+	TelemetryEvents = &cli.StringFlag{
+		Name: "telemetry-events",
+		Usage: "Comma-separated measurement event families to export as OpenTelemetry log records, without spaces. pq, cl, cl-ptc and cl-attestation are defined. " +
+			"The exporter is configured with the standard OTEL_EXPORTER_OTLP_LOGS_* variables, over grpc by default or http/protobuf, " +
+			"and OTEL_RESOURCE_ATTRIBUTES must set eth.node.id.",
+	}
+	TelemetryPTCSlots = &cli.StringFlag{
+		Name:  "telemetry-ptc-slots",
+		Usage: "Comma-separated zero-based slot positions in the epoch whose PTC votes the cl-ptc telemetry profile measures, for example 6,10,18,26. Every slot is measured when the flag is not set. Needs cl-ptc in --telemetry-events.",
+	}
+	TelemetryAttestationSlots = &cli.StringFlag{
+		Name:  "telemetry-attestation-slots",
+		Usage: "Comma-separated zero-based slot positions in the epoch whose individual attestations the cl-attestation telemetry profile measures, for example 4,8,16,24. Every slot is measured when the flag is not set. Needs cl-attestation in --telemetry-events.",
 	}
 	// SlasherDirFlag defines a path on disk where the slasher database is stored.
 	SlasherDirFlag = &cli.StringFlag{

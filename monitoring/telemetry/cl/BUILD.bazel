@@ -1,0 +1,41 @@
+load("@prysm//tools/go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "go_default_library",
+    srcs = [
+        "publication.go",
+        "receipt.go",
+        "recorder.go",
+        "stage.go",
+        "subscription.go",
+        "vote.go",
+    ],
+    importpath = "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//consensus-types/interfaces:go_default_library",
+        "//consensus-types/primitives:go_default_library",
+        "//encoding/bytesutil:go_default_library",
+        "//monitoring/telemetry:go_default_library",
+        "//proto/prysm/v1alpha1:go_default_library",
+        "@io_opentelemetry_go_otel_log//:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["vote_test.go"],
+    embed = [":go_default_library"],
+    deps = [
+        "//config/fieldparams:go_default_library",
+        "//consensus-types/primitives:go_default_library",
+        "//monitoring/telemetry:go_default_library",
+        "//proto/prysm/v1alpha1:go_default_library",
+        "//testing/require:go_default_library",
+        "@com_github_prometheus_client_golang//prometheus:go_default_library",
+        "@io_opentelemetry_go_otel_exporters_otlp_otlplog_otlploghttp//:go_default_library",
+        "@io_opentelemetry_go_proto_otlp//collector/logs/v1:go_default_library",
+        "@io_opentelemetry_go_proto_otlp//common/v1:go_default_library",
+        "@org_golang_google_protobuf//proto:go_default_library",
+    ],
+)

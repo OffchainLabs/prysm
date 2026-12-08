@@ -11,7 +11,7 @@ go_library(
     deps = [
         "//consensus-types/primitives:go_default_library",
         "//validator/db/signingprotection:go_default_library",
-        "@com_github_nalepae_go_leanxmss//:go_default_library",
+        "@org_leanvm_go//:go_default_library",
     ],
 )
 
@@ -26,6 +26,6 @@ go_test(
         "//consensus-types/primitives:go_default_library",
         "//testing/require:go_default_library",
         "//validator/db/signingprotection:go_default_library",
-        "@com_github_nalepae_go_leanxmss//:go_default_library",
+        "@org_leanvm_go//:go_default_library",
     ],
 )

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
@@ -18,6 +19,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -35,18 +37,27 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 	if pid == s.cfg.p2p.PeerID() {
 		return pubsub.ValidationAccept, nil
 	}
+	attempt := s.receivePQAggregate(msg)
+	result, err := s.validateReceivedAggregateAndProof(pqtel.WithAttempt(ctx, attempt), pid, msg, receivedTime)
+	endPQAggregateAttempt(ctx, attempt, msg, result)
+	return result, err
+}
 
+func (s *Service) validateReceivedAggregateAndProof(ctx context.Context, pid peer.ID, msg *pubsub.Message, receivedTime time.Time) (pubsub.ValidationResult, error) {
 	ctx, span := trace.StartSpan(ctx, "sync.validateAggregateAndProof")
 	defer span.End()
+	attempt := pqtel.AttemptFrom(ctx)
 
 	// To process the following it requires the recent blocks to be present in the database, so we'll skip
 	// validating or processing aggregated attestations until fully synced.
 	if s.cfg.initialSync.Syncing() {
+		attempt.Note(pqtel.ReasonEarlyGate)
 		return pubsub.ValidationIgnore, nil
 	}
 
 	raw, err := s.decodePubsubMessage(msg)
 	if err != nil {
+		attempt.Malformed()
 		tracing.AnnotateError(span, err)
 		return pubsub.ValidationReject, err
 	}
@@ -63,11 +74,14 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 		return pubsub.ValidationReject, err
 	}
 	data := aggregate.GetData()
-	if signedPQ, ok := m.(*ethpb.SignedAggregateAttestationAndProofPQ); ok {
+	signedPQ, isPQ := m.(*ethpb.SignedAggregateAttestationAndProofPQ)
+	if isPQ {
 		recordPQReceipt(ctx, msg, "aggregate", data, aggregate.GetCommitteeIndex(), aggregate.GetAggregationBits().Count(), signedPQ.SizeSSZ())
+		attempt.Decoded(signedPQ)
 	}
 	// Do not process slot 0 aggregates.
 	if data.Slot == 0 {
+		attempt.Note(pqtel.ReasonEarlyGate)
 		return pubsub.ValidationIgnore, nil
 	}
 
@@ -91,12 +105,14 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 		s.cfg.clock.GenesisTime(),
 		earlyAttestationProcessingTolerance,
 	); err != nil {
+		attempt.Note(pqtel.ReasonEarlyGate)
 		tracing.AnnotateError(span, err)
 		return pubsub.ValidationIgnore, err
 	}
 
 	// Verify this is the first aggregate received from the aggregator with index and slot.
 	if s.hasSeenAggregatorIndexEpoch(data.Target.Epoch, m.AggregateAttestationAndProof().GetAggregatorIndex()) {
+		attempt.Note(pqtel.ReasonDuplicate)
 		return pubsub.ValidationIgnore, nil
 	}
 	// Check that the block being voted on isn't invalid.
@@ -114,6 +130,7 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 			return pubsub.ValidationIgnore, err
 		}
 		if seen {
+			attempt.Covered()
 			return pubsub.ValidationIgnore, nil
 		}
 	} else if features.Get().EnableExperimentalAttestationPool {
@@ -142,7 +159,14 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 	// Verify the block being voted on is in the beacon chain.
 	// If not, store this attestation in the map of pending attestations.
 	if !s.hasBlockAndState(ctx, bytesutil.ToBytes32(data.BeaconBlockRoot)) {
-		s.savePendingAggregate(pid, m)
+		if !isPQ {
+			s.savePendingAggregate(pid, m)
+			return pubsub.ValidationIgnore, nil
+		}
+		// Parked first, the pending queue may hand the aggregate to its reprocessing as soon as it has it.
+		attempt.Park(signedPQ)
+		saved, full := s.savePendingAggregate(pid, m)
+		attempt.Parked(signedPQ, saved, full)
 		return pubsub.ValidationIgnore, nil
 	}
 
@@ -152,6 +176,7 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 	}
 
 	if first := s.setAggregatorIndexEpochSeen(data.Target.Epoch, m.AggregateAttestationAndProof().GetAggregatorIndex()); !first {
+		attempt.Note(pqtel.ReasonDuplicate)
 		return pubsub.ValidationIgnore, nil
 	}
 
@@ -170,6 +195,9 @@ func (s *Service) validateAggregatedAtt(ctx context.Context, signed ethpb.Signed
 	aggregatorIndex := aggregateAndProof.GetAggregatorIndex()
 	aggregate := aggregateAndProof.AggregateVal()
 	data := aggregate.GetData()
+	attempt := pqtel.AttemptFrom(ctx)
+	attempt.Started()
+	defer attempt.Finished()
 
 	// Verify attestation target root is consistent with the head root.
 	// This verification is not in the spec, however we guard against it as it opens us up
@@ -189,6 +217,7 @@ func (s *Service) validateAggregatedAtt(ctx context.Context, signed ethpb.Signed
 
 	bs, err := s.cfg.chain.AttestationTargetState(ctx, data.Target)
 	if err != nil {
+		attempt.MissingState()
 		tracing.AnnotateError(span, err)
 		return pubsub.ValidationIgnore, err
 	}
@@ -206,6 +235,8 @@ func (s *Service) validateAggregatedAtt(ctx context.Context, signed ethpb.Signed
 		return pubsub.ValidationIgnore, err
 	}
 
+	attempt.Committee(len(committee))
+
 	// Verify number of aggregation bits matches the committee size.
 	if err = helpers.VerifyBitfieldLength(aggregate.GetAggregationBits(), uint64(len(committee))); err != nil {
 		tracing.AnnotateError(span, err)
@@ -221,9 +252,14 @@ func (s *Service) validateAggregatedAtt(ctx context.Context, signed ethpb.Signed
 	}
 
 	if signedPQ, ok := signed.(*ethpb.SignedAggregateAttestationAndProofPQ); ok {
-		if err := pq.VerifyAggregateAndProof(ctx, bs, signedPQ); err != nil {
+		verify, err := pq.VerifyAggregateAndProof(ctx, bs, signedPQ)
+		if verify > 0 {
+			attempt.ProofVerified(verify)
+		}
+		if err != nil {
 			tracing.AnnotateError(span, err)
 			if errors.Is(err, pq.ErrProofBackendUnavailable) {
+				attempt.BackendUnavailable()
 				return pubsub.ValidationIgnore, err
 			}
 			return pubsub.ValidationReject, err

@@ -26,6 +26,7 @@ import (
 	mvslice "github.com/OffchainLabs/prysm/v7/container/multi-value-slice"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -299,7 +300,7 @@ func (s *Server) handleAttestationsPostElectra(
 			return nil, nil, errors.Wrap(err, "could not get head validator indices")
 		}
 		subnet := corehelpers.ComputeSubnetFromCommitteeAndSlot(uint64(len(vals)), singleAtt.CommitteeId, singleAtt.Data.Slot)
-		if err = s.Broadcaster.BroadcastAttestation(ctx, subnet, singleAtt); err != nil {
+		if err = s.Broadcaster.BroadcastAttestation(cltel.VoteHandoff(ctx, cltel.AttestationVote(singleAtt), false), subnet, singleAtt); err != nil {
 			failedBroadcasts = append(failedBroadcasts, &server.IndexedError{
 				Index:   i,
 				Message: server.NewBroadcastFailedError("SingleAttestation", err).Error(),
@@ -1039,7 +1040,7 @@ func (s *Server) SubmitPayloadAttestations(w http.ResponseWriter, r *http.Reques
 			})
 			continue
 		}
-		if err := s.Broadcaster.Broadcast(ctx, consensusMsg); err != nil {
+		if err := s.Broadcaster.Broadcast(cltel.VoteHandoff(ctx, cltel.PTCVote(consensusMsg), false), consensusMsg); err != nil {
 			log.WithError(err).Error("Could not broadcast payload attestation message")
 			failures = append(failures, &server.IndexedError{
 				Index:   i,
