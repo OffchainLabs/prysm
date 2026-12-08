@@ -24,6 +24,9 @@ import (
 // maxLoggedKeys caps the key lists in the DB-replacement warning.
 const maxLoggedKeys = 10
 
+// maxGraffitiLength is the size of the graffiti field in a beacon block body.
+const maxGraffitiLength = 32
+
 // builderDefaultFlags write v2 builder content into default_config and make the flags a v2 source.
 var builderDefaultFlags = []cli.Flag{
 	flags.BuilderURLsFlag,
@@ -455,6 +458,9 @@ func (psl *SettingsLoader) loadFromFile(cliCtx *cli.Context, dbSettings *validat
 	if err := checkBuilderEncoding(settingFromFile); err != nil {
 		return nil, err
 	}
+	if err := checkGraffitiLength(settingFromFile); err != nil {
+		return nil, err
+	}
 	markExplicitEmptyBuilders(settingFromFile)
 	inferSchemaVersion(settingFromFile)
 	warnBuilderFlagsReplaced(cliCtx, settingFromFile, flags.ProposerSettingsFlag.Name)
@@ -475,6 +481,9 @@ func (psl *SettingsLoader) loadFromURL(cliCtx *cli.Context, dbSettings *validato
 		return nil, err
 	}
 	if err := checkBuilderEncoding(settingFromURL); err != nil {
+		return nil, err
+	}
+	if err := checkGraffitiLength(settingFromURL); err != nil {
 		return nil, err
 	}
 	markExplicitEmptyBuilders(settingFromURL)
@@ -601,6 +610,16 @@ func checkBuilderEncoding(p *validatorpb.ProposerSettingsPayload) error {
 	for key, opt := range p.ProposerConfig {
 		if err := check(fmt.Sprintf("proposer_config[%s]", key), opt); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkGraffitiLength rejects per-key graffiti that would not fit in the 32-byte block field.
+func checkGraffitiLength(p *validatorpb.ProposerSettingsPayload) error {
+	for key, opt := range p.ProposerConfig {
+		if l := len(opt.GetGraffiti()); l > maxGraffitiLength {
+			return fmt.Errorf("proposer_config[%s].graffiti exceeds max length of %d bytes: got %d bytes", key, maxGraffitiLength, l)
 		}
 	}
 	return nil
