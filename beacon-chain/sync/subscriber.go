@@ -448,6 +448,7 @@ func (s *Service) subscribeWithBase(topic string, validator wrappedVal, handle s
 	}
 
 	s.subHandler.addTopic(sub.Topic(), sub)
+	cltel.SubnetMembership(topic, true)
 
 	clKind := cltel.KindOfTopic(topic)
 	// Pipeline decodes the incoming subscription data, runs the validation, and handles the
@@ -517,7 +518,7 @@ func (s *Service) subscribeWithBase(topic string, validator wrappedVal, handle s
 // Wrap the pubsub validator with a metric monitoring function. This function increments the
 // appropriate counter if the particular message fails to validate.
 func (s *Service) wrapAndReportValidation(topic string, v wrappedVal) (string, pubsub.ValidatorEx) {
-	clKind := cltel.KindOfTopic(topic)
+	clKind, voteKind := cltel.KindOfTopic(topic), cltel.VoteKindOfTopic(topic)
 	return topic, func(ctx context.Context, pid peer.ID, msg *pubsub.Message) (res pubsub.ValidationResult) {
 		defer messagehandler.HandlePanic(ctx, msg)
 		// Default: ignore any message that panics.
@@ -525,13 +526,15 @@ func (s *Service) wrapAndReportValidation(topic string, v wrappedVal) (string, p
 		ctx, cancel := context.WithTimeout(ctx, pubsubMessageTimeout)
 		defer cancel()
 		var attempt *cltel.Attempt
-		if (pqtel.Enabled() || cltel.Enabled()) && pid == s.cfg.p2p.PeerID() {
+		if (pqtel.Enabled() || cltel.Enabled() || cltel.VotesEnabled()) && pid == s.cfg.p2p.PeerID() {
 			// Gossipsub validates a local publish inside the publish call, which is where the message ID is known.
 			pqtel.PublishValidated(msg.Data, msg.ID)
 			cltel.PublishValidated(msg.Data, msg.ID)
 		} else if clKind != "" {
 			attempt = cltel.Receive(clKind, topic, msg.ID)
 			defer func() { attempt.End(pqValidationOutcome(res), ctx.Err()) }()
+		} else if voteKind != "" {
+			ctx = cltel.Delivered(ctx, voteKind, topic, msg.ID)
 		}
 		messageReceivedCounter.WithLabelValues(topic).Inc()
 		if msg.Topic == nil {
@@ -607,6 +610,7 @@ func (s *Service) pruneNotWanted(t *subnetTracker, wantedSubnets map[uint64]bool
 	for _, subnet := range t.unwanted(wantedSubnets) {
 		t.cancelSubscription(subnet)
 		topic := t.fullTopic(subnet, suffix)
+		cltel.SubnetMembership(topic, false)
 		if t.partial != nil {
 			if err := t.partial.broadcaster.Unsubscribe(s.ctx, topic); err != nil {
 				log.WithError(err).Error("Failed to unsubscribe from partial column")
@@ -761,6 +765,7 @@ func (s *Service) unSubscribeFromTopic(topic string) {
 	sub := s.subHandler.subForTopic(topic)
 	if sub != nil {
 		sub.Cancel()
+		cltel.SubnetMembership(topic, false)
 	}
 	s.subHandler.removeTopic(topic)
 	if err := s.cfg.p2p.LeaveTopic(topic); err != nil {

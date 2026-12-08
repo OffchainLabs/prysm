@@ -33,7 +33,10 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = ["acknowledgement_test.go"],
+    srcs = [
+        "acknowledgement_test.go",
+        "flag_test.go",
+    ],
     embed = [":go_default_library"],
     deps = [
         "//testing/require:go_default_library",

@@ -220,6 +220,8 @@ var appHelpFlagGroups = []flagGroup{
 			flags.PQMeasurement,
 			flags.PQTimingOutput,
 			flags.TelemetryEvents,
+			flags.TelemetryPTCSlots,
+			flags.TelemetryAttestationSlots,
 			flags.SlasherFlag,
 		},
 	},

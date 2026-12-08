@@ -160,6 +160,8 @@ var appFlags = []cli.Flag{
 	flags.PQMeasurement,
 	flags.PQTimingOutput,
 	flags.TelemetryEvents,
+	flags.TelemetryPTCSlots,
+	flags.TelemetryAttestationSlots,
 	flags.SlasherFlag,
 	flags.JwtId,
 	flags.DisableGetBlobsV2,

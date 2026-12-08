@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -81,19 +82,36 @@ type telemetryService struct {
 	emitter       *telemetry.Emitter
 	clockWaiter   startup.ClockWaiter
 	proverThreads int
+	// Sorted slot positions of the vote profiles, nil for a profile that is off.
+	ptcSlots         []uint64
+	attestationSlots []uint64
 }
 
 // The flag and the exporter settings are checked here, so a bad configuration stops the node at startup.
 func (b *BeaconNode) registerTelemetryService() error {
-	if !b.cliCtx.IsSet(flags.TelemetryEvents.Name) {
-		return nil
+	var families []string
+	if b.cliCtx.IsSet(flags.TelemetryEvents.Name) {
+		if telemetry.FlagOccurrences(os.Args[1:], telemetry.FlagName, valuedFlag(b.cliCtx)) > 1 {
+			return errors.Errorf("--%s may be given only once", telemetry.FlagName)
+		}
+		var err error
+		if families, err = telemetry.ParseFamilies(b.cliCtx.String(flags.TelemetryEvents.Name)); err != nil {
+			return err
+		}
 	}
-	if telemetry.FlagOccurrences(os.Args[1:]) > 1 {
-		return errors.Errorf("--%s may be given only once", telemetry.FlagName)
-	}
-	families, err := telemetry.ParseFamilies(b.cliCtx.String(flags.TelemetryEvents.Name))
+	slotsPerEpoch := uint64(params.BeaconConfig().SlotsPerEpoch)
+	ptcSlots, err := telemetry.ParseSlotSampling(telemetry.PTCSlotsFlagName, voteSlotOccurrences(b.cliCtx, telemetry.PTCSlotsFlagName),
+		b.cliCtx.String(flags.TelemetryPTCSlots.Name), slices.Contains(families, telemetry.FamilyCLPTC), slotsPerEpoch)
 	if err != nil {
 		return err
+	}
+	attestationSlots, err := telemetry.ParseSlotSampling(telemetry.AttestationSlotsFlagName, voteSlotOccurrences(b.cliCtx, telemetry.AttestationSlotsFlagName),
+		b.cliCtx.String(flags.TelemetryAttestationSlots.Name), slices.Contains(families, telemetry.FamilyCLAttestation), slotsPerEpoch)
+	if err != nil {
+		return err
+	}
+	if len(families) == 0 {
+		return nil
 	}
 	emitter, err := telemetry.New(b.ctx, telemetry.Config{Families: families, ServiceName: "prysm-bn"})
 	if err != nil {
@@ -101,12 +119,37 @@ func (b *BeaconNode) registerTelemetryService() error {
 	}
 	ctx, cancel := context.WithCancel(b.ctx)
 	return b.services.RegisterService(&telemetryService{
-		ctx:           ctx,
-		cancel:        cancel,
-		emitter:       emitter,
-		clockWaiter:   b.ClockWaiter,
-		proverThreads: b.cliCtx.Int(flags.PQProverThreads.Name),
+		ctx:              ctx,
+		cancel:           cancel,
+		emitter:          emitter,
+		clockWaiter:      b.ClockWaiter,
+		proverThreads:    b.cliCtx.Int(flags.PQProverThreads.Name),
+		ptcSlots:         ptcSlots,
+		attestationSlots: attestationSlots,
 	})
+}
+
+// A flag set outside the arguments, in a config file, is one occurrence.
+func voteSlotOccurrences(cliCtx *cli.Context, flag string) int {
+	if n := telemetry.FlagOccurrences(os.Args[1:], flag, valuedFlag(cliCtx)); n > 0 || !cliCtx.IsSet(flag) {
+		return n
+	}
+	return 1
+}
+
+// Every flag but a boolean one takes the next argument as its value.
+func valuedFlag(cliCtx *cli.Context) func(name string) bool {
+	booleans := make(map[string]bool)
+	if cliCtx.App != nil {
+		for _, f := range cliCtx.App.Flags {
+			if _, ok := f.(*cli.BoolFlag); ok {
+				for _, name := range f.Names() {
+					booleans[name] = true
+				}
+			}
+		}
+	}
+	return func(name string) bool { return !booleans[name] }
 }
 
 func (s *telemetryService) Start() {
@@ -135,6 +178,12 @@ func (s *telemetryService) Start() {
 		} else if s.emitter.Enabled(telemetry.FamilyCL) {
 			log.Warn("The cl telemetry events need the Gloas fork at genesis, none are exported")
 		}
+		cltel.StartVotes(s.emitter, cltel.Context{
+			GenesisValidatorsRoot: clock.GenesisValidatorsRoot(),
+			GenesisTime:           clock.GenesisTime(),
+			SlotDuration:          params.BeaconConfig().SlotDuration(),
+			ClientCommit:          version.GitCommit(),
+		}, uint64(params.BeaconConfig().SlotsPerEpoch), s.ptcSlots, s.attestationSlots)
 		log.WithField("nodeId", s.emitter.NodeID()).Info("Exporting telemetry events")
 	})
 }
@@ -143,10 +192,11 @@ func (s *telemetryService) Start() {
 func (s *telemetryService) Stop() error {
 	s.cancel()
 	s.started.Wait()
-	pqtel.Stop()
-	cltel.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
 	defer cancel()
+	pqtel.Stop()
+	cltel.Stop()
+	cltel.StopVotes(time.Now().Add(telemetryShutdownTimeout))
 	return s.emitter.Shutdown(ctx)
 }
 
