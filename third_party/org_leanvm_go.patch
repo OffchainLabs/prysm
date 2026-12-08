@@ -1,7 +1,7 @@
 diff -urN a/BUILD.bazel b/BUILD.bazel
 --- a/BUILD.bazel	1969-12-31 18:00:00.000000000 -0600
 +++ b/BUILD.bazel	2026-11-26 13:00:00.000000000 -0800
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,67 @@
 +load("@prysm//tools/go:def.bzl", "go_library")
 +load("@rules_cc//cc:defs.bzl", "cc_import", "cc_library")
 +
@@ -56,6 +56,8 @@ diff -urN a/BUILD.bazel b/BUILD.bazel
 +go_library(
 +    name = "go_default_library",
 +    srcs = [
++        "memory_unix.go",
++        "memory_windows.go",
 +        "native.go",
 +        "native_darwin.go",
 +        "native_linux_amd64.go",
