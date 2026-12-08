@@ -100,7 +100,7 @@ func (s *Service) postBlockProcess(cfg *postBlockProcessConfig) error {
 		if s.inRegularSync() {
 			logDecoupledFG(st.Node(cfg.roblock.Block().ParentRoot()), st.Node(cfg.roblock.Root()))
 		}
-		s.poolDecoupledAttestations(cfg.roblock)
+		s.pruneDecoupledAttestations()
 	}
 	if err := s.handleBlockAttestations(ctx, cfg.roblock.Block(), cfg.postState); err != nil {
 		return errors.Wrap(err, "could not handle block's attestations")
@@ -429,7 +429,7 @@ func (s *Service) onBlockBatch(ctx context.Context, blks []consensusblocks.ROBlo
 		return errors.Wrap(err, "could not insert batch to forkchoice")
 	}
 	if lastB.Version() >= version.Decoupled {
-		s.poolDecoupledAttestations(blks...)
+		s.pruneDecoupledAttestations()
 		if err := s.persistDecoupledCheckpoints(ctx); err != nil {
 			return errors.Wrap(err, "could not persist decoupled checkpoints")
 		}

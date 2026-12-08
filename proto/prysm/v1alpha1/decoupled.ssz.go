@@ -87,7 +87,7 @@ func (c *AvailableAttestationData) HashTreeRootWith(hh *ssz.Hasher) (err error) 
 }
 
 func (c *AvailableAttestationMessage) SizeSSZ() int {
-	size := 144
+	size := 2452
 
 	return size
 }
@@ -114,7 +114,7 @@ func (c *AvailableAttestationMessage) MarshalSSZTo(dst []byte) ([]byte, error) {
 	}
 
 	// Field 2: Signature
-	if len(c.Signature) != 96 {
+	if len(c.Signature) != 2404 {
 		return nil, ssz.ErrBytesLength
 	}
 	dst = append(dst, c.Signature...)
@@ -125,13 +125,13 @@ func (c *AvailableAttestationMessage) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *AvailableAttestationMessage) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size != 144 {
+	if size != 2452 {
 		return ssz.ErrSize
 	}
 
-	sszSlice0 := buf[0:8]    // c.ValidatorIndex
-	sszSlice1 := buf[8:48]   // c.Data
-	sszSlice2 := buf[48:144] // c.Signature
+	sszSlice0 := buf[0:8]     // c.ValidatorIndex
+	sszSlice1 := buf[8:48]    // c.Data
+	sszSlice2 := buf[48:2452] // c.Signature
 
 	// Field 0: ValidatorIndex
 	if err = c.ValidatorIndex.UnmarshalSSZ(sszSlice0); err != nil {
@@ -145,7 +145,7 @@ func (c *AvailableAttestationMessage) UnmarshalSSZ(buf []byte) error {
 	}
 
 	// Field 2: Signature
-	c.Signature = make([]byte, 0, 96)
+	c.Signature = make([]byte, 0, 2404)
 	c.Signature = append(c.Signature, sszSlice2...)
 	return err
 }
@@ -172,7 +172,7 @@ func (c *AvailableAttestationMessage) HashTreeRootWith(hh *ssz.Hasher) (err erro
 		return fmt.Errorf("Data: %w", err)
 	}
 	// Field 2: Signature
-	if len(c.Signature) != 96 {
+	if len(c.Signature) != 2404 {
 		return ssz.ErrBytesLength
 	}
 	hh.PutBytes(c.Signature)
@@ -181,7 +181,7 @@ func (c *AvailableAttestationMessage) HashTreeRootWith(hh *ssz.Hasher) (err erro
 }
 
 func (c *FinalityAttestationMessage) SizeSSZ() int {
-	size := 185
+	size := 2501
 
 	return size
 }
@@ -207,8 +207,13 @@ func (c *FinalityAttestationMessage) MarshalSSZTo(dst []byte) ([]byte, error) {
 		return nil, fmt.Errorf("Data: %w", err)
 	}
 
-	// Field 2: Signature
-	if len(c.Signature) != 96 {
+	// Field 2: Slot
+	if dst, err = c.Slot.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Slot: %w", err)
+	}
+
+	// Field 3: Signature
+	if len(c.Signature) != 2404 {
 		return nil, ssz.ErrBytesLength
 	}
 	dst = append(dst, c.Signature...)
@@ -219,13 +224,14 @@ func (c *FinalityAttestationMessage) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *FinalityAttestationMessage) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size != 185 {
+	if size != 2501 {
 		return ssz.ErrSize
 	}
 
-	sszSlice0 := buf[0:8]    // c.ValidatorIndex
-	sszSlice1 := buf[8:89]   // c.Data
-	sszSlice2 := buf[89:185] // c.Signature
+	sszSlice0 := buf[0:8]     // c.ValidatorIndex
+	sszSlice1 := buf[8:89]    // c.Data
+	sszSlice2 := buf[89:97]   // c.Slot
+	sszSlice3 := buf[97:2501] // c.Signature
 
 	// Field 0: ValidatorIndex
 	if err = c.ValidatorIndex.UnmarshalSSZ(sszSlice0); err != nil {
@@ -238,9 +244,14 @@ func (c *FinalityAttestationMessage) UnmarshalSSZ(buf []byte) error {
 		return fmt.Errorf("Data: %w", err)
 	}
 
-	// Field 2: Signature
-	c.Signature = make([]byte, 0, 96)
-	c.Signature = append(c.Signature, sszSlice2...)
+	// Field 2: Slot
+	if err = c.Slot.UnmarshalSSZ(sszSlice2); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+
+	// Field 3: Signature
+	c.Signature = make([]byte, 0, 2404)
+	c.Signature = append(c.Signature, sszSlice3...)
 	return err
 }
 
@@ -265,8 +276,12 @@ func (c *FinalityAttestationMessage) HashTreeRootWith(hh *ssz.Hasher) (err error
 	if err := c.Data.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("Data: %w", err)
 	}
-	// Field 2: Signature
-	if len(c.Signature) != 96 {
+	// Field 2: Slot
+	if err := c.Slot.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+	// Field 3: Signature
+	if len(c.Signature) != 2404 {
 		return ssz.ErrBytesLength
 	}
 	hh.PutBytes(c.Signature)
@@ -275,7 +290,7 @@ func (c *FinalityAttestationMessage) HashTreeRootWith(hh *ssz.Hasher) (err error
 }
 
 func (c *AvailableAttestation) SizeSSZ() int {
-	size := 140
+	size := 44
 	size += len(c.AggregationBits)
 	return size
 }
@@ -287,7 +302,7 @@ func (c *AvailableAttestation) MarshalSSZ() ([]byte, error) {
 
 func (c *AvailableAttestation) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 140
+	offset := 44
 
 	// Field 0: AggregationBits
 	dst = ssz.WriteOffset(dst, offset)
@@ -301,12 +316,6 @@ func (c *AvailableAttestation) MarshalSSZTo(dst []byte) ([]byte, error) {
 		return nil, fmt.Errorf("Data: %w", err)
 	}
 
-	// Field 2: Signature
-	if len(c.Signature) != 96 {
-		return nil, ssz.ErrBytesLength
-	}
-	dst = append(dst, c.Signature...)
-
 	// Field 0: AggregationBits
 	dst = append(dst, c.AggregationBits...)
 	return dst, err
@@ -315,15 +324,14 @@ func (c *AvailableAttestation) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *AvailableAttestation) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 140 {
+	if size < 44 {
 		return ssz.ErrSize
 	}
 
-	sszSlice1 := buf[4:44]   // c.Data
-	sszSlice2 := buf[44:140] // c.Signature
+	sszSlice1 := buf[4:44] // c.Data
 
 	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.AggregationBits
-	if sszVarOffset0 != 140 {
+	if sszVarOffset0 != 44 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset0 > size {
@@ -342,10 +350,6 @@ func (c *AvailableAttestation) UnmarshalSSZ(buf []byte) error {
 	if err = c.Data.UnmarshalSSZ(sszSlice1); err != nil {
 		return fmt.Errorf("Data: %w", err)
 	}
-
-	// Field 2: Signature
-	c.Signature = make([]byte, 0, 96)
-	c.Signature = append(c.Signature, sszSlice2...)
 	return err
 }
 
@@ -371,11 +375,6 @@ func (c *AvailableAttestation) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	if err := c.Data.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("Data: %w", err)
 	}
-	// Field 2: Signature
-	if len(c.Signature) != 96 {
-		return ssz.ErrBytesLength
-	}
-	hh.PutBytes(c.Signature)
 	hh.Merkleize(indx)
 	return nil
 }
@@ -582,7 +581,7 @@ func (c *AttestationDataDecoupled) HashTreeRootWith(hh *ssz.Hasher) (err error) 
 }
 
 func (c *IndexedAttestationDecoupled) SizeSSZ() int {
-	size := 181
+	size := 93
 	size += len(c.AttestingIndices) * 8
 	return size
 }
@@ -594,7 +593,7 @@ func (c *IndexedAttestationDecoupled) MarshalSSZ() ([]byte, error) {
 
 func (c *IndexedAttestationDecoupled) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 181
+	offset := 93
 
 	// Field 0: AttestingIndices
 	dst = ssz.WriteOffset(dst, offset)
@@ -608,11 +607,10 @@ func (c *IndexedAttestationDecoupled) MarshalSSZTo(dst []byte) ([]byte, error) {
 		return nil, fmt.Errorf("Data: %w", err)
 	}
 
-	// Field 2: Signature
-	if len(c.Signature) != 96 {
-		return nil, ssz.ErrBytesLength
+	// Field 2: Slot
+	if dst, err = c.Slot.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Slot: %w", err)
 	}
-	dst = append(dst, c.Signature...)
 
 	// Field 0: AttestingIndices
 	for _, o := range c.AttestingIndices {
@@ -624,15 +622,15 @@ func (c *IndexedAttestationDecoupled) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *IndexedAttestationDecoupled) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 181 {
+	if size < 93 {
 		return ssz.ErrSize
 	}
 
-	sszSlice1 := buf[4:85]   // c.Data
-	sszSlice2 := buf[85:181] // c.Signature
+	sszSlice1 := buf[4:85]  // c.Data
+	sszSlice2 := buf[85:93] // c.Slot
 
 	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.AttestingIndices
-	if sszVarOffset0 != 181 {
+	if sszVarOffset0 != 93 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset0 > size {
@@ -665,9 +663,10 @@ func (c *IndexedAttestationDecoupled) UnmarshalSSZ(buf []byte) error {
 		return fmt.Errorf("Data: %w", err)
 	}
 
-	// Field 2: Signature
-	c.Signature = make([]byte, 0, 96)
-	c.Signature = append(c.Signature, sszSlice2...)
+	// Field 2: Slot
+	if err = c.Slot.UnmarshalSSZ(sszSlice2); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
 	return err
 }
 
@@ -707,11 +706,10 @@ func (c *IndexedAttestationDecoupled) ProgressiveHashTreeRootWith(hh *ssz.Hasher
 	if err := c.Data.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("Data: %w", err)
 	}
-	// Position 2: Signature
-	if len(c.Signature) != 96 {
-		return ssz.ErrBytesLength
+	// Position 2: Slot
+	if err := c.Slot.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Slot: %w", err)
 	}
-	hh.PutBytes(c.Signature)
 	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsIndexedAttestationDecoupled)
 	return nil
 }

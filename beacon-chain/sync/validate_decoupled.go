@@ -104,5 +104,6 @@ func (s *Service) finalityAttestationSubscriber(_ context.Context, msg proto.Mes
 	if !ok {
 		return errWrongMessage
 	}
-	return s.cfg.decoupledFGPool.InsertSingle(att.ValidatorIndex, att.Data, att.Signature)
+	s.cfg.decoupledFGPool.InsertSingle(att.ValidatorIndex, att.Slot, att.Data, att.Signature)
+	return nil
 }

@@ -4,16 +4,15 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/OffchainLabs/methodical-ssz/ssz"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
+	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
 )
 
 // ValidateFinalityShape checks height at least 1, a nonempty target, and a finality pair that is absent or below the height.
@@ -71,7 +70,11 @@ func VerifyFinalityAttestation(st state.ReadOnlyBeaconState, m *ethpb.FinalityAt
 	if err != nil {
 		return err
 	}
-	return signing.VerifySigningRoot(m.Data, pk, m.Signature, domain)
+	root, err := m.Data.HashTreeRoot()
+	if err != nil {
+		return err
+	}
+	return pq.VerifySlotMessage(pk, signingprotection.FinalityAttestation, m.Slot, root, domain, m.Signature)
 }
 
 // VerifyAvailableAttestation checks signer and signature. The committee is every validator.
@@ -87,74 +90,9 @@ func VerifyAvailableAttestation(st state.ReadOnlyBeaconState, m *ethpb.Available
 	if err != nil {
 		return err
 	}
-	return signing.VerifySigningRoot(m.Data, pk, m.Signature, domain)
-}
-
-// SignatureBatch batches every aggregate in the body into one check.
-func SignatureBatch(st state.ReadOnlyBeaconState, body interfaces.ReadOnlyBeaconBlockBody) (*bls.SignatureBatch, error) {
-	set := bls.NewSet()
-	votes, err := body.AvailableAttestations()
-	if err != nil {
-		return nil, err
-	}
-	for _, a := range votes {
-		if a.Data == nil {
-			return nil, errNilAttestationData
-		}
-		domain, err := AvailableDomain(st, a.Data.Slot)
-		if err != nil {
-			return nil, err
-		}
-		if err := addAggregate(set, st, a.AggregationBits.BitIndices(), a.Data, a.Signature, domain, "available attestation"); err != nil {
-			return nil, err
-		}
-	}
-	atts, err := body.AttestationsDecoupled()
-	if err != nil {
-		return nil, err
-	}
-	if len(atts) == 0 {
-		return set, nil
-	}
-	domain, err := FinalityDomain(st)
-	if err != nil {
-		return nil, err
-	}
-	for _, a := range atts {
-		indices := make([]int, len(a.AttestingIndices))
-		for i, v := range a.AttestingIndices {
-			indices[i] = int(v) // lint:ignore uintcast -- validator indices fit in int.
-		}
-		if err := addAggregate(set, st, indices, a.Data, a.Signature, domain, "finality attestation"); err != nil {
-			return nil, err
-		}
-	}
-	return set, nil
-}
-
-func addAggregate(set *bls.SignatureBatch, st state.ReadOnlyBeaconState, indices []int, data ssz.HashRoot, sig, domain []byte, desc string) error {
-	if len(indices) == 0 {
-		return fmt.Errorf("%s without signers", desc)
-	}
-	keys := make([]bls.PublicKey, 0, len(indices))
-	for _, i := range indices {
-		raw, err := pubkey(st, primitives.ValidatorIndex(i))
-		if err != nil {
-			return err
-		}
-		key, err := bls.PublicKeyFromBytes(raw)
-		if err != nil {
-			return err
-		}
-		keys = append(keys, key)
-	}
-	root, err := signing.ComputeSigningRoot(data, domain)
+	root, err := m.Data.HashTreeRoot()
 	if err != nil {
 		return err
 	}
-	set.Signatures = append(set.Signatures, sig)
-	set.PublicKeys = append(set.PublicKeys, bls.AggregateMultiplePubkeys(keys))
-	set.Messages = append(set.Messages, root)
-	set.Descriptions = append(set.Descriptions, desc)
-	return nil
+	return pq.VerifySlotMessage(pk, signingprotection.AvailableAttestation, m.Data.Slot, root, domain, m.Signature)
 }

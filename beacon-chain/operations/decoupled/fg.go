@@ -5,7 +5,6 @@ import (
 	"sync"
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 )
@@ -16,23 +15,23 @@ type fgKey struct {
 	timeout                bool
 }
 
-type fgAggregate struct {
-	fgKey
-	sig [96]byte
+// One row per data and signing slot, an XMSS statement needs every signer on the same leaf.
+type fgRow struct {
+	att  *ethpb.IndexedAttestationDecoupled
+	sigs [][]byte
 }
 
 // FGPool holds FG rows in first-acceptance order. Nothing drains, a row used on one branch may be needed on another.
 type FGPool struct {
 	lock   sync.Mutex
-	atts   []*ethpb.IndexedAttestationDecoupled
-	own    map[fgKey]*ethpb.IndexedAttestationDecoupled
-	held   map[fgAggregate]struct{}
+	rows   []*fgRow
+	byData map[fgKey][]*fgRow
 	pruned primitives.Height
 }
 
 // NewFGPool returns an empty pool.
 func NewFGPool() *FGPool {
-	return &FGPool{own: make(map[fgKey]*ethpb.IndexedAttestationDecoupled), held: make(map[fgAggregate]struct{})}
+	return &FGPool{byData: make(map[fgKey][]*fgRow)}
 }
 
 func keyOf(d *ethpb.AttestationDataDecoupled) fgKey {
@@ -45,74 +44,63 @@ func keyOf(d *ethpb.AttestationDataDecoupled) fgKey {
 	}
 }
 
-// InsertSingle merges a gossip single into our own aggregate for that data.
-func (p *FGPool) InsertSingle(validator primitives.ValidatorIndex, data *ethpb.AttestationDataDecoupled, sig []byte) error {
+func (p *FGPool) has(key fgKey, validator primitives.ValidatorIndex) bool {
+	for _, r := range p.byData[key] {
+		if _, found := slices.BinarySearch(r.att.AttestingIndices, uint64(validator)); found {
+			return true
+		}
+	}
+	return false
+}
+
+// InsertSingle adds a gossip single to the row of its data and signing slot. One signature per validator and data is kept.
+func (p *FGPool) InsertSingle(validator primitives.ValidatorIndex, slot primitives.Slot, data *ethpb.AttestationDataDecoupled, sig []byte) {
 	p.lock.Lock()
 	defer p.lock.Unlock()
 	if data.Height < p.pruned {
-		return nil
+		return
 	}
 	key := keyOf(data)
-	agg := p.own[key]
-	if agg == nil {
-		agg = &ethpb.IndexedAttestationDecoupled{AttestingIndices: []uint64{uint64(validator)}, Data: data.Copy(), Signature: bytesutil.SafeCopyBytes(sig)}
-		p.own[key] = agg
-		p.atts = append(p.atts, agg)
-		return nil
+	if p.has(key, validator) {
+		return
 	}
-	i, found := slices.BinarySearch(agg.AttestingIndices, uint64(validator))
-	if found {
-		return nil
+	var row *fgRow
+	for _, r := range p.byData[key] {
+		if r.att.Slot == slot {
+			row = r
+			break
+		}
 	}
-	merged, err := bls.AggregateCompressedSignatures([][]byte{agg.Signature, sig})
-	if err != nil {
-		return err
+	if row == nil {
+		row = &fgRow{att: &ethpb.IndexedAttestationDecoupled{Data: data.Copy(), Slot: slot}}
+		p.byData[key] = append(p.byData[key], row)
+		p.rows = append(p.rows, row)
 	}
-	agg.Signature = merged.Marshal()
-	agg.AttestingIndices = slices.Insert(agg.AttestingIndices, i, uint64(validator))
-	return nil
+	i, _ := slices.BinarySearch(row.att.AttestingIndices, uint64(validator))
+	row.att.AttestingIndices = slices.Insert(row.att.AttestingIndices, i, uint64(validator))
+	row.sigs = slices.Insert(row.sigs, i, bytesutil.SafeCopyBytes(sig))
 }
 
-// Has reports whether the single is already in our own aggregate. Block rows don't count.
+// Has reports whether the pool already holds a signature from validator for data.
 func (p *FGPool) Has(validator primitives.ValidatorIndex, data *ethpb.AttestationDataDecoupled) bool {
 	p.lock.Lock()
 	defer p.lock.Unlock()
-	agg := p.own[keyOf(data)]
-	if agg == nil {
-		return false
-	}
-	_, found := slices.BinarySearch(agg.AttestingIndices, uint64(validator))
-	return found
+	return p.has(keyOf(data), validator)
 }
 
-// InsertAggregates adds a block's rows, deduplicated.
-func (p *FGPool) InsertAggregates(atts []*ethpb.IndexedAttestationDecoupled) {
+// Select returns copies of the rows keep accepts, in first-acceptance order, each with its signatures in index order.
+func (p *FGPool) Select(keep func(*ethpb.IndexedAttestationDecoupled) bool) ([]*ethpb.IndexedAttestationDecoupled, [][][]byte) {
 	p.lock.Lock()
 	defer p.lock.Unlock()
-	for _, a := range atts {
-		if a.Data == nil || a.Data.Height < p.pruned {
-			continue
-		}
-		id := fgAggregate{fgKey: keyOf(a.Data), sig: bytesutil.ToBytes96(a.Signature)}
-		if _, ok := p.held[id]; ok {
-			continue
-		}
-		p.held[id] = struct{}{}
-		p.atts = append(p.atts, a)
-	}
-}
-
-// Select returns copies of the rows keep accepts, in first-acceptance order.
-func (p *FGPool) Select(keep func(*ethpb.IndexedAttestationDecoupled) bool) []*ethpb.IndexedAttestationDecoupled {
-	p.lock.Lock()
-	defer p.lock.Unlock()
-	var out []*ethpb.IndexedAttestationDecoupled
-	for _, a := range p.atts {
-		if keep(a) {
-			out = append(out, a.Copy())
+	var atts []*ethpb.IndexedAttestationDecoupled
+	var sigs [][][]byte
+	for _, r := range p.rows {
+		if keep(r.att) {
+			atts = append(atts, r.att.Copy())
+			sigs = append(sigs, slices.Clone(r.sigs))
 		}
 	}
-	return out
+	return atts, sigs
 }
 
 // Prune drops rows strictly below finalized, they are valid on no allowed branch.
@@ -123,15 +111,10 @@ func (p *FGPool) Prune(finalized primitives.Height) {
 		return
 	}
 	p.pruned = finalized
-	p.atts = slices.DeleteFunc(p.atts, func(a *ethpb.IndexedAttestationDecoupled) bool { return a.Data.Height < finalized })
-	for k := range p.own {
+	p.rows = slices.DeleteFunc(p.rows, func(r *fgRow) bool { return r.att.Data.Height < finalized })
+	for k := range p.byData {
 		if k.height < finalized {
-			delete(p.own, k)
-		}
-	}
-	for k := range p.held {
-		if k.height < finalized {
-			delete(p.held, k)
+			delete(p.byData, k)
 		}
 	}
 }

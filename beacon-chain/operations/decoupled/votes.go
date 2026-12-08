@@ -2,11 +2,11 @@ package decoupled
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/OffchainLabs/go-bitfield"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 )
@@ -55,29 +55,26 @@ func (p *VotePool) Seen(validator primitives.ValidatorIndex, slot primitives.Slo
 	return p.counts[voterKey{slot: slot, validator: validator}] >= 2
 }
 
-// Aggregate builds one aggregate for root over validators, bit i is validator i.
-func (p *VotePool) Aggregate(slot primitives.Slot, root [32]byte, validators []primitives.ValidatorIndex, size uint64) (*ethpb.AvailableAttestation, error) {
+// Aggregate builds one aggregate for root over validators, bit i is validator i. The signatures follow the bit order.
+func (p *VotePool) Aggregate(slot primitives.Slot, root [32]byte, validators []primitives.ValidatorIndex, size uint64) (*ethpb.AvailableAttestation, [][]byte, error) {
 	p.lock.Lock()
 	defer p.lock.Unlock()
+	validators = slices.Clone(validators)
+	slices.Sort(validators)
 	bits := bitfield.NewBitlist(size)
 	sigs := make([][]byte, 0, len(validators))
 	for _, v := range validators {
 		sig, ok := p.votes[voteKey{slot: slot, validator: v, root: root}]
 		if !ok {
-			return nil, fmt.Errorf("no signed vote from validator %d for %#x at slot %d", v, root, slot)
+			return nil, nil, fmt.Errorf("no signed vote from validator %d for %#x at slot %d", v, root, slot)
 		}
 		bits.SetBitAt(uint64(v), true)
 		sigs = append(sigs, sig)
 	}
-	agg, err := bls.AggregateCompressedSignatures(sigs)
-	if err != nil {
-		return nil, err
-	}
 	return &ethpb.AvailableAttestation{
 		AggregationBits: bits,
 		Data:            &ethpb.AvailableAttestationData{Slot: slot, BeaconBlockRoot: root[:]},
-		Signature:       agg.Marshal(),
-	}, nil
+	}, sigs, nil
 }
 
 // Prune drops votes older than the previous slot.

@@ -24,7 +24,6 @@ message AvailableAttestation {
     (ethereum.eth.ext.cast_type) = "github.com/OffchainLabs/go-bitfield.Bitlist"
   ];
   AvailableAttestationData data = 2;
-  bytes signature = 3 [ (ethereum.eth.ext.ssz_size) = "96" ];
 }
 
 // Spec: one validator's AC vote (validator, slot, head) on the wire.
@@ -33,16 +32,20 @@ message AvailableAttestationMessage {
                                    "github.com/OffchainLabs/prysm/v7/"
                                    "consensus-types/primitives.ValidatorIndex" ];
   AvailableAttestationData data = 2;
-  bytes signature = 3 [ (ethereum.eth.ext.ssz_size) = "96" ];
+  bytes signature = 3 [ (ethereum.eth.ext.ssz_size) = "2404" ];
 }
 
-// Spec: one validator's FG attestation on the wire. No slot, a row stays reusable across rounds.
+// Spec: one validator's FG attestation on the wire. The slot only picks the XMSS leaf, the data stays reusable across rounds.
 message FinalityAttestationMessage {
   uint64 validator_index = 1 [ (ethereum.eth.ext.cast_type) =
                                    "github.com/OffchainLabs/prysm/v7/"
                                    "consensus-types/primitives.ValidatorIndex" ];
   AttestationDataDecoupled data = 2;
-  bytes signature = 3 [ (ethereum.eth.ext.ssz_size) = "96" ];
+  uint64 slot = 4 [
+    (ethereum.eth.ext.cast_type) =
+        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Slot"
+  ];
+  bytes signature = 3 [ (ethereum.eth.ext.ssz_size) = "2404" ];
 }
 
 // Spec: the inputs of create_attestation, (h_c, T_c) from the source and (h_j, J, h_F) from the head, captured at the round's action time.
@@ -92,7 +95,10 @@ message IndexedAttestationDecoupled {
   repeated uint64 attesting_indices = 1
       [ (ethereum.eth.ext.ssz_max) = "1099511627776" ];
   AttestationDataDecoupled data = 2;
-  bytes signature = 3 [ (ethereum.eth.ext.ssz_size) = "96" ];
+  uint64 slot = 3 [
+    (ethereum.eth.ext.cast_type) =
+        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Slot"
+  ];
 }
 
 // Spec: one pending justified pair with its finality participation.

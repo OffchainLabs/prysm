@@ -33,7 +33,7 @@ func (vs *Server) setDecoupledAttestations(sBlk interfaces.SignedBeaconBlock, he
 	if err != nil {
 		return 0, err
 	}
-	atts := vs.DecoupledFGPool.Select(func(a *ethpb.IndexedAttestationDecoupled) bool {
+	atts, _ := vs.DecoupledFGPool.Select(func(a *ethpb.IndexedAttestationDecoupled) bool {
 		if a.Data == nil || !p.Valid(a.Data) {
 			return false
 		}
@@ -66,7 +66,7 @@ func (vs *Server) setAvailableAttestations(sBlk interfaces.SignedBeaconBlock, he
 	atts := make([]*ethpb.AvailableAttestation, 0, len(roots))
 	bits := bitfield.NewBitlist(uint64(len(roots)))
 	for i, root := range roots {
-		att, err := vs.DecoupledVotePool.Aggregate(slot-1, root, groups[root], size)
+		att, _, err := vs.DecoupledVotePool.Aggregate(slot-1, root, groups[root], size)
 		if err != nil {
 			return 0, 0, 0, err
 		}

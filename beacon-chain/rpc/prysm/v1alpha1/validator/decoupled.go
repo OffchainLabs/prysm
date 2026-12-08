@@ -74,9 +74,7 @@ func (vs *Server) SubmitFinalityAttestation(ctx context.Context, msg *ethpb.Fina
 	if err := decoupled.VerifyFinalityAttestation(st, msg); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "Invalid finality attestation: %v", err)
 	}
-	if err := vs.DecoupledFGPool.InsertSingle(msg.ValidatorIndex, msg.Data, msg.Signature); err != nil {
-		return nil, status.Errorf(codes.Internal, "Could not pool finality attestation: %v", err)
-	}
+	vs.DecoupledFGPool.InsertSingle(msg.ValidatorIndex, msg.Slot, msg.Data, msg.Signature)
 	if err := vs.P2P.Broadcast(ctx, msg); err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not broadcast finality attestation: %v", err)
 	}

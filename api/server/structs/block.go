@@ -596,7 +596,6 @@ type AvailableAttestationData struct {
 type AvailableAttestation struct {
 	AggregationBits string                    `json:"aggregation_bits"`
 	Data            *AvailableAttestationData `json:"data"`
-	Signature       string                    `json:"signature"`
 }
 
 // AttestationDataDecoupled is an FG vote's data.
@@ -612,7 +611,7 @@ type AttestationDataDecoupled struct {
 type IndexedAttestationDecoupled struct {
 	AttestingIndices []string                  `json:"attesting_indices"`
 	Data             *AttestationDataDecoupled `json:"data"`
-	Signature        string                    `json:"signature"`
+	Slot             string                    `json:"slot"`
 }
 
 // BeaconBlockBodyDecoupled is the PQ body plus FG rows, AC votes and support bits.

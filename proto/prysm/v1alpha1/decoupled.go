@@ -36,7 +36,7 @@ func (a *IndexedAttestationDecoupled) Copy() *IndexedAttestationDecoupled {
 	return &IndexedAttestationDecoupled{
 		AttestingIndices: slices.Clone(a.AttestingIndices),
 		Data:             a.Data.Copy(),
-		Signature:        bytesutil.SafeCopyBytes(a.Signature),
+		Slot:             a.Slot,
 	}
 }
 
@@ -59,7 +59,6 @@ func (a *AvailableAttestation) Copy() *AvailableAttestation {
 	return &AvailableAttestation{
 		AggregationBits: bytesutil.SafeCopyBytes(a.AggregationBits),
 		Data:            a.Data.Copy(),
-		Signature:       bytesutil.SafeCopyBytes(a.Signature),
 	}
 }
 

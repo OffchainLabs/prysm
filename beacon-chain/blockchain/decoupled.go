@@ -162,19 +162,13 @@ func (s *Service) DecoupledFinalityData(slot primitives.Slot) (*ethpb.FinalityAt
 	return d, d != nil
 }
 
-// poolDecoupledAttestations saves included FG attestations for reuse on other
-// branches. It then prunes attestations below the accepted finalized height.
+// pruneDecoupledAttestations drops pooled FG rows below the accepted finalized height.
 // The caller holds the fork choice lock.
-func (s *Service) poolDecoupledAttestations(blocks ...consensusblocks.ROBlock) {
+func (s *Service) pruneDecoupledAttestations() {
 	pool := s.cfg.DecoupledFGPool
 	st := s.goldilocks()
 	if pool == nil || st == nil {
 		return
-	}
-	for _, b := range blocks {
-		if atts, err := b.Block().Body().AttestationsDecoupled(); err == nil {
-			pool.InsertAggregates(atts)
-		}
 	}
 	pool.Prune(st.FinalizedHeight())
 }

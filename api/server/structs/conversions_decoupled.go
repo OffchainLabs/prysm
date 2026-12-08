@@ -78,7 +78,7 @@ func IndexedAttsDecoupledFromConsensus(src []*eth.IndexedAttestationDecoupled) [
 				FinalityHeight: fmt.Sprintf("%d", a.Data.FinalityHeight),
 				FinalityTarget: hexutil.Encode(a.Data.FinalityTarget),
 			},
-			Signature: hexutil.Encode(a.Signature),
+			Slot: fmt.Sprintf("%d", a.Slot),
 		}
 	}
 	return atts
@@ -94,7 +94,6 @@ func AvailableAttsFromConsensus(src []*eth.AvailableAttestation) []*AvailableAtt
 				Slot:            fmt.Sprintf("%d", a.Data.Slot),
 				BeaconBlockRoot: hexutil.Encode(a.Data.BeaconBlockRoot),
 			},
-			Signature: hexutil.Encode(a.Signature),
 		}
 	}
 	return atts
