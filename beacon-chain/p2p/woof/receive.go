@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/libp2p/go-libp2p/core/peer"
 	wagglepb "github.com/sukunrt/go-waggle/pb"
@@ -92,7 +93,9 @@ func (e *Engine) aggregateOf(topic string, msg *message) (*aggregate, error) {
 		return nil, fmt.Errorf("aggregate ID: %w", err)
 	}
 
-	return e.track(msg.key, msg.id, topic), nil
+	agg := e.track(msg.key, msg.id, topic)
+	agg.tracker = pqtel.Track(topic, msg.id)
+	return agg, nil
 }
 
 // receivePiece validates an AggregatePiece of peer from, whose state is ps, and keeps its chunk, and its header if needed.
@@ -147,6 +150,7 @@ func (e *Engine) receiveFirstPiece(agg *aggregate, from peer.ID, ps *peerState, 
 	}
 
 	e.holdHeader(agg, header, root)
+	agg.tracker.Header(time.Now())
 	agg.from = from
 	e.receiveChunk(agg, ps, index, piece.Chunk)
 	return nil

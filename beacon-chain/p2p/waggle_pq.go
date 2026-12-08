@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/woof"
-	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
 	wagglelibp2p "github.com/sukunrt/go-waggle/libp2p"
@@ -161,7 +160,6 @@ func (t *waggleTransport) Send(p peer.ID, name string, msg *wagglepb.ObjectPiece
 	}
 
 	topic.topic.SendMessage(p, msg)
-	pqtel.TrafficTX(name, waggleMessageSize(msg))
 	return nil
 }
 
@@ -185,7 +183,6 @@ func (w *waggleTopic) receive() {
 			return
 		}
 
-		pqtel.TrafficRX(w.name, waggleMessageSize(msg))
 		w.engine.Receive(w.name, from, msg)
 	}
 }
@@ -268,9 +265,4 @@ func (w *waggleTopic) subscribedPeers() []peer.ID {
 	}
 
 	return peers
-}
-
-// waggleMessageSize returns the size of the fields of msg.
-func waggleMessageSize(msg *wagglepb.ObjectPieces) int {
-	return len(msg.ObjectID) + len(msg.PiecesMetadata) + len(msg.Pieces)
 }

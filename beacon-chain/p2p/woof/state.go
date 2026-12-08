@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/go-bitfield"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
@@ -53,6 +54,7 @@ type (
 		done      bool                                   // Whether the aggregate was rebuilt and handed over.
 		invalid   bool                                   // Whether the aggregate was found invalid: no more push, request or serve.
 		peers     map[peer.ID]*peerState                 // State per peer.
+		tracker   *pqtel.Tracker                         // Telemetry of the receive tracker, nil for the aggregate of the node or with telemetry off.
 	}
 
 	// peerState is what the node knows about a peer, for an aggregate.

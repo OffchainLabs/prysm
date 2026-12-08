@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	InstrumentationRevision = "prysm-pq-telemetry/3"
+	InstrumentationRevision = "prysm-pq-telemetry/4"
 
 	transportGossipsub = "gossipsub"
 	// The same text as the other clients, the rule is part of the key that joins a message across them.
@@ -70,6 +70,10 @@ type recorder struct {
 	// Publish calls in flight, by the first byte of their payload.
 	publishing map[*byte]*Publish
 	traffic    *traffic
+	// Set when the aggregates of the node travel over Waggle and not gossipsub.
+	waggle *wagglePolicy
+	// Trackers that hold a piece progress vector.
+	progress atomic.Int64
 }
 
 var active atomic.Pointer[recorder]
@@ -91,6 +95,7 @@ func Start(em *telemetry.Emitter, c Context) {
 		forgotten:  newFingerprints(forgottenLimit),
 		proposals:  make(map[uint64]*ProposalDuty),
 		publishing: make(map[*byte]*Publish),
+		waggle:     declaredWaggle.Load(),
 	}
 	r.receipts.evicted = func(key any) { r.forgotten.add(key.(string)) }
 	r.emitContext(c)
@@ -177,28 +182,10 @@ func (r *recorder) emitContext(c Context) {
 		otellog.String("pq.hardware_ref", "deployment/"+r.em.NodeID()),
 		otellog.String("pq.metrics_node_ref", r.em.NodeID()),
 		otellog.String("pq.schedule_ref", "chain-config/"+c.Network),
-		otellog.Map("pq.aggregate_transports",
-			otellog.Map(transportGossipsub,
-				otellog.String("identity_rule", gossipIdentityRule),
-				otellog.Map("receipt",
-					otellog.String("code_location", "beacon-chain/sync validateAggregateAndProof entry, the gossipsub topic validator callback. Gossipsub has already decompressed the payload once to compute the message ID, the application decodes snappy and SSZ again after the timestamp"),
-					otellog.String("decompression", "before"),
-					otellog.String("deduplication", "before"),
-				),
-				otellog.Map("incomplete_receive",
-					otellog.String("coverage", "not_applicable"),
-					otellog.String("code_location", "Not applicable: gossipsub delivers a complete payload or nothing, there is no tracking before delivery"),
-				),
-				otellog.Map("publish",
-					otellog.String("code_location", "beacon-chain/p2p PublishToTopic, around pubsub Topic.Publish after the wait for a topic peer. handoff is the entry of p2p Broadcast, invoked is immediately before Topic.Publish and result.at is its return. A failure before the call, which is the wait for a topic peer running out or an encoding or topic error, is a local result with invoked not_reached. The library is go-libp2p-pubsub v0.19.0. A nil return is accepted, which means the call was accepted and proves no transmission. Gossipsub also returns nil when it skips a publish of a message it already delivered (validation.go L329 to L332) and when the message is delivered between validation and send (pubsub.go L1686 to L1689), and it hides both from raw tracers for a local publish (trace.go L141 to L150). Neither can be told from a send, so duplicate_suppressed is never used and such a call is reported as accepted. The message ID is the one gossipsub hands to the topic validator inside that call, it is recomputed with the same rule when gossipsub skipped validation or the topic has no validator"),
-					otellog.String("acceptance", "unknown"),
-					otellog.String("origin_dispatch", "Not exposed: gossipsub pushes the message to its peer queues on its own event loop, before or after Topic.Publish returns. The raw tracer sees each accepted push in SendRPC but it is not tied back to the publish call, so an accepted publication carries not_exposed and a failed or cancelled one not_reached"),
-				),
-			),
-		),
+		otellog.Map("pq.aggregate_transports", r.transport()),
 		otellog.String("pq.instrumentation_revision", InstrumentationRevision),
 		otellog.Map("pq.hooks",
-			otellog.String("validation_start", "beacon-chain/sync validateAggregatedAtt entry, after SSZ decoding and the cheap gates. Validation runs inline in the gossipsub validator callback with no application validation queue, so submitted and admission are not_applicable. The one queue is the pending queue for an aggregate whose block is unknown: that attempt carries submitted at the handoff to it and admission at its answer, accepted ends the attempt as deferred and a full queue is a rejected admission. The reprocessing is a new attempt on the same receipt"),
+			otellog.String("validation_start", "beacon-chain/sync validateAggregatedAtt entry, after "+r.validationPath()+" with no application validation queue, so submitted and admission are not_applicable. The one queue is the pending queue for an aggregate whose block is unknown: that attempt carries submitted at the handoff to it and admission at its answer, accepted ends the attempt as deferred and a full queue is a rejected admission. The reprocessing is a new attempt on the same receipt"),
 			otellog.String("validation_finish", "beacon-chain/sync validateAggregatedAtt return"),
 			otellog.String("usable", "pqpool.Pool.SaveAggregate return with a new entry, from the aggregate subscriber or the pending attestation queue"),
 			otellog.String("backend_start", "beacon-chain/core/pq leanVM.aggregate, after the Go prover lock and immediately before leanpq.AggregateSignatures"),
@@ -223,6 +210,36 @@ func (r *recorder) emitContext(c Context) {
 	unavailable = append(unavailable, otellog.StringValue("proof_parameters"))
 	attrs = append(attrs, otellog.Slice("pq.unavailable", unavailable...))
 	r.emit("pq.context", time.Now(), "", attrs...)
+}
+
+func (r *recorder) validationPath() string {
+	if r.waggle != nil {
+		return "the cheap gates. Validation runs on the goroutine that woof Engine.complete starts for each rebuilt aggregate,"
+	}
+	return "SSZ decoding and the cheap gates. Validation runs inline in the gossipsub validator callback"
+}
+
+func (r *recorder) transport() otellog.KeyValue {
+	if r.waggle != nil {
+		return r.waggle.transport()
+	}
+	return otellog.Map(transportGossipsub,
+		otellog.String("identity_rule", gossipIdentityRule),
+		otellog.Map("receipt",
+			otellog.String("code_location", "beacon-chain/sync validateAggregateAndProof entry, the gossipsub topic validator callback. Gossipsub has already decompressed the payload once to compute the message ID, the application decodes snappy and SSZ again after the timestamp"),
+			otellog.String("decompression", "before"),
+			otellog.String("deduplication", "before"),
+		),
+		otellog.Map("incomplete_receive",
+			otellog.String("coverage", "not_applicable"),
+			otellog.String("code_location", "Not applicable: gossipsub delivers a complete payload or nothing, there is no tracking before delivery"),
+		),
+		otellog.Map("publish",
+			otellog.String("code_location", "beacon-chain/p2p PublishToTopic, around pubsub Topic.Publish after the wait for a topic peer. handoff is the entry of p2p Broadcast, invoked is immediately before Topic.Publish and result.at is its return. A failure before the call, which is the wait for a topic peer running out or an encoding or topic error, is a local result with invoked not_reached. The library is go-libp2p-pubsub v0.19.0. A nil return is accepted, which means the call was accepted and proves no transmission. Gossipsub also returns nil when it skips a publish of a message it already delivered (validation.go L329 to L332) and when the message is delivered between validation and send (pubsub.go L1686 to L1689), and it hides both from raw tracers for a local publish (trace.go L141 to L150). Neither can be told from a send, so duplicate_suppressed is never used and such a call is reported as accepted. The message ID is the one gossipsub hands to the topic validator inside that call, it is recomputed with the same rule when gossipsub skipped validation or the topic has no validator"),
+			otellog.String("acceptance", "unknown"),
+			otellog.String("origin_dispatch", "Not exposed: gossipsub pushes the message to its peer queues on its own event loop, before or after Topic.Publish returns. The raw tracer sees each accepted push in SendRPC but it is not tied back to the publish call, so an accepted publication carries not_exposed and a failed or cancelled one not_reached"),
+		),
+	)
 }
 
 // bounded keeps retained telemetry state under a fixed size and evicts the oldest entry first.

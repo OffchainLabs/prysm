@@ -409,8 +409,8 @@ func single(slot primitives.Slot, p pick) *Prepared {
 	switch origin := p.piece.origin; {
 	case origin.Operation != "":
 		prepared.Operations = []string{origin.Operation}
-	case origin.GossipID != "":
-		prepared.Reused = []pqtel.Message{{Topic: origin.Topic, GossipID: origin.GossipID}}
+	case origin.Message.Topic != "":
+		prepared.Reused = []pqtel.Message{origin.Message}
 	}
 	return prepared
 }

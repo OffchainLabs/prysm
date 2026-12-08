@@ -159,6 +159,10 @@ func (d *CommitteeDuty) Broadcast(err error) {
 	result := d.publishResult
 	d.mu.Unlock()
 	switch {
+	case result == "unknown":
+		// The engine can still take the aggregate, so the duty stays unfinished.
+	case result == "suppressed":
+		d.Complete("suppressed", ReasonDuplicate)
 	case err != nil || result == "failed" || result == "cancelled":
 		d.Complete("failed", ReasonOther)
 	case result == "accepted":
@@ -240,12 +244,6 @@ func WithPublishLink(ctx context.Context, link PublishLink) context.Context {
 type SlotClaims struct {
 	Slot   uint64
 	Claims uint64
-}
-
-// Message names a gossip message.
-type Message struct {
-	Topic    string
-	GossipID string
 }
 
 // Selection is one block candidate built for a proposal, the proof identifies it when a block is published.
@@ -394,7 +392,7 @@ func (d *ProposalDuty) Published(p *Publish, parentRoot [32]byte, proof []byte) 
 			operations = append(operations, r.em.Ref(id))
 		}
 		for _, m := range chosen.Reused {
-			reused = append(reused, gossipMessage(m.Topic, m.GossipID).Value)
+			reused = append(reused, m.attr().Value)
 		}
 		for _, c := range chosen.Claims {
 			claims = append(claims, otellog.MapValue(count("slot", c.Slot), count("claims", c.Claims)))

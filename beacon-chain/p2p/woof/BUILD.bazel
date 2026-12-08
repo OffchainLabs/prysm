@@ -15,6 +15,7 @@ go_library(
     deps = [
         "//beacon-chain/core/pq:go_default_library",
         "//consensus-types/primitives:go_default_library",
+        "//monitoring/telemetry/pq:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
         "@com_github_golang_snappy//:go_default_library",
         "@com_github_libp2p_go_libp2p//core/peer:go_default_library",
@@ -27,11 +28,16 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = ["woof_test.go"],
+    srcs = [
+        "telemetry_test.go",
+        "woof_test.go",
+    ],
     embed = [":go_default_library"],
     deps = [
         "//beacon-chain/core/pq:go_default_library",
         "//consensus-types/primitives:go_default_library",
+        "//monitoring/telemetry/pq:go_default_library",
+        "//monitoring/telemetry/testing:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
         "//testing/require:go_default_library",
         "@com_github_golang_snappy//:go_default_library",

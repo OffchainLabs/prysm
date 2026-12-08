@@ -17,11 +17,10 @@ const (
 	readyIntermediate = "intermediate"
 )
 
-// Origin says where a proof came from, a local operation or a gossip message. The zero value is unknown.
+// Origin says where a proof came from, a local operation or a received message. The zero value is unknown.
 type Origin struct {
 	Operation string
-	Topic     string
-	GossipID  string
+	Message   Message
 }
 
 type Claims struct {

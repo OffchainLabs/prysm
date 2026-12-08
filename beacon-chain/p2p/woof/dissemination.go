@@ -21,6 +21,7 @@ func (e *Engine) addChunk(agg *aggregate, index int, chunk *ethpb.ProofChunk) {
 
 	agg.chunks[index] = chunk
 	agg.have = agg.have.with(index)
+	agg.tracker.Retained(index, now, agg.have == allChunks)
 	for _, ps := range agg.peers {
 		delete(ps.requests, index)
 	}

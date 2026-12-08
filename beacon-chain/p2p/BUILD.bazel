@@ -196,6 +196,8 @@ go_test(
         "//crypto/ecdsa:go_default_library",
         "//crypto/hash:go_default_library",
         "//encoding/bytesutil:go_default_library",
+        "//monitoring/telemetry/pq:go_default_library",
+        "//monitoring/telemetry/testing:go_default_library",
         "//network:go_default_library",
         "//proto/eth/v1:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
