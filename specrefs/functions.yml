@@ -274,7 +274,9 @@
     </spec>
 
 - name: apply_pending_deposit#heze
-  sources: []
+  sources:
+    - file: beacon-chain/core/electra/deposits.go
+      search: func ApplyPendingDeposit(
   spec: |
     <spec fn="apply_pending_deposit" fork="heze" hash="bdef283e">
     def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
