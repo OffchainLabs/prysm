@@ -306,6 +306,20 @@ func ProcessBlockNoVerifyAnySig(
 		if err := pq.VerifyVRFProof(st, proposer, st.Slot(), blk.Body().VRFProof()); err != nil {
 			return set, nil, errors.Wrap(ErrRandaoSignatureInvalid, err.Error())
 		}
+		if blk.Version() >= version.Decoupled {
+			votes, err := blk.Body().AvailableAttestations()
+			if err != nil {
+				return set, nil, err
+			}
+			atts, err := blk.Body().AttestationsDecoupled()
+			if err != nil {
+				return set, nil, err
+			}
+			if err := decoupled.VerifyBlockProof(st, votes, atts, blk.Body().AttestationProof()); err != nil {
+				return set, nil, errors.Wrap(ErrAttestationsSignatureInvalid, err.Error())
+			}
+			return set, st, nil
+		}
 		if err := pq.VerifyAttestationProof(ctx, st, blk.Body().Attestations(), blk.Body().AttestationProof()); err != nil {
 			return set, nil, errors.Wrap(ErrAttestationsSignatureInvalid, err.Error())
 		}
