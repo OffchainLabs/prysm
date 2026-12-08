@@ -20,6 +20,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -77,6 +78,7 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 		return pubsub.ValidationReject, wrapAttestationError(err, att)
 	}
 
+	cltel.VoteReceived(ctx, cltel.AttestationVote(att))
 	data := att.GetData()
 	if single, ok := att.(*eth.SingleAttestationPQ); ok {
 		recordPQReceipt(ctx, msg, "individual", data, single.CommitteeId, 1, single.SizeSSZ())

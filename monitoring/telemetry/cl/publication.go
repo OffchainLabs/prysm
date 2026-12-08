@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -38,16 +39,24 @@ func Built(o Object) {
 type Publication struct {
 	r         *recorder
 	object    Object
+	vote      Vote
 	role      string
 	reference string
-	topic     string
-	data      []byte
+	handoff   time.Time
+	timer     *time.Timer
+	claimed   atomic.Bool
+
+	// The expiry timer of a vote reads what the publish call writes.
+	closed bool
+	mu     sync.Mutex
+	topic  string
+	// The route the broadcaster picked, known before the vote is encoded.
+	route string
+	data  []byte
 	// The ID gossipsub gave the message, nil when no topic validator ran for it.
 	gossipID []byte
-	handoff  time.Time
 	invoked  time.Time
 	returned time.Time
-	claimed  atomic.Bool
 }
 
 type publicationKey struct{}
@@ -76,17 +85,29 @@ func Republished(ctx context.Context, o Object) context.Context {
 	return context.WithValue(ctx, publicationKey{}, &Publication{r: r, object: o, role: roleRepublication, handoff: time.Now()})
 }
 
+func (p *Publication) kind() string {
+	if p.vote.kind != "" {
+		return p.vote.kind
+	}
+	return p.object.Kind
+}
+
 // Single use, a context can outlive the one publish it marks.
 func Claim(ctx context.Context, topic string) *Publication {
 	p, _ := ctx.Value(publicationKey{}).(*Publication)
 	if p == nil {
 		return nil
 	}
-	suffix := "/beacon_block"
-	if p.object.Kind == KindEnvelope {
-		suffix = "/execution_payload"
+	match := strings.HasSuffix(topic, "/beacon_block")
+	switch p.kind() {
+	case KindEnvelope:
+		match = strings.HasSuffix(topic, "/execution_payload")
+	case KindPTC:
+		match = strings.HasSuffix(topic, "/payload_attestation_message")
+	case KindAttestation:
+		match = strings.Contains(topic, "/beacon_attestation_")
 	}
-	if !strings.HasSuffix(topic, suffix) || !p.claimed.CompareAndSwap(false, true) {
+	if !match || !p.claimed.CompareAndSwap(false, true) {
 		return nil
 	}
 	return p
@@ -100,47 +121,96 @@ func PublicationFrom(ctx context.Context) *Publication {
 	return p
 }
 
+// A handoff that no publish has claimed yet, for a caller that swaps the context before it publishes.
+func Unclaimed(ctx context.Context) *Publication {
+	p, _ := ctx.Value(publicationKey{}).(*Publication)
+	if p == nil || p.claimed.Load() {
+		return nil
+	}
+	return p
+}
+
+func WithPublication(ctx context.Context, p *Publication) context.Context {
+	if p == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, publicationKey{}, p)
+}
+
+func (p *Publication) Routed(topic string) {
+	if p != nil {
+		p.mu.Lock()
+		p.route = topic
+		p.mu.Unlock()
+	}
+}
+
 func (p *Publication) Encoded(topic string) {
 	if p != nil {
+		p.mu.Lock()
 		p.topic = topic
+		p.mu.Unlock()
 	}
 }
 
 func (p *Publication) Before(topic string, data []byte) {
-	if p == nil || p.topic != topic || !p.invoked.IsZero() {
+	if p == nil {
 		return
 	}
-	p.data = data
+	p.mu.Lock()
+	skip := p.topic != topic || !p.invoked.IsZero()
+	p.mu.Unlock()
+	if skip {
+		return
+	}
 	if len(data) > 0 {
 		p.r.mu.Lock()
 		p.r.publishing[&data[0]] = p
 		p.r.mu.Unlock()
 	}
+	p.mu.Lock()
+	p.data = data
 	p.invoked = time.Now()
+	p.mu.Unlock()
 }
 
 func (p *Publication) After() {
-	if p == nil || p.invoked.IsZero() || !p.returned.IsZero() {
+	if p == nil {
 		return
 	}
-	p.returned = time.Now()
-	if len(p.data) > 0 {
-		p.r.mu.Lock()
-		delete(p.r.publishing, &p.data[0])
-		p.r.mu.Unlock()
+	p.mu.Lock()
+	skip := p.invoked.IsZero() || !p.returned.IsZero()
+	if !skip {
+		p.returned = time.Now()
 	}
+	data := p.data
+	p.mu.Unlock()
+	if skip || len(data) == 0 {
+		return
+	}
+	p.r.mu.Lock()
+	delete(p.r.publishing, &data[0])
+	p.r.mu.Unlock()
 }
 
 // Gossipsub runs the topic validator inside the publish call with the payload that was passed in, which ties the message ID to that call.
 func PublishValidated(data []byte, gossipID string) {
-	r := active.Load()
-	if r == nil || len(data) == 0 {
+	if len(data) == 0 {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if p, ok := r.publishing[&data[0]]; ok {
-		p.gossipID = []byte(gossipID)
+	for _, r := range []*recorder{active.Load(), ptcVotes.Load(), attestationVotes.Load()} {
+		if r == nil {
+			continue
+		}
+		r.mu.Lock()
+		p := r.publishing[&data[0]]
+		r.mu.Unlock()
+		if p != nil {
+			p.mu.Lock()
+			p.gossipID = []byte(gossipID)
+			p.mu.Unlock()
+			return
+		}
 	}
 }
 
@@ -148,8 +218,9 @@ func (p *Publication) Done(ctx context.Context, err error) {
 	if p == nil {
 		return
 	}
-	r := p.r
 	now := time.Now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	stage, at := "network", p.returned
 	if p.invoked.IsZero() {
 		stage, at = "local", now
@@ -170,25 +241,76 @@ func (p *Publication) Done(ctx context.Context, err error) {
 	case stage == "local":
 		return
 	}
-	origin := otellog.Map("eth.cl.origin", otellog.String("basis", "unknown"))
-	if p.role == roleOriginator {
-		origin = otellog.Map("eth.cl.origin", otellog.String("basis", "local_duty"), otellog.String("reference", p.reference))
+	p.close(now, at, stage, outcome, reason)
+}
+
+// A vote the broadcaster gives up on before encoding it.
+func (p *Publication) Refused() {
+	if p == nil || p.vote.kind == "" {
+		return
 	}
-	r.emit("eth.cl.object_publication", now, errorType(outcome == "failed", outcome, reason),
-		r.ref("eth.cl.publication", r.nextID("pub")),
-		otellog.String("eth.cl.object_kind", p.object.Kind),
-		otellog.KeyValue{Key: "eth.cl.object", Value: p.object.value()},
-		message(p.topic, string(p.gossipID)),
-		otellog.String("eth.cl.role", p.role),
-		origin,
-		r.point("eth.cl.handoff", p.handoff),
-		r.pointOr("eth.cl.invoked", p.invoked, "not_reached"),
-		otellog.Map("eth.cl.result",
+	now := time.Now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.close(now, now, "local", "failed", "other")
+}
+
+// The broadcast goes on, its result is no longer reported.
+func (p *Publication) expire() {
+	now := time.Now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.close(now, time.Time{}, "", "pending", reasonNone)
+}
+
+func (p *Publication) close(now, at time.Time, stage, outcome, reason string) {
+	if p.closed {
+		return
+	}
+	p.closed = true
+	if p.timer != nil {
+		p.timer.Stop()
+	}
+	r := p.r
+	topic, gossipID, invoked := p.topic, string(p.gossipID), p.invoked
+	route := topic
+	if route == "" {
+		route = p.route
+	}
+	result, cause := otellog.Map("eth.cl.result", otellog.String("outcome", outcome)), "expired"
+	if stage != "" {
+		cause = "resolved"
+		result = otellog.Map("eth.cl.result",
 			otellog.String("outcome", outcome),
 			otellog.String("stage", stage),
 			otellog.KeyValue{Key: "at", Value: r.em.Point(at)},
 			otellog.String("reason", reason),
-		),
-		r.closed(now, "resolved"),
-	)
+		)
+	}
+	origin := otellog.Map("eth.cl.origin", otellog.String("basis", "unknown"))
+	if p.role == roleOriginator {
+		origin = otellog.Map("eth.cl.origin", otellog.String("basis", "local_duty"), otellog.String("reference", p.reference))
+	}
+	r.submit("eth.cl.object_publication", func() {
+		object := p.object.value()
+		if p.vote.kind != "" {
+			object = p.vote.value(route)
+		}
+		attrs := []otellog.KeyValue{
+			r.ref("eth.cl.publication", r.nextID("pub")),
+			otellog.String("eth.cl.object_kind", p.kind()),
+			{Key: "eth.cl.object", Value: object},
+			message(topic, gossipID),
+			otellog.String("eth.cl.role", p.role),
+			origin,
+			r.point("eth.cl.handoff", p.handoff),
+			r.pointOr("eth.cl.invoked", invoked, "not_reached"),
+			result,
+			r.closed(now, cause),
+		}
+		if p.vote.kind == KindAttestation {
+			attrs = append(attrs, subnetOf(route))
+		}
+		r.emit("eth.cl.object_publication", now, errorType(outcome == "failed", outcome, reason), attrs...)
+	})
 }

@@ -47,9 +47,26 @@ type Context struct {
 
 type recorder struct {
 	em           *telemetry.Emitter
-	ids          atomic.Uint64
 	genesis      time.Time
 	slotDuration time.Duration
+	family       string
+	contextID    string
+	window       uint64
+	limit        int
+	// Set on a vote profile only, see vote.go.
+	kind          string
+	slotsPerEpoch uint64
+	positions     uint64
+	work          chan job
+	quit          chan struct{}
+	done          chan struct{}
+	// Held shared by every queue send, so a stop leaves nothing behind the worker's last drain.
+	admit   sync.RWMutex
+	stopped bool
+	// Unix nanoseconds, queued work still unbuilt by then is counted as lost to the shutdown.
+	stopBy atomic.Int64
+	// Next subscription_seq by fork digest, guarded by the membership lock.
+	streams map[string]int64
 
 	mu           sync.Mutex
 	observations map[string]*observation
@@ -66,6 +83,9 @@ type recorder struct {
 
 var active atomic.Pointer[recorder]
 
+// One counter for every profile, their references share the process ID.
+var ids atomic.Uint64
+
 func Enabled() bool {
 	return active.Load() != nil
 }
@@ -74,18 +94,26 @@ func Start(em *telemetry.Emitter, c Context) {
 	if !em.Enabled(telemetry.FamilyCL) {
 		return
 	}
-	r := &recorder{
+	r := newRecorder(em, c, telemetry.FamilyCL, contextID, windowSlots, observationLimit)
+	r.held = newFifo[*Link](heldLimit, "correlation")
+	r.accepted = newFifo[*Link](acceptedLimit, "correlation")
+	r.built = newFifo[struct{}](builtLimit, "")
+	r.emitContext(c)
+	active.Store(r)
+}
+
+func newRecorder(em *telemetry.Emitter, c Context, family, contextID string, window uint64, limit int) *recorder {
+	return &recorder{
 		em:           em,
 		genesis:      c.GenesisTime,
 		slotDuration: c.SlotDuration,
+		family:       family,
+		contextID:    contextID,
+		window:       window,
+		limit:        limit,
 		observations: make(map[string]*observation),
-		held:         newFifo[*Link](heldLimit, "correlation"),
-		accepted:     newFifo[*Link](acceptedLimit, "correlation"),
-		built:        newFifo[struct{}](builtLimit, ""),
 		publishing:   make(map[*byte]*Publication),
 	}
-	r.emitContext(c)
-	active.Store(r)
 }
 
 func Stop() {
@@ -104,11 +132,11 @@ func KindOfTopic(topic string) string {
 
 // The pq recorder numbers its references on the same process ID, the prefix keeps the two apart.
 func (r *recorder) nextID(prefix string) string {
-	return "cl-" + prefix + "-" + strconv.FormatUint(r.ids.Add(1), 10)
+	return "cl-" + prefix + "-" + strconv.FormatUint(ids.Add(1), 10)
 }
 
 func (r *recorder) emit(event string, at time.Time, errorType string, attrs ...otellog.KeyValue) {
-	r.em.Emit(event, at, contextID, errorType, attrs...)
+	r.em.Emit(event, at, r.contextID, errorType, attrs...)
 }
 
 func (r *recorder) point(name string, t time.Time) otellog.KeyValue {
@@ -234,14 +262,25 @@ func (r *recorder) emitContext(c Context) {
 		hook("payload_available", "available", "beacon-chain/blockchain ReceiveExecutionPayloadEnvelope, the return of the data column availability check. It runs beside the consensus checks and the engine call and waits for neither. A bid without blobs is decided at once, columns that arrive after the envelope are waited for inside the check. An envelope older than the column retention period is not checked and reports no result. The check is cancelled when the consensus checks fail first. Initial sync batch import decides availability elsewhere and is not covered"),
 		hook("execution_validation", "available", "beacon-chain/execution NewPayload, when the engine_newPayload response is read and before SYNCING and ACCEPTED are folded into one error. A call that returns no status is reported from beacon-chain/blockchain callNewPayload. Every call is its own result, including the call made for a parent envelope during block processing. One engine endpoint, no hidden retries"),
 	}
-	r.emit("eth.cl.context", time.Now(), "",
+	r.emit("eth.cl.context", time.Now(), "", append(r.contextBase(c, InstrumentationRevision),
+		otellog.Slice("eth.cl.coverage", coverage(KindBlock, blockHooks...), coverage(KindEnvelope, envelopeHooks...)),
+		otellog.Map("eth.cl.limits",
+			otellog.Int("dedup_slots", windowSlots),
+			otellog.Int("max_tracked_receipts", observationLimit),
+			otellog.Int("summary_timeout_slots", summaryTimeoutSlots),
+		),
+	)...)
+}
+
+func (r *recorder) contextBase(c Context, revision string) []otellog.KeyValue {
+	return []otellog.KeyValue{
 		otellog.Map("eth.cl.chain",
 			otellog.String("genesis_validators_root", hexBytes(c.GenesisValidatorsRoot[:])),
 			otellog.Int64("genesis_time_unix_seconds", c.GenesisTime.Unix()),
 			otellog.String("slot_duration_ns", strconv.FormatInt(c.SlotDuration.Nanoseconds(), 10)),
 		),
 		otellog.String("eth.cl.client_revision", "prysm@"+c.ClientCommit),
-		otellog.String("eth.cl.instrumentation_revision", InstrumentationRevision),
+		otellog.String("eth.cl.instrumentation_revision", revision),
 		otellog.String("eth.cl.protocol", "gossipsub"),
 		otellog.String("eth.cl.protocol_variant", "control"),
 		otellog.String("eth.cl.gossip_id_rule", gossipIDRule),
@@ -252,13 +291,40 @@ func (r *recorder) emitContext(c Context) {
 			otellog.String("monotonic_resolution_ns", "1"),
 			otellog.String("monotonic_origin", "process-start"),
 		),
-		otellog.Slice("eth.cl.coverage", coverage(KindBlock, blockHooks...), coverage(KindEnvelope, envelopeHooks...)),
-		otellog.Map("eth.cl.limits",
-			otellog.Int("dedup_slots", windowSlots),
-			otellog.Int("max_tracked_receipts", observationLimit),
-			otellog.Int("summary_timeout_slots", summaryTimeoutSlots),
-		),
-	)
+	}
+}
+
+// Reports the receipt this delivery belongs to and whether it is the first one of its window.
+func (r *recorder) observe(key string, now time.Time) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	slot := r.slotAt(now)
+	if slot > r.lastSlot {
+		r.lastSlot = slot
+		for k, o := range r.observations {
+			if slot >= o.first+r.window {
+				delete(r.observations, k)
+			}
+		}
+	}
+	o := r.observations[key]
+	switch {
+	case o != nil && o.receipt != "":
+		return o.receipt, false
+	case o != nil:
+		// A withheld receipt stays withheld for another window, this copy may not be a first either.
+		o.first = slot
+	case len(r.observations) >= r.limit:
+		r.incompleteUntil = max(r.incompleteUntil, slot+r.window)
+		telemetry.CountEvictions(r.family, "receipt", 1)
+	case slot < r.incompleteUntil:
+		r.observations[key] = &observation{first: slot}
+	default:
+		receipt := r.nextID("recv")
+		r.observations[key] = &observation{receipt: receipt, first: slot}
+		return receipt, true
+	}
+	return "", false
 }
 
 type fifo[V any] struct {

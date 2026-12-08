@@ -11,7 +11,6 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/monitoring/telemetry"
 	otellog "go.opentelemetry.io/otel/log"
 )
 
@@ -212,36 +211,8 @@ func Receive(kind, topic, gossipID string) *Attempt {
 	now := time.Now()
 	a := &Attempt{r: r, kind: kind, topic: topic, gossipID: gossipID, id: r.nextID("attempt")}
 	a.timer = time.AfterFunc(summaryTimeoutSlots*r.slotDuration, a.expire)
-	key := kind + topic + gossipID
-	first := false
-	r.mu.Lock()
-	slot := r.slotAt(now)
-	if slot > r.lastSlot {
-		r.lastSlot = slot
-		for k, o := range r.observations {
-			if slot >= o.first+windowSlots {
-				delete(r.observations, k)
-			}
-		}
-	}
-	o := r.observations[key]
-	switch {
-	case o != nil && o.receipt != "":
-		a.receipt = o.receipt
-	case o != nil:
-		// A withheld receipt stays withheld for another window, this copy may not be a first either.
-		o.first = slot
-	case len(r.observations) >= observationLimit:
-		r.incompleteUntil = max(r.incompleteUntil, slot+windowSlots)
-		telemetry.CountEvictions(telemetry.FamilyCL, "receipt", 1)
-	case slot < r.incompleteUntil:
-		r.observations[key] = &observation{first: slot}
-	default:
-		a.receipt = r.nextID("recv")
-		r.observations[key] = &observation{receipt: a.receipt, first: slot}
-		first = true
-	}
-	r.mu.Unlock()
+	var first bool
+	a.receipt, first = r.observe(kind+topic+gossipID, now)
 	if first {
 		r.emit("eth.cl.object_received", now, "",
 			r.ref("eth.cl.receipt", a.receipt),

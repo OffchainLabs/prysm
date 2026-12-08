@@ -53,6 +53,7 @@ func (s *Service) Broadcast(ctx context.Context, msg proto.Message) error {
 	if err != nil {
 		err := errors.Wrap(err, "could not retrieve fork digest")
 		tracing.AnnotateError(span, err)
+		cltel.Unclaimed(ctx).Refused()
 		return err
 	}
 
@@ -129,6 +130,7 @@ func (s *Service) BroadcastAttestation(ctx context.Context, subnet uint64, att e
 	if err != nil {
 		err := errors.Wrap(err, "could not retrieve fork digest")
 		tracing.AnnotateError(span, err)
+		cltel.Unclaimed(ctx).Refused()
 		return err
 	}
 
@@ -162,7 +164,9 @@ func (s *Service) BroadcastSyncCommitteeMessage(ctx context.Context, subnet uint
 func (s *Service) internalBroadcastAttestation(ctx context.Context, subnet uint64, att ethpb.Att, forkDigest [fieldparams.VersionLength]byte) {
 	_, span := trace.StartSpan(ctx, "p2p.internalBroadcastAttestation")
 	defer span.End()
-	ctx = trace.NewContext(context.Background(), span) // clear parent context / deadline.
+	publication := cltel.Unclaimed(ctx)
+	publication.Routed(attestationToTopic(subnet, forkDigest))
+	ctx = cltel.WithPublication(trace.NewContext(context.Background(), span), publication) // clear parent context / deadline.
 
 	oneEpoch := params.EpochsDuration(1, params.BeaconConfig())
 	ctx, cancel := context.WithTimeout(ctx, oneEpoch)
@@ -204,6 +208,7 @@ func (s *Service) internalBroadcastAttestation(ctx context.Context, subnet uint6
 			"attestationSlot": att.GetData().Slot,
 			"currentSlot":     currSlot,
 		}).WithError(err).Debug("Attestation is too old to broadcast, discarding it")
+		publication.Refused()
 		return
 	}
 
