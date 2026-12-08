@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package ethereum.eth.v1alpha1;
 
-import "proto/engine/v1/gloas.proto";
+import "proto/engine/v1/heze.proto";
 import "proto/eth/ext/options.proto";
 import "proto/prysm/v1alpha1/attestation.proto";
 import "proto/prysm/v1alpha1/withdrawals.proto";
@@ -67,7 +67,7 @@ message BeaconBlockBodyHeze {
   SignedExecutionPayloadBid signed_execution_payload_bid = 9;
   repeated PayloadAttestation payload_attestations = 10
       [ (ethereum.eth.ext.ssz_max) = "payload_attestation.size" ];
-  ethereum.engine.v1.ExecutionRequestsGloas parent_execution_requests = 11;
+  ethereum.engine.v1.ExecutionRequestsHeze parent_execution_requests = 11;
 }
 
 // SignedBeaconBlockHeze represents a signed beacon block in the Heze fork.
@@ -90,4 +90,16 @@ message BeaconBlockContentsHeze {
     (ethereum.eth.ext.ssz_size) = "?,blob.size",
     (ethereum.eth.ext.ssz_max) = "max_blob_commitments.size"
   ];
+}
+
+message ValidatorPQRegistration {
+  uint64 validator_index = 1 [ (ethereum.eth.ext.cast_type) =
+                                   "github.com/OffchainLabs/prysm/v7/"
+                                   "consensus-types/primitives.ValidatorIndex" ];
+  bytes pq_data = 2 [ (ethereum.eth.ext.ssz_size) = "64" ];
+}
+
+message BuilderPQRegistration {
+  bytes builder_pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "48" ];
+  bytes pq_data = 2 [ (ethereum.eth.ext.ssz_size) = "32" ];
 }

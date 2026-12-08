@@ -9,6 +9,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -37,6 +38,11 @@ func InitiateBuilderExit(s state.BeaconState, builderIndex primitives.BuilderInd
 	builder.WithdrawableEpoch = currentEpoch + params.BeaconConfig().MinBuilderWithdrawabilityDelay
 	if err := s.UpdateBuilderAtIndex(builderIndex, builder); err != nil {
 		return err
+	}
+	if s.Version() >= version.Heze {
+		if err := s.RemoveBuilderPQRegistration(bytesutil.ToBytes48(builder.Pubkey)); err != nil {
+			return err
+		}
 	}
 	builderExitsProcessedTotal.Inc()
 	return nil

@@ -595,7 +595,7 @@ func (vs *Server) createSelfBuildExecutionPayloadBid(
 	}
 
 	parentBlockRoot := block.ParentRoot()
-	executionRequestsRoot, err := local.ExecutionRequestsGloas.HashTreeRoot()
+	executionRequestsRoot, err := local.ExecutionRequestsRoot()
 	if err != nil {
 		return nil, errors.Wrap(err, "could not compute execution requests root")
 	}

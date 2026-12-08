@@ -73,6 +73,7 @@ type ReadOnlyBeaconBlockBody interface {
 	SignedExecutionPayloadBid() (ROSignedExecutionPayloadBid, error)
 	ExecutionPayloadBid() (ROExecutionPayloadBid, error)
 	ParentExecutionRequests() (*enginev1.ExecutionRequestsGloas, error)
+	ParentExecutionRequestsHeze() (*enginev1.ExecutionRequestsHeze, error)
 }
 
 type SignedBeaconBlock interface {
@@ -98,6 +99,7 @@ type SignedBeaconBlock interface {
 	SetPayloadAttestations(pa []*ethpb.PayloadAttestation) error
 	SetSignedExecutionPayloadBid(bid ROSignedExecutionPayloadBid) error
 	SetParentExecutionRequests(r *enginev1.ExecutionRequestsGloas) error
+	SetParentExecutionRequestsHeze(r *enginev1.ExecutionRequestsHeze) error
 	Unblind(e ExecutionData) error
 }
 

@@ -229,7 +229,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	BeaconStateElectraFieldCount:   37,
 	BeaconStateFuluFieldCount:      38,
 	BeaconStateGloasFieldCount:     46,
-	BeaconStateHezeFieldCount:      42,
+	BeaconStateHezeFieldCount:      44,
 
 	// Slasher related values.
 	WeakSubjectivityPeriod:          54000,
@@ -374,15 +374,17 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	BalancePerAdditionalCustodyGroup:      32_000_000_000,
 
 	// Values related to gloas
-	BuilderPaymentThresholdNumerator:     6,
-	BuilderPaymentThresholdDenominator:   10,
-	MaxRequestPayloads:                   128,
-	MinTransactionGas:                    4096,
-	ChurnLimitQuotientGloas:              32_768,
-	ConsolidationChurnLimitQuotient:      65_536,
-	MaxPerEpochActivationChurnLimitGloas: 256_000_000_000,
-	MaxBuilderDepositRequestsPerPayload:  64, // 2**6 (= 64)
-	MaxBuilderExitRequestsPerPayload:     16, // 2**4 (= 16)
+	BuilderPaymentThresholdNumerator:             6,
+	BuilderPaymentThresholdDenominator:           10,
+	MaxRequestPayloads:                           128,
+	MinTransactionGas:                            4096,
+	ChurnLimitQuotientGloas:                      32_768,
+	ConsolidationChurnLimitQuotient:              65_536,
+	MaxPerEpochActivationChurnLimitGloas:         256_000_000_000,
+	MaxBuilderDepositRequestsPerPayload:          64, // 2**6 (= 64)
+	MaxBuilderExitRequestsPerPayload:             16, // 2**4 (= 16)
+	MaxValidatorPQRegistrationRequestsPerPayload: 1024,
+	MaxBuilderPQRegistrationRequestsPerPayload:   1024,
 
 	// Values related to networking parameters.
 	MaxPayloadSize:                  10 * 1 << 20, // 10 MiB
