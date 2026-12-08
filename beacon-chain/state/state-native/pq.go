@@ -20,7 +20,7 @@ func expectedAggregationCommitteeWindowSize() primitives.Slot {
 }
 
 func (b *BeaconState) AggregationCommitteeWindow() ([]*ethpb.AggregationCommittees, error) {
-	if b.version != version.PQ {
+	if b.version < version.PQ {
 		return nil, errNotSupported("AggregationCommitteeWindow", b.version)
 	}
 	b.lock.RLock()
@@ -30,7 +30,7 @@ func (b *BeaconState) AggregationCommitteeWindow() ([]*ethpb.AggregationCommitte
 
 // Spec: get_aggregation_committee
 func (b *BeaconState) AggregationCommittee(slot primitives.Slot, index primitives.CommitteeIndex) ([]primitives.ValidatorIndex, error) {
-	if b.version != version.PQ {
+	if b.version < version.PQ {
 		return nil, errNotSupported("AggregationCommittee", b.version)
 	}
 	b.lock.RLock()
@@ -58,7 +58,7 @@ func (b *BeaconState) AggregationCommittee(slot primitives.Slot, index primitive
 }
 
 func (b *BeaconState) VrfRootAtIndex(idx primitives.ValidatorIndex) ([32]byte, error) {
-	if b.version != version.PQ {
+	if b.version < version.PQ {
 		return [32]byte{}, errNotSupported("VrfRootAtIndex", b.version)
 	}
 	b.lock.RLock()
@@ -71,7 +71,7 @@ func (b *BeaconState) VrfRootAtIndex(idx primitives.ValidatorIndex) ([32]byte, e
 }
 
 func (b *BeaconState) SetAggregationCommitteeWindow(window []*ethpb.AggregationCommittees) error {
-	if b.version != version.PQ {
+	if b.version < version.PQ {
 		return errNotSupported("SetAggregationCommitteeWindow", b.version)
 	}
 	expected := expectedAggregationCommitteeWindowSize()
@@ -89,7 +89,7 @@ func (b *BeaconState) SetAggregationCommitteeWindow(window []*ethpb.AggregationC
 }
 
 func (b *BeaconState) RotateAggregationCommitteeWindow(newEpochSlots []*ethpb.AggregationCommittees) error {
-	if b.version != version.PQ {
+	if b.version < version.PQ {
 		return errNotSupported("RotateAggregationCommitteeWindow", b.version)
 	}
 	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
@@ -116,7 +116,7 @@ func (b *BeaconState) RotateAggregationCommitteeWindow(newEpochSlots []*ethpb.Ag
 }
 
 func (b *BeaconState) AppendValidatorPQ(val *ethpb.Validator, vrfRoot [32]byte) error {
-	if b.version != version.PQ {
+	if b.version < version.PQ {
 		return errNotSupported("AppendValidatorPQ", b.version)
 	}
 	compactValidator := stateutil.CompactValidatorFromProto(val)

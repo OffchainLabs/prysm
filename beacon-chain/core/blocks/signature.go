@@ -122,7 +122,7 @@ func VerifyBlockSignatureUsingCurrentFork(beaconState state.ReadOnlyBeaconState,
 		return err
 	}
 	proposerPubKey := proposer.PublicKey
-	if blk.Version() == version.PQ {
+	if blk.Version() >= version.PQ {
 		if err := pq.VerifySlotMessage(proposerPubKey, signingprotection.Block, blk.Block().Slot(), blkRoot, domain, blk.XMSSSignature()); err != nil {
 			return ErrInvalidSignature
 		}

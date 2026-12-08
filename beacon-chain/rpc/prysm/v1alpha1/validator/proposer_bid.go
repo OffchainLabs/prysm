@@ -70,7 +70,7 @@ func (vs *Server) setExecutionPayloadBid(
 	}
 
 	// Remote bids are Gloas-shaped and signed over the Gloas root, so a Heze block can only self-build.
-	if !selfBuildOnly && sBlk.Version() < version.Heze {
+	if !selfBuildOnly && sBlk.Version() != version.Heze {
 		p2pBid := vs.cachedP2PBid(sBlk, local)
 		if bestBid, src, effective := bestBid(head, local, p2pBid, builderWin, builderConfig); bestBid != nil {
 			ro, err := consensusblocks.WrappedROSignedExecutionPayloadBid(bestBid)
@@ -114,7 +114,7 @@ func (vs *Server) setExecutionPayloadBid(
 
 // wrapSelfBuildBid signs the self-build bid with the G2 point-at-infinity.
 func wrapSelfBuildBid(v int, bid *ethpb.ExecutionPayloadBid) (interfaces.ROSignedExecutionPayloadBid, error) {
-	if v >= version.Heze {
+	if v == version.Heze {
 		// For now, use empty inclusion list bits until the proposer inclusion list handling lands.
 		return consensusblocks.WrappedROSignedExecutionPayloadBidHeze(&ethpb.SignedExecutionPayloadBidHeze{
 			Message: &ethpb.ExecutionPayloadBidHeze{
@@ -560,7 +560,7 @@ func (vs *Server) setRemoteBidFallback(
 	builderWin *winningBuilderBid,
 	builderConfig *ethpb.BuilderConfig,
 ) (bidSource, error) {
-	if sBlk.Version() >= version.Heze {
+	if sBlk.Version() == version.Heze {
 		return bidSourceSelfBuild, errors.New("remote bids are not supported for Heze blocks")
 	}
 	slot := sBlk.Block().Slot()

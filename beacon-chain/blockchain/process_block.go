@@ -320,7 +320,7 @@ func (s *Service) onBlockBatch(ctx context.Context, blks []consensusblocks.ROBlo
 			}
 		}
 		// The transition already checked the XMSS block signature.
-		if b.Version() != version.PQ {
+		if b.Version() < version.PQ {
 			sig := b.Signature()
 			root := b.Root()
 			domain, err := signing.Domain(preState.Fork(), slots.ToEpoch(preState.Slot()), params.BeaconConfig().DomainBeaconProposer, preState.GenesisValidatorsRoot())

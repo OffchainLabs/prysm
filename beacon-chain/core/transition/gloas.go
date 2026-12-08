@@ -205,7 +205,7 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 	if err != nil {
 		return err
 	}
-	if state.Version() != version.PQ {
+	if state.Version() < version.PQ {
 		_, err = electra.ProcessSyncCommitteeUpdates(ctx, state)
 		if err != nil {
 			return err
@@ -217,7 +217,7 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 	if err := gloas.ProcessPTCWindow(ctx, state); err != nil {
 		return err
 	}
-	if state.Version() != version.PQ {
+	if state.Version() < version.PQ {
 		return nil
 	}
 	// The preregistration sweep is skipped while preregistration requests are rejected.

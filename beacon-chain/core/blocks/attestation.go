@@ -90,7 +90,7 @@ func VerifyAttestationNoVerifySignature(
 	s := att.GetData().Slot
 	minInclusionDelay := params.BeaconConfig().MinAttestationInclusionDelay
 	maxCommittees := params.BeaconConfig().MaxCommitteesPerSlot
-	if beaconState.Version() == version.PQ {
+	if beaconState.Version() >= version.PQ {
 		minInclusionDelay = params.BeaconConfig().MinAttestationInclusionDelayPQ
 		maxCommittees = params.BeaconConfig().MaxCommitteesPerSlotPQ
 	}

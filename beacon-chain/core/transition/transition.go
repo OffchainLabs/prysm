@@ -80,7 +80,7 @@ func ExecuteStateTransition(
 	}
 
 	// An empty BLS batch verifies as false.
-	if signed.Block().Version() == version.PQ {
+	if signed.Block().Version() >= version.PQ {
 		return postState, nil
 	}
 

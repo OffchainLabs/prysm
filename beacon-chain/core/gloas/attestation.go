@@ -47,7 +47,7 @@ func MatchingPayload(
 	}
 
 	blockSlot := parentSlot
-	if beaconState.Version() == version.PQ {
+	if beaconState.Version() >= version.PQ {
 		blockSlot, err = pq.LatestBlockSlot(beaconState, dataSlot, parentSlot)
 		if err != nil {
 			return false, errors.Wrap(err, "failed to get latest block slot")

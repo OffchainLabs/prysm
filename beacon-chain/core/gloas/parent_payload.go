@@ -35,7 +35,7 @@ func ProcessParentExecutionPayload(ctx context.Context, st state.BeaconState, bl
 	parentBidBlockHash := parentBid.BlockHash()
 	isParentFull := bid.ParentBlockHash() == parentBidBlockHash
 
-	if st.Version() == version.PQ {
+	if st.Version() >= version.PQ {
 		return processParentExecutionPayloadPQ(ctx, st, body.ParentExecutionRequestsPQ(), isParentFull, parentBid.ExecutionRequestsRoot())
 	}
 

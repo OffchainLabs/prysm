@@ -209,7 +209,7 @@ func (vs *Server) getParentState(ctx context.Context, slot primitives.Slot) (sta
 }
 
 func (vs *Server) BuildBlockParallel(ctx context.Context, sBlk interfaces.SignedBeaconBlock, head state.BeaconState, skipMevBoost bool, builderBoostFactor primitives.Gwei, parentFull, eagerPayloadStateRoot bool, builderConfig *ethpb.BuilderConfig) (*ethpb.GenericBeaconBlock, error) {
-	if sBlk.Version() == version.PQ {
+	if sBlk.Version() >= version.PQ {
 		return vs.buildBlockPQ(ctx, sBlk, head, parentFull)
 	}
 	if sBlk.Version() >= version.Gloas {
@@ -727,7 +727,7 @@ func (vs *Server) handlePostBlockStateError(ctx context.Context, block interface
 		if err := block.SetAttestations([]ethpb.Att{}); err != nil {
 			return nil, errors.Wrap(err, "could not set attestations")
 		}
-		if block.Version() == version.PQ {
+		if block.Version() >= version.PQ {
 			block.SetAttestationProof(nil)
 		}
 	case errors.Is(err, transition.ErrProcessBLSChangesFailed), errors.Is(err, transition.ErrBLSToExecutionChangesSignatureInvalid):

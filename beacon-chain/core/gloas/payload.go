@@ -139,7 +139,7 @@ func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envel
 
 	// Verify execution_requests_root matches the bid commitment.
 	var executionRequestsRoot [32]byte
-	if st.Version() == version.PQ {
+	if st.Version() >= version.PQ {
 		executionRequestsRoot, err = envelope.ExecutionRequestsPQ().HashTreeRoot()
 	} else {
 		executionRequestsRoot, err = envelope.ExecutionRequests().HashTreeRoot()
@@ -209,7 +209,7 @@ func ExecutionPayloadEnvelopeSignatureBatch(
 	signedEnvelope interfaces.ROSignedExecutionPayloadEnvelope,
 ) (*bls.SignatureBatch, error) {
 	// XMSS has no batch verification, so the check runs here and the batch stays empty.
-	if st.Version() == version.PQ {
+	if st.Version() >= version.PQ {
 		if err := pq.VerifyEnvelopeSignature(st, signedEnvelope); err != nil {
 			return nil, err
 		}
@@ -270,7 +270,7 @@ func ExecutionPayloadEnvelopeSignatureBatch(
 //	    return bls.Verify(pubkey, signing_root, signed_envelope.signature)
 //	</spec>
 func verifyExecutionPayloadEnvelopeSignature(st state.BeaconState, signedEnvelope interfaces.ROSignedExecutionPayloadEnvelope) error {
-	if st.Version() == version.PQ {
+	if st.Version() >= version.PQ {
 		return pq.VerifyEnvelopeSignature(st, signedEnvelope)
 	}
 	envelope, err := signedEnvelope.Envelope()

@@ -338,7 +338,7 @@ func AttestationParticipationFlagIndices(beaconState state.ReadOnlyBeaconState, 
 	}
 	matchedSrcTgtHead = matchedSrcTgtHead && matchingPayload
 	minInclusionDelay := cfg.MinAttestationInclusionDelay
-	if beaconState.Version() == version.PQ {
+	if beaconState.Version() >= version.PQ {
 		minInclusionDelay = cfg.MinAttestationInclusionDelayPQ
 	}
 	if matchedSrcTgtHead && delay == minInclusionDelay {

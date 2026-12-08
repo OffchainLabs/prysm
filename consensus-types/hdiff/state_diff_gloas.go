@@ -106,7 +106,7 @@ func diffLatestExecutionPayloadBid(diff *stateDiff, target state.ReadOnlyBeaconS
 	prevRandao := bid.PrevRandao()
 	feeRecipient := bid.FeeRecipient()
 	executionRequestsRoot := bid.ExecutionRequestsRoot()
-	if target.Version() >= version.Heze {
+	if target.Version() == version.Heze {
 		diff.latestExecutionPayloadBidHeze = &ethpb.ExecutionPayloadBidHeze{
 			ParentBlockHash:       parentBlockHash[:],
 			ParentBlockRoot:       parentBlockRoot[:],
@@ -200,7 +200,7 @@ func diffBuilderPendingWithdrawals(diff *stateDiff, source, target state.ReadOnl
 
 // executionPayloadBidSSZ returns the fork-specific latest execution payload bid of the diff.
 func (s *stateDiff) executionPayloadBidSSZ() ssz.Marshaler {
-	if s.targetVersion >= version.Heze {
+	if s.targetVersion == version.Heze {
 		return s.latestExecutionPayloadBidHeze
 	}
 	return s.latestExecutionPayloadBid
@@ -208,7 +208,7 @@ func (s *stateDiff) executionPayloadBidSSZ() ssz.Marshaler {
 
 // wrappedExecutionPayloadBid returns the fork-specific latest execution payload bid of the diff, wrapped.
 func (s *stateDiff) wrappedExecutionPayloadBid() (interfaces.ROExecutionPayloadBid, error) {
-	if s.targetVersion >= version.Heze {
+	if s.targetVersion == version.Heze {
 		return blocks.WrappedROExecutionPayloadBidHeze(s.latestExecutionPayloadBidHeze)
 	}
 	return blocks.WrappedROExecutionPayloadBid(s.latestExecutionPayloadBid)
@@ -327,7 +327,7 @@ func (ret *stateDiff) readGloasFields(data *[]byte) error {
 	if len(*data) < bidLength {
 		return errors.Wrap(errDataSmall, "latestExecutionPayloadBid data")
 	}
-	if ret.targetVersion >= version.Heze {
+	if ret.targetVersion == version.Heze {
 		ret.latestExecutionPayloadBidHeze = &ethpb.ExecutionPayloadBidHeze{}
 		if err := ret.latestExecutionPayloadBidHeze.UnmarshalSSZ((*data)[:bidLength]); err != nil {
 			return errors.Wrap(err, "failed to unmarshal latestExecutionPayloadBid")

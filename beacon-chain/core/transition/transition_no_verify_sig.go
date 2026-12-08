@@ -69,7 +69,7 @@ func ExecuteStateTransitionNoVerifyAnySig(
 	}
 
 	// XMSS has no batch to defer to, and one check is cheap.
-	if signed.Block().Version() == version.PQ {
+	if signed.Block().Version() >= version.PQ {
 		if err := pq.VerifyBlockSignature(st, signed); err != nil {
 			return nil, nil, err
 		}
@@ -186,7 +186,7 @@ func processBlockForProposing(ctx context.Context, st state.BeaconState, signed 
 		return nil, err
 	}
 	// An empty BLS batch verifies as false.
-	if signed.Block().Version() == version.PQ {
+	if signed.Block().Version() >= version.PQ {
 		return st, nil
 	}
 	// We first try to verify all sigantures batched optimistically. We ignore block proposer signature.
@@ -311,7 +311,7 @@ func ProcessBlockNoVerifyAnySig(
 		return set, nil, err
 	}
 
-	if blk.Version() == version.PQ {
+	if blk.Version() >= version.PQ {
 		proposer, err := helpers.BeaconProposerIndex(ctx, st)
 		if err != nil {
 			return set, nil, err
@@ -560,7 +560,7 @@ func ProcessBlockForStateRoot(
 		}
 	}
 
-	if blk.Version() == version.PQ {
+	if blk.Version() >= version.PQ {
 		if err := pq.MixInVRFProof(state, body.VRFProof()); err != nil {
 			return nil, errors.Wrap(ErrProcessRandaoFailed, err.Error())
 		}
@@ -585,7 +585,7 @@ func ProcessBlockForStateRoot(
 		return nil, errors.Wrap(err, "could not process block operation")
 	}
 
-	if signed.Block().Version() == version.Phase0 || signed.Block().Version() == version.PQ {
+	if signed.Block().Version() == version.Phase0 || signed.Block().Version() >= version.PQ {
 		return state, nil
 	}
 

@@ -109,7 +109,7 @@ func (b *BeaconState) SetExecutionPayloadBid(h interfaces.ROExecutionPayloadBid)
 	feeRecipient := h.FeeRecipient()
 	executionRequestsRoot := h.ExecutionRequestsRoot()
 
-	if b.version >= version.Heze {
+	if b.version == version.Heze {
 		inclusionListBits := h.InclusionListBits()
 		if len(inclusionListBits) != (fieldparams.InclusionListCommitteeSize+7)/8 {
 			return fmt.Errorf("invalid inclusion list bits length %d for a Heze state", len(inclusionListBits))
@@ -211,7 +211,7 @@ func (b *BeaconState) QueueBuilderPaymentForSlot(parentSlot primitives.Slot) err
 }
 
 func (b *BeaconState) latestBidWithdrawal() *ethpb.BuilderPendingWithdrawal {
-	if b.version >= version.Heze {
+	if b.version == version.Heze {
 		bid := b.latestExecutionPayloadBidHeze
 		return &ethpb.BuilderPendingWithdrawal{
 			FeeRecipient: bytesutil.SafeCopyBytes(bid.GetFeeRecipient()),

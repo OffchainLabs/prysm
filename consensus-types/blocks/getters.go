@@ -1320,7 +1320,7 @@ func (b *BeaconBlockBody) ProposerSlashings() []*eth.ProposerSlashing {
 func (b *BeaconBlockBody) AttesterSlashings() []eth.AttSlashing {
 	var slashings []eth.AttSlashing
 
-	if b.version == version.PQ {
+	if b.version >= version.PQ {
 		if b.attesterSlashingsPQ == nil {
 			return nil
 		}
@@ -1362,7 +1362,7 @@ func (b *BeaconBlockBody) Attestations() []eth.Att {
 	if b.version >= version.Decoupled {
 		return nil
 	}
-	if b.version == version.PQ {
+	if b.version >= version.PQ {
 		if b.attestationsPQ == nil {
 			return nil
 		}
@@ -1410,7 +1410,7 @@ func (b *BeaconBlockBody) VoluntaryExits() []*eth.SignedVoluntaryExit {
 
 // SyncAggregate returns the sync aggregate in the block.
 func (b *BeaconBlockBody) SyncAggregate() (*eth.SyncAggregate, error) {
-	if b.version == version.Phase0 || b.version == version.PQ {
+	if b.version == version.Phase0 || b.version >= version.PQ {
 		return nil, consensus_types.ErrNotSupported("SyncAggregate", b.version)
 	}
 	return b.syncAggregate, nil
@@ -1470,10 +1470,10 @@ func (b *BeaconBlockBody) PayloadAttestations() ([]*eth.PayloadAttestation, erro
 
 // SignedExecutionPayloadBid returns the signed execution payload bid in the block.
 func (b *BeaconBlockBody) SignedExecutionPayloadBid() (interfaces.ROSignedExecutionPayloadBid, error) {
-	if b.version >= version.Heze {
+	if b.version == version.Heze {
 		return WrappedROSignedExecutionPayloadBidHeze(b.signedExecutionPayloadBidHeze)
 	}
-	if b.version == version.PQ {
+	if b.version >= version.PQ {
 		// The wrapper requires a BLS sized signature, the XMSS one is read with XMSSBidSignature.
 		return WrappedROSignedExecutionPayloadBid(&eth.SignedExecutionPayloadBid{
 			Message:   b.signedExecutionPayloadBidPQ.GetMessage(),
@@ -1497,7 +1497,7 @@ func (b *BeaconBlockBody) ExecutionPayloadBid() (interfaces.ROExecutionPayloadBi
 
 // ParentExecutionRequests returns the parent's deferred execution requests.
 func (b *BeaconBlockBody) ParentExecutionRequests() (*enginev1.ExecutionRequestsGloas, error) {
-	if b.version == version.PQ {
+	if b.version >= version.PQ {
 		per := b.parentExecutionRequestsPQ
 		return &enginev1.ExecutionRequestsGloas{
 			Deposits:        per.GetDeposits(),

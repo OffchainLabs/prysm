@@ -266,7 +266,7 @@ func (b *BeaconState) LatestExecutionPayloadBid() (interfaces.ROExecutionPayload
 	b.lock.RLock()
 	defer b.lock.RUnlock()
 
-	if b.version >= version.Heze {
+	if b.version == version.Heze {
 		if b.latestExecutionPayloadBidHeze == nil {
 			return nil, nil
 		}
@@ -324,7 +324,7 @@ func (b *BeaconState) LatestBlockHashMatchesBidBlockHash() (bool, error) {
 	b.lock.RLock()
 	defer b.lock.RUnlock()
 
-	if b.version >= version.Heze {
+	if b.version == version.Heze {
 		if b.latestExecutionPayloadBidHeze == nil {
 			return false, nil
 		}

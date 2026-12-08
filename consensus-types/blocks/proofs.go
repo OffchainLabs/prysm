@@ -343,7 +343,7 @@ func ExecutionBlockHashProof(ctx context.Context, block interfaces.ReadOnlyBeaco
 
 func executionPayloadBidFieldRoots(v int, bid interfaces.ROExecutionPayloadBid) ([][]byte, error) {
 	fieldCount := executionPayloadBidFieldCount
-	if v >= version.Heze {
+	if v == version.Heze {
 		fieldCount = executionPayloadBidFieldCountHeze
 	}
 	fieldRoots := make([][]byte, fieldCount)
@@ -376,7 +376,7 @@ func executionPayloadBidFieldRoots(v int, bid interfaces.ROExecutionPayloadBid) 
 	executionRequestsRoot := bid.ExecutionRequestsRoot()
 	fieldRoots[11] = executionRequestsRoot[:]
 
-	if v >= version.Heze {
+	if v == version.Heze {
 		root, err := fixedByteVectorRoot(bid.InclusionListBits(), (fieldparams.InclusionListCommitteeSize+7)/8)
 		if err != nil {
 			return nil, err
@@ -441,7 +441,7 @@ func progressiveContainerActiveFields(v int, container progressiveContainerType)
 	switch container {
 	case executionPayloadBidProgressiveContainer:
 		fieldCount := executionPayloadBidFieldCount
-		if v >= version.Heze {
+		if v == version.Heze {
 			fieldCount = executionPayloadBidFieldCountHeze
 		}
 		af := make([]bool, fieldCount)

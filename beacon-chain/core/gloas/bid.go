@@ -94,7 +94,7 @@ func ProcessExecutionPayloadBid(st state.BeaconState, block interfaces.ReadOnlyB
 		if amount != 0 {
 			return fmt.Errorf("self-build amount must be zero, got %d", amount)
 		}
-		if st.Version() == version.PQ {
+		if st.Version() >= version.PQ {
 			if err := pq.VerifySelfBuildBidSignature(block.Body().XMSSBidSignature()); err != nil {
 				return err
 			}
@@ -126,7 +126,7 @@ func ProcessExecutionPayloadBid(st state.BeaconState, block interfaces.ReadOnlyB
 			return fmt.Errorf("builder %d cannot cover bid amount %d", builderIndex, amount)
 		}
 
-		if st.Version() == version.PQ {
+		if st.Version() >= version.PQ {
 			if err := pq.VerifyBuilderBidSignature(st, signedBid, block.Body().XMSSBidSignature()); err != nil {
 				return errors.Wrap(err, "bid signature validation failed")
 			}

@@ -16,7 +16,7 @@ import (
 // SetSignature sets the signature of the signed beacon block.
 // This function is not thread safe, it is only used during block creation.
 func (b *SignedBeaconBlock) SetSignature(sig []byte) {
-	if b.version == version.PQ {
+	if b.version >= version.PQ {
 		b.xmssSignature = bytesutil.SafeCopyBytes(sig)
 		return
 	}
@@ -50,7 +50,7 @@ func (b *SignedBeaconBlock) SetStateRoot(root []byte) {
 // SetRandaoReveal sets the randao reveal in the block body.
 // This function is not thread safe, it is only used during block creation.
 func (b *SignedBeaconBlock) SetRandaoReveal(r []byte) {
-	if b.version == version.PQ {
+	if b.version >= version.PQ {
 		b.block.body.vrfProof = bytesutil.SafeCopyBytes(r)
 		return
 	}
@@ -78,7 +78,7 @@ func (b *SignedBeaconBlock) SetProposerSlashings(p []*eth.ProposerSlashing) {
 // SetAttesterSlashings sets the attester slashings in the block.
 // This function is not thread safe, it is only used during block creation.
 func (b *SignedBeaconBlock) SetAttesterSlashings(slashings []eth.AttSlashing) error {
-	if b.version == version.PQ {
+	if b.version >= version.PQ {
 		blockSlashings := make([]*eth.AttesterSlashingPQ, 0, len(slashings))
 		for _, slashing := range slashings {
 			s, ok := slashing.(*eth.AttesterSlashingPQ)
@@ -127,7 +127,7 @@ func (b *SignedBeaconBlock) SetAttesterSlashings(slashings []eth.AttSlashing) er
 // SetAttestations sets the attestations in the block.
 // This function is not thread safe, it is only used during block creation.
 func (b *SignedBeaconBlock) SetAttestations(atts []eth.Att) error {
-	if b.version == version.PQ {
+	if b.version >= version.PQ {
 		blockAtts := make([]*eth.AttestationPQ, 0, len(atts))
 		for _, att := range atts {
 			a, ok := att.(*eth.AttestationPQ)
@@ -268,12 +268,12 @@ func (b *SignedBeaconBlock) SetSignedExecutionPayloadBid(bid interfaces.ROSigned
 	}
 	switch w := bid.(type) {
 	case signedExecutionPayloadBid:
-		if b.version >= version.Heze {
+		if b.version == version.Heze {
 			return errIncorrectBlockVersion
 		}
 		b.block.body.signedExecutionPayloadBid = w.bid
 	case signedExecutionPayloadBidHeze:
-		if b.version < version.Heze {
+		if b.version != version.Heze {
 			return errIncorrectBlockVersion
 		}
 		b.block.body.signedExecutionPayloadBidHeze = w.bid

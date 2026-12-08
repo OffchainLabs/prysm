@@ -177,7 +177,7 @@ func (s *State) Resume(ctx context.Context, fState state.BeaconState) (state.Bea
 
 func populatePubkeyCache(ctx context.Context, st state.ReadOnlyBeaconState) {
 	// XMSS keys need no decompression, so there is nothing to cache.
-	if st.Version() == version.PQ {
+	if st.Version() >= version.PQ {
 		return
 	}
 	epoch := slots.ToEpoch(st.Slot())
