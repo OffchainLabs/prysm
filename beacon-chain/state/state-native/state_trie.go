@@ -46,7 +46,7 @@ const (
 	gloasSharedFieldRefCount     = 13 // Fulu 11 + Builders, BuilderPendingWithdrawals, PTCWindow - LatestExecutionPayloadHeaderDeneb
 	hezeSharedFieldRefCount      = 13
 	pqSharedFieldRefCount        = 16
-	decoupledSharedFieldRefCount = 13 // The Decoupled fields are replaced whole by their setters, never shared by reference
+	decoupledSharedFieldRefCount = 16 // The Decoupled fields are replaced whole by their setters, never shared by reference
 )
 
 // Container is the set of per-fork beacon state containers that New and
@@ -1056,6 +1056,9 @@ func newDecoupled(st *ethpb.BeaconStateDecoupled) (state.BeaconState, error) {
 		proposerLookahead[i] = primitives.ValidatorIndex(v)
 	}
 
+	validators := stateutil.CompactValidatorsFromProtoPQ(st.Validators)
+	builders := stateutil.BuildersFromProtoPQ(st.Builders)
+
 	fieldCount := params.BeaconConfig().BeaconStateDecoupledFieldCount
 	b := &BeaconState{
 		version:                       version.Decoupled,
@@ -1075,8 +1078,6 @@ func newDecoupled(st *ethpb.BeaconStateDecoupled) (state.BeaconState, error) {
 		previousJustifiedCheckpoint:   st.PreviousJustifiedCheckpoint,
 		currentJustifiedCheckpoint:    st.CurrentJustifiedCheckpoint,
 		finalizedCheckpoint:           st.FinalizedCheckpoint,
-		currentSyncCommittee:          st.CurrentSyncCommittee,
-		nextSyncCommittee:             st.NextSyncCommittee,
 		nextWithdrawalIndex:           st.NextWithdrawalIndex,
 		nextWithdrawalValidatorIndex:  st.NextWithdrawalValidatorIndex,
 		historicalSummaries:           st.HistoricalSummaries,
@@ -1091,7 +1092,7 @@ func newDecoupled(st *ethpb.BeaconStateDecoupled) (state.BeaconState, error) {
 		pendingConsolidations:         st.PendingConsolidations,
 		proposerLookahead:             proposerLookahead,
 		latestExecutionPayloadBid:     st.LatestExecutionPayloadBid,
-		builders:                      st.Builders,
+		builders:                      builders,
 		nextWithdrawalBuilderIndex:    st.NextWithdrawalBuilderIndex,
 		executionPayloadAvailability:  st.ExecutionPayloadAvailability,
 		builderPendingPayments:        st.BuilderPendingPayments,
@@ -1099,6 +1100,9 @@ func newDecoupled(st *ethpb.BeaconStateDecoupled) (state.BeaconState, error) {
 		latestBlockHash:               st.LatestBlockHash,
 		payloadExpectedWithdrawals:    st.PayloadExpectedWithdrawals,
 		ptcWindow:                     st.PtcWindow,
+		validatorPreregistrations:     st.ValidatorPreregistrations,
+		builderPreregistrations:       st.BuilderPreregistrations,
+		aggregationCommitteeWindow:    st.AggregationCommitteeWindow,
 		height:                        st.Height,
 		entry:                         st.Entry,
 		targetParticipation:           st.TargetParticipation,
@@ -1112,15 +1116,15 @@ func newDecoupled(st *ethpb.BeaconStateDecoupled) (state.BeaconState, error) {
 		dirtyIndices:                  make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves:              make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
 		rebuildTrie:                   make(map[types.FieldIndex]bool, fieldCount),
-		valMapHandler:                 stateutil.NewValMapHandler(st.Validators),
-		builderIdxMap:                 newBuilderIdxMap(st.Builders),
+		valMapHandler:                 stateutil.NewValMapHandler(stateutil.CompactValidatorsToProto(validators)),
+		builderIdxMap:                 newBuilderIdxMap(builders),
 	}
 
 	b.blockRootsMultiValue = NewMultiValueBlockRoots(st.BlockRoots)
 	b.stateRootsMultiValue = NewMultiValueStateRoots(st.StateRoots)
 	b.randaoMixesMultiValue = NewMultiValueRandaoMixes(st.RandaoMixes)
 	b.balancesMultiValue = NewMultiValueBalances(st.Balances)
-	b.validatorsMultiValue = NewMultiValueValidators(st.Validators)
+	b.validatorsMultiValue = newMultiValueCompactValidators(validators)
 	b.inactivityScoresMultiValue = NewMultiValueInactivityScores(st.InactivityScores)
 	b.sharedFieldReferences = make(map[types.FieldIndex]*stateutil.Reference, decoupledSharedFieldRefCount)
 
@@ -1134,7 +1138,7 @@ func newDecoupled(st *ethpb.BeaconStateDecoupled) (state.BeaconState, error) {
 		}
 		trie, err := fieldtrie.NewFieldTrie(f, dt, nil, 0, promotionThresholdByField[f])
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create field trie for %s: %w", f, err)
 		}
 		b.stateFieldLeaves[f] = trie
 	}
@@ -1150,9 +1154,12 @@ func newDecoupled(st *ethpb.BeaconStateDecoupled) (state.BeaconState, error) {
 	b.sharedFieldReferences[types.PendingPartialWithdrawals] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.PendingConsolidations] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.ProposerLookahead] = stateutil.NewRef(1)
-	b.sharedFieldReferences[types.Builders] = stateutil.NewRef(1)                  // New in Gloas.
-	b.sharedFieldReferences[types.BuilderPendingWithdrawals] = stateutil.NewRef(1) // New in Gloas.
-	b.sharedFieldReferences[types.PTCWindow] = stateutil.NewRef(1)                 // New in Gloas.
+	b.sharedFieldReferences[types.Builders] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.BuilderPendingWithdrawals] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.PTCWindow] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.ValidatorPreregistrations] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.BuilderPreregistrations] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.AggregationCommitteeWindow] = stateutil.NewRef(1)
 
 	state.Count.Inc()
 	// Finalizer runs when dst is being destroyed in garbage collection.

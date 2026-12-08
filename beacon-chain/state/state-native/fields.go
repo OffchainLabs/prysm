@@ -160,20 +160,22 @@ func init() {
 	gloasFields = gloasProgressiveSchema.fields
 
 	// Replace the LatestExecutionPayloadBid field with LatestExecutionPayloadBidHeze for Heze.
+	pqAllFields := slices.Concat(gloasFields, []types.FieldIndex{
+		types.ValidatorPQRegistrations,
+		types.BuilderPQRegistrations,
+		types.ValidatorPreregistrations,
+		types.BuilderPreregistrations,
+		types.AggregationCommitteeWindow,
+	})
+	pqInactiveFields := []types.FieldIndex{
+		types.CurrentSyncCommittee,
+		types.NextSyncCommittee,
+		types.ValidatorPQRegistrations,
+		types.BuilderPQRegistrations,
+	}
 	pqProgressiveSchema, err = newProgressiveStateFieldsSchema(
-		slices.Concat(gloasFields, []types.FieldIndex{
-			types.ValidatorPQRegistrations,
-			types.BuilderPQRegistrations,
-			types.ValidatorPreregistrations,
-			types.BuilderPreregistrations,
-			types.AggregationCommitteeWindow,
-		}),
-		[]types.FieldIndex{
-			types.CurrentSyncCommittee,
-			types.NextSyncCommittee,
-			types.ValidatorPQRegistrations,
-			types.BuilderPQRegistrations,
-		},
+		pqAllFields,
+		pqInactiveFields,
 		params.BeaconConfig().BeaconStatePQFieldCount,
 	)
 	if err != nil {
@@ -194,8 +196,8 @@ func init() {
 	hezeFields = hezeProgressiveSchema.fields
 
 	decoupledProgressiveSchema, err = newProgressiveStateFieldsSchema(
-		slices.Concat(gloasFields, decoupledAdditionalFields),
-		nil,
+		slices.Concat(pqAllFields, decoupledAdditionalFields),
+		pqInactiveFields,
 		params.BeaconConfig().BeaconStateDecoupledFieldCount,
 	)
 	if err != nil {

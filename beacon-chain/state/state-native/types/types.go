@@ -274,23 +274,23 @@ func (f FieldIndex) RealPosition() int {
 	case AggregationCommitteeWindow:
 		return 50
 	case Height:
-		return 46
-	case Entry:
-		return 47
-	case TargetParticipation:
-		return 48
-	case Progress:
-		return 49
-	case JustifiedHeight:
-		return 50
-	case Justified:
 		return 51
-	case FinalizedHeight:
+	case Entry:
 		return 52
-	case Finalized:
+	case TargetParticipation:
 		return 53
-	case PendingFinality:
+	case Progress:
 		return 54
+	case JustifiedHeight:
+		return 55
+	case Justified:
+		return 56
+	case FinalizedHeight:
+		return 57
+	case Finalized:
+		return 58
+	case PendingFinality:
+		return 59
 	default:
 		return -1
 	}

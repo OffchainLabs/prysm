@@ -11,11 +11,11 @@ import (
 	"github.com/pkg/errors"
 )
 
-// UpgradeToDecoupled converts a Gloas state. Entry, J and F start at the Gloas finalized checkpoint, height at 1.
+// Entry, J and F start at the PQ finalized checkpoint, height at 1.
 func UpgradeToDecoupled(st state.BeaconState) (state.BeaconState, error) {
-	pre, ok := st.ToContainer().(*ethpb.BeaconStateGloas)
+	pre, ok := st.ToContainer().(*ethpb.BeaconStatePQ)
 	if !ok {
-		return nil, errors.New("pre-state is not a Gloas state")
+		return nil, errors.New("pre-state is not a PQ state")
 	}
 	finalizedSlot, err := slots.EpochStart(pre.FinalizedCheckpoint.Epoch)
 	if err != nil {
@@ -50,8 +50,6 @@ func UpgradeToDecoupled(st state.BeaconState) (state.BeaconState, error) {
 		CurrentJustifiedCheckpoint:    pre.FinalizedCheckpoint.Copy(),
 		FinalizedCheckpoint:           pre.FinalizedCheckpoint,
 		InactivityScores:              pre.InactivityScores,
-		CurrentSyncCommittee:          pre.CurrentSyncCommittee,
-		NextSyncCommittee:             pre.NextSyncCommittee,
 		LatestBlockHash:               pre.LatestBlockHash,
 		NextWithdrawalIndex:           pre.NextWithdrawalIndex,
 		NextWithdrawalValidatorIndex:  pre.NextWithdrawalValidatorIndex,
@@ -74,6 +72,9 @@ func UpgradeToDecoupled(st state.BeaconState) (state.BeaconState, error) {
 		LatestExecutionPayloadBid:     pre.LatestExecutionPayloadBid,
 		PayloadExpectedWithdrawals:    pre.PayloadExpectedWithdrawals,
 		PtcWindow:                     pre.PtcWindow,
+		ValidatorPreregistrations:     pre.ValidatorPreregistrations,
+		BuilderPreregistrations:       pre.BuilderPreregistrations,
+		AggregationCommitteeWindow:    pre.AggregationCommitteeWindow,
 		Height:                        1,
 		Entry:                         genesis,
 		TargetParticipation:           bitfield.NewBitlist(n),

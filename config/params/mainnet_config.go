@@ -236,7 +236,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	BeaconStateGloasFieldCount:     46,
 	BeaconStatePQFieldCount:        47,
 	BeaconStateHezeFieldCount:      46,
-	BeaconStateDecoupledFieldCount: 55,
+	BeaconStateDecoupledFieldCount: 56,
 
 	// Slasher related values.
 	WeakSubjectivityPeriod:          54000,

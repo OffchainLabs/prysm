@@ -16,7 +16,8 @@ types:
     fields:
       Participation: {type: "ProgressiveBitlist"}
   - name: "BeaconStateDecoupled"
-    progressive: {}
+    progressive:
+      inactive_indices: [22, 23, 46, 47]
     fields:
       Validators:                 {type: "ProgressiveList"}
       Balances:                   {type: "ProgressiveList"}
@@ -29,6 +30,8 @@ types:
       Builders:                   {type: "ProgressiveList"}
       BuilderPendingWithdrawals:  {type: "ProgressiveList"}
       PayloadExpectedWithdrawals: {type: "ProgressiveList"}
+      ValidatorPreregistrations:  {type: "ProgressiveList"}
+      BuilderPreregistrations:    {type: "ProgressiveList"}
       TargetParticipation:        {type: "ProgressiveBitlist"}
       Progress:                   {type: "ProgressiveBitlist"}
   - name: "BeaconBlockBodyDecoupled"

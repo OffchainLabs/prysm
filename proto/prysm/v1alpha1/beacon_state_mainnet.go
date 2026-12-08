@@ -394,7 +394,7 @@ type BeaconStateHeze struct {
 	PtcWindow                     []*PTCs                `ssz-size:"96"`
 }
 
-// BeaconStateDecoupled is the Gloas state plus the finality gadget's fields.
+// BeaconStateDecoupled is the PQ state plus the finality gadget's fields.
 type BeaconStateDecoupled struct {
 	GenesisTime                   uint64
 	GenesisValidatorsRoot         []byte `ssz-size:"32"`
@@ -407,7 +407,7 @@ type BeaconStateDecoupled struct {
 	Eth1Data                      *Eth1Data
 	Eth1DataVotes                 []*Eth1Data `ssz-max:"2048"`
 	Eth1DepositIndex              uint64
-	Validators                    []*Validator        `ssz-max:"1099511627776"`
+	Validators                    []*ValidatorPQ      `ssz-max:"1099511627776"`
 	Balances                      []uint64            `ssz-max:"1099511627776"`
 	RandaoMixes                   [][]byte            `ssz-size:"65536,32"`
 	Slashings                     []uint64            `ssz-size:"8192"`
@@ -418,9 +418,7 @@ type BeaconStateDecoupled struct {
 	CurrentJustifiedCheckpoint    *Checkpoint
 	FinalizedCheckpoint           *Checkpoint
 	InactivityScores              []uint64 `ssz-max:"1099511627776"`
-	CurrentSyncCommittee          *SyncCommittee
-	NextSyncCommittee             *SyncCommittee
-	LatestBlockHash               []byte `ssz-size:"32"`
+	LatestBlockHash               []byte   `ssz-size:"32"`
 	NextWithdrawalIndex           uint64
 	NextWithdrawalValidatorIndex  primitives.ValidatorIndex
 	HistoricalSummaries           []*HistoricalSummary `ssz-max:"16777216"`
@@ -434,14 +432,17 @@ type BeaconStateDecoupled struct {
 	PendingPartialWithdrawals     []*PendingPartialWithdrawal `ssz-max:"134217728"`
 	PendingConsolidations         []*PendingConsolidation     `ssz-max:"262144"`
 	ProposerLookahead             []primitives.ValidatorIndex `ssz-size:"64"`
-	Builders                      []*Builder                  `ssz-max:"1099511627776"`
+	Builders                      []*BuilderPQ                `ssz-max:"1099511627776"`
 	NextWithdrawalBuilderIndex    primitives.BuilderIndex
 	ExecutionPayloadAvailability  []byte                      `ssz-size:"1024"`
 	BuilderPendingPayments        []*BuilderPendingPayment    `ssz-size:"64"`
 	BuilderPendingWithdrawals     []*BuilderPendingWithdrawal `ssz-max:"1048576"`
 	LatestExecutionPayloadBid     *ExecutionPayloadBid
-	PayloadExpectedWithdrawals    []*enginev1.Withdrawal `ssz-max:"16"`
-	PtcWindow                     []*PTCs                `ssz-size:"96"`
+	PayloadExpectedWithdrawals    []*enginev1.Withdrawal      `ssz-max:"16"`
+	PtcWindow                     []*PTCs                     `ssz-size:"96"`
+	ValidatorPreregistrations     []*ValidatorPreregistration `ssz-max:"1099511627776"`
+	BuilderPreregistrations       []*BuilderPreregistration   `ssz-max:"1099511627776"`
+	AggregationCommitteeWindow    []*AggregationCommittees    `ssz-size:"96"`
 	Height                        primitives.Height
 	Entry                         *CheckpointDecoupled
 	TargetParticipation           bitfield.Bitlist `ssz-max:"1099511627776"`

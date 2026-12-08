@@ -2446,11 +2446,9 @@ func updateToVersion(ctx context.Context, source state.BeaconState, target int) 
 	case version.Fulu:
 		ret, err = gloas.UpgradeToGloas(ctx, source)
 	case version.Gloas:
-		if target == version.Decoupled {
-			ret, err = decoupled.UpgradeToDecoupled(source)
-		} else {
-			ret, err = heze.UpgradeToHeze(source)
-		}
+		ret, err = heze.UpgradeToHeze(source)
+	case version.PQ:
+		ret, err = decoupled.UpgradeToDecoupled(source)
 	default:
 		return nil, errors.Errorf("unsupported version %s", version.String(source.Version()))
 	}
