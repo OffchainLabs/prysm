@@ -5,16 +5,15 @@ import (
 	"errors"
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
-	validatorpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/validator-client"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/OffchainLabs/prysm/v7/validator/client/decoupled"
+	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
 	"github.com/sirupsen/logrus"
 )
 
@@ -38,8 +37,7 @@ func (v *validator) SubmitAvailableAttestation(ctx context.Context, slot primiti
 		log.WithField("slot", slot).WithError(err).Error("Refusing to sign available attestation")
 		return
 	}
-	req := &validatorpb.SignRequest{Object: &validatorpb.SignRequest_AvailableAttestationData{AvailableAttestationData: data}, SigningSlot: slot}
-	sig, idx, err := v.signDecoupled(ctx, pubKey, slots.ToEpoch(slot), params.BeaconConfig().DomainAvailableAttestation, data, req)
+	sig, idx, err := v.signDecoupled(ctx, pubKey, signingprotection.AvailableAttestation, slot, slots.ToEpoch(slot), params.BeaconConfig().DomainAvailableAttestation, data)
 	if err != nil {
 		log.WithField("slot", slot).WithError(err).Error("Could not sign available attestation")
 		return
@@ -62,7 +60,9 @@ func (v *validator) SubmitFinalityAttestation(ctx context.Context, slot primitiv
 	if row, err := v.pendingFinalityAttestation(ctx, pubKey); err != nil {
 		log.WithField("slot", slot).WithError(err).Error("Refusing to sign finality attestation")
 		return
-	} else if row != nil && !v.submitFinalityAttestation(ctx, slot, pubKey, row, true) {
+	} else if row != nil {
+		// One XMSS leaf per slot, a new row waits for the next action slot.
+		v.submitFinalityAttestation(ctx, slot, pubKey, row, true)
 		return
 	}
 	data, err := v.validatorClient.FinalityAttestationData(ctx, slot)
@@ -86,21 +86,20 @@ func (v *validator) SubmitFinalityAttestation(ctx context.Context, slot primitiv
 	v.submitFinalityAttestation(ctx, slot, pubKey, row, false)
 }
 
-func (v *validator) submitFinalityAttestation(ctx context.Context, slot primitives.Slot, pubKey [fieldparams.BLSPubkeyLength]byte, row *ethpb.AttestationDataDecoupled, resent bool) bool {
+func (v *validator) submitFinalityAttestation(ctx context.Context, slot primitives.Slot, pubKey [fieldparams.BLSPubkeyLength]byte, row *ethpb.AttestationDataDecoupled, resent bool) {
 	idx, err := v.sendFinalityAttestation(ctx, slot, pubKey, row)
 	if err != nil {
 		log.WithField("slot", slot).WithError(err).Error("Could not submit finality attestation, it is kept for the next duty")
-		return false
+		return
 	}
 	if err := v.db.MarkFinalitySubmitted(ctx, pubKey, row); err != nil {
 		log.WithField("slot", slot).WithError(err).Error("Could not mark finality attestation submitted")
-		return false
+		return
 	}
 	if resent {
 		log.WithFields(logrus.Fields{"slot": slot, "height": row.Height}).Info("Resent a pending finality attestation")
 	}
 	v.saveSubmittedFinalityAtt(row, idx)
-	return true
 }
 
 func (v *validator) pendingFinalityAttestation(ctx context.Context, pubKey [fieldparams.BLSPubkeyLength]byte) (*ethpb.AttestationDataDecoupled, error) {
@@ -159,27 +158,25 @@ func (v *validator) decideFinalityAttestation(ctx context.Context, pubKey [field
 }
 
 func (v *validator) sendFinalityAttestation(ctx context.Context, slot primitives.Slot, pubKey [fieldparams.BLSPubkeyLength]byte, row *ethpb.AttestationDataDecoupled) (primitives.ValidatorIndex, error) {
-	req := &validatorpb.SignRequest{Object: &validatorpb.SignRequest_AttestationDataDecoupled{AttestationDataDecoupled: row}, SigningSlot: slot}
-	sig, idx, err := v.signDecoupled(ctx, pubKey, params.BeaconConfig().DecoupledForkEpoch, params.BeaconConfig().DomainFinalityAttestation, row, req)
+	// Domain at the fork epoch, pinned to the fork version.
+	sig, idx, err := v.signDecoupled(ctx, pubKey, signingprotection.FinalityAttestation, slot, params.BeaconConfig().DecoupledForkEpoch, params.BeaconConfig().DomainFinalityAttestation, row)
 	if err != nil {
 		return 0, err
 	}
-	_, err = v.validatorClient.SubmitFinalityAttestation(ctx, &ethpb.FinalityAttestationMessage{ValidatorIndex: idx, Data: row, Signature: sig})
+	_, err = v.validatorClient.SubmitFinalityAttestation(ctx, &ethpb.FinalityAttestationMessage{ValidatorIndex: idx, Data: row, Slot: slot, Signature: sig})
 	return idx, err
 }
 
-// Domain at the fork epoch, pinned to the fork version.
-func (v *validator) signDecoupled(ctx context.Context, pubKey [fieldparams.BLSPubkeyLength]byte, epoch primitives.Epoch, domain [4]byte, obj ssz.HashRoot, req *validatorpb.SignRequest) ([]byte, primitives.ValidatorIndex, error) {
-	d, err := v.domainData(ctx, epoch, domain[:])
+func (v *validator) signDecoupled(ctx context.Context, pubKey [fieldparams.BLSPubkeyLength]byte, message signingprotection.SlotMessage, slot primitives.Slot, epoch primitives.Epoch, domain [4]byte, obj ssz.HashRoot) ([]byte, primitives.ValidatorIndex, error) {
+	xmssKey, _, err := v.pqSigningContext(pubKey)
 	if err != nil {
 		return nil, 0, err
 	}
-	root, err := signing.ComputeSigningRoot(obj, d.SignatureDomain)
+	root, err := v.pqSigningRoot(ctx, obj, epoch, domain)
 	if err != nil {
 		return nil, 0, err
 	}
-	req.PublicKey, req.SigningRoot, req.SignatureDomain = pubKey[:], root[:], d.SignatureDomain
-	sig, err := v.km.Sign(ctx, req)
+	sig, err := v.pqSigner.SignSlotMessage(xmssKey, message, slot, root)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -187,5 +184,5 @@ func (v *validator) signDecoupled(ctx context.Context, pubKey [fieldparams.BLSPu
 	if err != nil {
 		return nil, 0, err
 	}
-	return sig.Marshal(), duty.ValidatorIndex, nil
+	return sig[:], duty.ValidatorIndex, nil
 }
