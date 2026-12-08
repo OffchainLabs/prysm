@@ -1,4 +1,4 @@
-load("@prysm//tools/go:def.bzl", "go_library")
+load("@prysm//tools/go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "go_default_library",
@@ -8,6 +8,7 @@ go_library(
         "operation.go",
         "recorder.go",
         "traffic.go",
+        "waggle.go",
     ],
     importpath = "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq",
     visibility = ["//visibility:public"],
@@ -15,5 +16,18 @@ go_library(
         "//monitoring/telemetry:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
         "@io_opentelemetry_go_otel_log//:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["waggle_test.go"],
+    embed = [":go_default_library"],
+    deps = [
+        "//consensus-types/primitives:go_default_library",
+        "//monitoring/telemetry/testing:go_default_library",
+        "//proto/prysm/v1alpha1:go_default_library",
+        "//testing/require:go_default_library",
+        "@com_github_prysmaticlabs_go_bitfield//:go_default_library",
     ],
 )

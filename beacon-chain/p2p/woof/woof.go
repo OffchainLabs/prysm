@@ -17,6 +17,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	pqtel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/pq"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/libp2p/go-libp2p/core/peer"
 	wagglepb "github.com/sukunrt/go-waggle/pb"
@@ -93,6 +94,7 @@ type (
 		From       peer.ID                                     // Peer that sent the header.
 		FirstChunk time.Time                                   // Time the first valid chunk arrived.
 		Bytes      int                                         // Compressed bytes of the pieces received.
+		Receipt    *pqtel.Attempt                              // Telemetry attempt of the complete receipt, nil with telemetry off.
 	}
 
 	// Engine disseminates aggregates over Waggle. The transport feeds it the received messages and the peers of each topic.
@@ -172,26 +174,35 @@ func (e *Engine) PeerUnsubscribed(topic string, p peer.ID) {
 // signed.Signature is the aggregator signature of the header of the aggregate.
 // The node tracks the aggregate with every chunk, and pushes them.
 func (e *Engine) Publish(ctx context.Context, topic string, signed *ethpb.SignedAggregateAttestationAndProofPQ) ([]byte, error) {
-	type result struct {
-		id  []byte
-		err error
+	header := &ethpb.SignedAggregateHeaderPQ{Message: pq.AggregateHeader(signed.Message), Signature: signed.Signature}
+	headerRoot, err := header.Message.HashTreeRoot()
+	if err != nil {
+		return nil, fmt.Errorf("header root: %w", err)
 	}
 
-	results := make(chan result, 1)
-	if !e.queue(func() {
-		id, err := e.publish(topic, signed)
-		results <- result{id: id, err: err}
-	}) {
-		return nil, ErrClosed
+	id := &ethpb.AggregateID{
+		Slot:            signed.Message.Aggregate.Data.Slot,
+		AggregatorIndex: signed.Message.AggregatorIndex,
+		HeaderRoot:      headerRoot[:],
+	}
+
+	raw, err := id.MarshalSSZ()
+	if err != nil {
+		return nil, fmt.Errorf("aggregate ID: %w", err)
+	}
+
+	results := make(chan error, 1)
+	if !e.queue(func() { results <- e.publish(topic, signed, header, id, aggregateKey(raw)) }) {
+		return raw, ErrClosed
 	}
 
 	select {
-	case r := <-results:
-		return r.id, r.err
+	case err := <-results:
+		return raw, err
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return raw, ctx.Err()
 	case <-e.ctx.Done():
-		return nil, ErrClosed
+		return raw, ErrClosed
 	}
 }
 
@@ -228,6 +239,7 @@ func (e *Engine) loop() {
 func (e *Engine) tick(now time.Time) {
 	for _, agg := range e.aggregates {
 		if now.After(agg.end) {
+			agg.tracker.Expired()
 			e.remove(agg)
 			continue
 		}
@@ -240,29 +252,15 @@ func (e *Engine) tick(now time.Time) {
 	}
 }
 
-// publish starts tracking the aggregate of the node with every chunk, pushes the chunks,
-// and returns the serialized AggregateID.
-func (e *Engine) publish(topic string, signed *ethpb.SignedAggregateAttestationAndProofPQ) ([]byte, error) {
-	header := &ethpb.SignedAggregateHeaderPQ{Message: pq.AggregateHeader(signed.Message), Signature: signed.Signature}
-	headerRoot, err := header.Message.HashTreeRoot()
-	if err != nil {
-		return nil, fmt.Errorf("header root: %w", err)
-	}
+// publish starts tracking the aggregate of the node, of header header and AggregateID id, with every chunk,
+// and pushes the chunks.
+func (e *Engine) publish(topic string, signed *ethpb.SignedAggregateAttestationAndProofPQ, header *ethpb.SignedAggregateHeaderPQ, id *ethpb.AggregateID, key aggregateKey) error {
+	if agg, ok := e.aggregates[key]; ok {
+		if agg.header != nil {
+			return ErrAlreadyTracked
+		}
 
-	id := &ethpb.AggregateID{
-		Slot:            signed.Message.Aggregate.Data.Slot,
-		AggregatorIndex: signed.Message.AggregatorIndex,
-		HeaderRoot:      headerRoot[:],
-	}
-
-	raw, err := id.MarshalSSZ()
-	if err != nil {
-		return nil, fmt.Errorf("aggregate ID: %w", err)
-	}
-
-	key := aggregateKey(raw)
-	if agg, ok := e.aggregates[key]; ok && agg.header != nil {
-		return raw, ErrAlreadyTracked
+		agg.tracker.Cancelled()
 	}
 
 	agg := e.track(key, id, topic)
@@ -275,7 +273,7 @@ func (e *Engine) publish(topic string, signed *ethpb.SignedAggregateAttestationA
 		e.addChunk(agg, i, chunk)
 	}
 
-	return raw, nil
+	return nil
 }
 
 // track starts tracking the aggregate of key.
@@ -320,6 +318,7 @@ func (e *Engine) holdHeader(agg *aggregate, header *ethpb.SignedAggregateHeaderP
 	e.held[sa] = agg.key
 	for _, other := range e.aggregates {
 		if other != agg && other.slotAggregator() == sa {
+			other.tracker.Evicted()
 			e.remove(other)
 		}
 	}
@@ -338,6 +337,7 @@ func (e *Engine) reference(agg *aggregate, p peer.ID) {
 		if other, ok := e.aggregates[old]; ok && other.header == nil {
 			delete(other.peers, p)
 			if len(other.peers) == 0 {
+				other.tracker.Evicted()
 				e.remove(other)
 			}
 		}
@@ -365,6 +365,7 @@ func (e *Engine) peerUnsubscribed(topic string, p peer.ID) {
 
 		delete(agg.peers, p)
 		if agg.header == nil && len(agg.peers) == 0 {
+			agg.tracker.Evicted()
 			e.remove(agg)
 		}
 	}
@@ -383,6 +384,7 @@ func (e *Engine) complete(agg *aggregate) {
 	if err != nil {
 		log.WithError(err).WithField("slot", agg.id.Slot).WithField("aggregator", agg.id.AggregatorIndex).Debug("Invalid aggregate proof")
 		agg.invalid = true
+		agg.tracker.Failed()
 		return
 	}
 
@@ -401,6 +403,7 @@ func (e *Engine) complete(agg *aggregate) {
 		From:       agg.from,
 		FirstChunk: agg.firstAt,
 		Bytes:      agg.bytes,
+		Receipt:    agg.tracker.Received(time.Now()),
 	}
 
 	e.wg.Add(1)

@@ -24,7 +24,7 @@ beacon-chain --telemetry-events=pq,cl ...
 
 | Event | Where it is emitted |
 | --- | --- |
-| `pq.context` | Once, when the genesis time is known. Its `aggregate_transports.gossipsub` names the receipt and publish boundaries, and its `hooks` name the other boundaries below. |
+| `pq.context` | Once, when the genesis time is known. Its `aggregate_transports` entry names the receipt and publish boundaries of the transport in use, and its `hooks` name the other boundaries below. |
 | `pq.aggregate_received`, `pq.aggregate_processed` | Gossip validator of the aggregate topic, the aggregate subscriber and the pending attestation queue. |
 | `pq.aggregate_publication` | Every libp2p publish call of an aggregate, and every broadcast that failed before the call. |
 | `pq.operation_admitted`, `pq.operation_completed` | Every leanVM proving call: committee proofs, vote slot merges and the join of vote slot proofs for a block. A merge of one proof makes no call and is reported as reuse of its input. |
@@ -35,6 +35,20 @@ beacon-chain --telemetry-events=pq,cl ...
 
 Validation runs inline in the gossipsub validator callback, so `submitted` and `admission` are `not_applicable` on a processing summary. The exception is the pending queue for an aggregate whose block is unknown: that attempt carries `submitted` and an `accepted` or `rejected` admission, and the reprocessing is a new attempt on the same receipt.
 
+## PQ aggregates over Waggle
+
+A node that starts the WOOF engine declares `aggregate_transports.waggle` in its context, in place of `gossipsub`, with the push phase and request delay of the engine's configuration. Every aggregate reference then carries `transport: waggle` and the WOOF AggregateID (`slot`, `aggregator_index`, `woof_header_root`), from publication and receipt through processing and the `reused_messages` of a proposal. The gossipsub aggregate records and `pq.aggregate_traffic` are not emitted for these aggregates.
+
+| Event or field | Where it is taken |
+| --- | --- |
+| `pq.aggregate_received` | `Engine.complete`, after the proof was rebuilt and before the aggregate is handed to validation. `received` is that instant, not the first chunk. |
+| `reconstruction_ready` | `Engine.addChunk`, at the retention of the last missing chunk. |
+| `waggle_progress` | `header_ready` at `Engine.receiveFirstPiece`, `first_valid_piece` and the 64 `piece_offsets_us` at the first retention of each chunk. Up to 4096 open trackers carry a vector, one above that reports its outcome without it and is counted in `telemetry_summary_evictions_total` with kind `waggle_progress`. |
+| `pq.aggregate_receive_incomplete` | A tracker that ends without a complete aggregate: `expired` with `timeout` when its tracking window ends, `expired` with `evicted` when another header of the same aggregator replaces it or no peer refers to a headerless tracker, `failed` with `assembly_error` when the proof does not rebuild, `cancelled` when the node's own aggregate replaces a headerless tracker. |
+| `pq.aggregate_publication` | Around `Engine.Publish`. A nil return is `accepted`, an aggregate the engine already holds is `suppressed` with `stale`, a closed engine is `failed` with `shutdown`, a caller context that ends while the request waits for the engine loop is `unknown`. |
+
+Telemetry calls run on the engine loop, keep one small struct per tracker and never wait on the exporter.
+
 ## Known gaps of the PQ events
 
 - An aggregation duty or a proposal whose validator client never submits stays without a `pq.duty_completed`. The node cannot tell a missed duty from one served by another node.
@@ -42,6 +56,9 @@ Validation runs inline in the gossipsub validator callback, so `submitted` and `
 - A publish that returns without error is `accepted`, which does not prove that a peer was sent the message. Gossipsub also returns without error when it skips a message it already delivered, and reports that to nobody for a local publish, so `duplicate_suppressed` is never used and the duty closes as `published`.
 - `origin_dispatch` is `not_exposed` on an accepted publication. Gossipsub pushes the message to its peer queues on its own event loop and that push is not tied back to the publish call. The context declares `acceptance` as `unknown` for the same reason.
 - Messages dropped before the aggregate validator runs, for a wrong fork digest or before chain start, have no receipt event.
+- On Waggle, `origin_dispatch` is `not_exposed`. The engine hands chunks to go-waggle `Topic.SendMessage`, which returns nothing about the peer queue, and the engine reports no recipient count.
+- On Waggle, `sizes.ssz_bytes` and `sizes.compressed_payload_bytes` are `not_exposed`, and Waggle bytes are not counted anywhere. `pq.aggregate_traffic` is a gossipsub measure and the bandwidth profile of the spec is not implemented.
+- Trackers still open when the WOOF engine closes get no `pq.aggregate_receive_incomplete`. A rejected chunk or header and a request that timed out leave the tracker open and are not reported on their own.
 - `committee.state_root`, proof parameters and prover queue counters are not exposed. The effective prover thread count is known only with `--pq-prover-threads`.
 
 ## CL events
@@ -91,7 +108,7 @@ These counters are on the beacon node's Prometheus endpoint and follow the contr
 | `telemetry_export_errors_total` | Failed export calls. | `pq_measurement_export_errors_total` |
 | `telemetry_events_exported_total{event}` | Records the collector acknowledged. Storage behind it is not confirmed. | `pq_measurement_export_unconfirmed_total{event}` |
 | `telemetry_events_export_failed_total{event}` | Records in a failed call. The same records are in the dropped counter with `export_failed`, never add the two. | none |
-| `telemetry_summary_evictions_total{family,kind}` | Retained state evicted before its event, not records. Kinds: `summary` (a held or deferred aggregate), `receipt` (first-receipt lookup), `redelivery` (a message delivered again after its lookup was evicted, which gets no events), `traffic` (windows), `duty`, and for the `cl` family `receipt` (a delivery past the tracking limit) and `correlation` (a pending object's link to its delivery). | `pq_measurement_summary_evictions_total` |
+| `telemetry_summary_evictions_total{family,kind}` | Retained state evicted before its event, not records. Kinds: `summary` (a held or deferred aggregate), `receipt` (first-receipt lookup), `redelivery` (a message delivered again after its lookup was evicted, which gets no events), `traffic` (windows), `waggle_progress` (a receive tracker created above the piece progress limit), `duty`, and for the `cl` family `receipt` (a delivery past the tracking limit) and `correlation` (a pending object's link to its delivery). | `pq_measurement_summary_evictions_total` |
 
 One export call is one call of the SDK exporter with one batch, which goes out as one OTLP request. The exporter retries a request the collector did not answer inside that call, those attempts are not counted.
 

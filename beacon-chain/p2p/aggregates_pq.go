@@ -35,7 +35,9 @@ func (s *Service) startAggregateDissemination() error {
 
 	s.waggle = transport
 	s.woofBackend = &woofBackend{s: s}
-	s.woof = woof.New(woof.DefaultConfig(), transport, s.woofBackend)
+	cfg := woof.DefaultConfig()
+	pqtel.DeclareWaggle(cfg.PushPhase, cfg.RequestDelay)
+	s.woof = woof.New(cfg, transport, s.woofBackend)
 	return nil
 }
 
@@ -64,15 +66,12 @@ func (s *Service) SubscribeAggregates(topic string) error {
 		return fmt.Errorf("subscribe to %s: %w", topic, err)
 	}
 
-	pqtel.TrafficJoin(topic)
-
 	return nil
 }
 
 // UnsubscribeAggregates unsubscribes from the Waggle topic of EIP-8529 aggregates.
 func (s *Service) UnsubscribeAggregates(topic string) error {
 	s.waggle.unsubscribe(topic)
-	pqtel.TrafficLeave(topic)
 
 	return nil
 }
@@ -82,20 +81,22 @@ func (s *Service) UnsubscribeAggregates(topic string) error {
 func (s *Service) broadcastAggregatePQ(ctx context.Context, signed *ethpb.SignedAggregateAttestationAndProofPQ, topic string) error {
 	topic += s.Encoding().ProtocolSuffix()
 	ctx, publish := pqtel.WithPublish(ctx)
-	publish.Before(topic, nil, len(s.waggle.Peers(topic)))
+	publish.Before(topic, nil, 0)
 
 	id, err := s.woof.Publish(ctx, topic, signed)
-	if errors.Is(err, woof.ErrAlreadyTracked) {
-		return nil
-	}
-
 	publish.After(err)
-	if publish != nil && err == nil {
-		publish.GossipID = id
+	native := ""
+	switch {
+	case errors.Is(err, woof.ErrAlreadyTracked):
+		native = pqtel.WoofStale
+	case errors.Is(err, woof.ErrClosed):
+		native = pqtel.WoofShutdown
+	case err != nil && ctx.Err() != nil:
+		native = pqtel.WoofUnresolved
 	}
 
-	pqtel.AggregatePublished(ctx, publish, signed)
-	if err != nil {
+	pqtel.WoofPublished(ctx, publish, signed, id, native)
+	if err != nil && native != pqtel.WoofStale {
 		return fmt.Errorf("publish aggregate: %w", err)
 	}
 

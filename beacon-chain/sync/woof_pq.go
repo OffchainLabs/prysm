@@ -144,7 +144,7 @@ func (v *aggregateValidator) ProcessAggregate(ctx context.Context, aggregate *wo
 	ctx, cancel := context.WithTimeout(ctx, pubsubMessageTimeout)
 	defer cancel()
 
-	attempt := s.receiveWoofAggregate(aggregate)
+	attempt := aggregate.Receipt
 	ctx, receipt := timing.WithReceipt(pqtel.WithAttempt(ctx, attempt))
 	result, err := s.validateDecodedAggregate(ctx, aggregate.From, aggregate.Signed, aggregate.Topic, aggregate.ID, aggregate.FirstChunk)
 	receipt.Validated(pqValidationOutcome(result))
@@ -162,16 +162,6 @@ func (v *aggregateValidator) ProcessAggregate(ctx context.Context, aggregate *wo
 	default:
 		return fmt.Errorf("%w: %w", woof.ErrIgnore, err)
 	}
-}
-
-// receiveWoofAggregate starts the telemetry attempt of an aggregate rebuilt from its chunks.
-// Its receipt is the arrival of its first chunk, and its gossip ID is its AggregateID.
-func (s *Service) receiveWoofAggregate(aggregate *woof.Aggregate) *pqtel.Attempt {
-	if !pqtel.Enabled() {
-		return nil
-	}
-
-	return pqtel.ReceiveAt(aggregate.Topic, aggregate.ID, aggregate.Bytes, aggregate.FirstChunk)
 }
 
 // validateAggregateHeader checks a header as the gossip validation of aggregates did, without the proof:
