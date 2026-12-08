@@ -685,6 +685,7 @@ var sszDecoders = map[string]blockDecoder{
 	version.String(version.Heze):      decodeHezeSSZ,
 	version.String(version.Gloas):     decodeGloasSSZ,
 	version.String(version.PQ):        decodePQSSZ,
+	version.String(version.Decoupled): decodeDecoupledSSZ,
 	version.String(version.Fulu):      decodeFuluSSZ,
 	version.String(version.Electra):   decodeElectraSSZ,
 	version.String(version.Deneb):     decodeDenebSSZ,
@@ -711,6 +712,16 @@ func decodeHezeSSZ(body []byte) (*eth.GenericSignedBeaconBlock, error) {
 	}
 	return &eth.GenericSignedBeaconBlock{
 		Block: &eth.GenericSignedBeaconBlock_Heze{Heze: hezeBlock},
+	}, nil
+}
+
+func decodeDecoupledSSZ(body []byte) (*eth.GenericSignedBeaconBlock, error) {
+	block := &eth.SignedBeaconBlockDecoupled{}
+	if err := block.UnmarshalSSZ(body); err != nil {
+		return nil, decodingError(version.String(version.Decoupled), err)
+	}
+	return &eth.GenericSignedBeaconBlock{
+		Block: &eth.GenericSignedBeaconBlock_Decoupled{Decoupled: block},
 	}, nil
 }
 

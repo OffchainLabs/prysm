@@ -4,6 +4,7 @@ go_library(
     name = "go_default_library",
     srcs = [
         "chain_client.go",
+        "decoupled_client.go",
         "freshness.go",
         "node_client.go",
         "options.go",

@@ -82,6 +82,10 @@ func (s *Server) produceBlockPQ(w http.ResponseWriter, r *http.Request, slot pri
 		writeGRPCError(w, err)
 		return
 	}
+	if d, ok := resp.Block.(*eth.GenericBeaconBlock_Decoupled); ok {
+		s.writeBlockDecoupled(w, d.Decoupled, resp.PayloadValue, includePayload)
+		return
+	}
 	b, ok := resp.Block.(*eth.GenericBeaconBlock_Pq)
 	if !ok {
 		httputil.HandleError(w, fmt.Sprintf("expected a PQ block, got %T", resp.Block), http.StatusInternalServerError)

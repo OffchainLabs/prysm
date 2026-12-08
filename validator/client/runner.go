@@ -289,6 +289,10 @@ func performRoles(slotCtx context.Context, allRoles map[[48]byte][]validatorRole
 				}
 
 				if v.pqKeys != nil {
+					if slots.ToEpoch(slot) >= params.BeaconConfig().DecoupledForkEpoch {
+						v.performRoleDecoupled(slotCtx, role, slot, pubKey)
+						return
+					}
 					v.performRolePQ(slotCtx, role, slot, pubKey)
 					return
 				}

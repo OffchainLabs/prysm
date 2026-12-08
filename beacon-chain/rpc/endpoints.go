@@ -452,6 +452,34 @@ func (s *Service) validatorEndpoints(
 			methods: []string{http.MethodPost},
 		},
 		{
+			template:   "/prysm/v1/validator/decoupled/available_attestation_data/{slot}",
+			name:       namespace + ".AvailableAttestationData",
+			middleware: []middleware.Middleware{middleware.AcceptEncodingHeaderHandler()},
+			handler:    server.AvailableAttestationData,
+			methods:    []string{http.MethodGet},
+		},
+		{
+			template:   "/prysm/v1/validator/decoupled/finality_attestation_data/{slot}",
+			name:       namespace + ".FinalityAttestationData",
+			middleware: []middleware.Middleware{middleware.AcceptEncodingHeaderHandler()},
+			handler:    server.FinalityAttestationData,
+			methods:    []string{http.MethodGet},
+		},
+		{
+			template:   "/prysm/v1/validator/decoupled/available_attestations",
+			name:       namespace + ".SubmitAvailableAttestation",
+			middleware: []middleware.Middleware{middleware.ContentTypeHandler([]string{api.OctetStreamMediaType})},
+			handler:    server.SubmitAvailableAttestation,
+			methods:    []string{http.MethodPost},
+		},
+		{
+			template:   "/prysm/v1/validator/decoupled/finality_attestations",
+			name:       namespace + ".SubmitFinalityAttestation",
+			middleware: []middleware.Middleware{middleware.ContentTypeHandler([]string{api.OctetStreamMediaType})},
+			handler:    server.SubmitFinalityAttestation,
+			methods:    []string{http.MethodPost},
+		},
+		{
 			template: "/eth/v1/validator/payload_attestation_data",
 			name:     namespace + ".GetPayloadAttestationData",
 			middleware: []middleware.Middleware{

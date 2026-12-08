@@ -3,6 +3,7 @@ package structs
 import (
 	"fmt"
 
+	"github.com/OffchainLabs/prysm/v7/api/server"
 	beaconState "github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -177,4 +178,48 @@ func BeaconStateDecoupledFromConsensus(st beaconState.BeaconState) (*BeaconState
 		Finalized:           CheckpointDecoupledFromConsensus(finalized),
 		PendingFinality:     PendingFinalityFromConsensus(pending),
 	}, nil
+}
+
+func BlockContentsDecoupledFromConsensus(block *eth.BeaconBlockDecoupled, envelope *eth.ExecutionPayloadEnvelopePQ, kzgProofs, blobs [][]byte) (*BlockContentsDecoupled, error) {
+	blockSSZ, err := block.MarshalSSZ()
+	if err != nil {
+		return nil, err
+	}
+	encodedEnvelope, err := ExecutionPayloadEnvelopePQFromConsensus(envelope)
+	if err != nil {
+		return nil, err
+	}
+	return &BlockContentsDecoupled{
+		BlockSSZ:                 hexutil.Encode(blockSSZ),
+		ExecutionPayloadEnvelope: encodedEnvelope,
+		KzgProofs:                encodeHexList(kzgProofs),
+		Blobs:                    encodeHexList(blobs),
+	}, nil
+}
+
+func (c *BlockContentsDecoupled) ToConsensus() (*eth.BeaconBlockDecoupled, *eth.ExecutionPayloadEnvelopePQ, [][]byte, [][]byte, error) {
+	if c == nil {
+		return nil, nil, nil, nil, errNilValue
+	}
+	blockSSZ, err := hexutil.Decode(c.BlockSSZ)
+	if err != nil {
+		return nil, nil, nil, nil, server.NewDecodeError(err, "BlockSSZ")
+	}
+	block := &eth.BeaconBlockDecoupled{}
+	if err := block.UnmarshalSSZ(blockSSZ); err != nil {
+		return nil, nil, nil, nil, server.NewDecodeError(err, "BlockSSZ")
+	}
+	envelope, err := c.ExecutionPayloadEnvelope.ToConsensus()
+	if err != nil {
+		return nil, nil, nil, nil, server.NewDecodeError(err, "ExecutionPayloadEnvelope")
+	}
+	kzgProofs, err := decodeHexList(c.KzgProofs, "KzgProofs")
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	blobs, err := decodeHexList(c.Blobs, "Blobs")
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	return block, envelope, kzgProofs, blobs, nil
 }

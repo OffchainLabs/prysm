@@ -289,6 +289,127 @@ func (c *FinalityAttestationMessage) HashTreeRootWith(hh *ssz.Hasher) (err error
 	return nil
 }
 
+func (c *FinalityAttestationData) SizeSSZ() int {
+	size := 88
+
+	return size
+}
+
+func (c *FinalityAttestationData) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *FinalityAttestationData) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: Height
+	if dst, err = c.Height.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Height: %w", err)
+	}
+
+	// Field 1: Entry
+	if len(c.Entry) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.Entry...)
+
+	// Field 2: JustifiedHeight
+	if dst, err = c.JustifiedHeight.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("JustifiedHeight: %w", err)
+	}
+
+	// Field 3: Justified
+	if len(c.Justified) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.Justified...)
+
+	// Field 4: FinalizedHeight
+	if dst, err = c.FinalizedHeight.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("FinalizedHeight: %w", err)
+	}
+
+	return dst, err
+}
+
+func (c *FinalityAttestationData) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 88 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:8]   // c.Height
+	sszSlice1 := buf[8:40]  // c.Entry
+	sszSlice2 := buf[40:48] // c.JustifiedHeight
+	sszSlice3 := buf[48:80] // c.Justified
+	sszSlice4 := buf[80:88] // c.FinalizedHeight
+
+	// Field 0: Height
+	if err = c.Height.UnmarshalSSZ(sszSlice0); err != nil {
+		return fmt.Errorf("Height: %w", err)
+	}
+
+	// Field 1: Entry
+	c.Entry = make([]byte, 0, 32)
+	c.Entry = append(c.Entry, sszSlice1...)
+
+	// Field 2: JustifiedHeight
+	if err = c.JustifiedHeight.UnmarshalSSZ(sszSlice2); err != nil {
+		return fmt.Errorf("JustifiedHeight: %w", err)
+	}
+
+	// Field 3: Justified
+	c.Justified = make([]byte, 0, 32)
+	c.Justified = append(c.Justified, sszSlice3...)
+
+	// Field 4: FinalizedHeight
+	if err = c.FinalizedHeight.UnmarshalSSZ(sszSlice4); err != nil {
+		return fmt.Errorf("FinalizedHeight: %w", err)
+	}
+	return err
+}
+
+func (c *FinalityAttestationData) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *FinalityAttestationData) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: Height
+	if err := c.Height.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Height: %w", err)
+	}
+	// Field 1: Entry
+	if len(c.Entry) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.Entry)
+	// Field 2: JustifiedHeight
+	if err := c.JustifiedHeight.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("JustifiedHeight: %w", err)
+	}
+	// Field 3: Justified
+	if len(c.Justified) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.Justified)
+	// Field 4: FinalizedHeight
+	if err := c.FinalizedHeight.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("FinalizedHeight: %w", err)
+	}
+	hh.Merkleize(indx)
+	return nil
+}
+
 func (c *AvailableAttestation) SizeSSZ() int {
 	size := 44
 	size += len(c.AggregationBits)

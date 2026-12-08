@@ -3,6 +3,7 @@ types:
   - name: "AvailableAttestationData"
   - name: "AvailableAttestationMessage"
   - name: "FinalityAttestationMessage"
+  - name: "FinalityAttestationData"
   - name: "AvailableAttestation"
     fields:
       AggregationBits: {type: "ProgressiveBitlist"}

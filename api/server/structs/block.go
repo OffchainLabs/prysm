@@ -630,6 +630,14 @@ type BeaconBlockBodyDecoupled struct {
 	SupportVotes              string                         `json:"support_votes"`
 }
 
+// BlockContentsDecoupled carries the block as SSZ hex, the envelope and blobs as in PQ.
+type BlockContentsDecoupled struct {
+	BlockSSZ                 string                      `json:"block_ssz"`
+	ExecutionPayloadEnvelope *ExecutionPayloadEnvelopePQ `json:"execution_payload_envelope"`
+	KzgProofs                []string                    `json:"kzg_proofs"`
+	Blobs                    []string                    `json:"blobs"`
+}
+
 // BeaconBlockDecoupled is a Decoupled block.
 type BeaconBlockDecoupled struct {
 	Slot          string                    `json:"slot"`

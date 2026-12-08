@@ -9,6 +9,7 @@ go_library(
         "builder_request_auth.go",
         "conn_tracker.go",
         "decoupled_duties.go",
+        "decoupled_propose.go",
         "doppelganger.go",
         "duties.go",
         "duty_aware_shutdown.go",
