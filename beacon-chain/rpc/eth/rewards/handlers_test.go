@@ -17,7 +17,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/altair"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
-	dbutil "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/testutil"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	mockstategen "github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen/mock"
@@ -108,7 +107,8 @@ func BlockRewardTestSetup(t *testing.T, ver int) (state.BeaconState, interfaces.
 	bRoots[0] = slot0bRoot
 	require.NoError(t, st.SetBlockRoots(bRoots))
 
-	sbb.SetSlot(2)
+	// The block is at the state's slot, so the state is its pre-state.
+	sbb.SetSlot(1)
 
 	// we have to set the proposer index to the value that will be randomly chosen (fortunately it's deterministic)
 	if ver >= version.Electra {
@@ -253,8 +253,14 @@ func BlockRewardTestSetup(t *testing.T, ver int) (state.BeaconState, interfaces.
 	return st, sbb, nil
 }
 
+// parentStateGen serves st as the post-state of the parent of blk.
+func parentStateGen(st state.BeaconState, blk interfaces.ReadOnlySignedBeaconBlock) *mockstategen.StateManager {
+	sg := mockstategen.NewService()
+	sg.AddStateForRoot(st, blk.Block().ParentRoot())
+	return sg
+}
+
 func TestBlockRewards(t *testing.T) {
-	db := dbutil.SetupDB(t)
 	phase0block, err := blocks.NewSignedBeaconBlock(util.NewBeaconBlock())
 	require.NoError(t, err)
 	t.Run("phase 0", func(t *testing.T) {
@@ -294,8 +300,7 @@ func TestBlockRewards(t *testing.T) {
 			OptimisticModeFetcher: mockChainService,
 			FinalizationFetcher:   mockChainService,
 			BlockRewardFetcher: &BlockRewardService{
-				Replayer: mockstategen.NewReplayerBuilder(mockstategen.WithMockState(st)),
-				DB:       db,
+				StateGen: parentStateGen(st, sbb),
 			},
 		}
 
@@ -333,8 +338,7 @@ func TestBlockRewards(t *testing.T) {
 			OptimisticModeFetcher: mockChainService,
 			FinalizationFetcher:   mockChainService,
 			BlockRewardFetcher: &BlockRewardService{
-				Replayer: mockstategen.NewReplayerBuilder(mockstategen.WithMockState(st)),
-				DB:       db,
+				StateGen: parentStateGen(st, sbb),
 			},
 		}
 
@@ -372,8 +376,7 @@ func TestBlockRewards(t *testing.T) {
 			OptimisticModeFetcher: mockChainService,
 			FinalizationFetcher:   mockChainService,
 			BlockRewardFetcher: &BlockRewardService{
-				Replayer: mockstategen.NewReplayerBuilder(mockstategen.WithMockState(st)),
-				DB:       db,
+				StateGen: parentStateGen(st, sbb),
 			},
 		}
 
@@ -411,8 +414,7 @@ func TestBlockRewards(t *testing.T) {
 			OptimisticModeFetcher: mockChainService,
 			FinalizationFetcher:   mockChainService,
 			BlockRewardFetcher: &BlockRewardService{
-				Replayer: mockstategen.NewReplayerBuilder(mockstategen.WithMockState(st)),
-				DB:       db,
+				StateGen: parentStateGen(st, sbb),
 			},
 		}
 
@@ -450,8 +452,7 @@ func TestBlockRewards(t *testing.T) {
 			OptimisticModeFetcher: mockChainService,
 			FinalizationFetcher:   mockChainService,
 			BlockRewardFetcher: &BlockRewardService{
-				Replayer: mockstategen.NewReplayerBuilder(mockstategen.WithMockState(st)),
-				DB:       db,
+				StateGen: parentStateGen(st, sbb),
 			},
 		}
 
@@ -490,8 +491,7 @@ func TestBlockRewards(t *testing.T) {
 			OptimisticModeFetcher: mockChainService,
 			FinalizationFetcher:   mockChainService,
 			BlockRewardFetcher: &BlockRewardService{
-				Replayer: mockstategen.NewReplayerBuilder(mockstategen.WithMockState(st)),
-				DB:       db,
+				StateGen: parentStateGen(st, sbb),
 			},
 		}
 
@@ -1157,7 +1157,8 @@ func TestSyncCommitteeRewards(t *testing.T) {
 	}))
 
 	b := util.HydrateSignedBeaconBlockCapella(util.NewBeaconBlockCapella())
-	b.Block.Slot = 32
+	// The block is at the state's slot, so the state is its pre-state.
+	b.Block.Slot = params.BeaconConfig().SlotsPerEpoch - 1
 	b.Block.ProposerIndex = proposerIndex
 	scBits := bitfield.NewBitvector512()
 	// last 10 sync committee members didn't perform their duty
@@ -1187,7 +1188,6 @@ func TestSyncCommitteeRewards(t *testing.T) {
 	require.NoError(t, err)
 	currentSlot := params.BeaconConfig().SlotsPerEpoch
 	mockChainService := &mock.ChainService{OptimisticRoots: map[[32]byte]bool{blkRoot: true}, Slot: &currentSlot}
-	db := dbutil.SetupDB(t)
 	s := &Server{
 		Blocker: &testutil.MockBlocker{SlotBlockMap: map[primitives.Slot]interfaces.ReadOnlySignedBeaconBlock{
 			0:  phase0block,
@@ -1196,8 +1196,7 @@ func TestSyncCommitteeRewards(t *testing.T) {
 		OptimisticModeFetcher: mockChainService,
 		FinalizationFetcher:   mockChainService,
 		BlockRewardFetcher: &BlockRewardService{
-			Replayer: mockstategen.NewReplayerBuilder(mockstategen.WithMockState(st)),
-			DB:       db},
+			StateGen: parentStateGen(st, sbb)},
 	}
 
 	t.Run("ok - filtered vals", func(t *testing.T) {
@@ -1439,8 +1438,7 @@ func TestSyncCommitteeRewards(t *testing.T) {
 			OptimisticModeFetcher: nonOptMock,
 			FinalizationFetcher:   nonOptMock,
 			BlockRewardFetcher: &BlockRewardService{
-				Replayer: mockstategen.NewReplayerBuilder(mockstategen.WithMockState(st)),
-				DB:       db,
+				StateGen: parentStateGen(st, sbb),
 			},
 		}
 
