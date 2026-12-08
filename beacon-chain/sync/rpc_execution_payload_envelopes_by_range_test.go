@@ -139,18 +139,9 @@ func TestValidateEnvelopesByRange(t *testing.T) {
 func TestValidateExecutionPayloadEnvelopeByRangeResponseRejectsMalformedEnvelope(t *testing.T) {
 	req := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: 5, Count: 1}
 
-	t.Run("nil message", func(t *testing.T) {
-		env := testSignedEnvelope(5, make([]byte, 32))
-		env.Message = nil
-
-		_, _, err := validateExecutionPayloadEnvelopeByRangeResponse(env, req, 0, nil, false)
-		require.NotNil(t, err)
-		assert.ErrorContains(t, "invalid execution payload envelope", err)
-	})
-
-	t.Run("nil payload", func(t *testing.T) {
-		env := testSignedEnvelope(5, make([]byte, 32))
-		env.Message.Payload = nil
+	// The wrapper refuses an envelope without message or payload, an envelope that does not decode is the one left.
+	t.Run("unreadable message", func(t *testing.T) {
+		env := malformedEnvelope{roEnvelope(t, testSignedEnvelope(5, make([]byte, 32)))}
 
 		_, _, err := validateExecutionPayloadEnvelopeByRangeResponse(env, req, 0, nil, false)
 		require.NotNil(t, err)
@@ -162,21 +153,21 @@ func TestValidateExecutionPayloadEnvelopeByRangeResponseRange(t *testing.T) {
 	t.Run("count overflowing end slot", func(t *testing.T) {
 		req := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: 5, Count: math.MaxUint64}
 
-		slot, _, err := validateExecutionPayloadEnvelopeByRangeResponse(testSignedEnvelope(7, make([]byte, 32)), req, 0, nil, false)
+		slot, _, err := validateExecutionPayloadEnvelopeByRangeResponse(roEnvelope(t, testSignedEnvelope(7, make([]byte, 32))), req, 0, nil, false)
 		require.NoError(t, err)
 		assert.Equal(t, primitives.Slot(7), slot)
 
-		_, _, err = validateExecutionPayloadEnvelopeByRangeResponse(testSignedEnvelope(4, make([]byte, 32)), req, 0, nil, false)
+		_, _, err = validateExecutionPayloadEnvelopeByRangeResponse(roEnvelope(t, testSignedEnvelope(4, make([]byte, 32))), req, 0, nil, false)
 		require.ErrorIs(t, err, ErrInvalidFetchedData)
 	})
 
 	t.Run("slot at end of range", func(t *testing.T) {
 		req := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: 5, Count: 2}
 
-		_, _, err := validateExecutionPayloadEnvelopeByRangeResponse(testSignedEnvelope(6, make([]byte, 32)), req, 0, nil, false)
+		_, _, err := validateExecutionPayloadEnvelopeByRangeResponse(roEnvelope(t, testSignedEnvelope(6, make([]byte, 32))), req, 0, nil, false)
 		require.NoError(t, err)
 
-		_, _, err = validateExecutionPayloadEnvelopeByRangeResponse(testSignedEnvelope(7, make([]byte, 32)), req, 0, nil, false)
+		_, _, err = validateExecutionPayloadEnvelopeByRangeResponse(roEnvelope(t, testSignedEnvelope(7, make([]byte, 32))), req, 0, nil, false)
 		require.ErrorIs(t, err, ErrInvalidFetchedData)
 	})
 }
@@ -363,13 +354,13 @@ func TestExecutionPayloadEnvelopesByRangeRPCHandler(t *testing.T) {
 		remoteP2P.BHost.SetStreamHandler(protocolID, func(stream network.Stream) {
 			defer wg.Done()
 			for {
-				env, readErr := readChunkedExecutionPayloadEnvelope(stream, remoteP2P.Encoding(), ctxMap)
+				env, readErr := readChunkedROExecutionPayloadEnvelope(stream, remoteP2P.Encoding(), ctxMap)
 				if errors.Is(readErr, io.EOF) {
 					break
 				}
 				assert.NoError(t, readErr)
 				if env != nil {
-					receivedSlots = append(receivedSlots, primitives.Slot(env.Message.Payload.SlotNumber))
+					receivedSlots = append(receivedSlots, primitives.Slot(envelopeProto(t, env).Message.Payload.SlotNumber))
 				}
 			}
 		})
@@ -470,13 +461,13 @@ func TestExecutionPayloadEnvelopesByRangeRPCHandler(t *testing.T) {
 		remoteP2P.BHost.SetStreamHandler(protocolID, func(stream network.Stream) {
 			defer wg.Done()
 			for {
-				env, readErr := readChunkedExecutionPayloadEnvelope(stream, remoteP2P.Encoding(), ctxMap)
+				env, readErr := readChunkedROExecutionPayloadEnvelope(stream, remoteP2P.Encoding(), ctxMap)
 				if errors.Is(readErr, io.EOF) {
 					break
 				}
 				assert.NoError(t, readErr)
 				if env != nil {
-					receivedSlots = append(receivedSlots, primitives.Slot(env.Message.Payload.SlotNumber))
+					receivedSlots = append(receivedSlots, primitives.Slot(envelopeProto(t, env).Message.Payload.SlotNumber))
 				}
 			}
 		})
@@ -592,13 +583,13 @@ func TestExecutionPayloadEnvelopesByRangeRPCHandler(t *testing.T) {
 		remoteP2P.BHost.SetStreamHandler(protocolID, func(stream network.Stream) {
 			defer wg.Done()
 			for {
-				env, readErr := readChunkedExecutionPayloadEnvelope(stream, remoteP2P.Encoding(), ctxMap)
+				env, readErr := readChunkedROExecutionPayloadEnvelope(stream, remoteP2P.Encoding(), ctxMap)
 				if errors.Is(readErr, io.EOF) {
 					break
 				}
 				assert.NoError(t, readErr)
 				if env != nil {
-					receivedSlots = append(receivedSlots, primitives.Slot(env.Message.Payload.SlotNumber))
+					receivedSlots = append(receivedSlots, primitives.Slot(envelopeProto(t, env).Message.Payload.SlotNumber))
 				}
 			}
 		})
@@ -680,9 +671,9 @@ func TestSendExecutionPayloadEnvelopesByRangeRequest(t *testing.T) {
 		envelopes, recvErr := SendExecutionPayloadEnvelopesByRangeRequest(ctx, clock, p1, p2.PeerID(), ctxMap, req)
 		require.NoError(t, recvErr)
 		require.Equal(t, int(count), len(envelopes))
-		assert.Equal(t, startSlot, primitives.Slot(envelopes[0].Message.Payload.SlotNumber))
-		assert.Equal(t, startSlot+1, primitives.Slot(envelopes[1].Message.Payload.SlotNumber))
-		assert.Equal(t, startSlot+2, primitives.Slot(envelopes[2].Message.Payload.SlotNumber))
+		assert.Equal(t, startSlot, primitives.Slot(envelopeProto(t, envelopes[0]).Message.Payload.SlotNumber))
+		assert.Equal(t, startSlot+1, primitives.Slot(envelopeProto(t, envelopes[1]).Message.Payload.SlotNumber))
+		assert.Equal(t, startSlot+2, primitives.Slot(envelopeProto(t, envelopes[2]).Message.Payload.SlotNumber))
 	})
 
 	t.Run("empty response from remote peer", func(t *testing.T) {

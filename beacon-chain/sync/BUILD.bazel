@@ -204,6 +204,7 @@ go_test(
         "data_column_sidecars_test.go",
         "data_columns_reconstruct_test.go",
         "decode_pubsub_test.go",
+        "envelope_helpers_test.go",
         "error_test.go",
         "fork_watcher_test.go",
         "kzg_batch_verifier_test.go",
