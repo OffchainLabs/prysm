@@ -66,8 +66,8 @@ type ReadOnlyBeaconState interface {
 	ReadOnlyConsolidations
 	ReadOnlyProposerLookahead
 	readOnlyGloasFields
-	ToProtoUnsafe() any
-	ToProto() any
+	ToContainerUnsafe() any
+	ToContainer() any
 	Copy() BeaconState
 	GenesisTime() time.Time
 	GenesisValidatorsRoot() []byte
@@ -274,7 +274,6 @@ type WriteOnlyEth1Data interface {
 	AppendEth1DataVotes(val *ethpb.Eth1Data) error
 	SetEth1DepositIndex(val uint64) error
 	ExitEpochAndUpdateChurn(ctx context.Context, exitBalance primitives.Gwei) (primitives.Epoch, error)
-	ExitEpochAndUpdateChurnForTotalBal(totalActiveBalance primitives.Gwei, exitBalance primitives.Gwei) (primitives.Epoch, error)
 	SetExitBalanceToConsume(val primitives.Gwei) error
 	SetEarliestExitEpoch(val primitives.Epoch) error
 }

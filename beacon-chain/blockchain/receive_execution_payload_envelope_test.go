@@ -199,6 +199,28 @@ func TestReceiveExecutionPayloadEnvelope_EnvelopeSavedBeforeAvailableEvent(t *te
 	}
 }
 
+// TestReceiveExecutionPayloadEnvelope_DuplicateKeepsImportedPayload verifies that another envelope
+// for an imported payload is ignored, so an engine error on it cannot delete the stored envelope.
+func TestReceiveExecutionPayloadEnvelope_DuplicateKeepsImportedPayload(t *testing.T) {
+	engine := &mockExecution.EngineClient{}
+	s, _ := setupGloasService(t, engine)
+	ctx := t.Context()
+
+	blockRoot := bytesutil.ToBytes32([]byte("envelope-root"))
+	base, blk, signedProto := gloasEnvelopeFixture(t, blockRoot)
+	insertGloasBlock(t, s, base, blk, blockRoot)
+
+	signed, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signedProto)
+	require.NoError(t, err)
+	require.NoError(t, s.ReceiveExecutionPayloadEnvelope(ctx, signed))
+	require.Equal(t, true, s.HasFullNode(blockRoot))
+
+	engine.ErrNewPayload = execution.ErrInvalidPayloadStatus
+	require.NoError(t, s.ReceiveExecutionPayloadEnvelope(ctx, signed))
+	require.Equal(t, true, s.cfg.BeaconDB.HasExecutionPayloadEnvelope(ctx, blockRoot))
+	require.Equal(t, true, s.HasFullNode(blockRoot))
+}
+
 // TestReceiveExecutionPayloadEnvelope_EmitsHeadV2Event verifies the second head_v2
 // emission: importing the execution payload envelope for the current head flips its
 // fork-choice payload status from empty to full and emits a head_v2 event for the same
@@ -228,7 +250,7 @@ func TestReceiveExecutionPayloadEnvelope_EmitsHeadV2Event(t *testing.T) {
 
 		headBlock, err := blocks.NewSignedBeaconBlock(blk)
 		require.NoError(t, err)
-		headState, err := state_native.InitializeFromProtoUnsafeGloas(base)
+		headState, err := state_native.NewUnsafe(base)
 		require.NoError(t, err)
 		s.head = &head{
 			root:  blockRoot,

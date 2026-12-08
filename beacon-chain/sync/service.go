@@ -145,8 +145,10 @@ type Service struct {
 	ctx                                  context.Context
 	cancel                               context.CancelFunc
 	slotToPendingBlocks                  *gcache.Cache
-	seenPendingBlocks                    map[[32]byte]bool
+	seenPendingBlocks                    map[[32]byte]parentLink
 	blkRootToPendingAtts                 map[[32]byte][]any
+	pendingAttSenders                    map[[32]byte]map[peer.ID]bool
+	pendingAttRequestPeers               map[peer.ID]bool
 	subHandler                           *subTopicHandler
 	pendingAttsLock                      sync.RWMutex
 	pendingQueueLock                     sync.RWMutex
@@ -229,7 +231,7 @@ func NewService(ctx context.Context, opts ...Option) *Service {
 		orphanedOriginStreak:       &atomic.Int64{},
 		cfg:                        &config{clock: startup.NewClock(time.Unix(0, 0), [32]byte{})},
 		slotToPendingBlocks:        gcache.New(pendingBlockExpTime /* exp time */, 0 /* disable janitor */),
-		seenPendingBlocks:          make(map[[32]byte]bool),
+		seenPendingBlocks:          make(map[[32]byte]parentLink),
 		blkRootToPendingAtts:       make(map[[32]byte][]any),
 		pendingGloasColumns:        make(map[[32]byte]*pendingGloasEntry),
 		dataColumnLogCh:            make(chan dataColumnLogEntry, 1000),
@@ -440,6 +442,8 @@ func (s *Service) initCaches() {
 	s.seenProposerSlashingCache = lruwrpr.New(seenProposerSlashingSize)
 	s.badBlockCache = lruwrpr.New(badBlockSize)
 	s.badPayloadCache = lruwrpr.New(badBlockSize)
+	s.pendingAttSenders = make(map[[32]byte]map[peer.ID]bool)
+	s.pendingAttRequestPeers = make(map[peer.ID]bool)
 }
 
 func (s *Service) waitForChainStart() {
@@ -583,7 +587,7 @@ func (s *Service) startDiscoveryAndSubscriptions() {
 	}
 
 	// Start the fork watcher.
-	go s.p2pHandlerControlLoop()
+	s.spawn(s.p2pHandlerControlLoop)
 }
 
 func (s *Service) writeErrorResponseToStream(responseCode byte, reason string, stream libp2pcore.Stream) {

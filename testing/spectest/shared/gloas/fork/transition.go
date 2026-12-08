@@ -29,6 +29,7 @@ type Config struct {
 
 // RunForkTransitionTest is a helper function that runs gloas's transition core tests.
 func RunForkTransitionTest(t *testing.T, config string) {
+	t.Skip("Requires the consensus-specs v1.7.0-beta.5 test vectors")
 	params.SetupTestConfigCleanup(t)
 	require.NoError(t, utils.SetConfig(t, config))
 
@@ -85,7 +86,7 @@ func RunForkTransitionTest(t *testing.T, config string) {
 			require.NoError(t, err, "Failed to decompress")
 			beaconStateBase := &ethpb.BeaconStateFulu{}
 			require.NoError(t, beaconStateBase.UnmarshalSSZ(preBeaconStateSSZ), "Failed to unmarshal")
-			beaconState, err := state_native.InitializeFromProtoFulu(beaconStateBase)
+			beaconState, err := state_native.New(beaconStateBase)
 			require.NoError(t, err)
 
 			bc := params.BeaconConfig().Copy()
@@ -135,9 +136,9 @@ func RunForkTransitionTest(t *testing.T, config string) {
 			postBeaconState := &ethpb.BeaconStateGloas{}
 			require.NoError(t, postBeaconState.UnmarshalSSZ(postBeaconStateSSZ), "Failed to unmarshal")
 
-			pbState, err := state_native.ProtobufBeaconStateGloas(beaconState.ToProto())
+			container, err := state_native.ContainerFrom[*ethpb.BeaconStateGloas](beaconState.ToContainer())
 			require.NoError(t, err)
-			require.DeepEqual(t, postBeaconState, pbState, "Did not get expected post state")
+			require.DeepEqual(t, postBeaconState, container, "Did not get expected post state")
 		})
 	}
 }

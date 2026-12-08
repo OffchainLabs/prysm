@@ -60,7 +60,7 @@ func (s *Service) dataColumnSidecarByRootRPCHandler(ctx context.Context, msg any
 	}
 
 	// Penalize peers that send invalid requests.
-	if err := validateDataColumnsByRootRequest(totalRequested); err != nil {
+	if err := validateDataColumnsByRootRequest(requestedColumnIdents, totalRequested); err != nil {
 		s.downscorePeer(remotePeer, "dataColumnSidecarByRootRPCHandlerValidationError")
 		s.writeErrorResponseToStream(responseCodeInvalidRequest, err.Error(), stream)
 		return errors.Wrap(err, "validate data columns by root request")
@@ -138,8 +138,8 @@ func (s *Service) dataColumnSidecarByRootRPCHandler(ctx context.Context, msg any
 			continue
 		}
 
-		// Retrieve the requested sidecars from the store.
-		verifiedRODataColumns, err := s.cfg.dataColumnStorage.Get(root, columns)
+		// Retrieve the requested sidecars from the store, once per distinct index.
+		verifiedRODataColumns, err := s.cfg.dataColumnStorage.Get(root, slice.SetUint64(columns))
 		if err != nil {
 			s.writeErrorResponseToStream(responseCodeServerError, types.ErrGeneric.Error(), stream)
 			return errors.Wrap(err, "get data column sidecars")
@@ -164,9 +164,26 @@ func (s *Service) dataColumnSidecarByRootRPCHandler(ctx context.Context, msg any
 }
 
 // validateDataColumnsByRootRequest checks if the request for data column sidecars is valid.
-func validateDataColumnsByRootRequest(count int) error {
+func validateDataColumnsByRootRequest(idents types.DataColumnsByRootIdentifiers, count int) error {
 	if uint64(count) > params.BeaconConfig().MaxRequestDataColumnSidecars {
 		return types.ErrMaxDataColumnReqExceeded
+	}
+
+	for _, ident := range idents {
+		if err := validateColumnIndices(ident.Columns); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// validateColumnIndices checks that every requested column index is below NUMBER_OF_COLUMNS.
+func validateColumnIndices(columns []uint64) error {
+	for _, column := range columns {
+		if column >= fieldparams.NumberOfColumns {
+			return errors.Wrapf(types.ErrInvalidRequest, "column index %d is not below %d", column, fieldparams.NumberOfColumns)
+		}
 	}
 
 	return nil

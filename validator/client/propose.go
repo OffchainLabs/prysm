@@ -25,7 +25,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/OffchainLabs/prysm/v7/validator/client/iface"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/golang/protobuf/ptypes/timestamp"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
@@ -112,6 +111,21 @@ func (v *validator) ProposeBlock(ctx context.Context, slot primitives.Slot, pubK
 		if v.emitAccountMetrics {
 			ValidatorProposeFailVec.WithLabelValues(fmtKey).Inc()
 		}
+		return
+	}
+
+	// The slashing protection database records the slot of the block, not the slot of the duty.
+	// Refuse to sign a block for another slot.
+	if wb.Slot() != slot {
+		log.WithFields(logrus.Fields{
+			"dutySlot":  slot,
+			"blockSlot": wb.Slot(),
+		}).Error("Beacon node returned a block for another slot, refusing to sign it")
+
+		if v.emitAccountMetrics {
+			ValidatorProposeFailVec.WithLabelValues(fmtKey).Inc()
+		}
+
 		return
 	}
 
@@ -262,22 +276,20 @@ func logProposedBlock(log *logrus.Entry, blk interfaces.SignedBeaconBlock, blkRo
 		}
 	}
 	if blk.Version() >= version.Gloas {
-		bid, err := blk.Block().Body().SignedExecutionPayloadBid()
+		bid, err := blk.Block().Body().ExecutionPayloadBid()
 		if err != nil {
 			return errors.Wrap(err, "failed to get execution payload bid")
 		}
-		if bid != nil && bid.Message != nil {
-			msg := bid.Message
-			log = log.WithFields(logrus.Fields{
-				"builderIndex": logs.BuilderIndexLabel(msg.BuilderIndex),
-				"bidValue":     msg.Value,
-				"blockHash":    fmt.Sprintf("%#x", bytesutil.Trunc(msg.BlockHash)),
-				"parentHash":   fmt.Sprintf("%#x", bytesutil.Trunc(msg.ParentBlockHash)),
-				"gasLimit":     msg.GasLimit,
-			})
-			if len(msg.BlobKzgCommitments) != 0 {
-				log = log.WithField("kzgCommitmentCount", len(msg.BlobKzgCommitments))
-			}
+		blockHash, parentHash := bid.BlockHash(), bid.ParentBlockHash()
+		log = log.WithFields(logrus.Fields{
+			"builderIndex": logs.BuilderIndexLabel(bid.BuilderIndex()),
+			"bidValue":     bid.Value(),
+			"blockHash":    fmt.Sprintf("%#x", bytesutil.Trunc(blockHash[:])),
+			"parentHash":   fmt.Sprintf("%#x", bytesutil.Trunc(parentHash[:])),
+			"gasLimit":     bid.GasLimit(),
+		})
+		if n := bid.BlobKzgCommitmentCount(); n != 0 {
+			log = log.WithField("kzgCommitmentCount", n)
 		}
 		payloadAtts, err := blk.Block().Body().PayloadAttestations()
 		if err != nil {
@@ -609,11 +621,11 @@ func (v *validator) DeleteGraffiti(ctx context.Context, pubKey [fieldparams.BLSP
 
 	return v.UpdateProposerSettings(ctx, func(ps *proposer.Settings) (*proposer.Settings, error) {
 		if ps == nil || ps.ProposeConfig == nil {
-			return nil, errors.New("attempted to delete graffiti without proposer settings, graffiti will default to flag options")
+			return nil, nil
 		}
 		option, ok := ps.ProposeConfig[pubKey]
 		if !ok || option == nil {
-			return nil, fmt.Errorf("graffiti not found in proposer settings for pubkey:%s", hexutil.Encode(pubKey[:]))
+			return nil, nil
 		}
 		option.GraffitiConfig = nil
 		return ps, nil

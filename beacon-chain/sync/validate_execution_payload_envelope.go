@@ -7,14 +7,15 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/crypto/rand"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
@@ -71,7 +72,7 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	// [IGNORE] The envelope's block root envelope.block_root has been seen (via gossip or non-gossip sources)
 	// (a client MAY queue payload for processing once the block is retrieved).
 	if err := v.VerifyBlockRootSeen(func(root [32]byte) bool { return s.cfg.chain.HasBlock(ctx, root) }); err != nil {
-		return s.queuePendingPayloadEnvelope(ctx, v, env, signedEnvelope)
+		return s.queuePendingPayloadEnvelope(ctx, pid, v, env, signedEnvelope)
 	}
 	root := env.BeaconBlockRoot()
 	// [IGNORE] The node has not seen another valid SignedExecutionPayloadEnvelope for this block root from this builder.
@@ -108,15 +109,7 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 
 	// Let bid alias block.body.signed_execution_payload_bid.message
 	// (notice that this can be obtained from the state.latest_execution_payload_bid).
-	signedBid, err := block.Block().Body().SignedExecutionPayloadBid()
-	if err != nil {
-		return pubsub.ValidationIgnore, err
-	}
-	wrappedBid, err := blocks.WrappedROSignedExecutionPayloadBid(signedBid)
-	if err != nil {
-		return pubsub.ValidationIgnore, err
-	}
-	bid, err := wrappedBid.Bid()
+	bid, err := block.Block().Body().ExecutionPayloadBid()
 	if err != nil {
 		return pubsub.ValidationIgnore, err
 	}
@@ -138,6 +131,11 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	}
 	// [REJECT] The number of withdrawals is within the limit.
 	if err := v.VerifyWithdrawalsLimit(); err != nil {
+		return pubsub.ValidationReject, err
+	}
+	// [REJECT] The number of transactions is within the limit implied by the parent payload's gas limit.
+	parentGasLimit, err := s.cfg.chain.GasLimit(block.Block().ParentRoot(), bid.ParentBlockHash())
+	if err := v.VerifyTransactionsLimit(bid, parentGasLimit, err == nil); err != nil {
 		return pubsub.ValidationReject, err
 	}
 
@@ -164,6 +162,11 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	// [REJECT] signed_execution_payload_envelope.signature is valid with respect to the builder's public key.
 	if err := v.VerifySignatureWithPubkey(pubkey, s.cfg.clock.GenesisValidatorsRoot()); err != nil {
 		return pubsub.ValidationReject, err
+	}
+	if features.Get().DisableGossipBlockHashCheck {
+		v.SatisfyRequirement(verification.RequireExecutionBlockHashValid)
+	} else if err := v.VerifyExecutionBlockHash(); err != nil {
+		return blockHashResult(err), err
 	}
 	s.setSeenPayloadEnvelope(root, env.BuilderIndex())
 	msg.ValidatorData = signedEnvelope
@@ -194,6 +197,7 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 // envelope for processing once the corresponding block arrives.
 func (s *Service) queuePendingPayloadEnvelope(
 	ctx context.Context,
+	pid peer.ID,
 	v verification.ExecutionPayloadEnvelopeVerifier,
 	env interfaces.ROExecutionPayloadEnvelope,
 	signedEnvelope *ethpb.SignedExecutionPayloadEnvelope,
@@ -265,6 +269,11 @@ func (s *Service) queuePendingPayloadEnvelope(
 		log.Debug("Ignoring payload envelope from self-build outside of the Lookahead window")
 		return pubsub.ValidationIgnore, nil
 	}
+	if !features.Get().DisableGossipBlockHashCheck {
+		if err := v.VerifyExecutionBlockHash(); err != nil {
+			return blockHashResult(err), err
+		}
+	}
 	if !rootExists {
 		inner = make(map[uint64]*ethpb.SignedExecutionPayloadEnvelope)
 		s.pendingPayloadEnvelopes[root] = inner
@@ -289,14 +298,10 @@ func (s *Service) queuePendingPayloadEnvelope(
 	inner[builderIdx] = signedEnvelope
 
 	s.pendingQueueLock.RLock()
-	inPendingQueue := s.seenPendingBlocks[root]
+	inPendingQueue := s.hasPendingBlock(root)
 	s.pendingQueueLock.RUnlock()
 	if !rootExists && !inPendingQueue && !s.cfg.chain.InForkchoice(root) && !s.cfg.chain.BlockBeingSynced(root) {
-		go func() {
-			if err := s.sendBatchRootRequest(s.ctx, [][32]byte{root}, rand.NewGenerator()); err != nil {
-				log.WithError(err).Debug("Could not request beacon block for pending payload envelope")
-			}
-		}()
+		go s.requestBlocksAccountable(s.ctx, pid, [][32]byte{root}, nil)
 	}
 	return pubsub.ValidationIgnore, nil
 }
@@ -348,4 +353,11 @@ func (s *Service) setSeenPayloadEnvelope(root [32]byte, builderIdx primitives.Bu
 
 	b := append(bytesutil.Bytes32(uint64(builderIdx)), root[:]...)
 	s.seenPayloadEnvelopeCache.Add(string(b), true)
+}
+
+func blockHashResult(err error) pubsub.ValidationResult {
+	if errors.Is(err, blockhash.ErrMismatch) {
+		return pubsub.ValidationReject
+	}
+	return pubsub.ValidationIgnore
 }
