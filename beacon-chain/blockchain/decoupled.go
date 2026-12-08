@@ -612,7 +612,7 @@ func (s *Service) fcuDecoupled(headBlock interfaces.ReadOnlySignedBeaconBlock, h
 	copy(pId[:], pid[:])
 	s.cfg.PayloadIDCache.Set(proposingSlot, hr, full, pId)
 	if !attr.IsEmpty() {
-		s.firePayloadAttributesEvent(s.cfg.StateNotifier.StateFeed(), headBlock, hr, proposingSlot, attr, fcs.HeadBlockHash)
+		s.firePayloadAttributesEvent(s.cfg.StateNotifier.StateFeed(), headBlock, hr, proposingSlot, attr, fcs.HeadBlockHash, fcs)
 	}
 }
 

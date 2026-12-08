@@ -7,6 +7,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice"
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	forkchoice2 "github.com/OffchainLabs/prysm/v7/consensus-types/forkchoice"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -457,6 +458,17 @@ func (f *ForkChoice) BuilderIndex(root [32]byte) (primitives.BuilderIndex, error
 		return 0, doublylinkedtree.ErrNilNode
 	}
 	return p.builder, nil
+}
+
+func (f *ForkChoice) BuilderPubkey(root [32]byte) (*[fieldparams.BLSPubkeyLength]byte, error) {
+	if f.store.Load() == nil {
+		return f.legacy.BuilderPubkey(root)
+	}
+	p := f.exec[root]
+	if p == nil {
+		return nil, doublylinkedtree.ErrNilNode
+	}
+	return p.builderPubkey, nil
 }
 
 // PayloadWeights is zero after the fork.

@@ -10,6 +10,8 @@ import (
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -40,6 +42,7 @@ type payload struct {
 	builder               primitives.BuilderIndex
 	gasLimit              uint64
 	preGloas, arrived     bool
+	builderPubkey         *[fieldparams.BLSPubkeyLength]byte
 }
 
 // NewForkChoice returns a fork choice that uses the old tree until Activate.
@@ -76,6 +79,9 @@ func (f *ForkChoice) Activate(st *Store, head [32]byte, chain []*forkchoicetypes
 	for _, c := range chain[1:] {
 		if err := f.add(st, c.Block, c.FG, c.HasPayload); err != nil {
 			return err
+		}
+		if c.BuilderPubkey != nil {
+			f.exec[c.Block.Root()].builderPubkey = c.BuilderPubkey
 		}
 	}
 	f.head, f.confirmed = head, st.finalized.Root
@@ -207,15 +213,15 @@ func payloadOf(blk interfaces.ReadOnlyBeaconBlock) (*payload, error) {
 		if err != nil {
 			return nil, err
 		}
-		if sb == nil || sb.Message == nil {
+		if sb == nil || sb.IsNil() {
 			return nil, errors.New("nil execution payload bid")
 		}
-		bid := sb.Message
+		bid := sb.Bid()
 		return &payload{
-			blockHash:  bytesutil.ToBytes32(bid.BlockHash),
-			parentHash: bytesutil.ToBytes32(bid.ParentBlockHash),
-			builder:    bid.BuilderIndex,
-			gasLimit:   bid.GasLimit,
+			blockHash:  bid.BlockHash(),
+			parentHash: bid.ParentBlockHash(),
+			builder:    bid.BuilderIndex(),
+			gasLimit:   bid.GasLimit(),
 		}, nil
 	}
 	p := &payload{preGloas: true, arrived: true}
@@ -268,7 +274,16 @@ func (f *ForkChoice) InsertNode(ctx context.Context, bs state.BeaconState, roblo
 		}
 		fg = &s
 	}
-	return f.add(st, roblock, fg, false)
+	if err := f.add(st, roblock, fg, false); err != nil {
+		return err
+	}
+	p := f.exec[roblock.Root()]
+	if roblock.Version() >= version.Gloas && p.builder != params.BeaconConfig().BuilderIndexSelfBuild {
+		if pk, err := bs.BuilderPubkey(p.builder); err == nil {
+			p.builderPubkey = &pk
+		}
+	}
+	return nil
 }
 
 // InsertChain inserts blocks oldest first. Decoupled blocks need their FG summary.
@@ -280,6 +295,9 @@ func (f *ForkChoice) InsertChain(ctx context.Context, chain []*forkchoicetypes.B
 	for _, c := range chain {
 		if err := f.add(st, c.Block, c.FG, c.HasPayload); err != nil {
 			return err
+		}
+		if c.BuilderPubkey != nil {
+			f.exec[c.Block.Root()].builderPubkey = c.BuilderPubkey
 		}
 	}
 	return nil
