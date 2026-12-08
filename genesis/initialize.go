@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/pkg/errors"
 )
@@ -40,6 +41,11 @@ func initializeFromProviders(ctx context.Context, dir string, providers ...Provi
 		if err != nil {
 			log.WithError(err).WithField("provider", fmt.Sprintf("%T", get)).Warn("genesis provider failed")
 			continue
+		}
+		if !state.IsNil(gs) && gs.Version() == version.PQ && params.BeaconConfig().DecoupledForkEpoch == 0 {
+			if gs, err = decoupledGenesis(ctx, gs); err != nil {
+				return errors.Wrap(err, "upgrade genesis to decoupled")
+			}
 		}
 		gd, err := newGenesisData(gs, dir)
 		if err != nil {

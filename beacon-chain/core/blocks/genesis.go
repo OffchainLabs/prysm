@@ -201,6 +201,8 @@ func NewGenesisBlockForState(ctx context.Context, st state.BeaconState) (interfa
 		})
 	case *ethpb.BeaconStatePQ:
 		return blocks.NewSignedBeaconBlock(pqGenesisBlock(root, ps.(*ethpb.BeaconStatePQ).LatestExecutionPayloadBid))
+	case *ethpb.BeaconStateDecoupled:
+		return blocks.NewSignedBeaconBlock(decoupledGenesisBlock(root, ps.(*ethpb.BeaconStateDecoupled).LatestExecutionPayloadBid))
 	case *ethpb.BeaconStateHeze:
 		return blocks.NewSignedBeaconBlock(&ethpb.SignedBeaconBlockHeze{
 			Block:     hezeGenesisBlock(root, ps.(*ethpb.BeaconStateHeze).LatestExecutionPayloadBid),

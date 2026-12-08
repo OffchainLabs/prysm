@@ -285,7 +285,8 @@ func (s *Service) startDecoupled(ctx context.Context, tip, finalized [32]byte, v
 		Justified: decoupled.Pair{Root: f.Root()},
 		Finalized: decoupled.Pair{Root: f.Root()},
 	}}
-	if f.Version() >= version.Decoupled {
+	// A Decoupled genesis is the upgraded state, so it keeps the pre-fork anchor.
+	if f.Version() >= version.Decoupled && f.Block().Slot() > 0 {
 		fst, err := s.cfg.StateGen.StateByRoot(ctx, f.Root())
 		if err != nil {
 			return errors.Wrapf(err, "could not get finalized state %#x", f.Root())
