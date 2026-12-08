@@ -1,6 +1,7 @@
 package blocks
 
 import (
+	"bytes"
 	"fmt"
 
 	consensus_types "github.com/OffchainLabs/prysm/v7/consensus-types"
@@ -236,7 +237,7 @@ func (b *SignedBeaconBlock) Proto() (proto.Message, error) {
 		}
 		return &eth.SignedBeaconBlockDecoupled{
 			Block:     block,
-			Signature: b.signature[:],
+			Signature: b.xmssSignature,
 		}, nil
 	default:
 		return nil, errors.New("unsupported signed beacon block version")
@@ -833,19 +834,16 @@ func (b *BeaconBlockBody) Proto() (proto.Message, error) {
 		}, nil
 	case version.Decoupled:
 		return &eth.BeaconBlockBodyDecoupled{
-			RandaoReveal:              b.randaoReveal[:],
+			RandaoReveal:              b.vrfProof,
 			Eth1Data:                  b.eth1Data,
 			Graffiti:                  b.graffiti[:],
-			ProposerSlashings:         b.proposerSlashings,
-			AttesterSlashings:         b.attesterSlashingsGloas,
+			ProposerSlashings:         b.proposerSlashingsPQ,
+			AttesterSlashings:         b.attesterSlashingsPQ,
 			Attestations:              b.attestationsDecoupled,
 			Deposits:                  b.deposits,
-			VoluntaryExits:            b.voluntaryExits,
-			SyncAggregate:             b.syncAggregate,
-			BlsToExecutionChanges:     b.blsToExecutionChanges,
-			SignedExecutionPayloadBid: b.signedExecutionPayloadBid,
-			PayloadAttestations:       b.payloadAttestations,
-			ParentExecutionRequests:   b.parentExecutionRequests,
+			SignedExecutionPayloadBid: b.signedExecutionPayloadBidPQ,
+			ParentExecutionRequests:   b.parentExecutionRequestsPQ,
+			Proof:                     b.attestationProof,
 			AvailableAttestations:     b.availableAttestations,
 			SupportVotes:              b.supportVotes,
 		}, nil
@@ -1811,9 +1809,9 @@ func initSignedBlockFromProtoDecoupled(pb *eth.SignedBeaconBlockDecoupled) (*Sig
 		return nil, err
 	}
 	b := &SignedBeaconBlock{
-		version:   version.Decoupled,
-		block:     block,
-		signature: bytesutil.ToBytes96(pb.Signature),
+		version:       version.Decoupled,
+		block:         block,
+		xmssSignature: bytes.Clone(pb.Signature),
 	}
 	return b, nil
 }
@@ -1845,25 +1843,22 @@ func initBlockBodyFromProtoDecoupled(pb *eth.BeaconBlockBodyDecoupled) (*BeaconB
 
 	per := pb.ParentExecutionRequests
 	if per == nil {
-		per = &enginev1.ExecutionRequestsGloas{}
+		per = &enginev1.ExecutionRequestsPQ{}
 	}
 	b := &BeaconBlockBody{
-		version:                   version.Decoupled,
-		randaoReveal:              bytesutil.ToBytes96(pb.RandaoReveal),
-		eth1Data:                  pb.Eth1Data,
-		graffiti:                  bytesutil.ToBytes32(pb.Graffiti),
-		proposerSlashings:         pb.ProposerSlashings,
-		attesterSlashingsGloas:    pb.AttesterSlashings,
-		attestationsDecoupled:     pb.Attestations,
-		availableAttestations:     pb.AvailableAttestations,
-		supportVotes:              pb.SupportVotes,
-		deposits:                  pb.Deposits,
-		voluntaryExits:            pb.VoluntaryExits,
-		syncAggregate:             pb.SyncAggregate,
-		blsToExecutionChanges:     pb.BlsToExecutionChanges,
-		signedExecutionPayloadBid: pb.SignedExecutionPayloadBid,
-		payloadAttestations:       pb.PayloadAttestations,
-		parentExecutionRequests:   per,
+		version:                     version.Decoupled,
+		vrfProof:                    pb.RandaoReveal,
+		eth1Data:                    pb.Eth1Data,
+		graffiti:                    bytesutil.ToBytes32(pb.Graffiti),
+		proposerSlashingsPQ:         pb.ProposerSlashings,
+		attesterSlashingsPQ:         pb.AttesterSlashings,
+		attestationsDecoupled:       pb.Attestations,
+		availableAttestations:       pb.AvailableAttestations,
+		supportVotes:                pb.SupportVotes,
+		deposits:                    pb.Deposits,
+		signedExecutionPayloadBidPQ: pb.SignedExecutionPayloadBid,
+		parentExecutionRequestsPQ:   per,
+		attestationProof:            pb.Proof,
 	}
 	return b, nil
 }

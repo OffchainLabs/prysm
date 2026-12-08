@@ -10,6 +10,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -27,14 +28,20 @@ func (vs *Server) buildBlockPQ(ctx context.Context, sBlk interfaces.SignedBeacon
 		return nil, status.Errorf(codes.Internal, "Could not get parent execution requests: %v", err)
 	}
 	sBlk.SetParentExecutionRequestsPQ(parentRequests)
-	atts, proof, err := vs.packPQ(ctx, sBlk.Block().Slot(), sBlk.Block().ParentRoot(), head)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "Could not pack attestations: %v", err)
+	if sBlk.Version() >= version.Decoupled {
+		if err := vs.setDecoupledFields(sBlk, head); err != nil {
+			return nil, status.Errorf(codes.Internal, "Could not set decoupled fields: %v", err)
+		}
+	} else {
+		atts, proof, err := vs.packPQ(ctx, sBlk.Block().Slot(), sBlk.Block().ParentRoot(), head)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "Could not pack attestations: %v", err)
+		}
+		if err := sBlk.SetAttestations(atts); err != nil {
+			return nil, status.Errorf(codes.Internal, "Could not set attestations: %v", err)
+		}
+		sBlk.SetAttestationProof(proof)
 	}
-	if err := sBlk.SetAttestations(atts); err != nil {
-		return nil, status.Errorf(codes.Internal, "Could not set attestations: %v", err)
-	}
-	sBlk.SetAttestationProof(proof)
 
 	proposerSlashings, attSlashings := vs.getSlashingsPQ(ctx, head)
 	sBlk.SetProposerSlashingsPQ(proposerSlashings)

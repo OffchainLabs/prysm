@@ -615,21 +615,18 @@ type IndexedAttestationDecoupled struct {
 	Signature        string                    `json:"signature"`
 }
 
-// BeaconBlockBodyDecoupled is the Gloas body plus FG rows, AC votes and support bits.
+// BeaconBlockBodyDecoupled is the PQ body plus FG rows, AC votes and support bits.
 type BeaconBlockBodyDecoupled struct {
-	RandaoReveal              string                         `json:"randao_reveal"`
+	RandaoReveal              []string                       `json:"randao_reveal"`
 	Eth1Data                  *Eth1Data                      `json:"eth1_data"`
 	Graffiti                  string                         `json:"graffiti"`
 	ProposerSlashings         []*ProposerSlashing            `json:"proposer_slashings"`
-	AttesterSlashings         []*AttesterSlashingElectra     `json:"attester_slashings"`
+	AttesterSlashings         []*AttesterSlashingPQ          `json:"attester_slashings"`
 	FinalityAttestations      []*IndexedAttestationDecoupled `json:"finality_attestations"`
 	Deposits                  []*Deposit                     `json:"deposits"`
-	VoluntaryExits            []*SignedVoluntaryExit         `json:"voluntary_exits"`
-	SyncAggregate             *SyncAggregate                 `json:"sync_aggregate"`
-	BLSToExecutionChanges     []*SignedBLSToExecutionChange  `json:"bls_to_execution_changes"`
 	SignedExecutionPayloadBid *SignedExecutionPayloadBid     `json:"signed_execution_payload_bid"`
-	PayloadAttestations       []*PayloadAttestation          `json:"payload_attestations"`
-	ParentExecutionRequests   *ExecutionRequestsGloas        `json:"parent_execution_requests"`
+	ParentExecutionRequests   *ExecutionRequestsPQ           `json:"parent_execution_requests"`
+	Proof                     string                         `json:"proof"`
 	AvailableAttestations     []*AvailableAttestation        `json:"available_attestations"`
 	SupportVotes              string                         `json:"support_votes"`
 }

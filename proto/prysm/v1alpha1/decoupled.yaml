@@ -35,15 +35,13 @@ types:
       TargetParticipation:        {type: "ProgressiveBitlist"}
       Progress:                   {type: "ProgressiveBitlist"}
   - name: "BeaconBlockBodyDecoupled"
-    progressive: {}
+    progressive:
+      inactive_indices: [7, 8, 9, 11]
     fields:
       ProposerSlashings:     {type: "ProgressiveList"}
       AttesterSlashings:     {type: "ProgressiveList"}
       Attestations:          {type: "ProgressiveList"}
       Deposits:              {type: "ProgressiveList"}
-      VoluntaryExits:        {type: "ProgressiveList"}
-      BlsToExecutionChanges: {type: "ProgressiveList"}
-      PayloadAttestations:   {type: "ProgressiveList"}
       AvailableAttestations: {type: "ProgressiveList"}
       SupportVotes:          {type: "ProgressiveBitlist"}
   - name: "BeaconBlockDecoupled"

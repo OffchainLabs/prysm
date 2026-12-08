@@ -2,11 +2,10 @@ syntax = "proto3";
 
 package ethereum.eth.v1alpha1;
 
-import "proto/engine/v1/gloas.proto";
+import "proto/engine/v1/pq.proto";
 import "proto/eth/ext/options.proto";
 import "proto/prysm/v1alpha1/beacon_core_types.proto";
-import "proto/prysm/v1alpha1/gloas.proto";
-import "proto/prysm/v1alpha1/withdrawals.proto";
+import "proto/prysm/v1alpha1/pq.proto";
 
 option go_package = "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1;eth";
 
@@ -109,30 +108,24 @@ message PendingFinality {
   ];
 }
 
-// Spec: the Gloas body plus B.attestations, B.votes and B.support_votes. Bit i of support_votes marks available_attestations[i]. The list limits are decoding bounds, the transition caps both lists from the validator count.
+// Spec: the PQ body plus B.attestations, B.votes and B.support_votes. Bit i of support_votes marks available_attestations[i]. The proof covers every vote in the body.
 message BeaconBlockBodyDecoupled {
-  bytes randao_reveal = 1 [ (ethereum.eth.ext.ssz_size) = "96" ];
+  bytes randao_reveal = 1 [ (ethereum.eth.ext.ssz_size) = "1024" ];
   Eth1Data eth1_data = 2;
   bytes graffiti = 3 [ (ethereum.eth.ext.ssz_size) = "32" ];
-  repeated ProposerSlashing proposer_slashings = 4
+  repeated ProposerSlashingPQ proposer_slashings = 4
       [ (ethereum.eth.ext.ssz_max) = "16" ];
-  repeated AttesterSlashingGloas attester_slashings = 5
+  repeated AttesterSlashingPQ attester_slashings = 5
       [ (ethereum.eth.ext.ssz_max) = "1" ];
   repeated IndexedAttestationDecoupled attestations = 6
       [ (ethereum.eth.ext.ssz_max) = "1099511627776" ];
   repeated Deposit deposits = 7 [ (ethereum.eth.ext.ssz_max) = "16" ];
-  repeated SignedVoluntaryExit voluntary_exits = 8
-      [ (ethereum.eth.ext.ssz_max) = "16" ];
-  SyncAggregate sync_aggregate = 9;
-  repeated SignedBLSToExecutionChange bls_to_execution_changes = 10
-      [ (ethereum.eth.ext.ssz_max) = "16" ];
-  SignedExecutionPayloadBid signed_execution_payload_bid = 11;
-  repeated PayloadAttestation payload_attestations = 12
-      [ (ethereum.eth.ext.ssz_max) = "payload_attestation.size" ];
-  ethereum.engine.v1.ExecutionRequestsGloas parent_execution_requests = 13;
-  repeated AvailableAttestation available_attestations = 14
+  SignedExecutionPayloadBidPQ signed_execution_payload_bid = 8;
+  ethereum.engine.v1.ExecutionRequestsPQ parent_execution_requests = 9;
+  bytes proof = 10 [ (ethereum.eth.ext.ssz_max) = "1048576" ];
+  repeated AvailableAttestation available_attestations = 11
       [ (ethereum.eth.ext.ssz_max) = "1099511627776" ];
-  bytes support_votes = 15 [
+  bytes support_votes = 12 [
     (ethereum.eth.ext.ssz_max) = "1099511627776",
     (ethereum.eth.ext.cast_type) = "github.com/OffchainLabs/go-bitfield.Bitlist"
   ];
@@ -153,5 +146,5 @@ message BeaconBlockDecoupled {
 
 message SignedBeaconBlockDecoupled {
   BeaconBlockDecoupled block = 1;
-  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "96" ];
+  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2404" ];
 }

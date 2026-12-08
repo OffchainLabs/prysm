@@ -2564,8 +2564,8 @@ func (c *BeaconStateDecoupled) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err 
 }
 
 func (c *BeaconBlockBodyDecoupled) SizeSSZ() int {
-	size := 404
-	size += len(c.ProposerSlashings) * 416
+	size := 1164
+	size += len(c.ProposerSlashings) * 5032
 	for _, o := range c.AttesterSlashings {
 		size += 4
 		size += o.SizeSSZ()
@@ -2575,17 +2575,15 @@ func (c *BeaconBlockBodyDecoupled) SizeSSZ() int {
 		size += o.SizeSSZ()
 	}
 	size += len(c.Deposits) * 1240
-	size += len(c.VoluntaryExits) * 112
-	size += len(c.BlsToExecutionChanges) * 172
 	if c.SignedExecutionPayloadBid == nil {
-		c.SignedExecutionPayloadBid = new(SignedExecutionPayloadBid)
+		c.SignedExecutionPayloadBid = new(SignedExecutionPayloadBidPQ)
 	}
 	size += c.SignedExecutionPayloadBid.SizeSSZ()
-	size += len(c.PayloadAttestations) * 202
 	if c.ParentExecutionRequests == nil {
-		c.ParentExecutionRequests = new(v1.ExecutionRequestsGloas)
+		c.ParentExecutionRequests = new(v1.ExecutionRequestsPQ)
 	}
 	size += c.ParentExecutionRequests.SizeSSZ()
+	size += len(c.Proof)
 	for _, o := range c.AvailableAttestations {
 		size += 4
 		size += o.SizeSSZ()
@@ -2601,10 +2599,10 @@ func (c *BeaconBlockBodyDecoupled) MarshalSSZ() ([]byte, error) {
 
 func (c *BeaconBlockBodyDecoupled) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 404
+	offset := 1164
 
 	// Field 0: RandaoReveal
-	if len(c.RandaoReveal) != 96 {
+	if len(c.RandaoReveal) != 1024 {
 		return nil, ssz.ErrBytesLength
 	}
 	dst = append(dst, c.RandaoReveal...)
@@ -2625,7 +2623,7 @@ func (c *BeaconBlockBodyDecoupled) MarshalSSZTo(dst []byte) ([]byte, error) {
 
 	// Field 3: ProposerSlashings
 	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.ProposerSlashings) * 416
+	offset += len(c.ProposerSlashings) * 5032
 
 	// Field 4: AttesterSlashings
 	dst = ssz.WriteOffset(dst, offset)
@@ -2645,48 +2643,32 @@ func (c *BeaconBlockBodyDecoupled) MarshalSSZTo(dst []byte) ([]byte, error) {
 	dst = ssz.WriteOffset(dst, offset)
 	offset += len(c.Deposits) * 1240
 
-	// Field 7: VoluntaryExits
-	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.VoluntaryExits) * 112
-
-	// Field 8: SyncAggregate
-	if c.SyncAggregate == nil {
-		c.SyncAggregate = new(SyncAggregate)
-	}
-	if dst, err = c.SyncAggregate.MarshalSSZTo(dst); err != nil {
-		return nil, fmt.Errorf("SyncAggregate: %w", err)
-	}
-
-	// Field 9: BlsToExecutionChanges
-	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.BlsToExecutionChanges) * 172
-
-	// Field 10: SignedExecutionPayloadBid
+	// Field 7: SignedExecutionPayloadBid
 	if c.SignedExecutionPayloadBid == nil {
-		c.SignedExecutionPayloadBid = new(SignedExecutionPayloadBid)
+		c.SignedExecutionPayloadBid = new(SignedExecutionPayloadBidPQ)
 	}
 	dst = ssz.WriteOffset(dst, offset)
 	offset += c.SignedExecutionPayloadBid.SizeSSZ()
 
-	// Field 11: PayloadAttestations
-	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.PayloadAttestations) * 202
-
-	// Field 12: ParentExecutionRequests
+	// Field 8: ParentExecutionRequests
 	if c.ParentExecutionRequests == nil {
-		c.ParentExecutionRequests = new(v1.ExecutionRequestsGloas)
+		c.ParentExecutionRequests = new(v1.ExecutionRequestsPQ)
 	}
 	dst = ssz.WriteOffset(dst, offset)
 	offset += c.ParentExecutionRequests.SizeSSZ()
 
-	// Field 13: AvailableAttestations
+	// Field 9: Proof
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Proof)
+
+	// Field 10: AvailableAttestations
 	dst = ssz.WriteOffset(dst, offset)
 	for _, o := range c.AvailableAttestations {
 		offset += 4
 		offset += o.SizeSSZ()
 	}
 
-	// Field 14: SupportVotes
+	// Field 11: SupportVotes
 	dst = ssz.WriteOffset(dst, offset)
 	offset += len(c.SupportVotes)
 
@@ -2732,38 +2714,23 @@ func (c *BeaconBlockBodyDecoupled) MarshalSSZTo(dst []byte) ([]byte, error) {
 		}
 	}
 
-	// Field 7: VoluntaryExits
-	for _, o := range c.VoluntaryExits {
-		if dst, err = o.MarshalSSZTo(dst); err != nil {
-			return nil, fmt.Errorf("VoluntaryExits: %w", err)
-		}
-	}
-
-	// Field 9: BlsToExecutionChanges
-	for _, o := range c.BlsToExecutionChanges {
-		if dst, err = o.MarshalSSZTo(dst); err != nil {
-			return nil, fmt.Errorf("BlsToExecutionChanges: %w", err)
-		}
-	}
-
-	// Field 10: SignedExecutionPayloadBid
+	// Field 7: SignedExecutionPayloadBid
 	if dst, err = c.SignedExecutionPayloadBid.MarshalSSZTo(dst); err != nil {
 		return nil, fmt.Errorf("SignedExecutionPayloadBid: %w", err)
 	}
 
-	// Field 11: PayloadAttestations
-	for _, o := range c.PayloadAttestations {
-		if dst, err = o.MarshalSSZTo(dst); err != nil {
-			return nil, fmt.Errorf("PayloadAttestations: %w", err)
-		}
-	}
-
-	// Field 12: ParentExecutionRequests
+	// Field 8: ParentExecutionRequests
 	if dst, err = c.ParentExecutionRequests.MarshalSSZTo(dst); err != nil {
 		return nil, fmt.Errorf("ParentExecutionRequests: %w", err)
 	}
 
-	// Field 13: AvailableAttestations
+	// Field 9: Proof
+	if len(c.Proof) > 1048576 {
+		return nil, ssz.ErrListTooBig
+	}
+	dst = append(dst, c.Proof...)
+
+	// Field 10: AvailableAttestations
 	{
 		offset = 4 * len(c.AvailableAttestations)
 		for _, o := range c.AvailableAttestations {
@@ -2777,7 +2744,7 @@ func (c *BeaconBlockBodyDecoupled) MarshalSSZTo(dst []byte) ([]byte, error) {
 		}
 	}
 
-	// Field 14: SupportVotes
+	// Field 11: SupportVotes
 	dst = append(dst, c.SupportVotes...)
 	return dst, err
 }
@@ -2785,76 +2752,65 @@ func (c *BeaconBlockBodyDecoupled) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *BeaconBlockBodyDecoupled) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 404 {
+	if size < 1164 {
 		return ssz.ErrSize
 	}
 
-	sszSlice0 := buf[0:96]    // c.RandaoReveal
-	sszSlice1 := buf[96:168]  // c.Eth1Data
-	sszSlice2 := buf[168:200] // c.Graffiti
-	sszSlice8 := buf[220:380] // c.SyncAggregate
+	sszSlice0 := buf[0:1024]    // c.RandaoReveal
+	sszSlice1 := buf[1024:1096] // c.Eth1Data
+	sszSlice2 := buf[1096:1128] // c.Graffiti
 
-	sszVarOffset3 := ssz.ReadOffset(buf[200:204]) // c.ProposerSlashings
-	if sszVarOffset3 != 404 {
+	sszVarOffset3 := ssz.ReadOffset(buf[1128:1132]) // c.ProposerSlashings
+	if sszVarOffset3 != 1164 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset3 > size {
 		return ssz.ErrOffset
 	}
-	sszVarOffset4 := ssz.ReadOffset(buf[204:208]) // c.AttesterSlashings
+	sszVarOffset4 := ssz.ReadOffset(buf[1132:1136]) // c.AttesterSlashings
 	if sszVarOffset4 > size || sszVarOffset4 < sszVarOffset3 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset5 := ssz.ReadOffset(buf[208:212]) // c.Attestations
+	sszVarOffset5 := ssz.ReadOffset(buf[1136:1140]) // c.Attestations
 	if sszVarOffset5 > size || sszVarOffset5 < sszVarOffset4 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset6 := ssz.ReadOffset(buf[212:216]) // c.Deposits
+	sszVarOffset6 := ssz.ReadOffset(buf[1140:1144]) // c.Deposits
 	if sszVarOffset6 > size || sszVarOffset6 < sszVarOffset5 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset7 := ssz.ReadOffset(buf[216:220]) // c.VoluntaryExits
+	sszVarOffset7 := ssz.ReadOffset(buf[1144:1148]) // c.SignedExecutionPayloadBid
 	if sszVarOffset7 > size || sszVarOffset7 < sszVarOffset6 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset9 := ssz.ReadOffset(buf[380:384]) // c.BlsToExecutionChanges
-	if sszVarOffset9 > size || sszVarOffset9 < sszVarOffset7 {
+	sszVarOffset8 := ssz.ReadOffset(buf[1148:1152]) // c.ParentExecutionRequests
+	if sszVarOffset8 > size || sszVarOffset8 < sszVarOffset7 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset10 := ssz.ReadOffset(buf[384:388]) // c.SignedExecutionPayloadBid
+	sszVarOffset9 := ssz.ReadOffset(buf[1152:1156]) // c.Proof
+	if sszVarOffset9 > size || sszVarOffset9 < sszVarOffset8 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset10 := ssz.ReadOffset(buf[1156:1160]) // c.AvailableAttestations
 	if sszVarOffset10 > size || sszVarOffset10 < sszVarOffset9 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset11 := ssz.ReadOffset(buf[388:392]) // c.PayloadAttestations
+	sszVarOffset11 := ssz.ReadOffset(buf[1160:1164]) // c.SupportVotes
 	if sszVarOffset11 > size || sszVarOffset11 < sszVarOffset10 {
-		return ssz.ErrOffset
-	}
-	sszVarOffset12 := ssz.ReadOffset(buf[392:396]) // c.ParentExecutionRequests
-	if sszVarOffset12 > size || sszVarOffset12 < sszVarOffset11 {
-		return ssz.ErrOffset
-	}
-	sszVarOffset13 := ssz.ReadOffset(buf[396:400]) // c.AvailableAttestations
-	if sszVarOffset13 > size || sszVarOffset13 < sszVarOffset12 {
-		return ssz.ErrOffset
-	}
-	sszVarOffset14 := ssz.ReadOffset(buf[400:404]) // c.SupportVotes
-	if sszVarOffset14 > size || sszVarOffset14 < sszVarOffset13 {
 		return ssz.ErrOffset
 	}
 	sszSlice3 := buf[sszVarOffset3:sszVarOffset4]    // c.ProposerSlashings
 	sszSlice4 := buf[sszVarOffset4:sszVarOffset5]    // c.AttesterSlashings
 	sszSlice5 := buf[sszVarOffset5:sszVarOffset6]    // c.Attestations
 	sszSlice6 := buf[sszVarOffset6:sszVarOffset7]    // c.Deposits
-	sszSlice7 := buf[sszVarOffset7:sszVarOffset9]    // c.VoluntaryExits
-	sszSlice9 := buf[sszVarOffset9:sszVarOffset10]   // c.BlsToExecutionChanges
-	sszSlice10 := buf[sszVarOffset10:sszVarOffset11] // c.SignedExecutionPayloadBid
-	sszSlice11 := buf[sszVarOffset11:sszVarOffset12] // c.PayloadAttestations
-	sszSlice12 := buf[sszVarOffset12:sszVarOffset13] // c.ParentExecutionRequests
-	sszSlice13 := buf[sszVarOffset13:sszVarOffset14] // c.AvailableAttestations
-	sszSlice14 := buf[sszVarOffset14:]               // c.SupportVotes
+	sszSlice7 := buf[sszVarOffset7:sszVarOffset8]    // c.SignedExecutionPayloadBid
+	sszSlice8 := buf[sszVarOffset8:sszVarOffset9]    // c.ParentExecutionRequests
+	sszSlice9 := buf[sszVarOffset9:sszVarOffset10]   // c.Proof
+	sszSlice10 := buf[sszVarOffset10:sszVarOffset11] // c.AvailableAttestations
+	sszSlice11 := buf[sszVarOffset11:]               // c.SupportVotes
 
 	// Field 0: RandaoReveal
-	c.RandaoReveal = make([]byte, 0, 96)
+	c.RandaoReveal = make([]byte, 0, 1024)
 	c.RandaoReveal = append(c.RandaoReveal, sszSlice0...)
 
 	// Field 1: Eth1Data
@@ -2869,18 +2825,18 @@ func (c *BeaconBlockBodyDecoupled) UnmarshalSSZ(buf []byte) error {
 
 	// Field 3: ProposerSlashings
 	{
-		if len(sszSlice3)%416 != 0 {
-			return fmt.Errorf("misaligned bytes: c.ProposerSlashings length is %d, which is not a multiple of 416: %w", len(sszSlice3), ssz.ErrIncorrectListSize)
+		if len(sszSlice3)%5032 != 0 {
+			return fmt.Errorf("misaligned bytes: c.ProposerSlashings length is %d, which is not a multiple of 5032: %w", len(sszSlice3), ssz.ErrIncorrectListSize)
 		}
-		numElem := len(sszSlice3) / 416
+		numElem := len(sszSlice3) / 5032
 		if numElem > 16 {
 			return fmt.Errorf("ssz-max exceeded: c.ProposerSlashings has %d elements, ssz-max is 16: %w", numElem, ssz.ErrListTooBig)
 		}
-		c.ProposerSlashings = make([]*ProposerSlashing, numElem)
+		c.ProposerSlashings = make([]*ProposerSlashingPQ, numElem)
 		for i := 0; i < numElem; i++ {
-			var tmp *ProposerSlashing
-			tmp = new(ProposerSlashing)
-			tmpSlice := sszSlice3[i*416 : (1+i)*416]
+			var tmp *ProposerSlashingPQ
+			tmp = new(ProposerSlashingPQ)
+			tmpSlice := sszSlice3[i*5032 : (1+i)*5032]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("ProposerSlashings: %w", err)
 			}
@@ -2908,11 +2864,11 @@ func (c *BeaconBlockBodyDecoupled) UnmarshalSSZ(buf []byte) error {
 			if totalVarBytes < startOffset {
 				return fmt.Errorf("list bytes too short to contain an offset when decoding c.AttesterSlashings")
 			}
-			c.AttesterSlashings = make([]*AttesterSlashingGloas, listLen)
+			c.AttesterSlashings = make([]*AttesterSlashingPQ, listLen)
 			var tmpSlice []byte
 			for i := uint64(0); i < listLen; i++ {
-				var tmp *AttesterSlashingGloas
-				tmp = new(AttesterSlashingGloas)
+				var tmp *AttesterSlashingPQ
+				tmp = new(AttesterSlashingPQ)
 				endOffset := totalVarBytes
 				if i+1 != listLen {
 					endOffset = ssz.ReadOffset(sszSlice4[(i+1)*4 : (i+2)*4])
@@ -2934,7 +2890,7 @@ func (c *BeaconBlockBodyDecoupled) UnmarshalSSZ(buf []byte) error {
 			if len(sszSlice4) > 0 {
 				return fmt.Errorf("list bytes too short to contain an offset when decoding c.AttesterSlashings")
 			}
-			c.AttesterSlashings = make([]*AttesterSlashingGloas, 0)
+			c.AttesterSlashings = make([]*AttesterSlashingPQ, 0)
 		}
 	}
 
@@ -3009,93 +2965,27 @@ func (c *BeaconBlockBodyDecoupled) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 7: VoluntaryExits
-	{
-		if len(sszSlice7)%112 != 0 {
-			return fmt.Errorf("misaligned bytes: c.VoluntaryExits length is %d, which is not a multiple of 112: %w", len(sszSlice7), ssz.ErrIncorrectListSize)
-		}
-		numElem := len(sszSlice7) / 112
-		if numElem > 16 {
-			return fmt.Errorf("ssz-max exceeded: c.VoluntaryExits has %d elements, ssz-max is 16: %w", numElem, ssz.ErrListTooBig)
-		}
-		c.VoluntaryExits = make([]*SignedVoluntaryExit, numElem)
-		for i := 0; i < numElem; i++ {
-			var tmp *SignedVoluntaryExit
-			tmp = new(SignedVoluntaryExit)
-			tmpSlice := sszSlice7[i*112 : (1+i)*112]
-			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
-				return fmt.Errorf("VoluntaryExits: %w", err)
-			}
-			c.VoluntaryExits[i] = tmp
-		}
-	}
-
-	// Field 8: SyncAggregate
-	c.SyncAggregate = new(SyncAggregate)
-	if err = c.SyncAggregate.UnmarshalSSZ(sszSlice8); err != nil {
-		return fmt.Errorf("SyncAggregate: %w", err)
-	}
-
-	// Field 9: BlsToExecutionChanges
-	{
-		if len(sszSlice9)%172 != 0 {
-			return fmt.Errorf("misaligned bytes: c.BlsToExecutionChanges length is %d, which is not a multiple of 172: %w", len(sszSlice9), ssz.ErrIncorrectListSize)
-		}
-		numElem := len(sszSlice9) / 172
-		if numElem > 16 {
-			return fmt.Errorf("ssz-max exceeded: c.BlsToExecutionChanges has %d elements, ssz-max is 16: %w", numElem, ssz.ErrListTooBig)
-		}
-		c.BlsToExecutionChanges = make([]*SignedBLSToExecutionChange, numElem)
-		for i := 0; i < numElem; i++ {
-			var tmp *SignedBLSToExecutionChange
-			tmp = new(SignedBLSToExecutionChange)
-			tmpSlice := sszSlice9[i*172 : (1+i)*172]
-			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
-				return fmt.Errorf("BlsToExecutionChanges: %w", err)
-			}
-			c.BlsToExecutionChanges[i] = tmp
-		}
-	}
-
-	// Field 10: SignedExecutionPayloadBid
-	c.SignedExecutionPayloadBid = new(SignedExecutionPayloadBid)
-	if err = c.SignedExecutionPayloadBid.UnmarshalSSZ(sszSlice10); err != nil {
+	// Field 7: SignedExecutionPayloadBid
+	c.SignedExecutionPayloadBid = new(SignedExecutionPayloadBidPQ)
+	if err = c.SignedExecutionPayloadBid.UnmarshalSSZ(sszSlice7); err != nil {
 		return fmt.Errorf("SignedExecutionPayloadBid: %w", err)
 	}
 
-	// Field 11: PayloadAttestations
-	{
-		if len(sszSlice11)%202 != 0 {
-			return fmt.Errorf("misaligned bytes: c.PayloadAttestations length is %d, which is not a multiple of 202: %w", len(sszSlice11), ssz.ErrIncorrectListSize)
-		}
-		numElem := len(sszSlice11) / 202
-		if numElem > 4 {
-			return fmt.Errorf("ssz-max exceeded: c.PayloadAttestations has %d elements, ssz-max is 4: %w", numElem, ssz.ErrListTooBig)
-		}
-		c.PayloadAttestations = make([]*PayloadAttestation, numElem)
-		for i := 0; i < numElem; i++ {
-			var tmp *PayloadAttestation
-			tmp = new(PayloadAttestation)
-			tmpSlice := sszSlice11[i*202 : (1+i)*202]
-			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
-				return fmt.Errorf("PayloadAttestations: %w", err)
-			}
-			c.PayloadAttestations[i] = tmp
-		}
-	}
-
-	// Field 12: ParentExecutionRequests
-	c.ParentExecutionRequests = new(v1.ExecutionRequestsGloas)
-	if err = c.ParentExecutionRequests.UnmarshalSSZ(sszSlice12); err != nil {
+	// Field 8: ParentExecutionRequests
+	c.ParentExecutionRequests = new(v1.ExecutionRequestsPQ)
+	if err = c.ParentExecutionRequests.UnmarshalSSZ(sszSlice8); err != nil {
 		return fmt.Errorf("ParentExecutionRequests: %w", err)
 	}
 
-	// Field 13: AvailableAttestations
+	// Field 9: Proof
+	c.Proof = append([]byte{}, sszSlice9...)
+
+	// Field 10: AvailableAttestations
 	{
 		// empty lists are zero length, so make sure there is room for an offset
 		// before attempting to unmarshal it
-		if len(sszSlice13) > 3 {
-			startOffset := ssz.ReadOffset(sszSlice13[0:4])
+		if len(sszSlice10) > 3 {
+			startOffset := ssz.ReadOffset(sszSlice10[0:4])
 			if startOffset == 0 {
 				return fmt.Errorf("encountered invalid offset of 0 when decoding c.AvailableAttestations")
 			}
@@ -3106,7 +2996,7 @@ func (c *BeaconBlockBodyDecoupled) UnmarshalSSZ(buf []byte) error {
 			if listLen > 1099511627776 {
 				return fmt.Errorf("ssz-max exceeded: c.AvailableAttestations has %d elements, ssz-max is 1099511627776: %w", listLen, ssz.ErrListTooBig)
 			}
-			totalVarBytes := uint64(len(sszSlice13))
+			totalVarBytes := uint64(len(sszSlice10))
 			if totalVarBytes < startOffset {
 				return fmt.Errorf("list bytes too short to contain an offset when decoding c.AvailableAttestations")
 			}
@@ -3117,7 +3007,7 @@ func (c *BeaconBlockBodyDecoupled) UnmarshalSSZ(buf []byte) error {
 				tmp = new(AvailableAttestation)
 				endOffset := totalVarBytes
 				if i+1 != listLen {
-					endOffset = ssz.ReadOffset(sszSlice13[(i+1)*4 : (i+2)*4])
+					endOffset = ssz.ReadOffset(sszSlice10[(i+1)*4 : (i+2)*4])
 					if totalVarBytes < endOffset {
 						return fmt.Errorf("offset %d points past the end of buffer when decoding c.AvailableAttestations", endOffset)
 					}
@@ -3125,7 +3015,7 @@ func (c *BeaconBlockBodyDecoupled) UnmarshalSSZ(buf []byte) error {
 				if endOffset < startOffset {
 					return fmt.Errorf("offset %d is not greater than start offset %d when decoding c.AvailableAttestations", endOffset, startOffset)
 				}
-				tmpSlice = sszSlice13[startOffset:endOffset]
+				tmpSlice = sszSlice10[startOffset:endOffset]
 				if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 					return fmt.Errorf("AvailableAttestations: %w", err)
 				}
@@ -3133,18 +3023,18 @@ func (c *BeaconBlockBodyDecoupled) UnmarshalSSZ(buf []byte) error {
 				startOffset = endOffset
 			}
 		} else {
-			if len(sszSlice13) > 0 {
+			if len(sszSlice10) > 0 {
 				return fmt.Errorf("list bytes too short to contain an offset when decoding c.AvailableAttestations")
 			}
 			c.AvailableAttestations = make([]*AvailableAttestation, 0)
 		}
 	}
 
-	// Field 14: SupportVotes
-	if err = ssz.ValidateBitlist(sszSlice14, 1099511627776); err != nil {
+	// Field 11: SupportVotes
+	if err = ssz.ValidateBitlist(sszSlice11, 1099511627776); err != nil {
 		return fmt.Errorf("SupportVotes: %w", err)
 	}
-	c.SupportVotes = append([]byte{}, go_bitfield.Bitlist(sszSlice14)...)
+	c.SupportVotes = append([]byte{}, go_bitfield.Bitlist(sszSlice11)...)
 	return err
 }
 
@@ -3156,7 +3046,7 @@ func (c *BeaconBlockBodyDecoupled) HashTreeRootWith(hh *ssz.Hasher) error {
 	return c.ProgressiveHashTreeRootWith(hh)
 }
 
-var activeFieldsBeaconBlockBodyDecoupled = []byte{0b11111111, 0b01111111}
+var activeFieldsBeaconBlockBodyDecoupled = []byte{0b01111111, 0b11110100}
 
 func (c *BeaconBlockBodyDecoupled) ProgressiveHashTreeRoot() ([32]byte, error) {
 	hh := ssz.DefaultHasherPool.Get()
@@ -3172,7 +3062,7 @@ func (c *BeaconBlockBodyDecoupled) ProgressiveHashTreeRoot() ([32]byte, error) {
 func (c *BeaconBlockBodyDecoupled) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) {
 	indx := hh.Index()
 	// Position 0: RandaoReveal
-	if len(c.RandaoReveal) != 96 {
+	if len(c.RandaoReveal) != 1024 {
 		return ssz.ErrBytesLength
 	}
 	hh.PutBytes(c.RandaoReveal)
@@ -3225,49 +3115,35 @@ func (c *BeaconBlockBodyDecoupled) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (
 		}
 		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.Deposits)))
 	}
-	// Position 7: VoluntaryExits
-	{
-		subIndx := hh.Index()
-		for _, o := range c.VoluntaryExits {
-			if err := o.HashTreeRootWith(hh); err != nil {
-				return fmt.Errorf("VoluntaryExits: %w", err)
-			}
-		}
-		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.VoluntaryExits)))
-	}
-	// Position 8: SyncAggregate
-	if err := c.SyncAggregate.HashTreeRootWith(hh); err != nil {
-		return fmt.Errorf("SyncAggregate: %w", err)
-	}
-	// Position 9: BlsToExecutionChanges
-	{
-		subIndx := hh.Index()
-		for _, o := range c.BlsToExecutionChanges {
-			if err := o.HashTreeRootWith(hh); err != nil {
-				return fmt.Errorf("BlsToExecutionChanges: %w", err)
-			}
-		}
-		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BlsToExecutionChanges)))
-	}
+	// Position 7: inactive (zero chunk)
+	hh.PutBool(false)
+	// Position 8: inactive (zero chunk)
+	hh.PutBool(false)
+	// Position 9: inactive (zero chunk)
+	hh.PutBool(false)
 	// Position 10: SignedExecutionPayloadBid
 	if err := c.SignedExecutionPayloadBid.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("SignedExecutionPayloadBid: %w", err)
 	}
-	// Position 11: PayloadAttestations
-	{
-		subIndx := hh.Index()
-		for _, o := range c.PayloadAttestations {
-			if err := o.HashTreeRootWith(hh); err != nil {
-				return fmt.Errorf("PayloadAttestations: %w", err)
-			}
-		}
-		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.PayloadAttestations)))
-	}
+	// Position 11: inactive (zero chunk)
+	hh.PutBool(false)
 	// Position 12: ParentExecutionRequests
 	if err := c.ParentExecutionRequests.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("ParentExecutionRequests: %w", err)
 	}
-	// Position 13: AvailableAttestations
+	// Position 13: Proof
+
+	{
+		if len(c.Proof) > 1048576 {
+			return ssz.ErrBytesLength
+		}
+		subIndx := hh.Index()
+		hh.AppendBytes32(c.Proof)
+		numItems := uint64(len(c.Proof))
+		hh.MerkleizeWithMixin(subIndx, numItems, (1048576*1+31)/32)
+	}
+
+	// Position 14: AvailableAttestations
 	{
 		subIndx := hh.Index()
 		for _, o := range c.AvailableAttestations {
@@ -3277,7 +3153,7 @@ func (c *BeaconBlockBodyDecoupled) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (
 		}
 		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.AvailableAttestations)))
 	}
-	// Position 14: SupportVotes
+	// Position 15: SupportVotes
 	if len(c.SupportVotes) == 0 {
 		return ssz.ErrEmptyBitlist
 	}
@@ -3427,7 +3303,7 @@ func (c *BeaconBlockDecoupled) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 }
 
 func (c *SignedBeaconBlockDecoupled) SizeSSZ() int {
-	size := 100
+	size := 2408
 	if c.Block == nil {
 		c.Block = new(BeaconBlockDecoupled)
 	}
@@ -3442,7 +3318,7 @@ func (c *SignedBeaconBlockDecoupled) MarshalSSZ() ([]byte, error) {
 
 func (c *SignedBeaconBlockDecoupled) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 100
+	offset := 2408
 
 	// Field 0: Block
 	if c.Block == nil {
@@ -3452,7 +3328,7 @@ func (c *SignedBeaconBlockDecoupled) MarshalSSZTo(dst []byte) ([]byte, error) {
 	offset += c.Block.SizeSSZ()
 
 	// Field 1: Signature
-	if len(c.Signature) != 96 {
+	if len(c.Signature) != 2404 {
 		return nil, ssz.ErrBytesLength
 	}
 	dst = append(dst, c.Signature...)
@@ -3467,14 +3343,14 @@ func (c *SignedBeaconBlockDecoupled) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *SignedBeaconBlockDecoupled) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 100 {
+	if size < 2408 {
 		return ssz.ErrSize
 	}
 
-	sszSlice1 := buf[4:100] // c.Signature
+	sszSlice1 := buf[4:2408] // c.Signature
 
 	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.Block
-	if sszVarOffset0 != 100 {
+	if sszVarOffset0 != 2408 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset0 > size {
@@ -3489,7 +3365,7 @@ func (c *SignedBeaconBlockDecoupled) UnmarshalSSZ(buf []byte) error {
 	}
 
 	// Field 1: Signature
-	c.Signature = make([]byte, 0, 96)
+	c.Signature = make([]byte, 0, 2404)
 	c.Signature = append(c.Signature, sszSlice1...)
 	return err
 }
@@ -3512,7 +3388,7 @@ func (c *SignedBeaconBlockDecoupled) HashTreeRootWith(hh *ssz.Hasher) (err error
 		return fmt.Errorf("Block: %w", err)
 	}
 	// Field 1: Signature
-	if len(c.Signature) != 96 {
+	if len(c.Signature) != 2404 {
 		return ssz.ErrBytesLength
 	}
 	hh.PutBytes(c.Signature)

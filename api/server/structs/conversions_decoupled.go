@@ -22,9 +22,22 @@ func SignedBeaconBlockDecoupledFromConsensus(b *eth.SignedBeaconBlockDecoupled) 
 
 // BeaconBlockDecoupledFromConsensus converts a Decoupled block.
 func BeaconBlockDecoupledFromConsensus(b *eth.BeaconBlockDecoupled) (*BeaconBlockDecoupled, error) {
-	payloadAttestations := make([]*PayloadAttestation, len(b.Body.PayloadAttestations))
-	for i, pa := range b.Body.PayloadAttestations {
-		payloadAttestations[i] = PayloadAttestationFromConsensus(pa)
+	body := b.Body
+	proposerSlashings := make([]*ProposerSlashing, len(body.ProposerSlashings))
+	for i, slashing := range body.ProposerSlashings {
+		proposerSlashings[i] = ProposerSlashingPQFromConsensus(slashing)
+	}
+	attesterSlashings := make([]*AttesterSlashingPQ, len(body.AttesterSlashings))
+	for i, slashing := range body.AttesterSlashings {
+		attesterSlashings[i] = AttesterSlashingPQFromConsensus(slashing)
+	}
+	var parentExecutionRequests *ExecutionRequestsPQ
+	if body.ParentExecutionRequests != nil {
+		parentExecutionRequests = ExecutionRequestsPQFromConsensus(body.ParentExecutionRequests)
+	}
+	var signedBid *SignedExecutionPayloadBid
+	if body.SignedExecutionPayloadBid != nil {
+		signedBid = SignedExecutionPayloadBidPQFromConsensus(body.SignedExecutionPayloadBid)
 	}
 	return &BeaconBlockDecoupled{
 		Slot:          fmt.Sprintf("%d", b.Slot),
@@ -32,21 +45,18 @@ func BeaconBlockDecoupledFromConsensus(b *eth.BeaconBlockDecoupled) (*BeaconBloc
 		ParentRoot:    hexutil.Encode(b.ParentRoot),
 		StateRoot:     hexutil.Encode(b.StateRoot),
 		Body: &BeaconBlockBodyDecoupled{
-			RandaoReveal:              hexutil.Encode(b.Body.RandaoReveal),
-			Eth1Data:                  Eth1DataFromConsensus(b.Body.Eth1Data),
-			Graffiti:                  hexutil.Encode(b.Body.Graffiti),
-			ProposerSlashings:         ProposerSlashingsFromConsensus(b.Body.ProposerSlashings),
-			AttesterSlashings:         AttesterSlashingsGloasFromConsensus(b.Body.AttesterSlashings),
-			FinalityAttestations:      IndexedAttsDecoupledFromConsensus(b.Body.Attestations),
-			Deposits:                  DepositsFromConsensus(b.Body.Deposits),
-			VoluntaryExits:            SignedExitsFromConsensus(b.Body.VoluntaryExits),
-			SyncAggregate:             SyncAggregateFromConsensus(b.Body.SyncAggregate),
-			BLSToExecutionChanges:     SignedBLSChangesFromConsensus(b.Body.BlsToExecutionChanges),
-			SignedExecutionPayloadBid: SignedExecutionPayloadBidFromConsensus(b.Body.SignedExecutionPayloadBid),
-			PayloadAttestations:       payloadAttestations,
-			ParentExecutionRequests:   ExecutionRequestsGloasFromConsensus(b.Body.ParentExecutionRequests),
-			AvailableAttestations:     AvailableAttsFromConsensus(b.Body.AvailableAttestations),
-			SupportVotes:              hexutil.Encode(b.Body.SupportVotes),
+			RandaoReveal:              VRFProofFromConsensus(body.RandaoReveal),
+			Eth1Data:                  Eth1DataFromConsensus(body.Eth1Data),
+			Graffiti:                  hexutil.Encode(body.Graffiti),
+			ProposerSlashings:         proposerSlashings,
+			AttesterSlashings:         attesterSlashings,
+			FinalityAttestations:      IndexedAttsDecoupledFromConsensus(body.Attestations),
+			Deposits:                  DepositsFromConsensus(body.Deposits),
+			SignedExecutionPayloadBid: signedBid,
+			ParentExecutionRequests:   parentExecutionRequests,
+			Proof:                     hexutil.Encode(body.Proof),
+			AvailableAttestations:     AvailableAttsFromConsensus(body.AvailableAttestations),
+			SupportVotes:              hexutil.Encode(body.SupportVotes),
 		},
 	}, nil
 }
