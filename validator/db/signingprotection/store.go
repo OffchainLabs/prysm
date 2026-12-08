@@ -61,6 +61,8 @@ type (
 		LastSignedPayloadAttestationSlot       *uint64 `yaml:"lastSignedPayloadAttestationSlot,omitempty"`
 		LastSignedProposerPreferencesSlot      *uint64 `yaml:"lastSignedProposerPreferencesSlot,omitempty"`
 		LastSignedExecutionPayloadEnvelopeSlot *uint64 `yaml:"lastSignedExecutionPayloadEnvelopeSlot,omitempty"`
+		LastSignedAvailableAttestationSlot     *uint64 `yaml:"lastSignedAvailableAttestationSlot,omitempty"`
+		LastSignedFinalityAttestationSlot      *uint64 `yaml:"lastSignedFinalityAttestationSlot,omitempty"`
 	}
 
 	// signingProtectionFile is the content of a signing protection file.

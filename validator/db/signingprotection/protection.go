@@ -16,6 +16,8 @@ const (
 	PayloadAttestation       SlotMessage = 2 // LEAF_OFFSET_PTC_ATTESTER
 	ProposerPreferences      SlotMessage = 3 // LEAF_OFFSET_PROPOSER_PREFERENCES
 	ExecutionPayloadEnvelope SlotMessage = 4 // LEAF_OFFSET_EXECUTION_PAYLOAD_ENVELOPE
+	AvailableAttestation     SlotMessage = 5
+	FinalityAttestation      SlotMessage = 6
 )
 
 // String returns the name of the message type.
@@ -31,6 +33,10 @@ func (m SlotMessage) String() string {
 		return "proposer preferences"
 	case ExecutionPayloadEnvelope:
 		return "execution payload envelope"
+	case AvailableAttestation:
+		return "available attestation"
+	case FinalityAttestation:
+		return "finality attestation"
 	default:
 		return fmt.Sprintf("unknown slot message %d", uint64(m))
 	}
@@ -136,6 +142,8 @@ func (s *Store) Merge(pubkey [PubkeyLength]byte, other *ValidatorSigningProtecti
 		protection.LastSignedPayloadAttestationSlot = maxPtr(protection.LastSignedPayloadAttestationSlot, other.LastSignedPayloadAttestationSlot)
 		protection.LastSignedProposerPreferencesSlot = maxPtr(protection.LastSignedProposerPreferencesSlot, other.LastSignedProposerPreferencesSlot)
 		protection.LastSignedExecutionPayloadEnvelopeSlot = maxPtr(protection.LastSignedExecutionPayloadEnvelopeSlot, other.LastSignedExecutionPayloadEnvelopeSlot)
+		protection.LastSignedAvailableAttestationSlot = maxPtr(protection.LastSignedAvailableAttestationSlot, other.LastSignedAvailableAttestationSlot)
+		protection.LastSignedFinalityAttestationSlot = maxPtr(protection.LastSignedFinalityAttestationSlot, other.LastSignedFinalityAttestationSlot)
 		return nil
 	})
 	if err != nil {
@@ -158,6 +166,10 @@ func slotWatermark(protection *ValidatorSigningProtection, message SlotMessage) 
 		return &protection.LastSignedProposerPreferencesSlot, nil
 	case ExecutionPayloadEnvelope:
 		return &protection.LastSignedExecutionPayloadEnvelopeSlot, nil
+	case AvailableAttestation:
+		return &protection.LastSignedAvailableAttestationSlot, nil
+	case FinalityAttestation:
+		return &protection.LastSignedFinalityAttestationSlot, nil
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrSigningRefused, message)
 	}

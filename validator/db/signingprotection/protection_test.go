@@ -17,7 +17,7 @@ func TestSlotMessageString(t *testing.T) {
 	})
 
 	t.Run("unknown message", func(t *testing.T) {
-		require.Equal(t, "unknown slot message 5", SlotMessage(5).String())
+		require.Equal(t, "unknown slot message 7", SlotMessage(7).String())
 	})
 }
 
@@ -185,7 +185,7 @@ func TestCheckAndSaveSlotMessage(t *testing.T) {
 		store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
 		require.NoError(t, err)
 
-		require.ErrorIs(t, store.CheckAndSaveSlotMessage(pubkey, SlotMessage(5), 1), ErrSigningRefused)
+		require.ErrorIs(t, store.CheckAndSaveSlotMessage(pubkey, SlotMessage(7), 1), ErrSigningRefused)
 
 		pubkeys, err := store.PublicKeys()
 		require.NoError(t, err)
