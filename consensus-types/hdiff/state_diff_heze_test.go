@@ -35,4 +35,18 @@ func TestHezeDiff(t *testing.T) {
 		require.Equal(t, version.Heze, result.Version())
 		requireEqualState(t, hezeSource, result)
 	})
+
+	t.Run("cross fork from a Gloas base before the end of the eth1 bridge", func(t *testing.T) {
+		base, err := gloasState(t, 64)
+		require.NoError(t, err)
+		start, err := base.DepositRequestsStartIndex()
+		require.NoError(t, err)
+		require.NotEqual(t, base.Eth1DepositIndex(), start)
+
+		hdiffBytes, err := Diff(base, hezeSource)
+		require.NoError(t, err)
+		result, err := ApplyDiff(t.Context(), base.Copy(), hdiffBytes)
+		require.NoError(t, err)
+		requireEqualState(t, hezeSource, result)
+	})
 }
