@@ -863,7 +863,7 @@ func (c *BeaconBlockPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 }
 
 func (c *BeaconStatePQ) SizeSSZ() int {
-	size := 3085609
+	size := 2716969
 	size += len(c.HistoricalRoots) * 32
 	size += len(c.Eth1DataVotes) * 72
 	size += len(c.Validators) * 137
@@ -898,7 +898,7 @@ func (c *BeaconStatePQ) MarshalSSZ() ([]byte, error) {
 
 func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 3085609
+	offset := 2716969
 
 	// Field 0: GenesisTime
 	dst = binary.LittleEndian.AppendUint64(dst, c.GenesisTime)
@@ -1310,7 +1310,7 @@ func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 3085609 {
+	if size < 2716969 {
 		return ssz.ErrSize
 	}
 
@@ -1342,10 +1342,10 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	sszSlice37 := buf[2688009:2688017] // c.NextWithdrawalBuilderIndex
 	sszSlice38 := buf[2688017:2689041] // c.ExecutionPayloadAvailability
 	sszSlice39 := buf[2689041:2692369] // c.BuilderPendingPayments
-	sszSlice43 := buf[2692381:3085597] // c.PtcWindow
+	sszSlice43 := buf[2692381:2716957] // c.PtcWindow
 
 	sszVarOffset7 := ssz.ReadOffset(buf[524464:524468]) // c.HistoricalRoots
-	if sszVarOffset7 != 3085609 {
+	if sszVarOffset7 != 2716969 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset7 > size {
@@ -1407,15 +1407,15 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	if sszVarOffset42 > size || sszVarOffset42 < sszVarOffset41 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset44 := ssz.ReadOffset(buf[3085597:3085601]) // c.ValidatorPreregistrations
+	sszVarOffset44 := ssz.ReadOffset(buf[2716957:2716961]) // c.ValidatorPreregistrations
 	if sszVarOffset44 > size || sszVarOffset44 < sszVarOffset42 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset45 := ssz.ReadOffset(buf[3085601:3085605]) // c.BuilderPreregistrations
+	sszVarOffset45 := ssz.ReadOffset(buf[2716961:2716965]) // c.BuilderPreregistrations
 	if sszVarOffset45 > size || sszVarOffset45 < sszVarOffset44 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset46 := ssz.ReadOffset(buf[3085605:3085609]) // c.AggregationCommitteeWindow
+	sszVarOffset46 := ssz.ReadOffset(buf[2716965:2716969]) // c.AggregationCommitteeWindow
 	if sszVarOffset46 > size || sszVarOffset46 < sszVarOffset45 {
 		return ssz.ErrOffset
 	}
@@ -1886,7 +1886,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < 96; i++ {
 			var tmp *PTCs
 			tmp = new(PTCs)
-			tmpSlice := sszSlice43[i*4096 : (1+i)*4096]
+			tmpSlice := sszSlice43[i*256 : (1+i)*256]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("PtcWindow: %w", err)
 			}

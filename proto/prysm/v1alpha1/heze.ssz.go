@@ -979,7 +979,7 @@ func (c *BeaconBlockHeze) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 }
 
 func (c *BeaconStateHeze) SizeSSZ() int {
-	size := 3134845
+	size := 2766205
 	size += len(c.HistoricalRoots) * 32
 	size += len(c.Eth1DataVotes) * 72
 	size += len(c.Validators) * 121
@@ -1008,7 +1008,7 @@ func (c *BeaconStateHeze) MarshalSSZ() ([]byte, error) {
 
 func (c *BeaconStateHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 3134845
+	offset := 2766205
 
 	// Field 0: GenesisTime
 	dst = binary.LittleEndian.AppendUint64(dst, c.GenesisTime)
@@ -1390,7 +1390,7 @@ func (c *BeaconStateHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *BeaconStateHeze) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 3134845 {
+	if size < 2766205 {
 		return ssz.ErrSize
 	}
 
@@ -1424,10 +1424,10 @@ func (c *BeaconStateHeze) UnmarshalSSZ(buf []byte) error {
 	sszSlice39 := buf[2737257:2737265] // c.NextWithdrawalBuilderIndex
 	sszSlice40 := buf[2737265:2738289] // c.ExecutionPayloadAvailability
 	sszSlice41 := buf[2738289:2741617] // c.BuilderPendingPayments
-	sszSlice45 := buf[2741629:3134845] // c.PtcWindow
+	sszSlice45 := buf[2741629:2766205] // c.PtcWindow
 
 	sszVarOffset7 := ssz.ReadOffset(buf[524464:524468]) // c.HistoricalRoots
-	if sszVarOffset7 != 3134845 {
+	if sszVarOffset7 != 2766205 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset7 > size {
@@ -1965,7 +1965,7 @@ func (c *BeaconStateHeze) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < 96; i++ {
 			var tmp *PTCs
 			tmp = new(PTCs)
-			tmpSlice := sszSlice45[i*4096 : (1+i)*4096]
+			tmpSlice := sszSlice45[i*256 : (1+i)*256]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("PtcWindow: %w", err)
 			}

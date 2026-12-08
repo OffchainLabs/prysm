@@ -34,7 +34,7 @@ mainnet = {
     "bytes_per_cell.size": "2048",  # FIELD_ELEMENTS_PER_CELL * BYTES_PER_FIELD_ELEMENT
     "cells_per_blob.size": "128",
     "kzg_commitments_inclusion_proof_depth.size": "4",
-    "ptc_committee_indices.size": "512",  # PTC_SIZE
+    "ptc_committee_indices.size": "32",  # PTC_SIZE
     "ptc.size": "64",  # Gloas: Payload Timeliness Committee aggregation bits (PTC_SIZE = 512)
     "ptc.type": "github.com/OffchainLabs/go-bitfield.Bitvector512",
     "committee_bits_pq.size": "2",  # MAX_COMMITTEES_PER_SLOT_PQ = 16

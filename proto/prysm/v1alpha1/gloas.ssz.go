@@ -2126,7 +2126,7 @@ func (c *BeaconBlockGloas) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 }
 
 func (c *BeaconStateGloas) SizeSSZ() int {
-	size := 3134845
+	size := 2766205
 	size += len(c.HistoricalRoots) * 32
 	size += len(c.Eth1DataVotes) * 72
 	size += len(c.Validators) * 121
@@ -2155,7 +2155,7 @@ func (c *BeaconStateGloas) MarshalSSZ() ([]byte, error) {
 
 func (c *BeaconStateGloas) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 3134845
+	offset := 2766205
 
 	// Field 0: GenesisTime
 	dst = binary.LittleEndian.AppendUint64(dst, c.GenesisTime)
@@ -2537,7 +2537,7 @@ func (c *BeaconStateGloas) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *BeaconStateGloas) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 3134845 {
+	if size < 2766205 {
 		return ssz.ErrSize
 	}
 
@@ -2571,10 +2571,10 @@ func (c *BeaconStateGloas) UnmarshalSSZ(buf []byte) error {
 	sszSlice39 := buf[2737257:2737265] // c.NextWithdrawalBuilderIndex
 	sszSlice40 := buf[2737265:2738289] // c.ExecutionPayloadAvailability
 	sszSlice41 := buf[2738289:2741617] // c.BuilderPendingPayments
-	sszSlice45 := buf[2741629:3134845] // c.PtcWindow
+	sszSlice45 := buf[2741629:2766205] // c.PtcWindow
 
 	sszVarOffset7 := ssz.ReadOffset(buf[524464:524468]) // c.HistoricalRoots
-	if sszVarOffset7 != 3134845 {
+	if sszVarOffset7 != 2766205 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset7 > size {
@@ -3112,7 +3112,7 @@ func (c *BeaconStateGloas) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < 96; i++ {
 			var tmp *PTCs
 			tmp = new(PTCs)
-			tmpSlice := sszSlice45[i*4096 : (1+i)*4096]
+			tmpSlice := sszSlice45[i*256 : (1+i)*256]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("PtcWindow: %w", err)
 			}
@@ -6063,7 +6063,7 @@ func (c *ProposerPreferences) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 }
 
 func (c *PTCs) SizeSSZ() int {
-	size := 4096
+	size := 256
 
 	return size
 }
@@ -6077,7 +6077,7 @@ func (c *PTCs) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
 
 	// Field 0: ValidatorIndices
-	if len(c.ValidatorIndices) != 512 {
+	if len(c.ValidatorIndices) != 32 {
 		return nil, ssz.ErrBytesLength
 	}
 	for _, o := range c.ValidatorIndices {
@@ -6092,16 +6092,16 @@ func (c *PTCs) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *PTCs) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size != 4096 {
+	if size != 256 {
 		return ssz.ErrSize
 	}
 
-	sszSlice0 := buf[0:4096] // c.ValidatorIndices
+	sszSlice0 := buf[0:256] // c.ValidatorIndices
 
 	// Field 0: ValidatorIndices
 	{
-		c.ValidatorIndices = make([]primitives.ValidatorIndex, 512)
-		for i := 0; i < 512; i++ {
+		c.ValidatorIndices = make([]primitives.ValidatorIndex, 32)
+		for i := 0; i < 32; i++ {
 			var tmp primitives.ValidatorIndex
 
 			tmpSlice := sszSlice0[i*8 : (1+i)*8]
@@ -6129,7 +6129,7 @@ func (c *PTCs) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	indx := hh.Index()
 	// Field 0: ValidatorIndices
 	{
-		if len(c.ValidatorIndices) != 512 {
+		if len(c.ValidatorIndices) != 32 {
 			return ssz.ErrVectorLength
 		}
 		subIndx := hh.Index()
