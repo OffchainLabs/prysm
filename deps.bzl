@@ -3204,8 +3204,8 @@ def prysm_deps():
         name = "com_github_sukunrt_go_waggle",
         build_file_proto_mode = "disable_global",
         importpath = "github.com/sukunrt/go-waggle",
-        sum = "h1:+gzEknhtc8+nGInoXqbGnmbD5oeftI0v4ZN+OfIwo/k=",
-        version = "v0.0.0-20261203083846-4172edd5d9de",
+        sum = "h1:ez9+PPya3ucApjazNvM5H7cLPgWFDxGwT0wmeWX+L+8=",
+        version = "v0.0.0-20261208131425-96c88c9b07dd",
     )
     go_repository(
         name = "com_github_supranational_blst",
