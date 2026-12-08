@@ -83,12 +83,12 @@ message AttestationPQ {
     (ethereum.eth.ext.cast_type) = "github.com/OffchainLabs/go-bitfield.Bitlist"
   ];
   AttestationData data = 2;
-  bytes committee_bits = 3 [
+  bytes signature = 3
+      [ (ethereum.eth.ext.ssz_max) = "attestation_signature_pq.size" ];
+  bytes committee_bits = 4 [
     (ethereum.eth.ext.ssz_size) = "committee_bits_pq.size",
     (ethereum.eth.ext.cast_type) = "committee_bits_pq.type"
   ];
-  bytes signature = 4
-      [ (ethereum.eth.ext.ssz_max) = "attestation_signature_pq.size" ];
 }
 
 message SingleAttestationPQ {
@@ -106,7 +106,8 @@ message IndexedAttestationPQ {
   repeated uint64 attesting_indices = 1
       [ (ethereum.eth.ext.ssz_max) = "max_attesting_indices_pq.size" ];
   AttestationData data = 2;
-  bytes proof = 3 [ (ethereum.eth.ext.ssz_max) = "1048576" ];
+  bytes signature = 3
+      [ (ethereum.eth.ext.ssz_max) = "attestation_signature_pq.size" ];
 }
 
 message AttesterSlashingPQ {
@@ -187,7 +188,7 @@ message BeaconBlockBodyPQ {
   repeated AttesterSlashingPQ attester_slashings = 5
       [ (ethereum.eth.ext.ssz_max) = "1" ];
   repeated AttestationPQ attestations = 6
-      [ (ethereum.eth.ext.ssz_max) = "16" ];
+      [ (ethereum.eth.ext.ssz_max) = "8" ];
   repeated Deposit deposits = 7 [ (ethereum.eth.ext.ssz_max) = "16" ];
   SignedExecutionPayloadBidPQ signed_execution_payload_bid = 8;
   ethereum.engine.v1.ExecutionRequestsPQ parent_execution_requests = 9;

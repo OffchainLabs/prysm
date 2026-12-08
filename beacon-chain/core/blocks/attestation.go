@@ -270,7 +270,7 @@ func VerifyIndexedAttestation(ctx context.Context, beaconState state.ReadOnlyBea
 		if err := attestation.IsValidAttestationIndices(ctx, indexedAtt, params.BeaconConfig().MaxValidatorsPerCommittee, params.BeaconConfig().MaxCommitteesPerSlotPQ); err != nil {
 			return err
 		}
-		return pq.VerifyIndexedAttestationProof(beaconState, pqAtt)
+		return pq.VerifyIndexedAttestationSignature(beaconState, pqAtt)
 	}
 	if err := attestation.IsValidAttestationIndices(ctx, indexedAtt, params.BeaconConfig().MaxValidatorsPerCommittee, params.BeaconConfig().MaxCommitteesPerSlot); err != nil {
 		return err

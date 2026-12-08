@@ -23,33 +23,29 @@ func TestVerifyXMSS(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("valid", func(t *testing.T) {
-		require.NoError(t, VerifyXMSS(pubkey[:], leafIndex, message, signature[:]))
+		require.NoError(t, VerifyXMSS(pubkey[:], message, signature[:]))
 	})
 
 	t.Run("state pubkey of 48 bytes", func(t *testing.T) {
 		padded := append(make([]byte, 16), pubkey[:]...)
-		require.NoError(t, VerifyXMSS(padded, leafIndex, message, signature[:]))
-	})
-
-	t.Run("other leaf", func(t *testing.T) {
-		require.ErrorIs(t, VerifyXMSS(pubkey[:], leafIndex+1, message, signature[:]), ErrInvalidXMSSSignature)
+		require.NoError(t, VerifyXMSS(padded, message, signature[:]))
 	})
 
 	t.Run("signature claiming another leaf", func(t *testing.T) {
 		tampered := signature
 		binary.LittleEndian.PutUint32(tampered[:4], leafIndex+1)
-		require.ErrorIs(t, VerifyXMSS(pubkey[:], leafIndex+1, message, tampered[:]), ErrInvalidXMSSSignature)
+		require.ErrorIs(t, VerifyXMSS(pubkey[:], message, tampered[:]), ErrInvalidXMSSSignature)
 	})
 
 	t.Run("other message", func(t *testing.T) {
-		require.ErrorIs(t, VerifyXMSS(pubkey[:], leafIndex, [32]byte{0x03}, signature[:]), ErrInvalidXMSSSignature)
+		require.ErrorIs(t, VerifyXMSS(pubkey[:], [32]byte{0x03}, signature[:]), ErrInvalidXMSSSignature)
 	})
 
 	t.Run("short signature", func(t *testing.T) {
-		require.ErrorIs(t, VerifyXMSS(pubkey[:], leafIndex, message, signature[:100]), ErrInvalidXMSSSignature)
+		require.ErrorIs(t, VerifyXMSS(pubkey[:], message, signature[:100]), ErrInvalidXMSSSignature)
 	})
 
 	t.Run("short public key", func(t *testing.T) {
-		require.ErrorIs(t, VerifyXMSS(pubkey[:31], leafIndex, message, signature[:]), ErrInvalidXMSSSignature)
+		require.ErrorIs(t, VerifyXMSS(pubkey[:31], message, signature[:]), ErrInvalidXMSSSignature)
 	})
 }

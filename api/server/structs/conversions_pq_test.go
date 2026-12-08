@@ -275,7 +275,7 @@ func testIndexedAttestationPQProto() *eth.IndexedAttestationPQ {
 	return &eth.IndexedAttestationPQ{
 		AttestingIndices: []uint64{1, 5},
 		Data:             testAttestationDataProto(),
-		Proof:            []byte{0x0a, 0x0b},
+		Signature:        []byte{0x0a, 0x0b},
 	}
 }
 

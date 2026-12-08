@@ -383,7 +383,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	MaxCommitteesPerSlotPQ:                        16,
 	MinAttestationInclusionDelayPQ:                1,
 	MaxStarkProofSize:                             1 << 20,
-	MaxAttestationsPQ:                             16,
+	MaxAttestationsPQ:                             8,
 	MaxValidatorPreregistrationRequestsPerPayload: 64,
 	MaxBuilderPreregistrationRequestsPerPayload:   4,
 	MaxVoluntaryExitRequestsPerPayload:            16,

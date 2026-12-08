@@ -89,8 +89,8 @@ func (a *AttestationPQ) Copy() *AttestationPQ {
 	return &AttestationPQ{
 		AggregationBits: bytesutil.SafeCopyBytes(a.AggregationBits),
 		Data:            a.Data.Copy(),
-		CommitteeBits:   bytesutil.SafeCopyBytes(a.CommitteeBits),
 		Signature:       bytesutil.SafeCopyBytes(a.Signature),
+		CommitteeBits:   bytesutil.SafeCopyBytes(a.CommitteeBits),
 	}
 }
 
@@ -176,10 +176,6 @@ func (a *IndexedAttestationPQ) IsNil() bool {
 	return a == nil || a.Data == nil
 }
 
-func (*IndexedAttestationPQ) GetSignature() []byte {
-	return nil
-}
-
 func (a *IndexedAttestationPQ) Copy() *IndexedAttestationPQ {
 	if a == nil {
 		return nil
@@ -192,7 +188,7 @@ func (a *IndexedAttestationPQ) Copy() *IndexedAttestationPQ {
 	return &IndexedAttestationPQ{
 		AttestingIndices: indices,
 		Data:             a.Data.Copy(),
-		Proof:            bytesutil.SafeCopyBytes(a.Proof),
+		Signature:        bytesutil.SafeCopyBytes(a.Signature),
 	}
 }
 

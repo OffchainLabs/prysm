@@ -39,20 +39,20 @@ func (c *AttestationPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 		return nil, fmt.Errorf("Data: %w", err)
 	}
 
-	// Field 2: CommitteeBits
+	// Field 2: Signature
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Signature)
+
+	// Field 3: CommitteeBits
 	if len([]byte(c.CommitteeBits)) != 1 {
 		return nil, ssz.ErrBytesLength
 	}
 	dst = append(dst, []byte(c.CommitteeBits)...)
 
-	// Field 3: Signature
-	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.Signature)
-
 	// Field 0: AggregationBits
 	dst = append(dst, c.AggregationBits...)
 
-	// Field 3: Signature
+	// Field 2: Signature
 	if len(c.Signature) > 19693568 {
 		return nil, ssz.ErrListTooBig
 	}
@@ -68,7 +68,7 @@ func (c *AttestationPQ) UnmarshalSSZ(buf []byte) error {
 	}
 
 	sszSlice1 := buf[4:132]   // c.Data
-	sszSlice2 := buf[132:133] // c.CommitteeBits
+	sszSlice3 := buf[136:137] // c.CommitteeBits
 
 	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.AggregationBits
 	if sszVarOffset0 != 137 {
@@ -77,12 +77,12 @@ func (c *AttestationPQ) UnmarshalSSZ(buf []byte) error {
 	if sszVarOffset0 > size {
 		return ssz.ErrOffset
 	}
-	sszVarOffset3 := ssz.ReadOffset(buf[133:137]) // c.Signature
-	if sszVarOffset3 > size || sszVarOffset3 < sszVarOffset0 {
+	sszVarOffset2 := ssz.ReadOffset(buf[132:136]) // c.Signature
+	if sszVarOffset2 > size || sszVarOffset2 < sszVarOffset0 {
 		return ssz.ErrOffset
 	}
-	sszSlice0 := buf[sszVarOffset0:sszVarOffset3] // c.AggregationBits
-	sszSlice3 := buf[sszVarOffset3:]              // c.Signature
+	sszSlice0 := buf[sszVarOffset0:sszVarOffset2] // c.AggregationBits
+	sszSlice2 := buf[sszVarOffset2:]              // c.Signature
 
 	// Field 0: AggregationBits
 	if err = ssz.ValidateBitlist(sszSlice0, 8192); err != nil {
@@ -96,12 +96,12 @@ func (c *AttestationPQ) UnmarshalSSZ(buf []byte) error {
 		return fmt.Errorf("Data: %w", err)
 	}
 
-	// Field 2: CommitteeBits
-	c.CommitteeBits = make([]byte, 0, 1)
-	c.CommitteeBits = append(c.CommitteeBits, go_bitfield.Bitvector4(sszSlice2)...)
+	// Field 2: Signature
+	c.Signature = append([]byte{}, sszSlice2...)
 
-	// Field 3: Signature
-	c.Signature = append([]byte{}, sszSlice3...)
+	// Field 3: CommitteeBits
+	c.CommitteeBits = make([]byte, 0, 1)
+	c.CommitteeBits = append(c.CommitteeBits, go_bitfield.Bitvector4(sszSlice3)...)
 	return err
 }
 
@@ -139,12 +139,7 @@ func (c *AttestationPQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) 
 	}
 	// Position 2: inactive (zero chunk)
 	hh.PutBool(false)
-	// Position 3: CommitteeBits
-	if len([]byte(c.CommitteeBits)) != 1 {
-		return ssz.ErrBytesLength
-	}
-	hh.PutBytes([]byte(c.CommitteeBits))
-	// Position 4: Signature
+	// Position 3: Signature
 
 	{
 		if len(c.Signature) > 19693568 {
@@ -156,6 +151,11 @@ func (c *AttestationPQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) 
 		hh.MerkleizeWithMixin(subIndx, numItems, (19693568*1+31)/32)
 	}
 
+	// Position 4: CommitteeBits
+	if len([]byte(c.CommitteeBits)) != 1 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes([]byte(c.CommitteeBits))
 	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsAttestationPQ)
 	return nil
 }
@@ -553,8 +553,8 @@ func (c *BeaconBlockBodyPQ) UnmarshalSSZ(buf []byte) error {
 				return fmt.Errorf("misaligned list bytes: when decoding c.Attestations, end-of-list offset is %d, which is not a multiple of 4 (offset size)", startOffset)
 			}
 			listLen := startOffset / 4
-			if listLen > 16 {
-				return fmt.Errorf("ssz-max exceeded: c.Attestations has %d elements, ssz-max is 16: %w", listLen, ssz.ErrListTooBig)
+			if listLen > 8 {
+				return fmt.Errorf("ssz-max exceeded: c.Attestations has %d elements, ssz-max is 8: %w", listLen, ssz.ErrListTooBig)
 			}
 			totalVarBytes := uint64(len(sszSlice5))
 			if totalVarBytes < startOffset {
@@ -2927,7 +2927,7 @@ func (c *ExecutionPayloadEnvelopePQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher)
 func (c *IndexedAttestationPQ) SizeSSZ() int {
 	size := 136
 	size += len(c.AttestingIndices) * 8
-	size += len(c.Proof)
+	size += len(c.Signature)
 	return size
 }
 
@@ -2952,20 +2952,20 @@ func (c *IndexedAttestationPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 		return nil, fmt.Errorf("Data: %w", err)
 	}
 
-	// Field 2: Proof
+	// Field 2: Signature
 	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.Proof)
+	offset += len(c.Signature)
 
 	// Field 0: AttestingIndices
 	for _, o := range c.AttestingIndices {
 		dst = binary.LittleEndian.AppendUint64(dst, o)
 	}
 
-	// Field 2: Proof
-	if len(c.Proof) > 1048576 {
+	// Field 2: Signature
+	if len(c.Signature) > 19693568 {
 		return nil, ssz.ErrListTooBig
 	}
-	dst = append(dst, c.Proof...)
+	dst = append(dst, c.Signature...)
 	return dst, err
 }
 
@@ -2985,12 +2985,12 @@ func (c *IndexedAttestationPQ) UnmarshalSSZ(buf []byte) error {
 	if sszVarOffset0 > size {
 		return ssz.ErrOffset
 	}
-	sszVarOffset2 := ssz.ReadOffset(buf[132:136]) // c.Proof
+	sszVarOffset2 := ssz.ReadOffset(buf[132:136]) // c.Signature
 	if sszVarOffset2 > size || sszVarOffset2 < sszVarOffset0 {
 		return ssz.ErrOffset
 	}
 	sszSlice0 := buf[sszVarOffset0:sszVarOffset2] // c.AttestingIndices
-	sszSlice2 := buf[sszVarOffset2:]              // c.Proof
+	sszSlice2 := buf[sszVarOffset2:]              // c.Signature
 
 	// Field 0: AttestingIndices
 	{
@@ -3017,8 +3017,8 @@ func (c *IndexedAttestationPQ) UnmarshalSSZ(buf []byte) error {
 		return fmt.Errorf("Data: %w", err)
 	}
 
-	// Field 2: Proof
-	c.Proof = append([]byte{}, sszSlice2...)
+	// Field 2: Signature
+	c.Signature = append([]byte{}, sszSlice2...)
 	return err
 }
 
@@ -3058,16 +3058,16 @@ func (c *IndexedAttestationPQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err 
 	if err := c.Data.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("Data: %w", err)
 	}
-	// Position 2: Proof
+	// Position 2: Signature
 
 	{
-		if len(c.Proof) > 1048576 {
+		if len(c.Signature) > 19693568 {
 			return ssz.ErrBytesLength
 		}
 		subIndx := hh.Index()
-		hh.AppendBytes32(c.Proof)
-		numItems := uint64(len(c.Proof))
-		hh.MerkleizeWithMixin(subIndx, numItems, (1048576*1+31)/32)
+		hh.AppendBytes32(c.Signature)
+		numItems := uint64(len(c.Signature))
+		hh.MerkleizeWithMixin(subIndx, numItems, (19693568*1+31)/32)
 	}
 
 	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsIndexedAttestationPQ)

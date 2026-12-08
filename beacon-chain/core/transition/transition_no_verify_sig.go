@@ -449,7 +449,7 @@ func ProcessBlockForStateRoot(
 	blk := signed.Block()
 	body := blk.Body()
 	if blk.Version() == version.PQ {
-		if err := pq.CheckBlockAttestations(body.Attestations()); err != nil {
+		if err := pq.CheckBlockAttestations(body.Attestations(), body.AttesterSlashings()); err != nil {
 			return nil, errors.Wrap(err, "could not check block attestations")
 		}
 	}

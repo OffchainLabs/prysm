@@ -257,7 +257,7 @@ func IndexedAttPQFromConsensus(a *eth.IndexedAttestationPQ) *IndexedAttestationP
 	return &IndexedAttestationPQ{
 		AttestingIndices: indices,
 		Data:             AttDataFromConsensus(a.Data),
-		Proof:            hexutil.Encode(a.Proof),
+		Signature:        hexutil.Encode(a.Signature),
 	}
 }
 
@@ -283,15 +283,15 @@ func (a *IndexedAttestationPQ) ToConsensus() (*eth.IndexedAttestationPQ, error) 
 		return nil, server.NewDecodeError(err, "Data")
 	}
 
-	proof, err := decodeAttestationProof(a.Proof)
+	signature, err := hexutil.Decode(a.Signature)
 	if err != nil {
-		return nil, server.NewDecodeError(err, "Proof")
+		return nil, server.NewDecodeError(err, "Signature")
 	}
 
 	return &eth.IndexedAttestationPQ{
 		AttestingIndices: indices,
 		Data:             data,
-		Proof:            proof,
+		Signature:        signature,
 	}, nil
 }
 
@@ -1047,20 +1047,6 @@ func (c *BlockContentsPQ) ToConsensus() (*eth.BeaconBlockPQ, *eth.ExecutionPaylo
 // decodeXMSSSignature decodes a hex encoded leanXMSS signature.
 func decodeXMSSSignature(s string) ([]byte, error) {
 	return bytesutil.DecodeHexWithLength(s, fieldparams.XMSSSignatureLength)
-}
-
-// decodeAttestationProof decodes a hex encoded attestation proof, a `ByteList[MAX_STARK_PROOF_SIZE]`.
-func decodeAttestationProof(s string) ([]byte, error) {
-	proof, err := hexutil.Decode(s)
-	if err != nil {
-		return nil, err
-	}
-
-	if maxSize := params.BeaconConfig().MaxStarkProofSize; uint64(len(proof)) > maxSize {
-		return nil, fmt.Errorf("proof of %d bytes exceeds the maximum of %d bytes", len(proof), maxSize)
-	}
-
-	return proof, nil
 }
 
 // decodeCommitteeBitsPQ decodes hex encoded PQ committee bits, a `Bitvector[MAX_COMMITTEES_PER_SLOT_PQ]`.

@@ -18,7 +18,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/attestation"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
 	"github.com/pkg/errors"
 )
 
@@ -123,7 +122,7 @@ func VerifyBlockSignatureUsingCurrentFork(beaconState state.ReadOnlyBeaconState,
 	}
 	proposerPubKey := proposer.PublicKey
 	if blk.Version() == version.PQ {
-		if err := pq.VerifySlotMessage(proposerPubKey, signingprotection.Block, blk.Block().Slot(), blkRoot, domain, blk.XMSSSignature()); err != nil {
+		if err := pq.VerifySigningRoot(proposerPubKey, blkRoot, domain, blk.XMSSSignature()); err != nil {
 			return ErrInvalidSignature
 		}
 		return nil

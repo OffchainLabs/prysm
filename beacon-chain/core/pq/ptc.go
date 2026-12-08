@@ -6,7 +6,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
 )
 
 // Spec: validate_payload_attestation_message_gossip, the signature check
@@ -20,7 +19,7 @@ func VerifyPayloadAttestationMessage(st state.ReadOnlyBeaconState, msg *ethpb.Pa
 		return err
 	}
 	pubkey := st.PubkeyAtIndex(msg.ValidatorIndex)
-	return VerifySlotMessage(pubkey[:], signingprotection.PayloadAttestation, msg.Data.Slot, root, domain, msg.Signature)
+	return VerifySigningRoot(pubkey[:], root, domain, msg.Signature)
 }
 
 // Spec: validate_proposer_preferences_gossip, the signature check
@@ -39,5 +38,5 @@ func VerifyProposerPreferences(st state.ReadOnlyBeaconState, signed *ethpb.Signe
 		return err
 	}
 	pubkey := st.PubkeyAtIndex(signed.Message.ValidatorIndex)
-	return VerifySlotMessage(pubkey[:], signingprotection.ProposerPreferences, signed.Message.ProposalSlot, root, domain, signed.Signature)
+	return VerifySigningRoot(pubkey[:], root, domain, signed.Signature)
 }

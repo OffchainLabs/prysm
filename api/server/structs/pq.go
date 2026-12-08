@@ -7,7 +7,7 @@ package structs
 // `ProposerSlashing` and `SignedExecutionPayloadBid`. Only its signature changes, from BLS to leanXMSS.
 //
 // The JSON encoding follows Lighthouse:
-//   - a leanXMSS signature, a leanXMSS public key and an attestation proof are hex strings,
+//   - a leanXMSS signature, a leanXMSS public key and concatenated attestation signatures are hex strings,
 //   - a VRF proof, `Vector[Bytes32, VRF_TREE_DEPTH + 1]`, is a list of hex strings.
 
 type ValidatorPQ struct {
@@ -44,14 +44,14 @@ type GetValidatorResponsePQ struct {
 type AttestationPQ struct {
 	AggregationBits string           `json:"aggregation_bits"`
 	Data            *AttestationData `json:"data"`
-	CommitteeBits   string           `json:"committee_bits"`
 	Signature       string           `json:"signature"`
+	CommitteeBits   string           `json:"committee_bits"`
 }
 
 type IndexedAttestationPQ struct {
 	AttestingIndices []string         `json:"attesting_indices"`
 	Data             *AttestationData `json:"data"`
-	Proof            string           `json:"proof"`
+	Signature        string           `json:"signature"`
 }
 
 type AttesterSlashingPQ struct {

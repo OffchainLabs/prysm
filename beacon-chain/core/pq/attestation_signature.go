@@ -3,7 +3,7 @@ package pq
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
+	"slices"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -14,7 +14,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
-	"github.com/OffchainLabs/prysm/v7/validator/xmsssigner"
 	"github.com/pkg/errors"
 )
 
@@ -23,47 +22,44 @@ var ErrInvalidAttestationSignature = errors.New("invalid attestation signature")
 var verifiedAttestations = lruwrpr.New(1 << 17)
 
 // A vote verified on gossip is not verified again at block import.
-func verifyAttestationXMSS(pubkey [fieldparams.BLSPubkeyLength]byte, leafIndex uint32, message [32]byte, sig []byte) error {
+func verifyAttestationXMSS(pubkey [fieldparams.BLSPubkeyLength]byte, message [32]byte, sig []byte) error {
 	h := sha256.New()
 	h.Write(pubkey[:])
-	h.Write(binary.LittleEndian.AppendUint32(nil, leafIndex))
 	h.Write(message[:])
 	h.Write(sig)
 	key := [32]byte(h.Sum(nil))
 	if verifiedAttestations.Contains(key) {
 		return nil
 	}
-	if err := VerifyXMSS(pubkey[:], leafIndex, message, sig); err != nil {
+	if err := VerifyXMSS(pubkey[:], message, sig); err != nil {
 		return err
 	}
 	verifiedAttestations.Add(key, struct{}{})
 	return nil
 }
 
-func attestationMessage(st state.ReadOnlyBeaconState, data *ethpb.AttestationData) (uint32, [32]byte, error) {
+func attestationMessage(st state.ReadOnlyBeaconState, data *ethpb.AttestationData) ([32]byte, error) {
 	domain, err := signing.Domain(st.Fork(), data.Target.Epoch, params.BeaconConfig().DomainBeaconAttester, st.GenesisValidatorsRoot())
 	if err != nil {
-		return 0, [32]byte{}, err
+		return [32]byte{}, err
 	}
-	message, err := signing.ComputeSigningRoot(data, domain)
-	if err != nil {
-		return 0, [32]byte{}, err
-	}
-	leafIndex, err := xmsssigner.AttestationLeafIndex(data.Target.Epoch)
-	if err != nil {
-		return 0, [32]byte{}, err
-	}
-	return leafIndex, message, nil
+	return signing.ComputeSigningRoot(data, domain)
 }
 
 // Runs before any signature work so an over budget block costs no XMSS verification.
-func CheckBlockAttestations(atts []ethpb.Att) error {
+// Spec: get_attestation_signature_count, slashing signatures count toward the block limit.
+func CheckBlockAttestations(atts []ethpb.Att, slashings []ethpb.AttSlashing) error {
 	cfg := params.BeaconConfig()
 	if uint64(len(atts)) > cfg.MaxAttestationsPQ {
 		return errors.Errorf("block has %d attestations, the limit is %d", len(atts), cfg.MaxAttestationsPQ)
 	}
-	seen := make(map[[32]byte]struct{}, len(atts))
 	total := uint64(0)
+	for _, slashing := range slashings {
+		if slashing == nil || slashing.IsNil() {
+			return errors.New("nil attester slashing")
+		}
+		total += uint64(len(slashing.FirstAttestation().GetAttestingIndices()) + len(slashing.SecondAttestation().GetAttestingIndices()))
+	}
 	for _, att := range atts {
 		if att == nil || att.IsNil() {
 			return errors.New("nil attestation")
@@ -72,14 +68,6 @@ func CheckBlockAttestations(atts []ethpb.Att) error {
 		if uint64(len(att.GetSignature())) != count*XMSSSignatureLength {
 			return errors.Errorf("attestation has %d signature bytes for %d attesters", len(att.GetSignature()), count)
 		}
-		root, err := att.GetData().HashTreeRoot()
-		if err != nil {
-			return err
-		}
-		if _, ok := seen[root]; ok {
-			return errors.New("block has two attestations with the same data")
-		}
-		seen[root] = struct{}{}
 		total += count
 	}
 	if total > cfg.MaxAttestationSignatures {
@@ -104,12 +92,12 @@ func VerifyBlockAttestationSignatures(ctx context.Context, st state.ReadOnlyBeac
 
 func verifyAttestationSignatures(ctx context.Context, st state.ReadOnlyBeaconState, att ethpb.Att) error {
 	data := att.GetData()
-	leafIndex, message, err := attestationMessage(st, data)
+	message, err := attestationMessage(st, data)
 	if err != nil {
 		return err
 	}
 	bits := att.GetAggregationBits()
-	sig := att.GetSignature()
+	var indices []primitives.ValidatorIndex
 	offset := uint64(0)
 	for _, ci := range att.CommitteeBitsVal().BitIndices() {
 		committee, err := helpers.BeaconCommitteeFromState(ctx, st, data.Slot, primitives.CommitteeIndex(ci))
@@ -120,36 +108,37 @@ func verifyAttestationSignatures(ctx context.Context, st state.ReadOnlyBeaconSta
 			return errors.New("aggregation bits are shorter than the committees")
 		}
 		for i, index := range committee {
-			if !bits.BitAt(offset + uint64(i)) {
-				continue
+			if bits.BitAt(offset + uint64(i)) {
+				indices = append(indices, index)
 			}
-			if len(sig) < XMSSSignatureLength {
-				return errors.Wrap(ErrInvalidAttestationSignature, "signature is too short")
-			}
-			if err := verifyAttestationXMSS(st.PubkeyAtIndex(index), leafIndex, message, sig[:XMSSSignatureLength]); err != nil {
-				return errors.Wrap(ErrInvalidAttestationSignature, err.Error())
-			}
-			sig = sig[XMSSSignatureLength:]
 		}
 		offset += uint64(len(committee))
 	}
-	if len(sig) != 0 {
-		return errors.Wrap(ErrInvalidAttestationSignature, "signature is too long")
+	// Spec: signatures follow validator index order, so get_indexed_attestation passes them on unchanged.
+	slices.Sort(indices)
+	sig := att.GetSignature()
+	if len(sig) != len(indices)*XMSSSignatureLength {
+		return errors.Wrapf(ErrInvalidAttestationSignature, "%d signature bytes for %d attesters", len(sig), len(indices))
+	}
+	for i, index := range indices {
+		if err := verifyAttestationXMSS(st.PubkeyAtIndex(index), message, sig[i*XMSSSignatureLength:(i+1)*XMSSSignatureLength]); err != nil {
+			return errors.Wrap(ErrInvalidAttestationSignature, err.Error())
+		}
 	}
 	return nil
 }
 
-// Spec: is_valid_indexed_attestation, the proof is one signature per index in order.
-func VerifyIndexedAttestationProof(st state.ReadOnlyBeaconState, att *ethpb.IndexedAttestationPQ) error {
-	if len(att.Proof) != len(att.AttestingIndices)*XMSSSignatureLength {
-		return errors.Wrapf(ErrInvalidAttestationSignature, "proof has %d bytes for %d indices", len(att.Proof), len(att.AttestingIndices))
+// Spec: is_valid_indexed_attestation
+func VerifyIndexedAttestationSignature(st state.ReadOnlyBeaconState, att *ethpb.IndexedAttestationPQ) error {
+	if len(att.Signature) != len(att.AttestingIndices)*XMSSSignatureLength {
+		return errors.Wrapf(ErrInvalidAttestationSignature, "%d signature bytes for %d indices", len(att.Signature), len(att.AttestingIndices))
 	}
-	leafIndex, message, err := attestationMessage(st, att.Data)
+	message, err := attestationMessage(st, att.Data)
 	if err != nil {
 		return err
 	}
 	for i, index := range att.AttestingIndices {
-		if err := verifyAttestationXMSS(st.PubkeyAtIndex(primitives.ValidatorIndex(index)), leafIndex, message, att.Proof[i*XMSSSignatureLength:(i+1)*XMSSSignatureLength]); err != nil {
+		if err := verifyAttestationXMSS(st.PubkeyAtIndex(primitives.ValidatorIndex(index)), message, att.Signature[i*XMSSSignatureLength:(i+1)*XMSSSignatureLength]); err != nil {
 			return errors.Wrap(ErrInvalidAttestationSignature, err.Error())
 		}
 	}
@@ -158,9 +147,9 @@ func VerifyIndexedAttestationProof(st state.ReadOnlyBeaconState, att *ethpb.Inde
 
 // Spec: the signature check of the beacon_attestation gossip rule
 func VerifySingleAttestation(st state.ReadOnlyBeaconState, att *ethpb.SingleAttestationPQ) error {
-	leafIndex, message, err := attestationMessage(st, att.Data)
+	message, err := attestationMessage(st, att.Data)
 	if err != nil {
 		return err
 	}
-	return verifyAttestationXMSS(st.PubkeyAtIndex(att.AttesterIndex), leafIndex, message, att.Signature)
+	return verifyAttestationXMSS(st.PubkeyAtIndex(att.AttesterIndex), message, att.Signature)
 }

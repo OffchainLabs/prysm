@@ -159,7 +159,8 @@ func (g *group) attestation(ctx context.Context, st state.ReadOnlyBeaconState, b
 
 	committeeBits := ethpb.NewCommitteeBitsPQ()
 	var positions []uint64
-	var signature []byte
+	var voters []primitives.ValidatorIndex
+	signatures := make(map[primitives.ValidatorIndex][]byte)
 	total := uint64(0)
 	for _, ci := range committeeIndices {
 		if uint64(len(positions)) == budget || uint64(ci) >= committeeCount {
@@ -179,7 +180,8 @@ func (g *group) attestation(ctx context.Context, st state.ReadOnlyBeaconState, b
 				continue
 			}
 			positions = append(positions, total+uint64(i))
-			signature = append(signature, sig...)
+			voters = append(voters, index)
+			signatures[index] = sig
 			taken = true
 		}
 		if taken {
@@ -193,6 +195,12 @@ func (g *group) attestation(ctx context.Context, st state.ReadOnlyBeaconState, b
 	bits := bitfield.NewBitlist(total)
 	for _, p := range positions {
 		bits.SetBitAt(p, true)
+	}
+	// Spec: signatures follow validator index order.
+	slices.Sort(voters)
+	var signature []byte
+	for _, index := range voters {
+		signature = append(signature, signatures[index]...)
 	}
 	return &ethpb.AttestationPQ{AggregationBits: bits, Data: g.data, CommitteeBits: committeeBits, Signature: signature}, nil
 }
