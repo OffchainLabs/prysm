@@ -99,6 +99,18 @@ func TestPrunerNotify(t *testing.T) {
 	}
 }
 
+func TestPrunerNotify_PruneError(t *testing.T) {
+	called := false
+	// The layouts return a nil summary together with an error.
+	l := &mockLayout{pruneBeforeFunc: func(primitives.Epoch) (*pruneSummary, error) {
+		called = true
+		return nil, errPruneFailed
+	}}
+	pruner := &blobPruner{retentionPeriod: 1}
+	<-pruner.notify(2, l)
+	require.Equal(t, true, called)
+}
+
 func testSetupBlobIdentPaths(t *testing.T, fs afero.Fs, bs *BlobStorage, idents []testIdent) []blobIdent {
 	created := make([]blobIdent, len(idents))
 	for i, id := range idents {
