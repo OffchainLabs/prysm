@@ -320,6 +320,9 @@ replace github.com/json-iterator/go => github.com/prestonvanloon/go v1.1.7-0.201
 
 replace github.com/tyler-smith/go-bip39 => ./third_party/go-bip39
 
+// Returns the leanVM library's freed pages to the kernel after 5 s (#18034). Drop once leanvm.org/go does it.
+replace leanvm.org/go => github.com/nalepae/leanVM/bindings/go v0.0.0-20261208203435-bf929a305324
+
 tool (
 	github.com/OffchainLabs/methodical-ssz/cmd/ssz
 	github.com/prysmaticlabs/protoc-gen-go-cast
