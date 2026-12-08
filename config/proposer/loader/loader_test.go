@@ -2749,3 +2749,13 @@ func Test_warnGasLimitOverridesSchedule(t *testing.T) {
 		assert.LogsContain(t, hook, "exceeds the highest scheduled gas limit of 100000000")
 	})
 }
+
+func Test_checkGraffitiLength(t *testing.T) {
+	payload := func(g string) *validatorpb.ProposerSettingsPayload {
+		return &validatorpb.ProposerSettingsPayload{
+			ProposerConfig: map[string]*validatorpb.ProposerOptionPayload{"0xaa": {Graffiti: &g}},
+		}
+	}
+	require.NoError(t, checkGraffitiLength(payload(strings.Repeat("a", 32))))
+	require.ErrorContains(t, "proposer_config[0xaa].graffiti exceeds max length of 32 bytes: got 33 bytes", checkGraffitiLength(payload(strings.Repeat("a", 33))))
+}
