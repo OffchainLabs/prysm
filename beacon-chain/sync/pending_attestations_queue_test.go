@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -172,7 +173,7 @@ func TestProcessPendingAtts_RequestsEnvelopeWithBlock(t *testing.T) {
 	ctxMap, err := ContextByteVersionsForValRoot(r.cfg.chain.(*mock.ChainService).ValidatorsRoot)
 	require.NoError(t, err)
 	r.ctxMap = ctxMap
-	r.pendingPayloadEnvelopes = make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope)
+	r.pendingPayloadEnvelopes = make(map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope)
 	rootB := [32]byte{'B'}
 	r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 1))
 
