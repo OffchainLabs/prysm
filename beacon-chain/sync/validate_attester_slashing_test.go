@@ -401,3 +401,54 @@ func TestSeenAttesterSlashingIndices(t *testing.T) {
 		assert.Equal(t, tc.seen, r.hasSeenAttesterSlashingIndices(slashedVals))
 	}
 }
+
+// A slashing that fails a check on the state is refused before its signatures are verified.
+func TestValidateAttesterSlashing_StateChecksBeforeSignatures(t *testing.T) {
+	validate := func(t *testing.T, slashing *ethpb.AttesterSlashing, s state.BeaconState) (pubsub.ValidationResult, error) {
+		p := p2ptest.NewTestP2P(t)
+		chain := &mock.ChainService{State: s, Genesis: time.Now()}
+		r := &Service{
+			cfg: &config{
+				p2p:               p,
+				chain:             chain,
+				clock:             startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
+				initialSync:       &mockSync.Sync{IsSyncing: false},
+				operationNotifier: chain.OperationNotifier(),
+			},
+			seenAttesterSlashingCache: make(map[uint64]bool),
+			subHandler:                newSubTopicHandler(),
+		}
+		buf := new(bytes.Buffer)
+		_, err := p.Encoding().EncodeGossip(buf, slashing)
+		require.NoError(t, err)
+		topic := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.AttesterSlashing]()]
+		topic = r.addDigestToTopic(topic, r.currentForkDigest())
+		msg := &pubsub.Message{Message: &pubsubpb.Message{Data: buf.Bytes(), Topic: &topic}}
+		return r.validateAttesterSlashing(t.Context(), "foobar", msg)
+	}
+
+	t.Run("attesting index out of range", func(t *testing.T) {
+		slashing, s := setupValidAttesterSlashing(t)
+		slashing.Attestation_1.AttestingIndices = []uint64{0, 1, 5}
+		slashing.Attestation_2.AttestingIndices = []uint64{0, 1, 5}
+
+		res, err := validate(t, slashing, s)
+		require.ErrorContains(t, "attesting index 5 is out of range of 5 validators", err)
+		require.Equal(t, pubsub.ValidationReject, res)
+	})
+
+	t.Run("no slashable validator", func(t *testing.T) {
+		slashing, s := setupValidAttesterSlashing(t)
+		slashing.Attestation_1.Signature = make([]byte, 96)
+		slashing.Attestation_2.Signature = make([]byte, 96)
+		vals := s.Validators()
+		for _, v := range vals {
+			v.WithdrawableEpoch = 1
+		}
+		require.NoError(t, s.SetValidators(vals))
+
+		res, err := validate(t, slashing, s)
+		require.ErrorContains(t, "none of the validators are slashable", err)
+		require.Equal(t, pubsub.ValidationReject, res)
+	})
+}
