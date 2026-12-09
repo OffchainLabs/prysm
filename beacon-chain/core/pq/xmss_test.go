@@ -9,7 +9,7 @@ import (
 )
 
 func TestVerifyXMSS(t *testing.T) {
-	const leafIndex = uint32(70_000)
+	const leafIndex = 70_000
 
 	key, err := leanpq.XmssSecretKeyFromSeed([32]byte{0x01})
 	require.NoError(t, err)

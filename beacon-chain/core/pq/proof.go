@@ -2,6 +2,7 @@ package pq
 
 import (
 	"context"
+	"math"
 	"slices"
 	"time"
 
@@ -22,7 +23,7 @@ var ErrProofBackendUnavailable = errors.New("proof backend unavailable")
 // Spec: XMSSAggregateStatement
 type Statement struct {
 	Pubkeys   [][]byte
-	LeafIndex uint32
+	LeafIndex uint64
 	Message   [32]byte
 }
 
@@ -159,7 +160,17 @@ func (concatenation) Verify(statements []Statement, proof []byte) error {
 	return nil
 }
 
-func attestationMessage(st state.ReadOnlyBeaconState, data *ethpb.AttestationData) (uint32, [32]byte, error) {
+// Spec: compute_xmss_attestation_leaf_index
+// The spec computes the leaf as a Uint64, so only an overflow rejects a target epoch.
+// The signer refuses targets beyond the attestation leaves, but verification must not.
+func attestationLeafIndex(epoch primitives.Epoch) (uint64, error) {
+	if uint64(epoch) > math.MaxUint64-xmsssigner.ReservedLeafCount {
+		return 0, errors.Errorf("attestation leaf of target epoch %d overflows uint64", epoch)
+	}
+	return xmsssigner.ReservedLeafCount + uint64(epoch), nil
+}
+
+func attestationMessage(st state.ReadOnlyBeaconState, data *ethpb.AttestationData) (uint64, [32]byte, error) {
 	domain, err := signing.Domain(st.Fork(), data.Target.Epoch, params.BeaconConfig().DomainBeaconAttester, st.GenesisValidatorsRoot())
 	if err != nil {
 		return 0, [32]byte{}, err
@@ -168,7 +179,7 @@ func attestationMessage(st state.ReadOnlyBeaconState, data *ethpb.AttestationDat
 	if err != nil {
 		return 0, [32]byte{}, err
 	}
-	leafIndex, err := xmsssigner.AttestationLeafIndex(data.Target.Epoch)
+	leafIndex, err := attestationLeafIndex(data.Target.Epoch)
 	if err != nil {
 		return 0, [32]byte{}, err
 	}

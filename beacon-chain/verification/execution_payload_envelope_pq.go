@@ -29,5 +29,5 @@ func verifyPayloadEnvelopeSignaturePQ(e interfaces.ROSignedExecutionPayloadEnvel
 	if err != nil {
 		return err
 	}
-	return pq.VerifyXMSS(pubkey, leafIndex, root, sig)
+	return pq.VerifyXMSS(pubkey, uint64(leafIndex), root, sig)
 }
