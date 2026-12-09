@@ -215,6 +215,10 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 			continue
 		}
 
+		if err := v.ensureSigningProtectionRecord(xmssKey); err != nil {
+			return fmt.Errorf("signing protection record of %#x: %w", xmssKey, err)
+		}
+
 		if err := v.pqSigner.AddKey(keys.XMSS); err != nil {
 			return fmt.Errorf("add the XMSS key of %#x: %w", xmssKey, err)
 		}
@@ -228,6 +232,35 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 		if err := keys.PersistXMSS(); err != nil {
 			log.WithError(err).WithField("pubkey", fmt.Sprintf("%#x", xmssKey)).Warn("Could not keep the XMSS trees on disk: the next start builds them again")
 		}
+	}
+
+	return nil
+}
+
+// ensureSigningProtectionRecord makes sure the XMSS key `xmssKey` has a signing protection record before it signs.
+func (v *validator) ensureSigningProtectionRecord(xmssKey [signingprotection.PubkeyLength]byte) error {
+	store := v.pqSigner.Protection()
+
+	missing, err := signingprotection.MissingRecords(v.db.DatabasePath(), [][signingprotection.PubkeyLength]byte{xmssKey})
+	if err != nil {
+		return fmt.Errorf("missing records: %w", err)
+	}
+
+	if len(missing) == 0 {
+		return nil
+	}
+
+	if !v.initSigningProtection {
+		return fmt.Errorf("no signing protection record in %s: restore it, or set --%s", store.DirPath(), flags.InitSigningProtectionFlag.Name)
+	}
+
+	created, err := store.Initialize(xmssKey)
+	if err != nil {
+		return fmt.Errorf("initialize: %w", err)
+	}
+
+	if created {
+		log.WithField("pubkey", fmt.Sprintf("%#x", xmssKey)).Warn("Created an empty signing protection record for a validator without one")
 	}
 
 	return nil

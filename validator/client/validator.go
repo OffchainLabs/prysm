@@ -135,6 +135,7 @@ type validator struct {
 	xmssKeymanager               *pqkeys.Keymanager  // Set in the PQ fork only.
 	pqKeys                       *pqkeys.Registry    // Set in the PQ fork only.
 	pqSigner                     *xmsssigner.Signer  // Set in the PQ fork only, once the keys are loaded.
+	initSigningProtection        bool                // Create the missing signing protection records instead of refusing to sign.
 	pqSignerLock                 sync.Mutex          // Guards the creation of pqSigner.
 	pqSignedPreferences          pqSignedPreferences // Proposer preferences signed with XMSS keys, to submit them again.
 	graffiti                     []byte

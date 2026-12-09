@@ -51,6 +51,11 @@ func New(protection *signingprotection.Store, keys []PrivateKey) (*Signer, error
 	return signer, nil
 }
 
+// Protection returns the signing protection database of the signer.
+func (s *Signer) Protection() *signingprotection.Store {
+	return s.protection
+}
+
 // AddKey makes the signer able to sign with `key`.
 func (s *Signer) AddKey(key PrivateKey) error {
 	if key == nil {

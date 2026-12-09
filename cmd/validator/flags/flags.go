@@ -455,7 +455,13 @@ var (
 	// XMSSSecretsDirFlag is the directory of the passwords of the keystores of --xmss-keys-dir.
 	XMSSSecretsDirFlag = &cli.StringFlag{
 		Name:  "xmss-secrets-dir",
-		Usage: "PQ fork only. Directory of the passwords of the keystores of --xmss-keys-dir, each named 0x<XMSS public key>.txt.",
+		Usage: "PQ fork only. Directory of the passwords of the keystores of --" + XMSSKeysDirFlag.Name + ", each named 0x<XMSS public key>.txt.",
+	}
+	// InitSigningProtectionFlag creates the missing signing protection records of the XMSS keys, instead of refusing to
+	// start.
+	InitSigningProtectionFlag = &cli.BoolFlag{
+		Name:  "init-signing-protection",
+		Usage: "PQ fork only. If no existing record exists for a validator in --" + XMSSKeysDirFlag.Name + ", create an empty one.",
 	}
 	// DisableDutiesPolling disables the polling of duties on dependent root changes.
 	DisableDutiesPolling = &cli.BoolFlag{

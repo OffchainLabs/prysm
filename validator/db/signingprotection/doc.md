@@ -58,8 +58,21 @@ lastSignedExecutionPayloadEnvelopeSlot: 38450 # LEAF_OFFSET_EXECUTION_PAYLOAD_EN
 
 `genesisValidatorsRoot` is required. The store is created for one chain, and
 refuses to read or write a file of another chain. Any other missing field means
-nothing was signed in that class yet. A key without a file has signed nothing,
-except reserved leaf 0.
+nothing was signed in that class yet.
+
+## Missing records
+
+A key without a file may be a new key, or a key whose file was lost: a wiped or
+replaced data directory, or a move to another machine. The two cases cannot be
+told apart, and signing again without the file may sign two different messages
+at one leaf. The validator client therefore refuses to start when a key of
+`--xmss-keys-dir` has no file (`MissingRecords`), unless
+`--init-signing-protection` is set.
+
+With `--init-signing-protection`, an empty file is created (`Initialize`) for
+each key without one when the chain starts. Only set it for new keys: a key
+that signed before and lost its file is not protected against signing again at
+the leaves it already used.
 
 ## Rules
 

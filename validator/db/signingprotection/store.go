@@ -80,7 +80,7 @@ type (
 
 // NewStore creates the signing protection database of the chain of `genesisValidatorsRoot` under `databaseParentPath`.
 func NewStore(databaseParentPath string, genesisValidatorsRoot [32]byte) (*Store, error) {
-	dirPath := filepath.Join(databaseParentPath, DatabaseDirName, signingProtectionDirName)
+	dirPath := storeDirPath(databaseParentPath)
 	if err := file.MkdirAll(dirPath); err != nil {
 		return nil, fmt.Errorf("create directory %s: %w", dirPath, err)
 	}
@@ -91,6 +91,28 @@ func NewStore(databaseParentPath string, genesisValidatorsRoot [32]byte) (*Store
 	}
 
 	return store, nil
+}
+
+// MissingRecords returns the public keys of `pubkeys` without a signing protection file in the database under
+// `databaseParentPath`, in the order of `pubkeys`.
+func MissingRecords(databaseParentPath string, pubkeys [][PubkeyLength]byte) ([][PubkeyLength]byte, error) {
+	dirPath := storeDirPath(databaseParentPath)
+
+	var missing [][PubkeyLength]byte
+	for _, pubkey := range pubkeys {
+		path := recordPath(dirPath, pubkey)
+
+		exists, err := file.Exists(path, file.Regular)
+		if err != nil {
+			return nil, fmt.Errorf("check %s: %w", path, err)
+		}
+
+		if !exists {
+			missing = append(missing, pubkey)
+		}
+	}
+
+	return missing, nil
 }
 
 // GenesisValidatorsRoot returns the genesis validators root of the chain of the store.
@@ -129,6 +151,7 @@ func (s *Store) PublicKeys() ([][PubkeyLength]byte, error) {
 
 // SigningProtection returns the watermarks of `pubkey`.
 // A public key without a file has the zero watermarks: only reserved leaf 0 is used.
+// The validator client refuses to start with a key without a file, unless it initializes the file first.
 func (s *Store) SigningProtection(pubkey [PubkeyLength]byte) (*ValidatorSigningProtection, error) {
 	mu := s.lock(pubkey)
 	defer mu.Unlock()
@@ -139,6 +162,30 @@ func (s *Store) SigningProtection(pubkey [PubkeyLength]byte) (*ValidatorSigningP
 	}
 
 	return protection, nil
+}
+
+// Initialize creates an empty signing protection file for `pubkey`, if `pubkey` has none.
+// It reports whether it created the file. It leaves an existing file unchanged, whatever its content.
+func (s *Store) Initialize(pubkey [PubkeyLength]byte) (bool, error) {
+	mu := s.lock(pubkey)
+	defer mu.Unlock()
+
+	path := s.filePath(pubkey)
+
+	exists, err := file.Exists(path, file.Regular)
+	if err != nil {
+		return false, fmt.Errorf("check %s: %w", path, err)
+	}
+
+	if exists {
+		return false, nil
+	}
+
+	if err := s.save(pubkey, &ValidatorSigningProtection{}); err != nil {
+		return false, fmt.Errorf("save: %w", err)
+	}
+
+	return true, nil
 }
 
 // update loads the watermarks of `pubkey`, applies `fn` and saves the result, all under the lock of `pubkey`.
@@ -229,7 +276,17 @@ func (s *Store) save(pubkey [PubkeyLength]byte, protection *ValidatorSigningProt
 
 // filePath returns the path of the signing protection file of `pubkey`.
 func (s *Store) filePath(pubkey [PubkeyLength]byte) string {
-	return filepath.Join(s.dirPath, hexutil.Encode(pubkey[:])+fileExtension)
+	return recordPath(s.dirPath, pubkey)
+}
+
+// storeDirPath returns the directory of the signing protection files of the database under `databaseParentPath`.
+func storeDirPath(databaseParentPath string) string {
+	return filepath.Join(databaseParentPath, DatabaseDirName, signingProtectionDirName)
+}
+
+// recordPath returns the path of the signing protection file of `pubkey` in `dirPath`.
+func recordPath(dirPath string, pubkey [PubkeyLength]byte) string {
+	return filepath.Join(dirPath, hexutil.Encode(pubkey[:])+fileExtension)
 }
 
 // pubkeyFromFileName returns the public key of a signing protection file name.

@@ -185,7 +185,12 @@ func TestValidator_LoadPQKeys(t *testing.T) {
 	t.Run("loads the keys", func(t *testing.T) {
 		db := dbTest.SetupDB(t, t.TempDir(), nil, false)
 		require.NoError(t, db.SaveGenesisValidatorsRoot(t.Context(), make([]byte, fieldparams.RootLength)))
-		v := &validator{km: pqkeys.NewKeymanager([]pqkeys.Account{account}), db: db, pqKeys: pqkeys.NewRegistry(t.Context(), nil)}
+		v := &validator{
+			km:                    pqkeys.NewKeymanager([]pqkeys.Account{account}),
+			db:                    db,
+			pqKeys:                pqkeys.NewRegistry(t.Context(), nil),
+			initSigningProtection: true,
+		}
 
 		require.NoError(t, v.loadPQKeys(t.Context()))
 
@@ -205,6 +210,16 @@ func TestValidator_LoadPQKeys(t *testing.T) {
 		// Loading again does not add the key twice.
 		require.NoError(t, v.loadPQKeys(t.Context()))
 		require.Equal(t, 1, len(v.pqSigner.PublicKeys()))
+	})
+
+	t.Run("no signing protection record", func(t *testing.T) {
+		db := dbTest.SetupDB(t, t.TempDir(), nil, false)
+		require.NoError(t, db.SaveGenesisValidatorsRoot(t.Context(), make([]byte, fieldparams.RootLength)))
+		v := &validator{km: pqkeys.NewKeymanager([]pqkeys.Account{account}), db: db, pqKeys: pqkeys.NewRegistry(t.Context(), nil)}
+
+		err := v.loadPQKeys(t.Context())
+		require.ErrorContains(t, "--init-signing-protection", err)
+		require.Equal(t, 0, len(v.pqSigner.PublicKeys()))
 	})
 
 	t.Run("no genesis validators root", func(t *testing.T) {
@@ -288,5 +303,56 @@ func TestXMSSLeavesToPrepare(t *testing.T) {
 	t.Run("beyond the leaves", func(t *testing.T) {
 		_, err := xmssLeavesToPrepare(primitives.Epoch(xmsssigner.AttestationLeafCount-1), primitives.Epoch(xmsssigner.AttestationLeafCount))
 		require.ErrorContains(t, "beyond", err)
+	})
+}
+
+func TestValidator_EnsureSigningProtectionRecord(t *testing.T) {
+	xmssKey := [signingprotection.PubkeyLength]byte{1}
+
+	// newValidator returns a validator with an XMSS signer over an empty signing protection database.
+	newValidator := func(t *testing.T, initSigningProtection bool) *validator {
+		db := dbTest.SetupDB(t, t.TempDir(), nil, false)
+		store, err := signingprotection.NewStore(db.DatabasePath(), [fieldparams.RootLength]byte{})
+		require.NoError(t, err)
+		signer, err := xmsssigner.New(store, nil)
+		require.NoError(t, err)
+
+		return &validator{db: db, pqSigner: signer, initSigningProtection: initSigningProtection}
+	}
+
+	t.Run("existing record", func(t *testing.T) {
+		v := newValidator(t, false)
+		require.NoError(t, v.pqSigner.Protection().CheckAndSaveSlotMessage(xmssKey, signingprotection.Block, 3))
+
+		require.NoError(t, v.ensureSigningProtectionRecord(xmssKey))
+
+		protection, err := v.pqSigner.Protection().SigningProtection(xmssKey)
+		require.NoError(t, err)
+		require.DeepEqual(t, &signingprotection.ValidatorSigningProtection{LastSignedBlockSlot: new(uint64(3))}, protection)
+	})
+
+	t.Run("missing record without the flag", func(t *testing.T) {
+		v := newValidator(t, false)
+
+		err := v.ensureSigningProtectionRecord(xmssKey)
+		require.ErrorContains(t, "--init-signing-protection", err)
+
+		missing, err := signingprotection.MissingRecords(v.db.DatabasePath(), [][signingprotection.PubkeyLength]byte{xmssKey})
+		require.NoError(t, err)
+		require.Equal(t, 1, len(missing))
+	})
+
+	t.Run("missing record with the flag", func(t *testing.T) {
+		v := newValidator(t, true)
+
+		require.NoError(t, v.ensureSigningProtectionRecord(xmssKey))
+
+		protection, err := v.pqSigner.Protection().SigningProtection(xmssKey)
+		require.NoError(t, err)
+		require.DeepEqual(t, &signingprotection.ValidatorSigningProtection{}, protection)
+
+		missing, err := signingprotection.MissingRecords(v.db.DatabasePath(), [][signingprotection.PubkeyLength]byte{xmssKey})
+		require.NoError(t, err)
+		require.Equal(t, 0, len(missing))
 	})
 }
