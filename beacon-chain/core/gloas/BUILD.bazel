@@ -57,6 +57,7 @@ go_test(
     srcs = [
         "attestation_test.go",
         "bid_test.go",
+        "builder_deposit_request_pq_test.go",
         "builder_deposit_request_test.go",
         "builder_exit_request_test.go",
         "deposit_request_test.go",
