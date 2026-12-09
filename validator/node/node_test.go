@@ -14,6 +14,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/cmd"
 	"github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
 	"github.com/OffchainLabs/prysm/v7/config/features"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/io/file"
@@ -22,8 +23,10 @@ import (
 	"github.com/OffchainLabs/prysm/v7/validator/accounts"
 	"github.com/OffchainLabs/prysm/v7/validator/accounts/wallet"
 	"github.com/OffchainLabs/prysm/v7/validator/db/kv"
+	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
 	"github.com/OffchainLabs/prysm/v7/validator/keymanager"
 	remoteweb3signer "github.com/OffchainLabs/prysm/v7/validator/keymanager/remote-web3signer"
+	"github.com/OffchainLabs/prysm/v7/validator/pqkeys"
 	"github.com/sirupsen/logrus"
 	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/urfave/cli/v2"
@@ -658,5 +661,73 @@ func TestNewXMSSKeymanager(t *testing.T) {
 		km, err := newXMSSKeymanager(newContext(t, t.TempDir(), t.TempDir()))
 		require.NoError(t, err)
 		require.Equal(t, 0, len(km.Accounts()))
+	})
+}
+
+func TestCheckSigningProtectionRecords(t *testing.T) {
+	pubkey1 := [fieldparams.XMSSPubkeyLength]byte{1}
+	pubkey2 := [fieldparams.XMSSPubkeyLength]byte{2}
+	km := pqkeys.NewKeymanager([]pqkeys.Account{pqkeys.NewAccount(pubkey1, [32]byte{}), pqkeys.NewAccount(pubkey2, [32]byte{})})
+
+	// newContext returns a CLI context with --init-signing-protection set to `initSigningProtection`.
+	newContext := func(initSigningProtection bool) *cli.Context {
+		set := flag.NewFlagSet("test", 0)
+		set.Bool(flags.InitSigningProtectionFlag.Name, initSigningProtection, "")
+
+		return cli.NewContext(&cli.App{}, set, nil)
+	}
+
+	t.Run("not in the PQ fork", func(t *testing.T) {
+		require.NoError(t, checkSigningProtectionRecords(newContext(false), t.TempDir(), nil))
+	})
+
+	t.Run("all records", func(t *testing.T) {
+		databasePath := t.TempDir()
+		store, err := signingprotection.NewStore(databasePath, [32]byte{})
+		require.NoError(t, err)
+		for _, pubkey := range [][fieldparams.XMSSPubkeyLength]byte{pubkey1, pubkey2} {
+			_, err := store.Initialize(pubkey)
+			require.NoError(t, err)
+		}
+
+		require.NoError(t, checkSigningProtectionRecords(newContext(false), databasePath, km))
+	})
+
+	t.Run("missing record", func(t *testing.T) {
+		databasePath := t.TempDir()
+		store, err := signingprotection.NewStore(databasePath, [32]byte{})
+		require.NoError(t, err)
+		_, err = store.Initialize(pubkey1)
+		require.NoError(t, err)
+
+		err = checkSigningProtectionRecords(newContext(false), databasePath, km)
+		require.ErrorContains(t, "1 of 2 validators have no signing protection record", err)
+		require.ErrorContains(t, fmt.Sprintf("%#x", pubkey2), err)
+		require.ErrorContains(t, "--init-signing-protection", err)
+	})
+
+	// newKeymanager returns a keymanager of `count` XMSS keys.
+	newKeymanager := func(count int) *pqkeys.Keymanager {
+		accounts := make([]pqkeys.Account, 0, count)
+		for i := range count {
+			accounts = append(accounts, pqkeys.NewAccount([fieldparams.XMSSPubkeyLength]byte{byte(i + 1)}, [32]byte{}))
+		}
+
+		return pqkeys.NewKeymanager(accounts)
+	}
+
+	t.Run("all missing records listed", func(t *testing.T) {
+		err := checkSigningProtectionRecords(newContext(false), t.TempDir(), newKeymanager(5))
+		require.ErrorContains(t, fmt.Sprintf("%#x):", [fieldparams.XMSSPubkeyLength]byte{5}), err)
+	})
+
+	t.Run("more missing records than listed", func(t *testing.T) {
+		err := checkSigningProtectionRecords(newContext(false), t.TempDir(), newKeymanager(6))
+		require.ErrorContains(t, "6 of 6 validators have no signing protection record", err)
+		require.ErrorContains(t, fmt.Sprintf("%#x, ...):", [fieldparams.XMSSPubkeyLength]byte{5}), err)
+	})
+
+	t.Run("missing records with the flag", func(t *testing.T) {
+		require.NoError(t, checkSigningProtectionRecords(newContext(true), t.TempDir(), km))
 	})
 }

@@ -283,3 +283,80 @@ func TestUpdate(t *testing.T) {
 		require.Equal(t, goroutines, len(seen))
 	})
 }
+
+func TestMissingRecords(t *testing.T) {
+	pubkey1, pubkey2, pubkey3 := pubkeyFromByte(1), pubkeyFromByte(2), pubkeyFromByte(3)
+
+	t.Run("no database", func(t *testing.T) {
+		missing, err := MissingRecords(t.TempDir(), [][PubkeyLength]byte{pubkey1, pubkey2})
+		require.NoError(t, err)
+		require.DeepEqual(t, [][PubkeyLength]byte{pubkey1, pubkey2}, missing)
+	})
+
+	t.Run("no public key", func(t *testing.T) {
+		missing, err := MissingRecords(t.TempDir(), nil)
+		require.NoError(t, err)
+		require.Equal(t, 0, len(missing))
+	})
+
+	t.Run("some records", func(t *testing.T) {
+		parent := t.TempDir()
+
+		store, err := NewStore(parent, genesisValidatorsRoot)
+		require.NoError(t, err)
+		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey2, Block, 10))
+
+		missing, err := MissingRecords(parent, [][PubkeyLength]byte{pubkey1, pubkey2, pubkey3})
+		require.NoError(t, err)
+		require.DeepEqual(t, [][PubkeyLength]byte{pubkey1, pubkey3}, missing)
+	})
+
+	t.Run("record of another chain", func(t *testing.T) {
+		parent := t.TempDir()
+
+		store, err := NewStore(parent, [32]byte{0xbb})
+		require.NoError(t, err)
+		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey1, Block, 10))
+
+		missing, err := MissingRecords(parent, [][PubkeyLength]byte{pubkey1})
+		require.NoError(t, err)
+		require.Equal(t, 0, len(missing))
+	})
+}
+
+func TestInitialize(t *testing.T) {
+	pubkey := pubkeyFromByte(1)
+
+	t.Run("creates an empty record", func(t *testing.T) {
+		parent := t.TempDir()
+
+		store, err := NewStore(parent, genesisValidatorsRoot)
+		require.NoError(t, err)
+
+		created, err := store.Initialize(pubkey)
+		require.NoError(t, err)
+		require.Equal(t, true, created)
+
+		protection, err := store.SigningProtection(pubkey)
+		require.NoError(t, err)
+		require.DeepEqual(t, &ValidatorSigningProtection{}, protection)
+
+		missing, err := MissingRecords(parent, [][PubkeyLength]byte{pubkey})
+		require.NoError(t, err)
+		require.Equal(t, 0, len(missing))
+	})
+
+	t.Run("keeps an existing record", func(t *testing.T) {
+		store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
+		require.NoError(t, err)
+		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, Block, 5))
+
+		created, err := store.Initialize(pubkey)
+		require.NoError(t, err)
+		require.Equal(t, false, created)
+
+		protection, err := store.SigningProtection(pubkey)
+		require.NoError(t, err)
+		require.DeepEqual(t, &ValidatorSigningProtection{LastSignedBlockSlot: new(uint64(5))}, protection)
+	})
+}
