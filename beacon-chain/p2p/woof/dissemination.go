@@ -90,11 +90,12 @@ func (e *Engine) serve(agg *aggregate, p peer.ID, ps *peerState, request chunkSe
 }
 
 // announce sends the have of the node to each peer it changed for since the node last told it.
+// It skips peers known to hold every chunk, as they have nothing left to request or push.
 func (e *Engine) announce(agg *aggregate) {
 	agg.announce = time.Time{}
 	for _, p := range e.transport.Peers(agg.topic) {
 		ps := agg.peer(p)
-		if ps.told != agg.have {
+		if ps.told != agg.have && ps.holds != allChunks {
 			e.sendMetadata(agg, p, ps, 0)
 		}
 	}
