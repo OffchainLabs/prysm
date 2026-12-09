@@ -738,8 +738,15 @@ func TestIsBidCompatibleWithHead(t *testing.T) {
 
 	t.Run("builds on head full payload when full expected", func(t *testing.T) {
 		service := setup(t)
+		service.head.full = true
 		require.Equal(t, true, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headRoot, headBlockHash)))
 		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headRoot, headParentHash)))
+	})
+
+	t.Run("builds on head parent payload when head payload is missing", func(t *testing.T) {
+		service := setup(t)
+		require.Equal(t, true, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headRoot, headParentHash)))
+		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headRoot, headBlockHash)))
 	})
 
 	t.Run("builds on head empty variant when forkchoice prefers empty", func(t *testing.T) {
