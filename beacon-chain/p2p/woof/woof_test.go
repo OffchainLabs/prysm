@@ -619,6 +619,25 @@ func TestTick(t *testing.T) {
 		}
 	})
 
+	t.Run("no announcement to a peer that holds every chunk", func(t *testing.T) {
+		transport := &recordingTransport{peers: []peer.ID{p1, p2}}
+		cfg := testConfig()
+		cfg.PushPhase = 0
+		e := New(cfg, transport, newFakeBackend())
+		t.Cleanup(e.Close)
+		f := newFixture(t, 10, 3, 200000)
+
+		// p1 holds every chunk. p2 holds chunk 0 only, the same chunk as the node, and still gets the announcement.
+		e.Receive(testTopic, p1, f.metadata(t, allChunks, 0))
+		e.Receive(testTopic, p2, f.piece(t, 0, true))
+		inLoop(e, func() { e.tick(time.Now().Add(time.Second)) })
+
+		require.Equal(t, 0, len(transport.sentTo(p1)))
+		toP2 := transport.sentTo(p2)
+		require.Equal(t, 1, len(toP2))
+		require.Equal(t, chunkSet(0b01), chunkSetOf(toP2[0].metadata.Have))
+	})
+
 	t.Run("requests the rarest chunks, one per peer, and retries after a timeout", func(t *testing.T) {
 		transport := &recordingTransport{peers: []peer.ID{p1, p2}}
 		cfg := testConfig()
