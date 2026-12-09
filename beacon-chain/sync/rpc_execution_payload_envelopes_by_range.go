@@ -62,6 +62,7 @@ func (s *Service) executionPayloadEnvelopesByRangeRPCHandler(ctx context.Context
 		recordResult(executionPayloadEnvelopeRPCResultRateLimited)
 		return err
 	}
+	s.rateLimiter.add(stream, int64(rp.size))
 	available := s.validateRangeAvailability(rp)
 	if !available {
 		recordResult(executionPayloadEnvelopeRPCResultResourceUnavailable)
@@ -203,7 +204,6 @@ func (s *Service) streamCanonicalEnvelopes(ctx context.Context, rp rangeParams, 
 			tracing.AnnotateError(span, chunkErr)
 			return chunkErr
 		}
-		s.rateLimiter.add(stream, 1)
 		wQuota -= 1
 		if wQuota == 0 {
 			break
