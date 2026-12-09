@@ -37,6 +37,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/validator/db/filesystem"
 	"github.com/OffchainLabs/prysm/v7/validator/db/iface"
 	"github.com/OffchainLabs/prysm/v7/validator/db/kv"
+	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
 	g "github.com/OffchainLabs/prysm/v7/validator/graffiti"
 	remoteweb3signer "github.com/OffchainLabs/prysm/v7/validator/keymanager/remote-web3signer"
 	"github.com/OffchainLabs/prysm/v7/validator/pqkeys"
@@ -121,6 +122,10 @@ func NewValidatorClient(cliCtx *cli.Context) (*ValidatorClient, error) {
 
 	if err := validatorClient.initializeDB(cliCtx); err != nil {
 		return nil, errors.Wrapf(err, "could not initialize database")
+	}
+
+	if err := checkSigningProtectionRecords(cliCtx, validatorClient.db.DatabasePath(), xmssKeymanager); err != nil {
+		return nil, fmt.Errorf("check the signing protection records: %w", err)
 	}
 
 	if err := validatorClient.registerServices(cliCtx); err != nil {
@@ -284,6 +289,52 @@ func newXMSSKeymanager(cliCtx *cli.Context) (*pqkeys.Keymanager, error) {
 	}
 
 	return pqkeys.NewKeymanager(accounts), nil
+}
+
+// checkSigningProtectionRecords refuses the XMSS validators of `km` without a signing protection record in the
+// database under `databasePath`.
+func checkSigningProtectionRecords(cliCtx *cli.Context, databasePath string, km *pqkeys.Keymanager) error {
+	if km == nil {
+		return nil
+	}
+
+	accounts := km.Accounts()
+	pubkeys := make([][signingprotection.PubkeyLength]byte, 0, len(accounts))
+	for _, account := range accounts {
+		pubkeys = append(pubkeys, account.Pubkey)
+	}
+
+	missing, err := signingprotection.MissingRecords(databasePath, pubkeys)
+	if err != nil {
+		return fmt.Errorf("missing records: %w", err)
+	}
+
+	if len(missing) == 0 {
+		return nil
+	}
+
+	if cliCtx.Bool(flags.InitSigningProtectionFlag.Name) {
+		log.WithField("count", len(missing)).Warn("Validators without a signing protection record: empty records are created when the chain starts")
+		return nil
+	}
+
+	const maxListed = 5 // Public keys listed in the error.
+
+	listed := make([]string, 0, min(len(missing), maxListed))
+	for _, pubkey := range missing[:min(len(missing), maxListed)] {
+		listed = append(listed, fmt.Sprintf("%#x", pubkey))
+	}
+
+	if len(missing) > maxListed {
+		listed = append(listed, "...")
+	}
+
+	return fmt.Errorf(
+		"%d of %d validators have no signing protection record in %s (%s): "+
+			"if they signed before, signing again without their record may sign two messages at one XMSS leaf, "+
+			"which lets anyone forge signatures at it. Restore the records, or set --%s for new keys or lost records",
+		len(missing), len(pubkeys), databasePath, strings.Join(listed, ", "), flags.InitSigningProtectionFlag.Name,
+	)
 }
 
 func getWallet(cliCtx *cli.Context) (*wallet.Wallet, error) {
@@ -505,6 +556,7 @@ func (c *ValidatorClient) registerValidatorService(cliCtx *cli.Context) error {
 		VRFStateURL:             cliCtx.String(flags.VRFStateURLFlag.Name),
 		XMSSCacheURL:            cliCtx.String(flags.XMSSCacheURLFlag.Name),
 		XMSSKeymanager:          c.xmssKeymanager,
+		InitSigningProtection:   cliCtx.Bool(flags.InitSigningProtectionFlag.Name),
 		CloseClientFunc:         c.Close,
 		MaxHealthChecks:         cliCtx.Int(flags.MaxHealthChecksFlag.Name),
 	})

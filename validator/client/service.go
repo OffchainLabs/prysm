@@ -60,6 +60,7 @@ type ValidatorService struct {
 	vrfStateURL             string
 	xmssCacheURL            string
 	xmssKeymanager          *pqkeys.Keymanager
+	initSigningProtection   bool
 	closeClientFunc         func() // validator client stop function is used here
 }
 
@@ -93,6 +94,7 @@ type Config struct {
 	VRFStateURL             string             // Location of the VRF state of the PQ fork: an HTTP(S) URL, a file URI or a path.
 	XMSSCacheURL            string             // Location of the published XMSS tree cache of the PQ fork: an HTTP(S) URL, a file URI or a path.
 	XMSSKeymanager          *pqkeys.Keymanager // Keymanager of the XMSS validators of the PQ fork. Nil outside the PQ fork.
+	InitSigningProtection   bool               // Create the missing signing protection records of the XMSS keys, conservatively.
 	CloseClientFunc         func()
 }
 
@@ -120,6 +122,7 @@ func NewValidatorService(ctx context.Context, cfg *Config) (*ValidatorService, e
 		vrfStateURL:             cfg.VRFStateURL,
 		xmssCacheURL:            cfg.XMSSCacheURL,
 		xmssKeymanager:          cfg.XMSSKeymanager,
+		initSigningProtection:   cfg.InitSigningProtection,
 		closeClientFunc:         cfg.CloseClientFunc,
 		maxHealthChecks:         cfg.MaxHealthChecks,
 		dutyAwareShutdown:       newDutyAwareShutdownTracker(),
@@ -231,6 +234,7 @@ func (v *ValidatorService) Start() {
 		db:                           v.db,
 		km:                           nil,
 		xmssKeymanager:               v.xmssKeymanager,
+		initSigningProtection:        v.initSigningProtection,
 		pqKeys:                       pqKeys,
 		web3SignerConfig:             v.web3SignerConfig,
 		proposerSettings:             v.proposerSettings,

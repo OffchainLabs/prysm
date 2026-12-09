@@ -93,6 +93,7 @@ var appFlags = []cli.Flag{
 	flags.XMSSCacheURLFlag,
 	flags.XMSSKeysDirFlag,
 	flags.XMSSSecretsDirFlag,
+	flags.InitSigningProtectionFlag,
 	////////////////////
 	cmd.DisableMonitoringFlag,
 	cmd.MonitoringHostFlag,
