@@ -179,7 +179,7 @@ func TestGetValidatorCount(t *testing.T) {
 	}
 	for _, validator := range validators {
 		require.NoError(t, st.AppendValidator(validator))
-		require.NoError(t, st.AppendBalance(params.BeaconConfig().MaxEffectiveBalance))
+		require.NoError(t, st.AppendBalance(validator.EffectiveBalance))
 	}
 
 	tests := []struct {
