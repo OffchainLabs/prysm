@@ -312,6 +312,37 @@ func TestKeyReload(t *testing.T) {
 
 		require.LogsContain(t, hook, "Could not wait for validator activation")
 	})
+
+	t.Run("exited key holding a sync committee duty does not wait for activation", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.AltairForkEpoch = 0
+		params.OverrideBeaconConfig(cfg)
+
+		hook := logTest.NewGlobal()
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		t.Cleanup(cancel)
+		v, vc, _ := runnerTestValidator(t, ctx)
+		v.genesisTime = time.Now()
+		t.Cleanup(func() {
+			if v.ticker != nil {
+				v.ticker.Done()
+			}
+		})
+		require.NoError(t, v.WaitForKeymanagerInitialization(ctx))
+		// The key has exited, so the reload is followed by a wait for activation that
+		// looks the statuses up again. The key still sits in the sync committee, which
+		// ends the wait at once: that duty is served from the duty loop.
+		expectStatuses(vc, ethpb.ValidatorStatus_EXITED).Times(2)
+		vc.EXPECT().SyncCommitteeDuties(gomock.Any(), gomock.Any(), gomock.Any()).Return(&ethpb.SyncCommitteeDutiesResponse{
+			Duties: []*ethpb.SyncCommitteeDuty{{ValidatorIndex: 0}},
+		}, nil)
+
+		onAccountsChanged(ctx, v, reloaded)
+
+		require.LogsDoNotContain(t, hook, "Could not wait for validator activation")
+		assert.Equal(t, true, v.ticker != nil, "Expected the slot ticker to have been reset")
+	})
 }
 
 type tlogger struct {
