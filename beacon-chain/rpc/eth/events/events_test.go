@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +37,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/r3labs/sse/v2"
 	"github.com/sirupsen/logrus"
 )
@@ -1526,5 +1529,39 @@ func wedgedWriterTestCase(t *testing.T, queueDepth func([]*feed.Event) int) {
 		return
 	case <-ctx.Done():
 		t.Fatalf("context canceled / timed out waiting to write all events, err=%v", ctx.Err())
+	}
+}
+
+func TestStreamEvents_ErrorMetricLabelsAreBounded(t *testing.T) {
+	seriesCount := func() int {
+		ch := make(chan prometheus.Metric, 1024)
+		httpSSEErrorCount.Collect(ch)
+		close(ch)
+		return len(ch)
+	}
+	before := seriesCount()
+	s := &Server{}
+	for _, topic := range []string{"not-a-topic-1", "not-a-topic-2"} {
+		request := httptest.NewRequest(http.MethodGet, "http://example.com/eth/v1/events?topics="+topic, nil)
+		writer := httptest.NewRecorder()
+		s.StreamEvents(writer, request)
+		require.Equal(t, http.StatusBadRequest, writer.Code)
+	}
+	require.Equal(t, true, seriesCount()-before <= 1, "each invalid topic name added its own error series")
+}
+
+func TestSSEErrorLabel(t *testing.T) {
+	addr := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 54321}
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("some-topic: %w", errInvalidTopicName), errInvalidTopicName.Error()},
+		{context.Canceled, context.Canceled.Error()},
+		{&net.OpError{Op: "write", Net: "tcp", Addr: addr, Err: os.ErrDeadlineExceeded}, os.ErrDeadlineExceeded.Error()},
+		{&net.OpError{Op: "write", Net: "tcp", Addr: addr, Err: io.ErrClosedPipe}, "other"},
+	}
+	for _, tt := range tests {
+		require.Equal(t, tt.want, sseErrorLabel(tt.err))
 	}
 }
