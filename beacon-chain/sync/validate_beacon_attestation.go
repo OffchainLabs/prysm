@@ -137,6 +137,11 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 		return pubsub.ValidationReject, wrapAttestationError(err, att)
 	}
 
+	// The head state no longer holds the attesting set of a target two epochs before its own.
+	if data.Target.Epoch >= params.BeaconConfig().PQForkEpoch && data.Target.Epoch+1 < slots.ToEpoch(s.cfg.chain.HeadSlot()) {
+		return pubsub.ValidationIgnore, nil
+	}
+
 	preState, err := s.cfg.chain.AttestationTargetState(ctx, data.Target)
 	if err != nil {
 		tracing.AnnotateError(span, err)
