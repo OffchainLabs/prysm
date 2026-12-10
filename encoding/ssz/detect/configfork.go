@@ -184,7 +184,11 @@ func (cf *VersionedUnmarshaler) UnmarshalBeaconState(marshaled []byte) (s state.
 
 		err = st.UnmarshalSSZ(marshaled)
 		if err != nil {
-			return nil, errors.Wrapf(err, "failed to unmarshal state, detected fork=%s", forkName)
+			genesis := &ethpb.BeaconStatePQGenesis{}
+			if gErr := genesis.UnmarshalSSZ(marshaled); gErr != nil {
+				return nil, errors.Wrapf(err, "failed to unmarshal state, detected fork=%s", forkName)
+			}
+			st = genesis.ToBeaconStatePQ()
 		}
 
 		s, err = state_native.NewUnsafe(st)

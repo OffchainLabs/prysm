@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "attestation.go",
         "attestation_signature.go",
+        "attesting_set.go",
         "bid.go",
         "metrics.go",
         "ptc.go",
@@ -16,6 +17,7 @@ go_library(
     deps = [
         "//beacon-chain/core/helpers:go_default_library",
         "//beacon-chain/core/signing:go_default_library",
+        "//beacon-chain/core/time:go_default_library",
         "//beacon-chain/state:go_default_library",
         "//cache/lru:go_default_library",
         "//config/fieldparams:go_default_library",
@@ -24,9 +26,8 @@ go_library(
         "//consensus-types/primitives:go_default_library",
         "//crypto/hash:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
+        "//runtime/version:go_default_library",
         "//time/slots:go_default_library",
-        "//validator/db/signingprotection:go_default_library",
-        "//validator/xmsssigner:go_default_library",
         "@com_github_pkg_errors//:go_default_library",
         "@com_github_prometheus_client_golang//prometheus:go_default_library",
         "@com_github_prometheus_client_golang//prometheus/promauto:go_default_library",
