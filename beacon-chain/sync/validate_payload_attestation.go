@@ -70,6 +70,12 @@ func (s *Service) validatePayloadAttestation(ctx context.Context, pid peer.ID, m
 		return res, err
 	}
 
+	// [IGNORE] The payload_attestation_message is the first valid message received from the validator with
+	// index payload_attestation_message.validator_index (mark this payload_attestation as seen).
+	if first := s.payloadAttestationCache.Add(pa.Slot(), pa.ValidatorIndex()); !first {
+		return pubsub.ValidationIgnore, errAlreadySeenPayloadAttestation
+	}
+
 	msg.ValidatorData = att
 	startTime, err := slots.StartTime(s.cfg.clock.GenesisTime(), pa.Slot())
 	if err == nil {

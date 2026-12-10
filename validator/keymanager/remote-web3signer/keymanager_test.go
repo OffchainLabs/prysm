@@ -33,9 +33,11 @@ type MockClient struct {
 	Signature       string
 	PublicKeys      []string
 	isThrowingError bool
+	signCalls       int
 }
 
 func (mc *MockClient) Sign(_ context.Context, _ string, _ internal.SignRequestJson) (bls.Signature, error) {
+	mc.signCalls++
 	decoded, err := hexutil.Decode(mc.Signature)
 	if err != nil {
 		return nil, err
@@ -255,6 +257,8 @@ func TestKeymanager_Sign(t *testing.T) {
 	km, err := NewKeymanager(ctx, config)
 	require.NoError(t, err)
 	km.client = client
+	// The mock sign requests all use the zero public key.
+	km.keys.replace(sourceFlag, []pubkey{{}})
 	desiredSigBytes, err := hexutil.Decode(client.Signature)
 	require.NoError(t, err)
 	desiredSig, err := bls.SignatureFromBytes(desiredSigBytes)
@@ -416,6 +420,36 @@ func TestKeymanager_Sign(t *testing.T) {
 		})
 	}
 
+}
+
+func TestKeymanager_Sign_UnmanagedKey(t *testing.T) {
+	client := &MockClient{
+		Signature: "0xb3baa751d0a9132cfe93e4e3d5ff9075111100e3789dca219ade5a24d27e19d16b3353149da1833e9b691bb38634e8dc04469be7032132906c927d7e1a49b414730612877bc6b2810c8f202daf793d1ab0d6b5cb21d52f9e52e883859887a5d9",
+	}
+	root, err := hexutil.Decode("0x270d43e74ce340de4bca2b1936beca0f4f5408d9e78aec4850920baf659d5b69")
+	require.NoError(t, err)
+	km, err := NewKeymanager(t.Context(), &SetupConfig{BaseEndpoint: "http://example.com", GenesisValidatorsRoot: root})
+	require.NoError(t, err)
+	km.client = client
+	managed := pubkey{1}
+	km.keys.replace(sourceFlag, []pubkey{managed})
+
+	// The request is for the zero public key, which this keymanager does not manage.
+	request := mock.GetMockSignRequest("ATTESTATION")
+	_, err = km.Sign(t.Context(), request)
+	require.ErrorContains(t, "not managed", err)
+	require.Equal(t, 0, client.signCalls)
+
+	// A truncated key must not match the managed key it pads to.
+	request.PublicKey = managed[:len(managed)-1]
+	_, err = km.Sign(t.Context(), request)
+	require.ErrorContains(t, "not managed", err)
+	require.Equal(t, 0, client.signCalls)
+
+	request.PublicKey = managed[:]
+	_, err = km.Sign(t.Context(), request)
+	require.NoError(t, err)
+	require.Equal(t, 1, client.signCalls)
 }
 
 func TestKeymanager_FetchValidatingPublicKeys_HappyPath_WithKeyList(t *testing.T) {

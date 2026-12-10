@@ -1321,6 +1321,16 @@ func TestProposerSettingsLoader(t *testing.T) {
 			wantErr: "default_config.builder.builders[0]: decode auth_data: hex string without 0x prefix",
 		},
 		{
+			name: "graffiti longer than 32 bytes in file is rejected",
+			args: args{
+				proposerSettingsFlagValues: &proposerSettingsFlag{
+					dir: "./testdata/long-graffiti-proposer-config.json",
+				},
+			},
+			want:    func() *proposer.Settings { return nil },
+			wantErr: "proposer_config[0xa057816155ad77931185101128655c0191bd0214c201ca48ed887f6c4c6adf334070efcd75140eada5ac83a92506dd7a].graffiti exceeds max length of 32 bytes: got 33 bytes",
+		},
+		{
 			name: "unknown key from URL is rejected",
 			args: args{
 				proposerSettingsFlagValues: &proposerSettingsFlag{
@@ -2738,4 +2748,14 @@ func Test_warnGasLimitOverridesSchedule(t *testing.T) {
 		warnGasLimitOverridesSchedule(120_000_000)
 		assert.LogsContain(t, hook, "exceeds the highest scheduled gas limit of 100000000")
 	})
+}
+
+func Test_checkGraffitiLength(t *testing.T) {
+	payload := func(g string) *validatorpb.ProposerSettingsPayload {
+		return &validatorpb.ProposerSettingsPayload{
+			ProposerConfig: map[string]*validatorpb.ProposerOptionPayload{"0xaa": {Graffiti: &g}},
+		}
+	}
+	require.NoError(t, checkGraffitiLength(payload(strings.Repeat("a", 32))))
+	require.ErrorContains(t, "proposer_config[0xaa].graffiti exceeds max length of 32 bytes: got 33 bytes", checkGraffitiLength(payload(strings.Repeat("a", 33))))
 }

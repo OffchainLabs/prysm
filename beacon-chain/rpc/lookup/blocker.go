@@ -19,6 +19,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/pkg/errors"
@@ -242,6 +243,7 @@ func (p *BeaconDbBlocker) BlockRoot(ctx context.Context, id []byte) ([fieldparam
 type blobsContext struct {
 	root        [fieldparams.RootLength]byte
 	roBlock     blocks.ROBlock
+	version     int
 	commitments [][]byte
 	indices     []int
 	postFulu    bool
@@ -355,6 +357,7 @@ func (p *BeaconDbBlocker) resolveBlobsContext(ctx context.Context, id string, op
 	return &blobsContext{
 		root:        root,
 		roBlock:     roBlockWithRoot,
+		version:     roBlock.Version(),
 		commitments: commitments,
 		indices:     indices,
 		postFulu:    isPostFulu,
@@ -374,6 +377,12 @@ func (p *BeaconDbBlocker) BlobSidecars(ctx context.Context, id string, opts ...o
 	bctx, rpcErr := p.resolveBlobsContext(ctx, id, opts...)
 	if rpcErr != nil {
 		return nil, rpcErr
+	}
+	if bctx.version >= version.Gloas {
+		return nil, &core.RpcError{
+			Err:    errors.New("blob sidecars are not supported from Gloas onwards, use /eth/v1/beacon/blobs/{block_id}"),
+			Reason: core.BadRequest,
+		}
 	}
 
 	// If there are no commitments return 200 w/ empty list

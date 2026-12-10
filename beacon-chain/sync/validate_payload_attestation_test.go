@@ -155,6 +155,20 @@ func TestValidatePayloadAttestationMessage_Accept(t *testing.T) {
 		}})
 	require.NoError(t, err)
 	require.Equal(t, result, pubsub.ValidationAccept)
+
+	// A conflicting vote from the same validator is ignored before the subscriber runs for the first one.
+	conflicting := newPayloadAttestationMessage()
+	conflicting.Data.PayloadPresent = !msg.Data.PayloadPresent
+	buf = new(bytes.Buffer)
+	_, err = p.Encoding().EncodeGossip(buf, conflicting)
+	require.NoError(t, err)
+	result, err = s.validatePayloadAttestation(ctx, "", &pubsub.Message{
+		Message: &pb.Message{
+			Data:  buf.Bytes(),
+			Topic: &topic,
+		}})
+	require.ErrorIs(t, err, errAlreadySeenPayloadAttestation)
+	require.Equal(t, pubsub.ValidationIgnore, result)
 }
 
 func newPayloadAttestationMessage() *ethpb.PayloadAttestationMessage {

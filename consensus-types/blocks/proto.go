@@ -745,16 +745,14 @@ func (b *BeaconBlockBody) Proto() (proto.Message, error) {
 	case version.Heze:
 		return &eth.BeaconBlockBodyHeze{
 			RandaoReveal:              b.randaoReveal[:],
-			Eth1Data:                  b.eth1Data,
 			Graffiti:                  b.graffiti[:],
 			ProposerSlashings:         b.proposerSlashings,
 			AttesterSlashings:         b.attesterSlashingsGloas,
 			Attestations:              b.attestationsGloas,
-			Deposits:                  b.deposits,
 			VoluntaryExits:            b.voluntaryExits,
 			SyncAggregate:             b.syncAggregate,
 			BlsToExecutionChanges:     b.blsToExecutionChanges,
-			SignedExecutionPayloadBid: b.signedExecutionPayloadBidHeze,
+			SignedExecutionPayloadBid: b.signedExecutionPayloadBid,
 			PayloadAttestations:       b.payloadAttestations,
 			ParentExecutionRequests:   b.parentExecutionRequests,
 		}, nil
@@ -1688,20 +1686,18 @@ func initBlockBodyFromProtoHeze(pb *eth.BeaconBlockBodyHeze) (*BeaconBlockBody, 
 		per = &enginev1.ExecutionRequestsGloas{}
 	}
 	b := &BeaconBlockBody{
-		version:                       version.Heze,
-		randaoReveal:                  bytesutil.ToBytes96(pb.RandaoReveal),
-		eth1Data:                      pb.Eth1Data,
-		graffiti:                      bytesutil.ToBytes32(pb.Graffiti),
-		proposerSlashings:             pb.ProposerSlashings,
-		attesterSlashingsGloas:        pb.AttesterSlashings,
-		attestationsGloas:             pb.Attestations,
-		deposits:                      pb.Deposits,
-		voluntaryExits:                pb.VoluntaryExits,
-		syncAggregate:                 pb.SyncAggregate,
-		blsToExecutionChanges:         pb.BlsToExecutionChanges,
-		signedExecutionPayloadBidHeze: pb.SignedExecutionPayloadBid,
-		payloadAttestations:           pb.PayloadAttestations,
-		parentExecutionRequests:       per,
+		version:                   version.Heze,
+		randaoReveal:              bytesutil.ToBytes96(pb.RandaoReveal),
+		graffiti:                  bytesutil.ToBytes32(pb.Graffiti),
+		proposerSlashings:         pb.ProposerSlashings,
+		attesterSlashingsGloas:    pb.AttesterSlashings,
+		attestationsGloas:         pb.Attestations,
+		voluntaryExits:            pb.VoluntaryExits,
+		syncAggregate:             pb.SyncAggregate,
+		blsToExecutionChanges:     pb.BlsToExecutionChanges,
+		signedExecutionPayloadBid: pb.SignedExecutionPayloadBid,
+		payloadAttestations:       pb.PayloadAttestations,
+		parentExecutionRequests:   per,
 	}
 	return b, nil
 }
