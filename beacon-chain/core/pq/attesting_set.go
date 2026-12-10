@@ -2,7 +2,6 @@ package pq
 
 import (
 	"cmp"
-	"context"
 	"slices"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -56,7 +55,7 @@ func sortEntrants(entrants []candidate) {
 }
 
 // Spec: update_core
-func updateCore(ctx context.Context, st state.BeaconState, epoch primitives.Epoch, candidates []candidate) ([]primitives.ValidatorIndex, error) {
+func updateCore(st state.BeaconState, epoch primitives.Epoch, candidates []candidate) ([]primitives.ValidatorIndex, error) {
 	previous, err := st.AttestingSet(epoch - 1)
 	if err != nil {
 		return nil, err
@@ -116,10 +115,12 @@ func updateCore(ctx context.Context, st state.BeaconState, epoch primitives.Epoc
 	}
 	sortEntrants(entrants)
 
-	total, err := helpers.TotalActiveBalance(ctx, st)
+	set, err := st.AttestingSet(time.CurrentEpoch(st))
 	if err != nil {
 		return nil, err
 	}
+	// Effective balances changed earlier in this epoch processing, so the cached total is stale.
+	total := helpers.TotalBalance(st, slices.Concat(set.Core, set.Orbit))
 	churn := uint64(helpers.ConsolidationChurnLimitForVersion(st.Version(), primitives.Gwei(total))) / 2
 	budget := uint64(carry) + churn + departed
 	size, lowest := uint64(len(core)), 0
@@ -191,13 +192,13 @@ func computeAttestingSet(st state.ReadOnlyBeaconState, epoch primitives.Epoch, c
 }
 
 // Spec: process_attesting_set_update
-func ProcessAttestingSetUpdate(ctx context.Context, st state.BeaconState) error {
+func ProcessAttestingSetUpdate(st state.BeaconState) error {
 	epoch := time.CurrentEpoch(st) + params.BeaconConfig().MinSeedLookahead + 1
 	candidates, err := attestingCandidates(st, epoch)
 	if err != nil {
 		return err
 	}
-	core, err := updateCore(ctx, st, epoch, candidates)
+	core, err := updateCore(st, epoch, candidates)
 	if err != nil {
 		return err
 	}

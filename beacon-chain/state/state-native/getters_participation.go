@@ -72,6 +72,7 @@ func (b *BeaconState) UnrealizedCheckpointBalances() (uint64, uint64, uint64, er
 	}
 
 	currentEpoch := time.CurrentEpoch(b)
+	previousEpoch := time.PrevEpoch(b)
 	b.lock.RLock()
 	defer b.lock.RUnlock()
 
@@ -79,6 +80,9 @@ func (b *BeaconState) UnrealizedCheckpointBalances() (uint64, uint64, uint64, er
 	pp := b.previousEpochParticipation
 	if cp == nil || pp == nil {
 		return 0, 0, 0, ErrNilParticipation
+	}
+	if b.version == version.PQ {
+		return b.unrealizedCheckpointBalancesPQ(cp, pp, previousEpoch, currentEpoch)
 	}
 
 	return stateutil.UnrealizedCheckpointBalances(cp, pp, stateutil.NewValMultiValueSliceReader(b.validatorsMultiValue, b), currentEpoch)

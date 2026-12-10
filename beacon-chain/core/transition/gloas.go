@@ -203,7 +203,7 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 		return err
 	}
 	if state.Version() == version.PQ {
-		if err := pq.ProcessAttestingSetUpdate(ctx, state); err != nil {
+		if err := pq.ProcessAttestingSetUpdate(state); err != nil {
 			return errors.Wrap(err, "could not update attesting set")
 		}
 	}

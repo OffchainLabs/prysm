@@ -185,7 +185,8 @@ func (cf *VersionedUnmarshaler) UnmarshalBeaconState(marshaled []byte) (s state.
 		err = st.UnmarshalSSZ(marshaled)
 		if err != nil {
 			genesis := &ethpb.BeaconStatePQGenesis{}
-			if gErr := genesis.UnmarshalSSZ(marshaled); gErr != nil {
+			// Only the genesis file can be in the old shape, a later state would lose its attesting sets.
+			if gErr := genesis.UnmarshalSSZ(marshaled); gErr != nil || genesis.Slot != 0 {
 				return nil, errors.Wrapf(err, "failed to unmarshal state, detected fork=%s", forkName)
 			}
 			st = genesis.ToBeaconStatePQ()

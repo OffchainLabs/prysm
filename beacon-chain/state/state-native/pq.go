@@ -134,6 +134,20 @@ func (b *BeaconState) AppendValidatorPQ(val *ethpb.Validator, vrfRoot [32]byte) 
 	return nil
 }
 
+// Spec: process_justification_and_finalization, which at PQ counts the attesting sets.
+func (b *BeaconState) unrealizedCheckpointBalancesPQ(cp, pp []byte, previousEpoch, currentEpoch primitives.Epoch) (uint64, uint64, uint64, error) {
+	current, err := b.attestingSetVal(currentEpoch)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	previous, err := b.attestingSetVal(previousEpoch)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	return stateutil.UnrealizedCheckpointBalancesPQ(cp, pp, stateutil.NewValMultiValueSliceReader(b.validatorsMultiValue, b),
+		slices.Concat(current.Core, current.Orbit), slices.Concat(previous.Core, previous.Orbit))
+}
+
 // Spec: get_attesting_set
 func (b *BeaconState) AttestingSet(epoch primitives.Epoch) (*ethpb.AttestingSet, error) {
 	if b.version != version.PQ {

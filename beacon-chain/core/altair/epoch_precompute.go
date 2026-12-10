@@ -284,7 +284,7 @@ func AttestationsDelta(beaconState state.BeaconState, bal *precompute.Balance, v
 	factor := cfg.BaseRewardFactor
 	totalStake := bal.ActiveCurrentEpoch
 	if beaconState.Version() == version.PQ {
-		totalStake = bal.TotalActiveStake
+		totalStake = max(params.BeaconConfig().EffectiveBalanceIncrement, bal.TotalActiveStake)
 	}
 	baseRewardMultiplier := increment * factor / math.CachedSquareRoot(totalStake)
 	leak := helpers.IsInInactivityLeak(prevEpoch, finalizedEpoch)

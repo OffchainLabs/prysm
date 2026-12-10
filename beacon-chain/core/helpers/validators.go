@@ -101,8 +101,12 @@ func ActiveValidatorIndices(ctx context.Context, s state.ReadOnlyBeaconState, ep
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get seed")
 	}
+	cacheKey, err := committeeCacheKey(s, epoch, seed)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get committee cache key")
+	}
 	cc := committeeCacheFrom(ctx)
-	activeIndices, err := cc.ActiveIndices(ctx, seed)
+	activeIndices, err := cc.ActiveIndices(ctx, cacheKey)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not interface with committee cache")
 	}
@@ -110,7 +114,7 @@ func ActiveValidatorIndices(ctx context.Context, s state.ReadOnlyBeaconState, ep
 		return activeIndices, nil
 	}
 
-	indices, err := scanActiveValidatorIndices(cc, s, epoch, seed)
+	indices, err := scanActiveValidatorIndices(cc, s, epoch, seed, cacheKey)
 	if err != nil {
 		return nil, err
 	}
@@ -148,8 +152,12 @@ func ActiveValidatorCount(ctx context.Context, s state.ReadOnlyBeaconState, epoc
 	if err != nil {
 		return 0, errors.Wrap(err, "could not get seed")
 	}
+	cacheKey, err := committeeCacheKey(s, epoch, seed)
+	if err != nil {
+		return 0, errors.Wrap(err, "could not get committee cache key")
+	}
 	cc := committeeCacheFrom(ctx)
-	activeCount, err := cc.ActiveIndicesCount(seed)
+	activeCount, err := cc.ActiveIndicesCount(cacheKey)
 	if err != nil {
 		return 0, errors.Wrap(err, "could not interface with committee cache")
 	}
@@ -157,8 +165,8 @@ func ActiveValidatorCount(ctx context.Context, s state.ReadOnlyBeaconState, epoc
 		return uint64(activeCount), nil
 	}
 
-	if !cc.HasEntry(string(seed[:])) {
-		indices, err := scanActiveValidatorIndices(cc, s, epoch, seed)
+	if !cc.HasEntry(string(cacheKey[:])) {
+		indices, err := scanActiveValidatorIndices(cc, s, epoch, seed, cacheKey)
 		if err != nil {
 			return 0, fmt.Errorf("scan active validator indices: %w", err)
 		}

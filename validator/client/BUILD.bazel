@@ -10,6 +10,7 @@ go_library(
         "conn_tracker.go",
         "doppelganger.go",
         "duties.go",
+        "duties_pq.go",
         "duty_aware_shutdown.go",
         "duty_store.go",
         "factory.go",

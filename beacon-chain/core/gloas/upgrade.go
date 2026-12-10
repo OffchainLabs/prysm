@@ -127,7 +127,7 @@ func UpgradeToGloas(ctx context.Context, beaconState state.BeaconState) (state.B
 	if err != nil {
 		return nil, errors.Wrap(err, "could not convert to gloas")
 	}
-	ptcWindow, err := initializePTCWindow(ctx, s)
+	ptcWindow, err := InitializePTCWindow(ctx, s)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to initialize ptc window")
 	}
@@ -164,7 +164,7 @@ func UpgradeToGloas(ctx context.Context, beaconState state.BeaconState) (state.B
 //
 //	    return PayloadTimelinessCommitteeWindow(data=empty_previous_epoch + ptcs)
 //	</spec>
-func initializePTCWindow(ctx context.Context, st state.ReadOnlyBeaconState) ([]*ethpb.PTCs, error) {
+func InitializePTCWindow(ctx context.Context, st state.ReadOnlyBeaconState) ([]*ethpb.PTCs, error) {
 	currentEpoch := slots.ToEpoch(st.Slot())
 	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
 	windowSize := slotsPerEpoch.Mul(uint64(2 + params.BeaconConfig().MinSeedLookahead))

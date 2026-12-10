@@ -380,6 +380,7 @@ func (v *validator) fetchAllDuties(ctx context.Context, epoch primitives.Epoch, 
 		res.prevDepRoot = r.att.DependentRoot
 	}
 	res.currentDuties = v.assembleDuties(r.att, r.prop, r.sync, r.ptc)
+	res.currentDuties = append(res.currentDuties, v.proposerOnlyDuties(r.prop, indices, res.currentDuties)...)
 	// Next epoch left for the mid-epoch fetch; currDepRoot stays nil until then.
 	res.missingNext = missingNextAll
 	return res, nil
@@ -519,11 +520,12 @@ func (v *validator) ensureNextEpochDuties(ctx context.Context) error {
 		// Attester is the spine: without it there are no rows to overlay onto, so
 		// rebuild the whole epoch. Fetched again each slot until it succeeds.
 		r := v.fetchNextEpochDuties(ctx, nextEpoch, indices, missingNextAll, nil)
-		// Empty duties are guaranteed wrong with active validators; retry next slot.
-		if r.att == nil || len(r.att.Duties) == 0 {
+		// Empty duties are guaranteed wrong with active validators before PQ, where every active validator attests. Retry next slot.
+		if r.att == nil || (len(r.att.Duties) == 0 && nextEpoch < params.BeaconConfig().PQForkEpoch) {
 			return nil
 		}
 		next = v.assembleDuties(r.att, r.prop, r.sync, r.ptc)
+		next = append(next, v.proposerOnlyDuties(r.prop, indices, next)...)
 		newMissing = missingNextMask(nextEpoch, r.att, r.prop, r.sync, r.ptc)
 		currDepRoot = r.att.DependentRoot
 	} else {
@@ -535,6 +537,7 @@ func (v *validator) ensureNextEpochDuties(ctx context.Context) error {
 			existing = append(existing, d)
 		}
 		next = overlayNextDuties(existing, r.prop, r.sync, r.ptc)
+		next = append(next, v.proposerOnlyDuties(r.prop, indices, next)...)
 		newMissing = missing
 		if r.prop != nil {
 			newMissing &^= missingNextProposer
@@ -671,14 +674,16 @@ func (v *validator) logDuties(slot primitives.Slot) {
 		}
 
 		truncatedPubkey := fmt.Sprintf("%#x", bytesutil.Trunc(duty.PublicKey))
-		attesterSlotInEpoch := duty.AttesterSlot - epochStartSlot
-		if attesterSlotInEpoch >= params.BeaconConfig().SlotsPerEpoch {
-			log.WithField("duty", duty).Warn("Invalid attester slot")
-		} else {
-			attesterKeys[attesterSlotInEpoch] = append(attesterKeys[attesterSlotInEpoch], truncatedPubkey)
-			totalAttestingKeys++
-			if v.emitAccountMetrics {
-				ValidatorNextAttestationSlotGaugeVec.WithLabelValues(pk).Set(float64(duty.AttesterSlot))
+		if hasAttesterDuty(duty) {
+			attesterSlotInEpoch := duty.AttesterSlot - epochStartSlot
+			if attesterSlotInEpoch >= params.BeaconConfig().SlotsPerEpoch {
+				log.WithField("duty", duty).Warn("Invalid attester slot")
+			} else {
+				attesterKeys[attesterSlotInEpoch] = append(attesterKeys[attesterSlotInEpoch], truncatedPubkey)
+				totalAttestingKeys++
+				if v.emitAccountMetrics {
+					ValidatorNextAttestationSlotGaugeVec.WithLabelValues(pk).Set(float64(duty.AttesterSlot))
+				}
 			}
 		}
 		if v.emitAccountMetrics && duty.IsSyncCommittee {
