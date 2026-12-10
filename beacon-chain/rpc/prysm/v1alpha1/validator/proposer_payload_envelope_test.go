@@ -13,6 +13,8 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/kzg"
 	mockChain "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
+	opfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/peerdas"
 	mockExecution "github.com/OffchainLabs/prysm/v7/beacon-chain/execution/testing"
 	mockp2p "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
@@ -335,6 +337,7 @@ func TestPublishExecutionPayloadEnvelope_SignedEnvelopeArm(t *testing.T) {
 			P2P:                              broadcaster,
 			ExecutionPayloadEnvelopeReceiver: receiver,
 			ExecutionPayloadEnvelopeCache:    cache.NewExecutionPayloadEnvelopeCache(),
+			OperationNotifier:                &mockChain.MockOperationNotifier{},
 		}
 		vs.ExecutionPayloadEnvelopeCache.Set(&cache.ExecutionPayloadContents{Envelope: envelope})
 		resp, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), statefulReq)
@@ -354,12 +357,19 @@ func TestPublishExecutionPayloadEnvelope_Success(t *testing.T) {
 
 	broadcaster := &mockp2p.MockBroadcaster{}
 	receiver := &mockExecutionPayloadEnvelopeReceiver{done: make(chan struct{})}
+	notifier := &mockChain.MockOperationNotifier{}
+	events := make(chan *feed.Event, 1)
+	sub := notifier.OperationFeed().Subscribe(events)
+	defer sub.Unsubscribe()
 	vs := &Server{
 		Ctx:                              t.Context(),
 		P2P:                              broadcaster,
 		ExecutionPayloadEnvelopeReceiver: receiver,
+		OperationNotifier:                notifier,
 	}
 
+	blockHash := bytesutil.PadTo([]byte{0xaa}, 32)
+	blockRoot := bytesutil.PadTo([]byte{0xbb}, 32)
 	req := &ethpb.SignedExecutionPayloadEnvelope{
 		Message: &ethpb.ExecutionPayloadEnvelope{
 			Payload: &enginev1.ExecutionPayloadGloas{
@@ -370,13 +380,13 @@ func TestPublishExecutionPayloadEnvelope_Success(t *testing.T) {
 				LogsBloom:     make([]byte, 256),
 				PrevRandao:    make([]byte, 32),
 				BaseFeePerGas: make([]byte, 32),
-				BlockHash:     make([]byte, 32),
+				BlockHash:     blockHash,
 				ExtraData:     make([]byte, 0),
 				SlotNumber:    1,
 			},
 			ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
-			BuilderIndex:          0,
-			BeaconBlockRoot:       make([]byte, 32),
+			BuilderIndex:          7,
+			BeaconBlockRoot:       blockRoot,
 			ParentBeaconBlockRoot: make([]byte, 32),
 		},
 		Signature: make([]byte, 96),
@@ -393,6 +403,17 @@ func TestPublishExecutionPayloadEnvelope_Success(t *testing.T) {
 	require.Equal(t, 1, len(broadcaster.BroadcastMessages))
 	waitForEnvelopeImport(t, receiver)
 	require.Equal(t, int32(1), receiver.calls.Load())
+
+	// An envelope published through the API fires execution_payload_gossip like one from gossip.
+	require.Equal(t, 1, len(events))
+	ev := <-events
+	require.Equal(t, feed.EventType(opfeed.ExecutionPayloadGossipReceived), ev.Type)
+	require.DeepEqual(t, &opfeed.ExecutionPayloadGossipReceivedData{
+		Slot:         1,
+		BuilderIndex: 7,
+		BlockHash:    bytesutil.ToBytes32(blockHash),
+		BlockRoot:    bytesutil.ToBytes32(blockRoot),
+	}, ev.Data)
 }
 
 func TestPublishExecutionPayloadEnvelope_ImportFailureDoesNotFailPublish(t *testing.T) {
@@ -407,6 +428,7 @@ func TestPublishExecutionPayloadEnvelope_ImportFailureDoesNotFailPublish(t *test
 		Ctx:                              t.Context(),
 		P2P:                              broadcaster,
 		ExecutionPayloadEnvelopeReceiver: receiver,
+		OperationNotifier:                &mockChain.MockOperationNotifier{},
 	}
 
 	req := &ethpb.SignedExecutionPayloadEnvelope{
@@ -470,6 +492,7 @@ func TestPublishExecutionPayloadEnvelope_ContentsArmCachedColumns(t *testing.T) 
 			ExecutionPayloadEnvelopeReceiver: envReceiver,
 			DataColumnReceiver:               chain,
 			ExecutionPayloadEnvelopeCache:    cache.NewExecutionPayloadEnvelopeCache(),
+			OperationNotifier:                &mockChain.MockOperationNotifier{},
 		}
 		vs.ExecutionPayloadEnvelopeCache.Set(&cache.ExecutionPayloadContents{Envelope: cached, DataColumns: columns})
 		return vs, envReceiver, chain
