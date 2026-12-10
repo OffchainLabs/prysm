@@ -105,6 +105,18 @@ func TotalActiveBalance(ctx context.Context, s state.ReadOnlyBeaconState) (uint6
 	return total, nil
 }
 
+// Spec: get_total_active_stake
+func TotalActiveStake(s state.ReadOnlyBeaconState) uint64 {
+	total := uint64(0)
+	epoch := slots.ToEpoch(s.Slot())
+	for _, val := range s.ValidatorsReadOnlySeq() {
+		if IsActiveValidatorUsingTrie(val, epoch) {
+			total += val.EffectiveBalance()
+		}
+	}
+	return max(params.BeaconConfig().EffectiveBalanceIncrement, total)
+}
+
 // UpdateTotalActiveBalanceCache updates the cache with the given total active balance.
 func UpdateTotalActiveBalanceCache(ctx context.Context, s state.BeaconState, total uint64) error {
 	return balanceCacheFrom(ctx).AddTotalEffectiveBalance(s, total)
