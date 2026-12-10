@@ -144,6 +144,9 @@ type stateDiff struct {
 	latestBlockHash                [fieldparams.RootLength]byte      // override.
 	payloadExpectedWithdrawals     []*enginev1.Withdrawal            // override.
 	ptcWindow                      []*ethpb.PTCs                     // override.
+	// Heze
+	validatorPQRegistrations []*ethpb.ValidatorPQRegistration // override.
+	builderPQRegistrations   []*ethpb.BuilderPQRegistration   // override.
 }
 
 type hdiff struct {
@@ -909,6 +912,11 @@ func newStateDiff(input []byte) (*stateDiff, error) {
 			return nil, err
 		}
 	}
+	if ret.targetVersion >= version.Heze {
+		if err := ret.readHezeFields(&data); err != nil {
+			return nil, err
+		}
+	}
 	if len(data) > 0 {
 		return nil, errors.Errorf("data is too large, exceeded by %d bytes", len(data))
 	}
@@ -1091,6 +1099,9 @@ func (s *stateDiff) serializedSize() int {
 	}
 	if s.targetVersion >= version.Gloas {
 		size += serializedGloasFieldsSize(s)
+	}
+	if s.targetVersion >= version.Heze {
+		size += serializedHezeFieldsSize(s)
 	}
 	return size
 }
@@ -1312,6 +1323,9 @@ func (s *stateDiff) serialize() []byte {
 	}
 	if s.targetVersion >= version.Gloas {
 		ret = serializeGloasFields(ret, s)
+	}
+	if s.targetVersion >= version.Heze && ret != nil {
+		ret = serializeHezeFields(ret, s)
 	}
 	return ret
 }
@@ -1638,6 +1652,11 @@ func diffToState(source, target state.ReadOnlyBeaconState) (*stateDiff, error) {
 
 	if err := diffGloasFields(ret, source, target); err != nil {
 		return nil, err
+	}
+	if target.Version() >= version.Heze {
+		if err := diffHezeFields(ret, target); err != nil {
+			return nil, err
+		}
 	}
 
 	return ret, nil
@@ -2210,6 +2229,11 @@ func applyStateDiff(ctx context.Context, source state.BeaconState, diff *stateDi
 	}
 	if err := applyGloasFields(source, diff); err != nil {
 		return nil, errors.Wrap(err, "failed to apply Gloas fields")
+	}
+	if diff.targetVersion >= version.Heze {
+		if err := applyHezeFields(source, diff); err != nil {
+			return nil, errors.Wrap(err, "failed to apply Heze fields")
+		}
 	}
 	return source, nil
 }

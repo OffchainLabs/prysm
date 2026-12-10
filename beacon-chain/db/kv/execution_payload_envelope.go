@@ -187,6 +187,7 @@ func BlindEnvelope(env *ethpb.SignedExecutionPayloadEnvelope) *ethpb.SignedBlind
 		Message: &ethpb.BlindedExecutionPayloadEnvelope{
 			BlockHash:             env.Message.Payload.BlockHash,
 			ExecutionRequests:     env.Message.ExecutionRequests,
+			ExecutionRequestsHeze: env.Message.ExecutionRequestsHeze,
 			BuilderIndex:          env.Message.BuilderIndex,
 			BeaconBlockRoot:       env.Message.BeaconBlockRoot,
 			Slot:                  primitives.Slot(env.Message.Payload.SlotNumber),

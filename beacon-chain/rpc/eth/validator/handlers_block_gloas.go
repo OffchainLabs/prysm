@@ -281,7 +281,8 @@ func (s *Server) ExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Request
 	}
 	envelope := resp.Envelope
 
-	w.Header().Set(api.VersionHeader, version.String(version.Gloas))
+	v := version.String(envelope.Version())
+	w.Header().Set(api.VersionHeader, v)
 
 	if httputil.RespondWithSsz(r) {
 		sszBytes, err := envelope.MarshalSSZ()
@@ -299,7 +300,7 @@ func (s *Server) ExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Request
 		return
 	}
 	httputil.WriteJson(w, &structs.GetValidatorExecutionPayloadEnvelopeResponse{
-		Version: version.String(version.Gloas),
+		Version: v,
 		Data:    jsonEnvelope,
 	})
 }

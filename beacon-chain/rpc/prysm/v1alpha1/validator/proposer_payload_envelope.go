@@ -45,6 +45,7 @@ func (vs *Server) storeExecutionPayloadEnvelope(
 	envelope := &ethpb.ExecutionPayloadEnvelope{
 		Payload:               payload,
 		ExecutionRequests:     local.ExecutionRequestsGloas,
+		ExecutionRequestsHeze: local.ExecutionRequestsHeze,
 		BuilderIndex:          params.BeaconConfig().BuilderIndexSelfBuild,
 		BeaconBlockRoot:       blockRoot[:],
 		ParentBeaconBlockRoot: parentRoot[:],
@@ -384,6 +385,9 @@ func (vs *Server) setParentExecutionRequests(ctx context.Context, sBlk interface
 	signedEnvelope, err := vs.BeaconDB.ExecutionPayloadEnvelope(ctx, parentRoot)
 	if err != nil {
 		return errors.Wrap(err, "could not get parent execution payload envelope")
+	}
+	if reqs := signedEnvelope.Message.ExecutionRequestsHeze; reqs != nil {
+		return sBlk.SetParentExecutionRequestsHeze(reqs)
 	}
 	return sBlk.SetParentExecutionRequests(signedEnvelope.Message.ExecutionRequests)
 }

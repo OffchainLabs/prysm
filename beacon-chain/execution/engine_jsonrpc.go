@@ -279,6 +279,9 @@ func (s *Service) ForkchoiceUpdated(
 
 func getPayloadMethodAndMessage(slot primitives.Slot) (string, proto.Message) {
 	epoch := slots.ToEpoch(slot)
+	if epoch >= params.BeaconConfig().HezeForkEpoch {
+		return GetPayloadMethodV6, &pb.ExecutionBundleHeze{}
+	}
 	if epoch >= params.BeaconConfig().GloasForkEpoch {
 		return GetPayloadMethodV6, &pb.ExecutionBundleGloas{}
 	}

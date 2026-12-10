@@ -165,6 +165,16 @@ func TestEnvelopeVerifier_VerifyExecutionRequestsLimits(t *testing.T) {
 		})
 	}
 
+	t.Run("heze requests before heze", func(t *testing.T) {
+		env := testSignedExecutionPayloadEnvelope(t, 1, 1, root, blockHash)
+		env.Message.ExecutionRequests = nil
+		env.Message.ExecutionRequestsHeze = &enginev1.ExecutionRequestsHeze{}
+		wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+		require.NoError(t, err)
+		v := &EnvelopeVerifier{results: newResults(RequireExecutionRequestsLimitsValid), e: wrapped}
+		require.ErrorIs(t, v.VerifyExecutionRequestsLimits(), ErrEnvelopeRequestsFork)
+	})
+
 	// SSZ decoding enforces the request list limits on untrusted input, so an
 	// oversized envelope never reaches the verifier. The cases above cover the
 	// post-decode check for envelopes assembled in process.
