@@ -128,6 +128,7 @@ func New(beaconDB db.NoHeadAccessDatabase, fc forkchoice.ForkChoicer, opts ...Op
 	fc.Lock()
 	defer fc.Unlock()
 	fc.SetBalancesByRooter(s.ActiveNonSlashedBalancesByRoot)
+	fc.SetVoterBalancesByRooter(s.VoterBalancesByRoot)
 	return s
 }
 

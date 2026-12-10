@@ -4,6 +4,7 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -16,6 +17,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
 
@@ -119,6 +121,64 @@ func (s *State) ActiveNonSlashedBalancesByRoot(ctx context.Context, blockRoot [3
 		}
 	}
 	return balances, nil
+}
+
+// Spec: get_fork_choice_indices
+func (s *State) VoterBalancesByRoot(ctx context.Context, blockRoot [32]byte, justified, current primitives.Epoch) ([]uint64, uint64, error) {
+	st, err := s.StateByRootNoCopy(ctx, blockRoot)
+	if err != nil {
+		return nil, 0, err
+	}
+	if st == nil || st.IsNil() {
+		return nil, 0, errNilState
+	}
+	start, err := slots.EpochStart(justified)
+	if err != nil {
+		return nil, 0, err
+	}
+	// The justified block can be from an earlier epoch, and only the checkpoint state holds the next epoch's set.
+	if st.Slot() < start {
+		st, err = ReplayProcessSlots(ctx, st.Copy(), start)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	epoch := coretime.CurrentEpoch(st)
+	set, err := st.AttestingSet(epoch)
+	if err != nil {
+		return nil, 0, err
+	}
+	next, err := st.AttestingSet(epoch + 1)
+	if err != nil {
+		return nil, 0, err
+	}
+	nextIndices := slices.Concat(next.Core, next.Orbit)
+	voters := set.Core
+	if epoch+1 >= current {
+		voters = slices.Concat(set.Core, set.Orbit, nextIndices)
+	}
+	balances := make([]uint64, st.NumValidators())
+	for _, idx := range voters {
+		val, err := st.ValidatorAtIndexReadOnly(idx)
+		if err != nil {
+			return nil, 0, err
+		}
+		if !val.Slashed() {
+			balances[idx] = val.EffectiveBalance()
+		}
+	}
+	// Spec: calculate_committee_fraction, a share of the next epoch's attesting set.
+	var total uint64
+	for _, idx := range nextIndices {
+		val, err := st.ValidatorAtIndexReadOnly(idx)
+		if err != nil {
+			return nil, 0, err
+		}
+		if !val.Slashed() {
+			total += val.EffectiveBalance()
+		}
+	}
+	return balances, total / uint64(params.BeaconConfig().SlotsPerEpoch), nil
 }
 
 // StateByRootInitialSync retrieves the state from the DB for the initial syncing phase.

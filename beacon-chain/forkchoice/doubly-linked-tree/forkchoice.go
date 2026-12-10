@@ -794,6 +794,9 @@ func (f *ForkChoice) PayloadWeights(root [32]byte) (emptyWeight, fullWeight uint
 
 // updateJustifiedBalances updates the validators balances on the justified checkpoint pointed by root.
 func (f *ForkChoice) updateJustifiedBalances(ctx context.Context, root [32]byte) error {
+	if f.countsVotersOnly() {
+		return f.updateVoterBalances(ctx, root)
+	}
 	balances, err := f.balancesByRoot(ctx, root)
 	if err != nil {
 		if f.store.treeRootNode == nil || f.store.treeRootNode.root == root {

@@ -17,6 +17,9 @@ import (
 // with the given block root
 type BalancesByRooter func(context.Context, [32]byte) ([]uint64, error)
 
+// The PQ voter set depends on the clock, so this handler takes the justified and current epochs.
+type VoterBalancesByRooter func(ctx context.Context, root [32]byte, justified, current primitives.Epoch) (balances []uint64, committeeWeight uint64, err error)
+
 // ForkChoicer represents the full fork choice interface composed of all the sub-interfaces.
 type ForkChoicer interface {
 	RLocker // separate interface isolates  read locking for ROForkChoice.
@@ -126,6 +129,7 @@ type Setter interface {
 	SetGenesisTime(time.Time)
 	NewSlot(context.Context, primitives.Slot) error
 	SetBalancesByRooter(BalancesByRooter)
+	SetVoterBalancesByRooter(VoterBalancesByRooter)
 	InsertSlashedIndex(context.Context, primitives.ValidatorIndex)
 	RecordBlockForEquivocation(primitives.Slot, primitives.ValidatorIndex, [32]byte)
 	SetPTCVote(root [32]byte, ptcIdx uint64, payloadPresent, blobDataAvailable bool)
