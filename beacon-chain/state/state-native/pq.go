@@ -8,6 +8,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -130,5 +131,66 @@ func (b *BeaconState) AppendValidatorPQ(val *ethpb.Validator, vrfRoot [32]byte) 
 	b.valMapHandler.Set(bytesutil.ToBytes48(val.PublicKey), valIdx)
 	b.markFieldAsDirty(types.Validators)
 	b.addDirtyIndices(types.Validators, []uint64{uint64(valIdx)})
+	return nil
+}
+
+// Spec: get_attesting_set
+func (b *BeaconState) AttestingSet(epoch primitives.Epoch) (*ethpb.AttestingSet, error) {
+	if b.version != version.PQ {
+		return nil, errNotSupported("AttestingSet", b.version)
+	}
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+	return b.attestingSetVal(epoch)
+}
+
+func (b *BeaconState) attestingSetVal(epoch primitives.Epoch) (*ethpb.AttestingSet, error) {
+	if len(b.attestingSets) != fieldparams.AttestingSetEpochs {
+		return nil, fmt.Errorf("invalid attesting sets size: got %d want %d", len(b.attestingSets), fieldparams.AttestingSetEpochs)
+	}
+	set := b.attestingSets[epoch%fieldparams.AttestingSetEpochs]
+	if set == nil || set.Epoch != epoch {
+		return nil, fmt.Errorf("state at slot %d does not hold the attesting set of epoch %d", b.slot, epoch)
+	}
+	return set.Copy(), nil
+}
+
+func (b *BeaconState) SetAttestingSet(set *ethpb.AttestingSet) error {
+	if b.version != version.PQ {
+		return errNotSupported("SetAttestingSet", b.version)
+	}
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	if len(b.attestingSets) != fieldparams.AttestingSetEpochs {
+		return fmt.Errorf("invalid attesting sets size: got %d want %d", len(b.attestingSets), fieldparams.AttestingSetEpochs)
+	}
+	b.sharedFieldReferences[types.AttestingSets].MinusRef()
+	b.sharedFieldReferences[types.AttestingSets] = stateutil.NewRef(1)
+
+	sets := slices.Clone(b.attestingSets)
+	sets[set.Epoch%fieldparams.AttestingSetEpochs] = set.Copy()
+	b.attestingSets = sets
+	b.markFieldAsDirty(types.AttestingSets)
+	return nil
+}
+
+func (b *BeaconState) CoreEntryBalance() (primitives.Gwei, error) {
+	if b.version != version.PQ {
+		return 0, errNotSupported("CoreEntryBalance", b.version)
+	}
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+	return b.coreEntryBalance, nil
+}
+
+func (b *BeaconState) SetCoreEntryBalance(balance primitives.Gwei) error {
+	if b.version != version.PQ {
+		return errNotSupported("SetCoreEntryBalance", b.version)
+	}
+	b.lock.Lock()
+	defer b.lock.Unlock()
+	b.coreEntryBalance = balance
+	b.markFieldAsDirty(types.CoreEntryBalance)
 	return nil
 }

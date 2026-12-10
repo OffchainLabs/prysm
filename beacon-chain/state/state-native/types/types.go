@@ -142,6 +142,10 @@ func (f FieldIndex) String() string {
 		return "builderPreregistrations"
 	case AggregationCommitteeWindow:
 		return "aggregationCommitteeWindow"
+	case AttestingSets:
+		return "attestingSets"
+	case CoreEntryBalance:
+		return "coreEntryBalance"
 	default:
 		return fmt.Sprintf("unknown field index number: %d", f)
 	}
@@ -253,6 +257,10 @@ func (f FieldIndex) RealPosition() int {
 		return 49
 	case AggregationCommitteeWindow:
 		return 50
+	case AttestingSets:
+		return 51
+	case CoreEntryBalance:
+		return 52
 	default:
 		return -1
 	}
@@ -332,6 +340,8 @@ const (
 	ValidatorPreregistrations
 	BuilderPreregistrations
 	AggregationCommitteeWindow
+	AttestingSets
+	CoreEntryBalance
 )
 
 // Enumerator keeps track of the number of states created since the node's start.

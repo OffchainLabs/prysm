@@ -59,7 +59,8 @@ const (
 
 	// Introduced in Gloas network upgrade.
 	PTCSize                = 16 // PTCSize is the size of the payload timeliness committee.
-	MaxPayloadAttestations = 4  // MaxPayloadAttestations is the maximum number of payload attestations in a block.
+	AttestingSetEpochs     = 3
+	MaxPayloadAttestations = 4 // MaxPayloadAttestations is the maximum number of payload attestations in a block.
 
 	// Type-specific SSZ bounds, introduced in Gloas network upgrade.
 	MaxSignedAggregateAndProofSize   = 1462   // MaxSignedAggregateAndProofSize is the maximum size of a signed aggregate and proof, ~1 KiB.

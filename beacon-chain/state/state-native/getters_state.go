@@ -355,6 +355,8 @@ func (b *BeaconState) ToContainerUnsafe() any {
 			ValidatorPreregistrations:     b.validatorPreregistrations,
 			BuilderPreregistrations:       b.builderPreregistrations,
 			AggregationCommitteeWindow:    b.aggregationCommitteeWindow,
+			AttestingSets:                 b.attestingSets,
+			CoreEntryBalance:              b.coreEntryBalance,
 		}
 	case version.Heze:
 		return &ethpb.BeaconStateHeze{
@@ -750,6 +752,8 @@ func (b *BeaconState) ToContainer() any {
 			ValidatorPreregistrations:     ethpb.CopySlice(b.validatorPreregistrations),
 			BuilderPreregistrations:       ethpb.CopySlice(b.builderPreregistrations),
 			AggregationCommitteeWindow:    ethpb.CopyAggregationCommitteeWindow(b.aggregationCommitteeWindow),
+			AttestingSets:                 ethpb.CopyAttestingSets(b.attestingSets),
+			CoreEntryBalance:              b.coreEntryBalance,
 		}
 	case version.Heze:
 		return &ethpb.BeaconStateHeze{

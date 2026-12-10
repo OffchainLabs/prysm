@@ -85,6 +85,8 @@ type BeaconState struct {
 	validatorPreregistrations    []*ethpb.ValidatorPreregistration
 	builderPreregistrations      []*ethpb.BuilderPreregistration
 	aggregationCommitteeWindow   []*ethpb.AggregationCommittees
+	attestingSets                []*ethpb.AttestingSet
+	coreEntryBalance             primitives.Gwei
 
 	id                    uint64
 	lock                  sync.RWMutex

@@ -313,6 +313,7 @@ func (st *BeaconStatePQ) Copy() *BeaconStatePQ {
 	cp.ValidatorPreregistrations = CopySlice(st.ValidatorPreregistrations)
 	cp.BuilderPreregistrations = CopySlice(st.BuilderPreregistrations)
 	cp.AggregationCommitteeWindow = CopyAggregationCommitteeWindow(st.AggregationCommitteeWindow)
+	cp.AttestingSets = CopyAttestingSets(st.AttestingSets)
 	return &cp
 }
 

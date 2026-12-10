@@ -869,6 +869,8 @@ func newPQ(st *ethpb.BeaconStatePQ) (state.BeaconState, error) {
 		validatorPreregistrations:     st.ValidatorPreregistrations,
 		builderPreregistrations:       st.BuilderPreregistrations,
 		aggregationCommitteeWindow:    st.AggregationCommitteeWindow,
+		attestingSets:                 st.AttestingSets,
+		coreEntryBalance:              st.CoreEntryBalance,
 		dirtyFields:                   make(map[types.FieldIndex]bool, fieldCount),
 		dirtyIndices:                  make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves:              make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
@@ -917,6 +919,7 @@ func newPQ(st *ethpb.BeaconStatePQ) (state.BeaconState, error) {
 	b.sharedFieldReferences[types.ValidatorPreregistrations] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.BuilderPreregistrations] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.AggregationCommitteeWindow] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.AttestingSets] = stateutil.NewRef(1)
 
 	state.Count.Inc()
 	// Finalizer runs when dst is being destroyed in garbage collection.
@@ -1081,6 +1084,7 @@ func (b *BeaconState) Copy() state.BeaconState {
 		earliestExitEpoch:             b.earliestExitEpoch,
 		consolidationBalanceToConsume: b.consolidationBalanceToConsume,
 		earliestConsolidationEpoch:    b.earliestConsolidationEpoch,
+		coreEntryBalance:              b.coreEntryBalance,
 
 		// Large arrays, infrequently changed, constant size.
 		blockRootsMultiValue:       b.blockRootsMultiValue,
@@ -1095,6 +1099,7 @@ func (b *BeaconState) Copy() state.BeaconState {
 		validatorPreregistrations:  b.validatorPreregistrations,
 		builderPreregistrations:    b.builderPreregistrations,
 		aggregationCommitteeWindow: b.aggregationCommitteeWindow,
+		attestingSets:              b.attestingSets,
 
 		// Large arrays, increases over time.
 		balancesMultiValue:         b.balancesMultiValue,
@@ -1670,6 +1675,10 @@ func (b *BeaconState) rootSelector(ctx context.Context, field types.FieldIndex) 
 		return ssz.SliceRootProgressive(b.builderPreregistrations)
 	case types.AggregationCommitteeWindow:
 		return stateutil.AggregationCommitteeWindowRoot(b.aggregationCommitteeWindow)
+	case types.AttestingSets:
+		return stateutil.AttestingSetsRoot(b.attestingSets)
+	case types.CoreEntryBalance:
+		return ssz.Uint64Root(uint64(b.coreEntryBalance)), nil
 	}
 	return [32]byte{}, errors.New("invalid field index provided")
 }

@@ -201,6 +201,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	DomainBLSToExecutionChange:        bytesutil.Uint32ToBytes4(0x0A000000),
 	DomainBeaconBuilder:               bytesutil.Uint32ToBytes4(0x0B000000),
 	DomainPTCAttester:                 bytesutil.Uint32ToBytes4(0x0C000000),
+	DomainOrbit:                       bytesutil.Uint32ToBytes4(0x12000000),
 	DomainProposerPreferences:         bytesutil.Uint32ToBytes4(0x0D000000),
 	DomainBuilderRequestAuth:          bytesutil.Uint32ToBytes4(0x0B000001),
 	DomainBuilderDeposit:              bytesutil.Uint32ToBytes4(0x0E000000),
@@ -229,7 +230,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	BeaconStateElectraFieldCount:   37,
 	BeaconStateFuluFieldCount:      38,
 	BeaconStateGloasFieldCount:     46,
-	BeaconStatePQFieldCount:        47,
+	BeaconStatePQFieldCount:        49,
 	BeaconStateHezeFieldCount:      46,
 
 	// Slasher related values.
@@ -392,6 +393,9 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	UnregisteredValidatorWithdrawabilityDelay:     1 << 14,
 	AttestationSubnetCountPQ:                      1,
 	MaxAttestationSignatures:                      1024,
+	CoreSize:                                      6144,
+	MaxEffectiveBalancePQ:                         8192_000_000_000,
+	OrbitSize:                                     2048,
 	MaxAttesterSlashingSizePQ:                     2621720,
 	MaxSignedExecutionPayloadBidSizePQ:            199240,
 	MinTransactionGas:                             4096,

@@ -151,6 +151,8 @@ func init() {
 			types.ValidatorPreregistrations,
 			types.BuilderPreregistrations,
 			types.AggregationCommitteeWindow,
+			types.AttestingSets,
+			types.CoreEntryBalance,
 		}),
 		[]types.FieldIndex{
 			types.CurrentSyncCommittee,
