@@ -117,6 +117,12 @@ func warmCache(l fsLayout, cache *blobStorageSummaryCache) error {
 			return fmt.Errorf("%w: failed to populate blob data cache: %w", errCacheWarmFailed, err)
 		}
 		if err := cache.ensure(ident); err != nil {
+			// A store written before the cache rejected epoch mismatches can hold one root under two
+			// epochs. Keep the first and go on, so the roots after it are still cached.
+			if errors.Is(err, errEpochMismatch) {
+				log.WithField("path", l.sszPath(ident)).WithError(err).Warn("Skipping blob file for a root already cached under another epoch")
+				continue
+			}
 			return fmt.Errorf("%w: failed to write cache entry for %s: %w", errCacheWarmFailed, l.sszPath(ident), err)
 		}
 	}
