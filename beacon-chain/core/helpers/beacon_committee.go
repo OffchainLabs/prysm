@@ -451,11 +451,9 @@ func ShuffledIndices(ctx context.Context, s state.ReadOnlyBeaconState, epoch pri
 		return nil, errors.Wrapf(err, "could not get seed for epoch %d", epoch)
 	}
 
-	indices := make([]primitives.ValidatorIndex, 0, s.NumValidators())
-	for idx, val := range s.ValidatorsReadOnlySeq() {
-		if IsActiveValidatorUsingTrie(val, epoch) {
-			indices = append(indices, idx)
-		}
+	indices, err := activeIndices(s, epoch)
+	if err != nil {
+		return nil, err
 	}
 
 	// UnshuffleList is used as an optimized implementation for raw speed.
@@ -624,13 +622,31 @@ func PrecomputeProposerIndices(state state.ReadOnlyBeaconState, activeIndices []
 	return proposerIndices, nil
 }
 
+// Spec: get_active_validator_indices, which at PQ is the attesting set.
+func activeIndices(s state.ReadOnlyBeaconState, epoch primitives.Epoch) ([]primitives.ValidatorIndex, error) {
+	if s.Version() == version.PQ {
+		set, err := s.AttestingSet(epoch)
+		if err != nil {
+			return nil, err
+		}
+		indices := append(set.Core, set.Orbit...)
+		slices.Sort(indices)
+		return indices, nil
+	}
+	indices := make([]primitives.ValidatorIndex, 0, s.NumValidators())
+	for idx, val := range s.ValidatorsReadOnlySeq() {
+		if IsActiveValidatorUsingTrie(val, epoch) {
+			indices = append(indices, idx)
+		}
+	}
+	return indices, nil
+}
+
 func scanActiveValidatorIndices(cc *cache.CommitteeCache, s state.ReadOnlyBeaconState, epoch primitives.Epoch, seed [32]byte) ([]primitives.ValidatorIndex, error) {
 	v, err, shared := cc.Sf.Do(string(seed[:]), func() (any, error) {
-		var indices []primitives.ValidatorIndex
-		for idx, val := range s.ValidatorsReadOnlySeq() {
-			if IsActiveValidatorUsingTrie(val, epoch) {
-				indices = append(indices, idx)
-			}
+		indices, err := activeIndices(s, epoch)
+		if err != nil {
+			return nil, err
 		}
 
 		fillCommitteeCacheAsync(cc, seed, indices, epoch)

@@ -166,14 +166,11 @@ func ActiveValidatorCount(ctx context.Context, s state.ReadOnlyBeaconState, epoc
 		return uint64(len(indices)), nil
 	}
 
-	count := uint64(0)
-	for _, val := range s.ValidatorsReadOnlySeq() {
-		if IsActiveValidatorUsingTrie(val, epoch) {
-			count++
-		}
+	indices, err := activeIndices(s, epoch)
+	if err != nil {
+		return 0, err
 	}
-
-	return count, nil
+	return uint64(len(indices)), nil
 }
 
 // ActivationExitEpoch takes in epoch number and returns when

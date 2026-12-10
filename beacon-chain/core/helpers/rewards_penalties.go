@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	mathutil "github.com/OffchainLabs/prysm/v7/math"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
@@ -77,13 +78,21 @@ func TotalActiveBalance(ctx context.Context, s state.ReadOnlyBeaconState) (uint6
 
 	total := uint64(0)
 	epoch := slots.ToEpoch(s.Slot())
-	for _, val := range s.ValidatorsReadOnlySeq() {
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
+	if s.Version() == version.PQ {
+		indices, err := activeIndices(s, epoch)
+		if err != nil {
+			return 0, err
 		}
+		total = TotalBalance(s, indices)
+	} else {
+		for _, val := range s.ValidatorsReadOnlySeq() {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
 
-		if IsActiveValidatorUsingTrie(val, epoch) {
-			total += val.EffectiveBalance()
+			if IsActiveValidatorUsingTrie(val, epoch) {
+				total += val.EffectiveBalance()
+			}
 		}
 	}
 
