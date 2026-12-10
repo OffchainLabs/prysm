@@ -1,3 +1,3 @@
 ### Fixed
 
-- Compute the signing domain for a queued execution payload envelope from the envelope's slot.
+- Fixed a valid execution payload envelope being dropped at the first Gloas slot when it arrived before its block was imported.
