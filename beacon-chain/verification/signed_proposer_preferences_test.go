@@ -54,6 +54,19 @@ func TestProposerPreferencesVerifier_VerifyCurrentOrNextEpoch_UsesClockWhenState
 	require.ErrorIs(t, verifier.VerifyCurrentOrNextEpoch(), ErrProposerPreferencesSlotAlreadyPassed)
 }
 
+func TestProposerPreferencesVerifier_VerifyCurrentOrNextEpoch_Disparity(t *testing.T) {
+	cfg := params.BeaconConfig()
+	signed := &ethpb.SignedProposerPreferences{Message: &ethpb.ProposerPreferences{ProposalSlot: 3 * cfg.SlotsPerEpoch}}
+	lastSlot := 2*cfg.SlotsPerEpoch - 1
+	edge := cfg.SlotDuration() - cfg.MaximumGossipClockDisparityDuration()
+
+	verifier := &ProposerPreferencesVerifier{sharedResources: &sharedResources{clock: testClockAtSlotForProposerPreferences(t, lastSlot, edge)}, results: newResults(RequireProposerPreferencesCurrentOrNextEpoch), p: signed}
+	require.NoError(t, verifier.VerifyCurrentOrNextEpoch())
+
+	verifier = &ProposerPreferencesVerifier{sharedResources: &sharedResources{clock: testClockAtSlotForProposerPreferences(t, lastSlot, edge-time.Millisecond)}, results: newResults(RequireProposerPreferencesCurrentOrNextEpoch), p: signed}
+	require.ErrorIs(t, verifier.VerifyCurrentOrNextEpoch(), ErrProposerPreferencesNotCurrentOrNextEpoch)
+}
+
 func TestProposerPreferencesVerifier_VerifyValidProposalSlot(t *testing.T) {
 	st, _, signed := newSignedProposerPreferencesState(t, 31, 40, 3)
 
