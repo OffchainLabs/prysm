@@ -52,6 +52,11 @@ func TestValidatePayloadAttestationMessage_IncorrectTopic(t *testing.T) {
 }
 
 func TestValidatePayloadAttestationMessage_ErrorPathsWithMock(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.FuluForkEpoch = 0
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
 	tests := []struct {
 		error    error
 		verifier verification.NewPayloadAttestationMsgVerifier
@@ -127,6 +132,11 @@ func TestValidatePayloadAttestationMessage_ErrorPathsWithMock(t *testing.T) {
 }
 
 func TestValidatePayloadAttestationMessage_Accept(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.FuluForkEpoch = 0
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
 	ctx := context.Background()
 	p := p2ptest.NewTestP2P(t)
 	st, err := util.NewBeaconState()
@@ -169,6 +179,40 @@ func TestValidatePayloadAttestationMessage_Accept(t *testing.T) {
 		}})
 	require.ErrorIs(t, err, errAlreadySeenPayloadAttestation)
 	require.Equal(t, pubsub.ValidationIgnore, result)
+}
+
+func TestValidatePayloadAttestationMessage_PreGloasSlotRejected(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.FuluForkEpoch = 0
+	cfg.GloasForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+	ctx := context.Background()
+	p := p2ptest.NewTestP2P(t)
+	st, err := util.NewBeaconState()
+	require.NoError(t, err)
+	chainService := &mock.ChainService{Genesis: time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0), State: st}
+	s := &Service{
+		payloadAttestationCache: &cache.PayloadAttestationCache{},
+		cfg:                     &config{chain: chainService, p2p: p, initialSync: &mockSync.Sync{}, clock: startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot)}}
+	s.newPayloadAttestationVerifier = func(pa payloadattestation.ROMessage, reqs []verification.Requirement) verification.PayloadAttestationMsgVerifier {
+		return &verification.MockPayloadAttestation{ErrIncorrectPayloadAttSlot: errors.New("incorrect slot")}
+	}
+
+	msg := newPayloadAttestationMessage()
+	buf := new(bytes.Buffer)
+	_, err = p.Encoding().EncodeGossip(buf, msg)
+	require.NoError(t, err)
+	topic := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.PayloadAttestationMessage]()]
+	topic = s.addDigestToTopic(topic, s.currentForkDigest())
+
+	result, err := s.validatePayloadAttestation(ctx, "", &pubsub.Message{
+		Message: &pb.Message{
+			Data:  buf.Bytes(),
+			Topic: &topic,
+		}})
+	require.ErrorContains(t, "before the Gloas fork", err)
+	require.Equal(t, pubsub.ValidationReject, result)
 }
 
 func newPayloadAttestationMessage() *ethpb.PayloadAttestationMessage {
