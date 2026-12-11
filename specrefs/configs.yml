@@ -435,13 +435,6 @@
     INACTIVITY_SCORE_RECOVERY_RATE: Uint64 = 16
     </spec>
 
-- name: INCLUSION_LIST_DUE_BPS#heze
-  sources: []
-  spec: |
-    <spec config_var="INCLUSION_LIST_DUE_BPS" fork="heze" hash="6418ed66">
-    INCLUSION_LIST_DUE_BPS: Uint64 = 7500
-    </spec>
-
 - name: MAXIMUM_GOSSIP_CLOCK_DISPARITY#phase0
   sources:
     - file: config/params/config.go
@@ -527,13 +520,6 @@
   spec: |
     <spec config_var="MAX_REQUEST_BLOCKS_DENEB" fork="deneb" hash="0a5779c5">
     MAX_REQUEST_BLOCKS_DENEB: Uint64 = 128
-    </spec>
-
-- name: MAX_REQUEST_INCLUSION_LIST#heze
-  sources: []
-  spec: |
-    <spec config_var="MAX_REQUEST_INCLUSION_LIST" fork="heze" hash="b64ddfd1">
-    MAX_REQUEST_INCLUSION_LIST: Uint64 = 16
     </spec>
 
 - name: MAX_REQUEST_PAYLOADS#gloas
@@ -633,13 +619,6 @@
   spec: |
     <spec config_var="MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA" fork="electra" hash="201809f8">
     MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA: Gwei = 128000000000
-    </spec>
-
-- name: MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS#heze
-  sources: []
-  spec: |
-    <spec config_var="MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS" fork="heze" hash="4bab088f">
-    MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS: Slot = 1
     </spec>
 
 - name: MIN_TRANSACTION_GAS#gloas
