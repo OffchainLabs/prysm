@@ -69,6 +69,10 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 		return pubsub.ValidationIgnore, err
 	}
 
+	// [REJECT] block passes validation.
+	if err := v.VerifyBlockRootValid(s.hasBadBlock); err != nil {
+		return pubsub.ValidationReject, err
+	}
 	// [IGNORE] The envelope's block root envelope.block_root has been seen (via gossip or non-gossip sources)
 	// (a client MAY queue payload for processing once the block is retrieved).
 	if err := v.VerifyBlockRootSeen(func(root [32]byte) bool { return s.cfg.chain.HasBlock(ctx, root) }); err != nil {
@@ -87,10 +91,6 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	// i.e. validate that envelope.slot >= compute_start_slot_at_epoch(store.finalized_checkpoint.epoch).
 	if err := v.VerifySlotAboveFinalized(finalized.Epoch); err != nil {
 		return pubsub.ValidationIgnore, err
-	}
-	// [REJECT] block passes validation.
-	if err := v.VerifyBlockRootValid(s.hasBadBlock); err != nil {
-		return pubsub.ValidationReject, err
 	}
 
 	// Let block be the block with envelope.beacon_block_root.
