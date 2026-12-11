@@ -31,6 +31,7 @@ func (s *Service) IsBidCompatibleWithHead(bid interfaces.ROExecutionPayloadBid) 
 	headRoot := s.head.root
 	headBlock := s.head.block.Block()
 	headState := s.head.state
+	headFull := s.head.full
 	s.headLock.RUnlock()
 
 	headBid, err := headBlock.Body().ExecutionPayloadBid()
@@ -48,6 +49,10 @@ func (s *Service) IsBidCompatibleWithHead(bid interfaces.ROExecutionPayloadBid) 
 		return false
 	}
 	buildsOnHeadPayload := bid.ParentBlockHash() == headBid.BlockHash()
+	// A block on a head without its payload extends the parent payload.
+	if !headFull {
+		return buildsOnParentPayload
+	}
 	if buildFull, _ := s.shouldBuildOnFull(headState, headRoot, bid.Slot()); buildFull {
 		return buildsOnHeadPayload
 	}
