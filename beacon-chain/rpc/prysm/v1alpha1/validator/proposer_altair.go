@@ -106,11 +106,12 @@ func (vs *Server) getSyncAggregate(ctx context.Context, slot primitives.Slot, ro
 		syncBits = append(syncBits, b...)
 	}
 	syncSig := bls.AggregateSignatures(sigsHolder)
-	var syncSigBytes [96]byte
-	if syncSig == nil {
-		syncSigBytes = common.InfiniteSignature // Infinity signature if itself is nil.
-	} else {
+	syncSigBytes := common.InfiniteSignature
+	if syncSig != nil {
 		syncSigBytes = bytesutil.ToBytes96(syncSig.Marshal())
+	}
+	if syncSigBytes == common.InfiniteSignature {
+		syncBits = make([]byte, len(syncBits))
 	}
 
 	return &ethpb.SyncAggregate{

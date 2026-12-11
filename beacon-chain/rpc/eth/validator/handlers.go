@@ -27,6 +27,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	validator2 "github.com/OffchainLabs/prysm/v7/consensus-types/validator"
 	mvslice "github.com/OffchainLabs/prysm/v7/container/multi-value-slice"
+	blscommon "github.com/OffchainLabs/prysm/v7/crypto/bls/common"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/encoding/ssz"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
@@ -171,6 +172,7 @@ func (s *Server) aggregatedAttestation(w http.ResponseWriter, slot primitives.Sl
 		}
 	}
 
+	match = slices.DeleteFunc(match, hasInfiniteSignature)
 	if len(match) > 0 {
 		// If there are multiple matching aggregated attestations,
 		// then we return the one with the most aggregation bits.
@@ -182,6 +184,7 @@ func (s *Server) aggregatedAttestation(w http.ResponseWriter, slot primitives.Sl
 
 	// No match was found and the new pool doesn't store aggregated and unaggregated attestations separately.
 	if features.Get().EnableExperimentalAttestationPool {
+		httputil.HandleError(w, "No matching attestations found", http.StatusNotFound)
 		return nil
 	}
 
@@ -200,10 +203,19 @@ func (s *Server) aggregatedAttestation(w http.ResponseWriter, slot primitives.Sl
 		httputil.HandleError(w, "Could not aggregate unaggregated attestations: "+err.Error(), http.StatusInternalServerError)
 		return nil
 	}
+	agg = slices.DeleteFunc(agg, hasInfiniteSignature)
+	if len(agg) == 0 {
+		httputil.HandleError(w, "Aggregate signature is the point at infinity", http.StatusNotFound)
+		return nil
+	}
 
 	// Aggregating unaggregated attestations will in theory always return just one aggregate,
 	// so we can take the first one and be done with it.
 	return agg[0]
+}
+
+func hasInfiniteSignature(att ethpbalpha.Att) bool {
+	return bytes.Equal(att.GetSignature(), blscommon.InfiniteSignature[:])
 }
 
 func matchingAtts(atts []ethpbalpha.Att, slot primitives.Slot, attDataRoot []byte, index primitives.CommitteeIndex) ([]ethpbalpha.Att, error) {
