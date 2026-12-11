@@ -28,6 +28,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/attestation"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
@@ -1163,5 +1164,57 @@ func TestValidateAggregateAndProof_UnknownBlockKnownTarget(t *testing.T) {
 				t.Fatal("block was not requested from the sender")
 			}
 		})
+	}
+}
+
+func TestValidateAggregateAndProof_NotOneCommitteeBit(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	params.SetGenesisFork(t, params.BeaconConfig().Copy(), version.Electra)
+
+	p := p2ptest.NewTestP2P(t)
+	chain := &mock.ChainService{Genesis: time.Now()}
+	r := &Service{
+		cfg: &config{
+			p2p:         p,
+			initialSync: &mockSync.Sync{IsSyncing: false},
+			chain:       chain,
+			clock:       startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
+		},
+	}
+	r.initCaches()
+	// Without the committee bits check, a seen aggregator makes the validator return IGNORE.
+	require.Equal(t, true, r.setAggregatorIndexEpochSeen(0, 0))
+	topic := r.addDigestToTopic(p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.SignedAggregateAttestationAndProof]()], r.currentForkDigest())
+
+	for _, committees := range [][]uint64{{}, {0, 1}} {
+		committeeBits := primitives.NewAttestationCommitteeBits()
+		for _, c := range committees {
+			committeeBits.SetBitAt(c, true)
+		}
+		signed := &ethpb.SignedAggregateAttestationAndProofElectra{
+			Message: &ethpb.AggregateAttestationAndProofElectra{
+				Aggregate: &ethpb.AttestationElectra{
+					Data: &ethpb.AttestationData{
+						Slot:            1,
+						BeaconBlockRoot: make([]byte, fieldparams.RootLength),
+						Source:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength)},
+						Target:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength)},
+					},
+					AggregationBits: bitfield.NewBitlist(2),
+					CommitteeBits:   committeeBits,
+					Signature:       make([]byte, fieldparams.BLSSignatureLength),
+				},
+				SelectionProof: make([]byte, fieldparams.BLSSignatureLength),
+			},
+			Signature: make([]byte, fieldparams.BLSSignatureLength),
+		}
+		buf := new(bytes.Buffer)
+		_, err := p.Encoding().EncodeGossip(buf, signed)
+		require.NoError(t, err)
+		msg := &pubsub.Message{Message: &pubsubpb.Message{Data: buf.Bytes(), Topic: &topic}}
+
+		res, err := r.validateAggregateAndProof(t.Context(), "", msg)
+		require.ErrorContains(t, fmt.Sprintf("aggregate has %d committee bits set", len(committees)), err)
+		require.Equal(t, pubsub.ValidationReject, res)
 	}
 }

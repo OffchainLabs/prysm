@@ -20,6 +20,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	prysmTime "github.com/OffchainLabs/prysm/v7/time"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
@@ -60,6 +61,9 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 	aggregate := m.AggregateAttestationAndProof().AggregateVal()
 	if err := helpers.ValidateNilAttestation(aggregate); err != nil {
 		return pubsub.ValidationReject, err
+	}
+	if aggregate.Version() >= version.Electra && aggregate.CommitteeBitsVal().Count() != 1 {
+		return pubsub.ValidationReject, fmt.Errorf("aggregate has %d committee bits set, want 1", aggregate.CommitteeBitsVal().Count())
 	}
 	data := aggregate.GetData()
 	// Do not process slot 0 aggregates.
