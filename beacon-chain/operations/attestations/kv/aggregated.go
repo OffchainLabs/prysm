@@ -350,6 +350,9 @@ func (c *AttCaches) hasAggregatedAtt(att ethpb.Att) (bool, error) {
 	}
 
 	for _, cacheAtt := range cacheAtts {
+		if cacheAtt.GetAggregationBits().Len() != att.GetAggregationBits().Len() {
+			continue
+		}
 		contains, err := cacheAtt.GetAggregationBits().Contains(att.GetAggregationBits())
 		if err != nil {
 			return false, fmt.Errorf("aggregation bits contains: %w", err)
@@ -379,6 +382,9 @@ func (c *AttCaches) hasBlockAtt(att ethpb.Att) (bool, error) {
 	}
 
 	for _, cacheAtt := range cacheAtts {
+		if cacheAtt.GetAggregationBits().Len() != att.GetAggregationBits().Len() {
+			continue
+		}
 		contains, err := cacheAtt.GetAggregationBits().Contains(att.GetAggregationBits())
 		if err != nil {
 			return false, fmt.Errorf("aggregation bits contains: %w", err)
@@ -408,6 +414,9 @@ func (c *AttCaches) hasSeenAggregatedAtt(att ethpb.Att) (bool, error) {
 	}
 
 	for _, cacheAtt := range cacheAtts {
+		if cacheAtt.GetAggregationBits().Len() != att.GetAggregationBits().Len() {
+			continue
+		}
 		contains, err := cacheAtt.GetAggregationBits().Contains(att.GetAggregationBits())
 		if err != nil {
 			return false, fmt.Errorf("aggregation bits contains: %w", err)

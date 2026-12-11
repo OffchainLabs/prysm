@@ -10,6 +10,7 @@ import (
 
 	"github.com/OffchainLabs/go-bitfield"
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	lruwrpr "github.com/OffchainLabs/prysm/v7/cache/lru"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -500,6 +502,126 @@ func TestValidateAggregateAndProof_CanValidate(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, pubsub.ValidationAccept, res, "Validated status is false")
 	assert.NotNil(t, msg.ValidatorData, "Did not set validator data")
+}
+
+func TestValidateAggregateAndProof_RejectWrongLengthAfterSeen(t *testing.T) {
+	tests := []struct {
+		name         string
+		experimental bool
+		seed         func(t *testing.T, r *Service, att *ethpb.Attestation)
+	}{
+		{
+			name: "aggregated pool",
+			seed: func(t *testing.T, r *Service, att *ethpb.Attestation) {
+				require.NoError(t, r.cfg.attPool.SaveAggregatedAttestation(att))
+			},
+		},
+		{
+			name: "block pool",
+			seed: func(t *testing.T, r *Service, att *ethpb.Attestation) {
+				require.NoError(t, r.cfg.attPool.SaveBlockAttestation(att))
+			},
+		},
+		{
+			name: "seen aggregated pool",
+			seed: func(t *testing.T, r *Service, att *ethpb.Attestation) {
+				require.NoError(t, r.cfg.attPool.SaveAggregatedAttestation(att))
+				require.NoError(t, r.cfg.attPool.DeleteAggregatedAttestation(att))
+			},
+		},
+		{
+			name:         "experimental pool",
+			experimental: true,
+			seed: func(t *testing.T, r *Service, att *ethpb.Attestation) {
+				require.NoError(t, r.cfg.attestationCache.Add(att))
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetCfg := features.InitWithReset(&features.Flags{EnableExperimentalAttestationPool: tt.experimental})
+			defer resetCfg()
+
+			db := dbtest.SetupDB(t)
+			p := p2ptest.NewTestP2P(t)
+			beaconState, _ := util.DeterministicGenesisState(t, 256)
+
+			b := util.NewBeaconBlock()
+			util.SaveBlock(t, t.Context(), db, b)
+			root, err := b.Block.HashTreeRoot()
+			require.NoError(t, err)
+			s, err := util.NewBeaconState()
+			require.NoError(t, err)
+			require.NoError(t, db.SaveState(t.Context(), s, root))
+
+			data := &ethpb.AttestationData{
+				Slot:            1,
+				BeaconBlockRoot: root[:],
+				Source:          &ethpb.Checkpoint{Epoch: 0, Root: bytesutil.PadTo([]byte("hello-world"), 32)},
+				Target:          &ethpb.Checkpoint{Epoch: 0, Root: root[:]},
+			}
+			committee, err := helpers.BeaconCommitteeFromState(t.Context(), beaconState, data.Slot, data.CommitteeIndex)
+			require.NoError(t, err)
+
+			seenBits := bitfield.NewBitlist(uint64(len(committee)))
+			seenBits.SetBitAt(0, true)
+			seenBits.SetBitAt(1, true)
+			seen := &ethpb.Attestation{
+				Data:            data,
+				AggregationBits: seenBits,
+				Signature:       make([]byte, fieldparams.BLSSignatureLength),
+			}
+
+			wrongBits := bitfield.NewBitlist(uint64(len(committee) + 5))
+			wrongBits.SetBitAt(0, true)
+			signedAggregateAndProof := &ethpb.SignedAggregateAttestationAndProof{
+				Message: &ethpb.AggregateAttestationAndProof{
+					Aggregate: &ethpb.Attestation{
+						Data:            data,
+						AggregationBits: wrongBits,
+						Signature:       make([]byte, fieldparams.BLSSignatureLength),
+					},
+					SelectionProof:  make([]byte, fieldparams.BLSSignatureLength),
+					AggregatorIndex: committee[1],
+				},
+				Signature: make([]byte, fieldparams.BLSSignatureLength),
+			}
+
+			chain := &mock.ChainService{
+				Genesis:             time.Now().Add(-oneEpoch()),
+				DB:                  db,
+				State:               beaconState,
+				FinalizedCheckPoint: &ethpb.Checkpoint{Epoch: 0, Root: root[:]},
+			}
+			r := &Service{
+				ctx: t.Context(),
+				cfg: &config{
+					p2p:                 p,
+					beaconDB:            db,
+					initialSync:         &mockSync.Sync{IsSyncing: false},
+					chain:               chain,
+					clock:               startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
+					attPool:             attestations.NewPool(),
+					attestationCache:    cache.NewAttestationCache(),
+					attestationNotifier: (&mock.ChainService{}).OperationNotifier(),
+				},
+				seenAggregatedAttestationCache: lruwrpr.New(10),
+			}
+			r.initCaches()
+			tt.seed(t, r, seen)
+
+			buf := new(bytes.Buffer)
+			_, err = p.Encoding().EncodeGossip(buf, signedAggregateAndProof)
+			require.NoError(t, err)
+			topic := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.SignedAggregateAttestationAndProof]()]
+			topic = r.addDigestToTopic(topic, r.currentForkDigest())
+			msg := &pubsub.Message{Message: &pubsubpb.Message{Data: buf.Bytes(), Topic: &topic}}
+
+			res, err := r.validateAggregateAndProof(t.Context(), "", msg)
+			require.ErrorContains(t, "wanted participants bitfield length", err)
+			assert.Equal(t, pubsub.ValidationReject, res)
+		})
+	}
 }
 
 func TestVerifyIndexInCommittee_SeenAggregatorEpoch(t *testing.T) {
