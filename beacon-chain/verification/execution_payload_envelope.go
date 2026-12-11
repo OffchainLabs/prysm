@@ -34,6 +34,7 @@ type ExecutionPayloadEnvelopeVerifier interface {
 	VerifyExecutionRequestsLimits() error
 	VerifyWithdrawalsLimit() error
 	VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit uint64, parentKnown bool) error
+	VerifyNoEmptyTransactions() error
 	VerifyExecutionBlockHash() error
 	VerifySignature(context.Context, state.ReadOnlyBeaconState) error
 	VerifySignatureWithPubkey(pubkey [fieldparams.BLSPubkeyLength]byte, genesisValidatorsRoot [32]byte) error
@@ -58,6 +59,7 @@ var ExecutionPayloadEnvelopeGossipRequirements = []Requirement{
 	RequireExecutionRequestsLimitsValid,
 	RequireWithdrawalsLimitValid,
 	RequireTransactionsLimitValid,
+	RequireNoEmptyTransactions,
 	RequireExecutionBlockHashValid,
 	RequireBuilderSignatureValid,
 }
@@ -76,6 +78,7 @@ var (
 	ErrIncorrectExecutionRequestsRoot = errors.New("execution requests root does not match committed bid")
 	ErrTooManyWithdrawals             = errors.New("too many withdrawals in payload")
 	ErrTooManyTransactions            = errors.New("too many transactions in payload")
+	ErrEmptyTransaction               = errors.New("empty transaction in payload")
 	ErrEnvelopeExecutionBlockHash     = errors.New("computed execution block hash does not match payload")
 )
 
@@ -271,6 +274,32 @@ func (v *EnvelopeVerifier) VerifyTransactionsLimit(bid interfaces.ROExecutionPay
 	limit := maxGasLimit / params.BeaconConfig().MinTransactionGas
 	if count > limit {
 		return fmt.Errorf("%w: %d > %d", ErrTooManyTransactions, count, limit)
+	}
+	return nil
+}
+
+// VerifyNoEmptyTransactions checks that the payload contains no empty transaction.
+func (v *EnvelopeVerifier) VerifyNoEmptyTransactions() (err error) {
+	defer v.record(RequireNoEmptyTransactions, &err)
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	if env.IsBlinded() {
+		return nil
+	}
+	payload, err := env.Execution()
+	if err != nil {
+		return errors.Wrap(err, "failed to get execution payload")
+	}
+	txs, err := payload.Transactions()
+	if err != nil {
+		return errors.Wrap(err, "failed to get transactions")
+	}
+	for i, tx := range txs {
+		if len(tx) == 0 {
+			return fmt.Errorf("%w: index %d", ErrEmptyTransaction, i)
+		}
 	}
 	return nil
 }

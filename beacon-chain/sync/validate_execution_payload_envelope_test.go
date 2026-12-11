@@ -23,6 +23,7 @@ import (
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	lruwrpr "github.com/OffchainLabs/prysm/v7/cache/lru"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
@@ -129,6 +130,12 @@ func TestValidateExecutionPayloadEnvelope_ErrorPathsWithMock(t *testing.T) {
 			wantError: true,
 		},
 		{
+			name:      "empty transaction",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errNoEmptyTransactions: errors.New("empty transaction")},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
 			name:      "execution block hash mismatch",
 			verifier:  mockExecutionPayloadEnvelopeVerifier{errExecutionBlockHash: fmt.Errorf("%w: %w", verification.ErrEnvelopeExecutionBlockHash, blockhash.ErrMismatch)},
 			result:    pubsub.ValidationReject,
@@ -160,6 +167,17 @@ func TestValidateExecutionPayloadEnvelope_ErrorPathsWithMock(t *testing.T) {
 			require.Equal(t, result, tc.result)
 		})
 	}
+}
+
+func TestValidateExecutionPayloadEnvelope_EmptyTransactionRejectedWithoutBlockHashCheck(t *testing.T) {
+	resetCfg := features.InitWithReset(&features.Flags{DisableGossipBlockHashCheck: true})
+	defer resetCfg()
+	s, msg, _, _ := setupExecutionPayloadEnvelopeService(t, 1, 1)
+	s.newExecutionPayloadEnvelopeVerifier = testNewExecutionPayloadEnvelopeVerifier(mockExecutionPayloadEnvelopeVerifier{errNoEmptyTransactions: verification.ErrEmptyTransaction})
+
+	result, err := s.validateExecutionPayloadEnvelope(t.Context(), "", msg)
+	require.ErrorIs(t, err, verification.ErrEmptyTransaction)
+	require.Equal(t, pubsub.ValidationReject, result)
 }
 
 func TestValidateExecutionPayloadEnvelope_HappyPath(t *testing.T) {
@@ -280,6 +298,7 @@ type mockExecutionPayloadEnvelopeVerifier struct {
 	errExecutionRequestsLimits error
 	errWithdrawalsLimit        error
 	errTransactionsLimit       error
+	errNoEmptyTransactions     error
 	errExecutionBlockHash      error
 	errSignature               error
 }
@@ -328,6 +347,10 @@ func (m *mockExecutionPayloadEnvelopeVerifier) VerifyWithdrawalsLimit() error {
 
 func (m *mockExecutionPayloadEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ uint64, _ bool) error {
 	return m.errTransactionsLimit
+}
+
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyNoEmptyTransactions() error {
+	return m.errNoEmptyTransactions
 }
 
 func (m *mockExecutionPayloadEnvelopeVerifier) VerifyExecutionBlockHash() error {
@@ -402,6 +425,11 @@ func (r *recordingEnvelopeVerifier) VerifyWithdrawalsLimit() error {
 
 func (r *recordingEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ uint64, _ bool) error {
 	r.recorded[verification.RequireTransactionsLimitValid] = true
+	return nil
+}
+
+func (r *recordingEnvelopeVerifier) VerifyNoEmptyTransactions() error {
+	r.recorded[verification.RequireNoEmptyTransactions] = true
 	return nil
 }
 

@@ -144,6 +144,10 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	if err := v.VerifyTransactionsLimit(bid, parentGasLimit, err == nil); err != nil {
 		return pubsub.ValidationReject, err
 	}
+	// [REJECT] The payload contains no empty transactions.
+	if err := v.VerifyNoEmptyTransactions(); err != nil {
+		return pubsub.ValidationReject, err
+	}
 
 	var pubkey [fieldparams.BLSPubkeyLength]byte
 	if env.BuilderIndex() == params.BeaconConfig().BuilderIndexSelfBuild {

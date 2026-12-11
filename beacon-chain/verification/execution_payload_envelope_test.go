@@ -504,3 +504,23 @@ func TestEnvelopeVerifier_VerifyPayloadMatchesBlock(t *testing.T) {
 		e.Payload.Timestamp++
 	}), ErrEnvelopeBlockMismatch)
 }
+
+func TestEnvelopeVerifier_VerifyNoEmptyTransactions(t *testing.T) {
+	root := bytesutil.ToBytes32(bytes.Repeat([]byte{0xAA}, 32))
+	blockHash := bytesutil.ToBytes32(bytes.Repeat([]byte{0xBB}, 32))
+	verify := func(txs [][]byte) error {
+		env := testSignedExecutionPayloadEnvelope(t, 1, 1, root, blockHash)
+		list, err := enginev1.NewProgressiveTransactionList(txs)
+		require.NoError(t, err)
+		env.Message.Payload.Transactions = list
+		wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+		require.NoError(t, err)
+		verifier := &EnvelopeVerifier{results: newResults(RequireNoEmptyTransactions), e: wrapped}
+		return verifier.VerifyNoEmptyTransactions()
+	}
+
+	require.NoError(t, verify(nil))
+	require.NoError(t, verify([][]byte{{0x01}, {0x02, 0x03}}))
+	require.ErrorIs(t, verify([][]byte{{0x01}, {}}), ErrEmptyTransaction)
+	require.ErrorIs(t, verify([][]byte{{}}), ErrEmptyTransaction)
+}
