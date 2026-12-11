@@ -3,6 +3,7 @@ package genesis
 import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/node"
 	"github.com/OffchainLabs/prysm/v7/cmd/beacon-chain/sync/checkpoint"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/genesis"
 	"github.com/OffchainLabs/prysm/v7/io/logs"
 	"github.com/pkg/errors"
@@ -52,6 +53,14 @@ func BeaconNodeOptions(c *cli.Context) ([]node.Option, error) {
 			}
 
 			node.GenesisProviders = append(node.GenesisProviders, provider)
+			return nil
+		}
+		return []node.Option{opt}, nil
+	}
+
+	if c.Bool(features.EphemeryTestnet.Name) {
+		opt := func(node *node.BeaconNode) error {
+			node.GenesisProviders = append(node.GenesisProviders, genesis.NewURLProvider(features.EphemeryGenesisURL, genesis.DownloadTimeout))
 			return nil
 		}
 		return []node.Option{opt}, nil
