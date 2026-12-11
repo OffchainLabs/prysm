@@ -14,6 +14,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/validator"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
+	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
@@ -123,26 +124,27 @@ func (s *Service) ProposerDuties(ctx context.Context, st state.ReadOnlyBeaconSta
 	return duties, nil
 }
 
-// SyncCommitteeDuties computes sync committee duties for the requested validators.
-// It also registers sync subnets for matched validators.
-// The caller is responsible for providing a state that is adequate for the requested epoch.
-func (s *Service) SyncCommitteeDuties(ctx context.Context, st state.ReadOnlyBeaconState, requestedEpoch primitives.Epoch, currentEpoch primitives.Epoch, indices []primitives.ValidatorIndex) ([]*SyncCommitteeDutyResult, *RpcError) {
+// SyncCommitteeDuties computes sync committee duties and registers sync subnets for matched validators.
+// The state must be in the requested epoch's sync committee period or the period before it.
+func (s *Service) SyncCommitteeDuties(ctx context.Context, st state.ReadOnlyBeaconState, requestedEpoch primitives.Epoch, indices []primitives.ValidatorIndex) ([]*SyncCommitteeDutyResult, *RpcError) {
 	_, span := trace.StartSpan(ctx, "coreService.SyncCommitteeDuties")
 	defer span.End()
 
-	// Determine which sync committee to use based on the requested epoch.
-	startingEpoch := min(requestedEpoch, currentEpoch)
-	currentSyncCommitteeFirstEpoch, err := slots.SyncCommitteePeriodStartEpoch(startingEpoch)
-	if err != nil {
-		return nil, &RpcError{Err: errors.Wrap(err, "could not get sync committee period start epoch"), Reason: Internal}
-	}
-	nextSyncCommitteeFirstEpoch := currentSyncCommitteeFirstEpoch + params.BeaconConfig().EpochsPerSyncCommitteePeriod
-	isCurrentCommittee := requestedEpoch < nextSyncCommitteeFirstEpoch
+	// The state holds the sync committees for its own period and the next one.
+	currentPeriod := slots.SyncCommitteePeriod(slots.ToEpoch(st.Slot()))
+	nextPeriod := currentPeriod + 1
+	requestedPeriod := slots.SyncCommitteePeriod(requestedEpoch)
 
-	syncCommitteeFunc := st.NextSyncCommittee
-	if isCurrentCommittee {
+	var syncCommitteeFunc func() (*ethpb.SyncCommittee, error)
+	switch requestedPeriod {
+	case currentPeriod:
 		syncCommitteeFunc = st.CurrentSyncCommittee
+	case nextPeriod:
+		syncCommitteeFunc = st.NextSyncCommittee
+	default:
+		return nil, &RpcError{Err: errors.Errorf("state in sync committee period %d has no committee for period %d", currentPeriod, requestedPeriod), Reason: BadRequest}
 	}
+	isCurrentCommittee := requestedPeriod == currentPeriod
 
 	sc, err := syncCommitteeFunc()
 	if err != nil {
