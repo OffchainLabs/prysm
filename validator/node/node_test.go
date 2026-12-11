@@ -588,7 +588,7 @@ func TestAuthTokenPath(t *testing.T) {
 			}
 			cliCtx := cli.NewContext(&app, set, nil)
 
-			require.Equal(t, tt.want, authTokenPath(cliCtx))
+			require.Equal(t, tt.want, flags.AuthTokenPath(cliCtx))
 		})
 	}
 }
