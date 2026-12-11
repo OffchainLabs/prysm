@@ -81,6 +81,9 @@ func (vs *Server) validateSubmittedBid(ctx context.Context, signed *ethpb.Signed
 	if err := v.VerifyCurrentOrNextSlot(); err != nil {
 		return status.Errorf(codes.InvalidArgument, "%v", err)
 	}
+	if err := v.VerifyAfterPayloadAttestationDue(); err != nil {
+		return status.Errorf(codes.FailedPrecondition, "%v", err)
+	}
 	parentRoot := bid.ParentBlockRoot()
 	st := transition.NextSlotStateReadOnly(parentRoot[:], bid.Slot())
 	if st == nil || st.Slot() != bid.Slot() {

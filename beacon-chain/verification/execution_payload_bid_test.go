@@ -2,6 +2,7 @@ package verification
 
 import (
 	"bytes"
+	"math"
 	"testing"
 	"time"
 
@@ -75,6 +76,33 @@ func TestBidVerifier_VerifyCurrentOrNextSlot(t *testing.T) {
 		b:               previousWrapped,
 	}
 	require.NoError(t, verifier.VerifyCurrentOrNextSlot())
+}
+
+func TestBidVerifier_VerifyAfterPayloadAttestationDue(t *testing.T) {
+	genesis := time.Unix(1_700_000_000, 0)
+	bidSlot := primitives.Slot(11)
+	previousSlotStart, err := slots.StartTime(genesis, bidSlot-1)
+	require.NoError(t, err)
+	cfg := params.BeaconConfig()
+	due := previousSlotStart.Add(cfg.SlotComponentDuration(cfg.PayloadAttestationDueBPS))
+
+	verifierAt := func(t *testing.T, slot primitives.Slot, now time.Time) *BidVerifier {
+		wrapped, err := blocks.WrappedROSignedExecutionPayloadBid(testSignedExecutionPayloadBid(t, slot))
+		require.NoError(t, err)
+		return &BidVerifier{
+			sharedResources: &sharedResources{clock: startup.NewClock(genesis, [32]byte{}, startup.WithNower(func() time.Time { return now }))},
+			results:         newResults(RequireBidAfterPayloadAttestationDue),
+			b:               wrapped,
+		}
+	}
+
+	require.ErrorIs(t, verifierAt(t, bidSlot, previousSlotStart).VerifyAfterPayloadAttestationDue(), ErrBidBeforePayloadAttestationDue)
+	require.ErrorIs(t, verifierAt(t, bidSlot, due.Add(-time.Millisecond)).VerifyAfterPayloadAttestationDue(), ErrBidBeforePayloadAttestationDue)
+	require.NoError(t, verifierAt(t, bidSlot, due).VerifyAfterPayloadAttestationDue())
+	require.NoError(t, verifierAt(t, bidSlot, due.Add(time.Second)).VerifyAfterPayloadAttestationDue())
+	require.ErrorIs(t, verifierAt(t, 0, genesis).VerifyAfterPayloadAttestationDue(), ErrBidBeforePayloadAttestationDue)
+	require.NotNil(t, verifierAt(t, 1<<63, due).VerifyAfterPayloadAttestationDue())
+	require.NotNil(t, verifierAt(t, math.MaxUint64, due).VerifyAfterPayloadAttestationDue())
 }
 
 func TestBidVerifier_VerifyBuilderActive(t *testing.T) {
