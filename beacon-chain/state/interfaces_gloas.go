@@ -69,6 +69,7 @@ type readOnlyGloasFields interface {
 	BuilderIndexByPubkey(pubkey [fieldparams.BLSPubkeyLength]byte) (primitives.BuilderIndex, bool)
 	IsActiveBuilder(primitives.BuilderIndex) (bool, error)
 	CanBuilderCoverBid(primitives.BuilderIndex, primitives.Gwei) (bool, error)
+	BuilderBidLimit(primitives.BuilderIndex) (uint64, error)
 	BuilderPendingBalanceToWithdraw(primitives.BuilderIndex) (uint64, error)
 	IsAttestationSameSlot(blockRoot [32]byte, slot primitives.Slot) (bool, error)
 	BuilderPendingPayment(index uint64) (*ethpb.BuilderPendingPayment, error)

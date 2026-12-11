@@ -66,13 +66,6 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 		return pubsub.ValidationIgnore, nil
 	}
 
-	// [IGNORE] this is the first signed bid seen with a valid signature from the given builder for the tuple (bid.slot, bid.parent_block_hash, bid.parent_block_root).
-	// Cache is populated only after every check below passes; a hit here implies a valid bid was already seen.
-	tupleKey := executionPayloadBidTupleKey(bid)
-	if s.hasSeenExecutionPayloadBid(tupleKey) {
-		return pubsub.ValidationIgnore, nil
-	}
-
 	// [IGNORE] bid.slot is the current slot or the next slot.
 	if err := v.VerifyCurrentOrNextSlot(); err != nil {
 		return pubsub.ValidationIgnore, err
@@ -121,6 +114,15 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 	if !s.isHighestExecutionPayloadBid(bid) {
 		return pubsub.ValidationIgnore, nil
 	}
+	// [IGNORE] the builder has not reached its bid limit for the tuple (bid.slot, bid.parent_block_hash, bid.parent_block_root).
+	bidLimit, err := st.BuilderBidLimit(bid.BuilderIndex())
+	if err != nil {
+		return pubsub.ValidationIgnore, err
+	}
+	bidKey := executionPayloadBidTupleKey(bid)
+	if s.executionPayloadBidCount(bidKey) >= bidLimit {
+		return pubsub.ValidationIgnore, nil
+	}
 	// [IGNORE] bid.value is less or equal than the builder's excess balance.
 	if err := v.VerifyBuilderCanCoverBid(st); err != nil {
 		return pubsub.ValidationIgnore, err
@@ -163,11 +165,13 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 		return pubsub.ValidationReject, err
 	}
 	// [REJECT] the bid signature is valid. Checked last, as in the spec, so a bid
-	// that fails a transient [IGNORE] check is not marked seen and can be re-validated.
+	// that fails a transient [IGNORE] check is not counted and can be re-validated.
 	if err := v.VerifySignature(st); err != nil {
 		return pubsub.ValidationReject, err
 	}
-	s.setSeenExecutionPayloadBid(bid.Slot(), tupleKey)
+	if !s.countExecutionPayloadBid(bid.Slot(), bidKey, bidLimit) {
+		return pubsub.ValidationIgnore, nil
+	}
 	msg.ValidatorData = signedBid
 	return pubsub.ValidationAccept, nil
 }
@@ -196,13 +200,24 @@ func executionPayloadBidTupleKey(bid interfaces.ROExecutionPayloadBid) string {
 	return string(append(b, parentRoot[:]...))
 }
 
-func (s *Service) hasSeenExecutionPayloadBid(key string) bool {
-	_, seen := s.seenExecutionPayloadBidCache.Get(key)
-	return seen
+func (s *Service) executionPayloadBidCount(key string) uint64 {
+	count, ok := s.executionPayloadBidCounts.Get(key)
+	if !ok {
+		return 0
+	}
+	return count.(uint64)
 }
 
-func (s *Service) setSeenExecutionPayloadBid(slot primitives.Slot, key string) {
-	s.seenExecutionPayloadBidCache.Add(slot, key, true)
+// The limit is checked again under the lock, because the early check runs without it.
+func (s *Service) countExecutionPayloadBid(slot primitives.Slot, key string, limit uint64) bool {
+	s.executionPayloadBidCountLock.Lock()
+	defer s.executionPayloadBidCountLock.Unlock()
+	count := s.executionPayloadBidCount(key)
+	if count >= limit {
+		return false
+	}
+	s.executionPayloadBidCounts.Add(slot, key, count+1)
+	return true
 }
 
 // proposerDependentRoot returns the post-Fulu spec's proposer dep root for

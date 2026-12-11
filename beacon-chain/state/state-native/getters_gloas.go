@@ -173,6 +173,37 @@ func (b *BeaconState) CanBuilderCoverBid(builderIndex primitives.BuilderIndex, b
 	return balance-minBalance >= uint64(bidAmount), nil
 }
 
+// BuilderBidLimit returns the number of bids the builder may submit for each slot and parent.
+//
+//	<spec fn="get_builder_bid_limit" fork="gloas" hash="a4aadb9b">
+//	def get_builder_bid_limit(state: BeaconState, builder_index: BuilderIndex) -> Uint64:
+//	    """
+//	    Return the number of bids the builder may submit for each slot and parent.
+//	    """
+//	    balance = state.builders[builder_index].balance
+//	    pending_withdrawals_amount = get_pending_balance_to_withdraw_for_builder(state, builder_index)
+//	    return Uint64(saturating_sub(balance, pending_withdrawals_amount) // ETH_TO_GWEI)
+//	</spec>
+func (b *BeaconState) BuilderBidLimit(builderIndex primitives.BuilderIndex) (uint64, error) {
+	if b.version < version.Gloas {
+		return 0, errNotSupported("BuilderBidLimit", b.version)
+	}
+
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+
+	builder, err := b.builderAtIndex(builderIndex)
+	if err != nil {
+		return 0, err
+	}
+	balance := uint64(builder.Balance)
+	pending := b.builderPendingBalanceToWithdraw(builderIndex)
+	if balance < pending {
+		return 0, nil
+	}
+	return (balance - pending) / params.BeaconConfig().GweiPerEth, nil
+}
+
 // builderAtIndex intentionally returns the underlying pointer without copying.
 func (b *BeaconState) builderAtIndex(builderIndex primitives.BuilderIndex) (*ethpb.Builder, error) {
 	idx := uint64(builderIndex)

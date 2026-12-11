@@ -39,11 +39,13 @@ func (c *slotAwareCache) Add(slot primitives.Slot, key string, value any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	// Values are updated in place, so index each key once.
+	if !c.cache.Contains(key) {
+		c.slotToKeys[slot] = append(c.slotToKeys[slot], key)
+	}
+
 	// Add to cache
 	c.cache.Add(key, value)
-
-	// Track slot association
-	c.slotToKeys[slot] = append(c.slotToKeys[slot], key)
 
 	c.pruneOldestSlots()
 }
