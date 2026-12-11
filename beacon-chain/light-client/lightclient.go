@@ -200,8 +200,8 @@ func NewLightClientUpdateFromBeaconState(
 
 	// if finalized_block is not None
 	if finalizedBlock != nil && !finalizedBlock.IsNil() {
-		// if finalized_block.message.slot != GENESIS_SLOT
-		if finalizedBlock.Block().Slot() != 0 {
+		// if attested_state.finalized_checkpoint.root != Bytes32()
+		if !bytes.Equal(attestedState.FinalizedCheckpoint().Root, params.BeaconConfig().ZeroHash[:]) {
 			// update.finalized_header = block_to_light_client_header(finalized_block)
 			finalizedLightClientHeader, err := BlockToLightClientHeader(ctx, attestedBlock.Version(), finalizedBlock)
 			if err != nil {
@@ -211,9 +211,9 @@ func NewLightClientUpdateFromBeaconState(
 				return nil, errors.Wrap(err, "could not set finalized header")
 			}
 		} else {
-			// assert attested_state.finalized_checkpoint.root == Bytes32()
-			if !bytes.Equal(attestedState.FinalizedCheckpoint().Root, make([]byte, 32)) {
-				return nil, fmt.Errorf("invalid finalized header root %v", attestedState.FinalizedCheckpoint().Root)
+			// assert finalized_block.message.slot == GENESIS_SLOT
+			if finalizedBlock.Block().Slot() != params.BeaconConfig().GenesisSlot {
+				return nil, fmt.Errorf("finalized block slot %d is not genesis for a zero finalized checkpoint root", finalizedBlock.Block().Slot())
 			}
 		}
 

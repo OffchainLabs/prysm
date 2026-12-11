@@ -150,6 +150,47 @@ func TestLightClientConstruction_GloasUpdates(t *testing.T) {
 	}
 }
 
+func TestLightClientConstruction_FinalizedCheckpointRoot(t *testing.T) {
+	setupConstructionConfig(t)
+	attestedSlot := primitives.Slot(7*fieldparams.SlotsPerEpoch + 1)
+	newUpdate := func(t *testing.T, finalized interfaces.ReadOnlySignedBeaconBlock, checkpoint *pb.Checkpoint) (state.BeaconState, interfaces.LightClientUpdate, error) {
+		attestedState, attestedBlock := constructionStateBlock(t, version.Gloas, attestedSlot, [32]byte{}, nil)
+		require.NoError(t, attestedState.SetFinalizedCheckpoint(checkpoint))
+		header, err := attestedBlock.Header()
+		require.NoError(t, err)
+		header.Header.StateRoot = make([]byte, 32)
+		require.NoError(t, attestedState.SetLatestBlockHeader(header.Header))
+		stateRoot, err := attestedState.HashTreeRoot(t.Context())
+		require.NoError(t, err)
+		attestedBlock.SetStateRoot(stateRoot[:])
+		attestedRoot, err := attestedBlock.Block().HashTreeRoot()
+		require.NoError(t, err)
+		signatureState, signatureBlock := constructionStateBlock(t, version.Gloas, attestedSlot+1, attestedRoot, nil)
+		update, err := NewLightClientUpdateFromBeaconState(t.Context(), signatureState, signatureBlock, attestedState, attestedBlock, finalized)
+		return attestedState, update, err
+	}
+
+	t.Run("genesis block finalized at a later epoch", func(t *testing.T) {
+		genesis := constructionBlock(t, version.Phase0, 0)
+		genesisRoot, err := genesis.Block().HashTreeRoot()
+		require.NoError(t, err)
+		attestedState, update, err := newUpdate(t, genesis, &pb.Checkpoint{Epoch: 2, Root: genesisRoot[:]})
+		require.NoError(t, err)
+		checkConstructionHeader(t, update.FinalizedHeader(), genesis)
+		hasFinality, err := HasFinality(update)
+		require.NoError(t, err)
+		require.Equal(t, true, hasFinality)
+		p := update.Proto().(*pb.LightClientUpdateGloas)
+		require.Equal(t, true, trie.VerifyMerkleProof(p.AttestedHeader.Beacon.StateRoot, attestedState.FinalizedCheckpoint().Root, 735, p.FinalityBranch))
+	})
+
+	t.Run("zero root with a non-genesis finalized block", func(t *testing.T) {
+		finalized := constructionBlock(t, version.Fulu, primitives.Slot(6*fieldparams.SlotsPerEpoch))
+		_, _, err := newUpdate(t, finalized, &pb.Checkpoint{Root: make([]byte, 32)})
+		require.ErrorContains(t, "is not genesis", err)
+	})
+}
+
 func TestLightClientConstruction_GloasBoundaries(t *testing.T) {
 	setupConstructionConfig(t)
 	t.Run("signature crosses fork", func(t *testing.T) {
