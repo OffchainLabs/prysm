@@ -4,7 +4,6 @@ package validator
 
 import (
 	"bytes"
-	"math/big"
 	"math/rand"
 	"sort"
 	"strconv"
@@ -1106,16 +1105,6 @@ func Test_filterCurrentEpochAttestationByForkchoice(t *testing.T) {
 	require.Equal(t, false, got)
 }
 
-func negateSecretKey(t *testing.T, sk bls.SecretKey) bls.SecretKey {
-	t.Helper()
-	order, ok := new(big.Int).SetString("73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001", 16)
-	require.Equal(t, true, ok)
-	neg := new(big.Int).Sub(order, new(big.Int).SetBytes(sk.Marshal()))
-	negKey, err := bls.SecretKeyFromBytes(neg.FillBytes(make([]byte, 32)))
-	require.NoError(t, err)
-	return negKey
-}
-
 func TestPackAttestations_DropsZeroSumAggregate(t *testing.T) {
 	ctx := t.Context()
 
@@ -1133,7 +1122,7 @@ func TestPackAttestations_DropsZeroSumAggregate(t *testing.T) {
 	require.Equal(t, true, len(committee) >= 3)
 
 	honestIdx, attackerIdx, negatedIdx := committee[0], committee[1], committee[2]
-	negKey := negateSecretKey(t, keys[attackerIdx])
+	negKey := util.NegateSecretKey(t, keys[attackerIdx])
 	val, err := st.ValidatorAtIndex(negatedIdx)
 	require.NoError(t, err)
 	val.PublicKey = negKey.PublicKey().Marshal()

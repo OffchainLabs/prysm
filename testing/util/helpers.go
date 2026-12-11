@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"math/big"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -176,4 +177,14 @@ func HackForksMaxuint(t *testing.T, forksVersion []int) func() {
 	return func() {
 		require.NoError(t, undo())
 	}
+}
+
+func NegateSecretKey(t *testing.T, sk bls.SecretKey) bls.SecretKey {
+	t.Helper()
+	order, ok := new(big.Int).SetString("73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001", 16)
+	require.Equal(t, true, ok)
+	neg := new(big.Int).Sub(order, new(big.Int).SetBytes(sk.Marshal()))
+	negKey, err := bls.SecretKeyFromBytes(neg.FillBytes(make([]byte, 32)))
+	require.NoError(t, err)
+	return negKey
 }

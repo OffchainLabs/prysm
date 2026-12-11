@@ -25,6 +25,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/validator"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -462,6 +463,9 @@ func (s *Service) AggregatedSigAndAggregationBits(
 			return nil, nil, errors.Wrapf(err, "could not decompress signatures")
 		}
 		aggregatedSig = bls.AggregateSignatures(uncompressedSigs).Marshal()
+	}
+	if bytes.Equal(aggregatedSig, common.InfiniteSignature[:]) {
+		return aggregatedSig, ethpb.NewSyncCommitteeAggregationBits(), nil
 	}
 	return aggregatedSig, bits, nil
 }
