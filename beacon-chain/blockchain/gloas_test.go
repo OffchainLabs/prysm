@@ -701,8 +701,18 @@ func TestIsBidCompatibleWithHead(t *testing.T) {
 	headParentHash := bytesutil.ToBytes32([]byte("compat-parent-hash"))
 	headSlot := primitives.Slot(1)
 
-	setup := func(t *testing.T) *Service {
+	setupAt := func(t *testing.T, timely bool) *Service {
 		service, _ := setupGloasService(t, &mockExecution.EngineClient{})
+		if timely {
+			// The head slot starts now, so the head is inserted before the attestation deadline.
+			genesis := time.Now().Add(-time.Duration(headSlot) * params.BeaconConfig().SlotDuration())
+			service.SetGenesisTime(genesis)
+			service.cfg.ForkChoiceStore.SetGenesisTime(genesis)
+		}
+		// The head builds on the empty variant of its parent, so the parent bid has the same parent hash.
+		parentBase, parentBlk := testGloasState(t, headSlot-1, [32]byte{}, bytesutil.ToBytes32([]byte("parent-own-hash")))
+		parentBlk.Block.Body.SignedExecutionPayloadBid.Message.ParentBlockHash = headParentHash[:]
+		insertGloasBlock(t, service, parentBase, parentBlk, headParentRoot)
 		base, blk := testGloasState(t, headSlot, headParentRoot, headBlockHash)
 		blk.Block.Body.SignedExecutionPayloadBid.Message.ParentBlockHash = headParentHash[:]
 		insertGloasBlock(t, service, base, blk, headRoot)
@@ -713,15 +723,45 @@ func TestIsBidCompatibleWithHead(t *testing.T) {
 		service.head = &head{root: headRoot, block: signed, state: st, slot: headSlot}
 		return service
 	}
+	setup := func(t *testing.T) *Service { return setupAt(t, false) }
+	insertSibling := func(t *testing.T, service *Service, proposer primitives.ValidatorIndex) {
+		base, blk := testGloasState(t, headSlot, headParentRoot, headBlockHash)
+		blk.Block.ProposerIndex = proposer
+		blk.Block.Body.Graffiti = bytesutil.PadTo([]byte("sibling"), 32)
+		insertGloasBlock(t, service, base, blk, bytesutil.ToBytes32([]byte("sibling-root")))
+	}
 
 	t.Run("no head", func(t *testing.T) {
 		service, _ := setupGloasService(t, &mockExecution.EngineClient{})
 		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headRoot, headBlockHash)))
 	})
 
-	t.Run("builds on head parent block and payload", func(t *testing.T) {
+	t.Run("builds on head parent when the head is late", func(t *testing.T) {
 		service := setup(t)
 		require.Equal(t, true, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headParentRoot, headParentHash)))
+	})
+
+	t.Run("builds on head parent for a later slot", func(t *testing.T) {
+		service := setup(t)
+		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+2, headParentRoot, headParentHash)))
+	})
+
+	t.Run("builds on head parent when the head is timely", func(t *testing.T) {
+		service := setupAt(t, true)
+		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headParentRoot, headParentHash)))
+	})
+
+	t.Run("builds on head parent when the head proposer equivocates", func(t *testing.T) {
+		service := setupAt(t, true)
+		insertSibling(t, service, 0)
+		require.Equal(t, true, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headParentRoot, headParentHash)))
+		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+2, headParentRoot, headParentHash)))
+	})
+
+	t.Run("builds on head parent with a sibling from another proposer", func(t *testing.T) {
+		service := setupAt(t, true)
+		insertSibling(t, service, 1)
+		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headParentRoot, headParentHash)))
 	})
 
 	t.Run("builds on head parent block with wrong payload", func(t *testing.T) {
