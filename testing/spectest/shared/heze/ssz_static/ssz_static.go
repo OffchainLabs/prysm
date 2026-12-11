@@ -21,10 +21,22 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 	var obj any
 
 	switch folderName {
-	// Heze types still match Gloas, so skip the types that the Heze EIPs change.
-	case "ExecutionPayloadBid", "SignedExecutionPayloadBid", "InclusionList", "SignedInclusionList",
-		"BeaconBlock", "BeaconBlockBody", "BeaconState", "SignedBeaconBlock":
-		t.Skip("Heze types match Gloas until the Heze EIPs are implemented")
+	case "AggregationBits", "Attestations", "AttesterSlashings", "AttestingIndices", "BLSToExecutionChanges",
+		"BlobKZGCommitments", "BuilderDepositRequests", "BuilderExitRequests", "CellsBitList", "ConsolidationRequests",
+		"DataColumn", "Deposits", "KZGProofs", "PayloadAttestations", "ProposerSlashings", "Transactions",
+		"VoluntaryExits", "WithdrawalRequests", "Withdrawals",
+		"BuilderPQRegistrationRequests", "ValidatorPQRegistrationRequests":
+		t.Skip("Standalone list type without a Go type")
+
+	case "BeaconBlock", "BeaconBlockBody", "BeaconState", "SignedBeaconBlock",
+		"ExecutionRequests", "ExecutionPayloadEnvelope", "SignedExecutionPayloadEnvelope",
+		"BuilderPQRegistration", "BuilderPQRegistrationRequest", "ValidatorPQRegistration", "ValidatorPQRegistrationRequest":
+		t.Skip("EIP-8483 is not implemented yet")
+
+	case "ExecutionPayloadBid":
+		obj = &ethpb.ExecutionPayloadBid{}
+	case "SignedExecutionPayloadBid":
+		obj = &ethpb.SignedExecutionPayloadBid{}
 
 	case "PayloadAttestationData":
 		obj = &ethpb.PayloadAttestationData{}
@@ -38,10 +50,6 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		obj = &ethpb.BuilderPendingPayment{}
 	case "BuilderPendingWithdrawal":
 		obj = &ethpb.BuilderPendingWithdrawal{}
-	case "ExecutionPayloadEnvelope":
-		obj = &ethpb.ExecutionPayloadEnvelope{}
-	case "SignedExecutionPayloadEnvelope":
-		obj = &ethpb.SignedExecutionPayloadEnvelope{}
 	case "ForkChoiceNode":
 		t.Skip("Not a consensus type")
 	case "IndexedPayloadAttestation", "NewPayloadRequest":
@@ -162,8 +170,6 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		obj = &enginev1.BuilderDepositRequest{}
 	case "BuilderExitRequest":
 		obj = &enginev1.BuilderExitRequest{}
-	case "ExecutionRequests":
-		obj = &enginev1.ExecutionRequestsGloas{}
 	case "DataColumnsByRootIdentifier":
 		obj = &ethpb.DataColumnsByRootIdentifier{}
 	case "MatrixEntry":
