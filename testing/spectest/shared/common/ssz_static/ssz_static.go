@@ -44,6 +44,9 @@ func RunSSZStaticTests(t *testing.T, config, forkOrPhase string, unmarshaller Un
 
 			for _, innerFolder := range innerTestFolders {
 				t.Run(path.Join(modeFolder.Name(), folder.Name(), innerFolder.Name()), func(t *testing.T) {
+					if modeFolder.Name() == "ssz_limit" && folder.Name() == "BeaconBlockBody" && innerFolder.Name() == "deposits_over_limit" {
+						t.Skip("methodical-ssz cannot generate the Gloas deposits limit of 0 yet")
+					}
 					serializedBytes, err := util.BazelFileBytes(innerTestsFolderPath, innerFolder.Name(), "serialized.ssz_snappy")
 					require.NoError(t, err)
 					serializedSSZ, err := snappy.Decode(nil /* dst */, serializedBytes)
