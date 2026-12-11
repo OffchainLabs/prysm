@@ -122,6 +122,25 @@ func TestService_BeaconBlockSubscribe_ExecutionEngineTimesOut(t *testing.T) {
 	require.Equal(t, 1, len(s.seenBlockCache.Keys()))
 }
 
+func TestService_BeaconBlockSubscribe_InvalidPayload(t *testing.T) {
+	s := &Service{
+		ctx: t.Context(),
+		cfg: &config{
+			chain: &chainMock.ChainService{
+				ReceiveBlockMockErr: errors.Wrap(blockchain.ErrInvalidPayload, "could not validate execution payload"),
+			},
+		},
+		seenBlockCache: lruwrpr.New(10),
+		badBlockCache:  lruwrpr.New(10),
+	}
+	blk := util.NewBeaconBlockBellatrix()
+	root, err := blk.Block.HashTreeRoot()
+	require.NoError(t, err)
+	require.ErrorContains(t, blockchain.ErrInvalidPayload.Error(), s.beaconBlockSubscriber(t.Context(), blk))
+	require.Equal(t, true, s.hasBadBlock(root))
+	require.Equal(t, true, s.hasInvalidPayloadBlock(root))
+}
+
 func TestService_BeaconBlockSubscribe_UndefinedEeError(t *testing.T) {
 	msg := "timeout"
 	err := errors.WithMessage(blockchain.ErrUndefinedExecutionEngineError, msg)
