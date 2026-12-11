@@ -139,7 +139,7 @@ func HydrateBeaconBlockBodyHeze(b *ethpb.BeaconBlockBodyHeze) *ethpb.BeaconBlock
 		b.PayloadAttestations = make([]*ethpb.PayloadAttestation, 0)
 	}
 	if b.ParentExecutionRequests == nil {
-		b.ParentExecutionRequests = &enginev1.ExecutionRequestsGloas{}
+		b.ParentExecutionRequests = &enginev1.ExecutionRequestsHeze{}
 	}
 	return b
 }

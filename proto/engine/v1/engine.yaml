@@ -4,6 +4,7 @@ types:
   - name: "BlobsBundleV2"
   - name: "BuilderDepositRequest"
   - name: "BuilderExitRequest"
+  - name: "BuilderPQRegistrationRequest"
   - name: "ConsolidationRequest"
   - name: "DepositRequest"
   - name: "ExecutionPayload"
@@ -37,5 +38,16 @@ types:
       Consolidations: {type: "ProgressiveList"}
       BuilderDeposits: {type: "ProgressiveList"}
       BuilderExits: {type: "ProgressiveList"}
+  - name: "ExecutionRequestsHeze"
+    progressive: {}
+    fields:
+      Deposits: {type: "ProgressiveList"}
+      Withdrawals: {type: "ProgressiveList"}
+      Consolidations: {type: "ProgressiveList"}
+      BuilderDeposits: {type: "ProgressiveList"}
+      BuilderExits: {type: "ProgressiveList"}
+      ValidatorPqRegistrations: {type: "ProgressiveList"}
+      BuilderPqRegistrations: {type: "ProgressiveList"}
+  - name: "ValidatorPQRegistrationRequest"
   - name: "Withdrawal"
   - name: "WithdrawalRequest"

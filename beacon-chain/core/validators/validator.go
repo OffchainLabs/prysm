@@ -117,6 +117,11 @@ func InitiateValidatorExit(
 	if err := s.UpdateValidatorAtIndex(idx, validator); err != nil {
 		return nil, fmt.Errorf("update validator %d: %w", idx, err)
 	}
+	if s.Version() >= version.Heze {
+		if err := s.RemoveValidatorPQRegistration(idx); err != nil {
+			return nil, fmt.Errorf("remove pq registration of validator %d: %w", idx, err)
+		}
+	}
 	return s, nil
 }
 

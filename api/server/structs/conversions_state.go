@@ -1362,6 +1362,14 @@ func BeaconStateHezeFromConsensus(st beaconState.BeaconState) (*BeaconStateHeze,
 	if err != nil {
 		return nil, fmt.Errorf("PTC window: %w", err)
 	}
+	vpq, err := st.ValidatorPQRegistrations()
+	if err != nil {
+		return nil, fmt.Errorf("validator pq registrations: %w", err)
+	}
+	bpq, err := st.BuilderPQRegistrations()
+	if err != nil {
+		return nil, fmt.Errorf("builder pq registrations: %w", err)
+	}
 
 	return &BeaconStateHeze{
 		GenesisTime:                   fmt.Sprintf("%d", st.GenesisTime().Unix()),
@@ -1406,5 +1414,7 @@ func BeaconStateHezeFromConsensus(st beaconState.BeaconState) (*BeaconStateHeze,
 		LatestBlockHash:               hexutil.Encode(lbh[:]),
 		PayloadExpectedWithdrawals:    WithdrawalsFromConsensus(pew),
 		PtcWindow:                     PTCWindowFromConsensus(ptcWindow),
+		ValidatorPQRegistrations:      ValidatorPQRegistrationsFromConsensus(vpq),
+		BuilderPQRegistrations:        BuilderPQRegistrationsFromConsensus(bpq),
 	}, nil
 }

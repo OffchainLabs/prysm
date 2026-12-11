@@ -607,6 +607,98 @@ func (c *BuilderExitRequest) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	return nil
 }
 
+func (c *BuilderPQRegistrationRequest) SizeSSZ() int {
+	size := 100
+
+	return size
+}
+
+func (c *BuilderPQRegistrationRequest) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *BuilderPQRegistrationRequest) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: SourceAddress
+	if len(c.SourceAddress) != 20 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.SourceAddress...)
+
+	// Field 1: BuilderPubkey
+	if len(c.BuilderPubkey) != 48 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.BuilderPubkey...)
+
+	// Field 2: PqData
+	if len(c.PqData) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.PqData...)
+
+	return dst, err
+}
+
+func (c *BuilderPQRegistrationRequest) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 100 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:20]   // c.SourceAddress
+	sszSlice1 := buf[20:68]  // c.BuilderPubkey
+	sszSlice2 := buf[68:100] // c.PqData
+
+	// Field 0: SourceAddress
+	c.SourceAddress = make([]byte, 0, 20)
+	c.SourceAddress = append(c.SourceAddress, sszSlice0...)
+
+	// Field 1: BuilderPubkey
+	c.BuilderPubkey = make([]byte, 0, 48)
+	c.BuilderPubkey = append(c.BuilderPubkey, sszSlice1...)
+
+	// Field 2: PqData
+	c.PqData = make([]byte, 0, 32)
+	c.PqData = append(c.PqData, sszSlice2...)
+	return err
+}
+
+func (c *BuilderPQRegistrationRequest) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *BuilderPQRegistrationRequest) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: SourceAddress
+	if len(c.SourceAddress) != 20 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.SourceAddress)
+	// Field 1: BuilderPubkey
+	if len(c.BuilderPubkey) != 48 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.BuilderPubkey)
+	// Field 2: PqData
+	if len(c.PqData) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.PqData)
+	hh.Merkleize(indx)
+	return nil
+}
+
 func (c *ConsolidationRequest) SizeSSZ() int {
 	size := 116
 
@@ -3894,6 +3986,487 @@ func (c *ExecutionRequestsGloas) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (er
 		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BuilderExits)))
 	}
 	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsExecutionRequestsGloas)
+	return nil
+}
+
+func (c *ExecutionRequestsHeze) SizeSSZ() int {
+	size := 28
+	size += len(c.Deposits) * 192
+	size += len(c.Withdrawals) * 76
+	size += len(c.Consolidations) * 116
+	size += len(c.BuilderDeposits) * 184
+	size += len(c.BuilderExits) * 68
+	size += len(c.ValidatorPqRegistrations) * 132
+	size += len(c.BuilderPqRegistrations) * 100
+	return size
+}
+
+func (c *ExecutionRequestsHeze) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *ExecutionRequestsHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 28
+
+	// Field 0: Deposits
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Deposits) * 192
+
+	// Field 1: Withdrawals
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Withdrawals) * 76
+
+	// Field 2: Consolidations
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Consolidations) * 116
+
+	// Field 3: BuilderDeposits
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.BuilderDeposits) * 184
+
+	// Field 4: BuilderExits
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.BuilderExits) * 68
+
+	// Field 5: ValidatorPqRegistrations
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.ValidatorPqRegistrations) * 132
+
+	// Field 6: BuilderPqRegistrations
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.BuilderPqRegistrations) * 100
+
+	// Field 0: Deposits
+	for _, o := range c.Deposits {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("Deposits: %w", err)
+		}
+	}
+
+	// Field 1: Withdrawals
+	for _, o := range c.Withdrawals {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("Withdrawals: %w", err)
+		}
+	}
+
+	// Field 2: Consolidations
+	for _, o := range c.Consolidations {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("Consolidations: %w", err)
+		}
+	}
+
+	// Field 3: BuilderDeposits
+	for _, o := range c.BuilderDeposits {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("BuilderDeposits: %w", err)
+		}
+	}
+
+	// Field 4: BuilderExits
+	for _, o := range c.BuilderExits {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("BuilderExits: %w", err)
+		}
+	}
+
+	// Field 5: ValidatorPqRegistrations
+	for _, o := range c.ValidatorPqRegistrations {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("ValidatorPqRegistrations: %w", err)
+		}
+	}
+
+	// Field 6: BuilderPqRegistrations
+	for _, o := range c.BuilderPqRegistrations {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("BuilderPqRegistrations: %w", err)
+		}
+	}
+	return dst, err
+}
+
+func (c *ExecutionRequestsHeze) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 28 {
+		return ssz.ErrSize
+	}
+
+	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.Deposits
+	if sszVarOffset0 != 28 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset0 > size {
+		return ssz.ErrOffset
+	}
+	sszVarOffset1 := ssz.ReadOffset(buf[4:8]) // c.Withdrawals
+	if sszVarOffset1 > size || sszVarOffset1 < sszVarOffset0 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset2 := ssz.ReadOffset(buf[8:12]) // c.Consolidations
+	if sszVarOffset2 > size || sszVarOffset2 < sszVarOffset1 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset3 := ssz.ReadOffset(buf[12:16]) // c.BuilderDeposits
+	if sszVarOffset3 > size || sszVarOffset3 < sszVarOffset2 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset4 := ssz.ReadOffset(buf[16:20]) // c.BuilderExits
+	if sszVarOffset4 > size || sszVarOffset4 < sszVarOffset3 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset5 := ssz.ReadOffset(buf[20:24]) // c.ValidatorPqRegistrations
+	if sszVarOffset5 > size || sszVarOffset5 < sszVarOffset4 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset6 := ssz.ReadOffset(buf[24:28]) // c.BuilderPqRegistrations
+	if sszVarOffset6 > size || sszVarOffset6 < sszVarOffset5 {
+		return ssz.ErrOffset
+	}
+	sszSlice0 := buf[sszVarOffset0:sszVarOffset1] // c.Deposits
+	sszSlice1 := buf[sszVarOffset1:sszVarOffset2] // c.Withdrawals
+	sszSlice2 := buf[sszVarOffset2:sszVarOffset3] // c.Consolidations
+	sszSlice3 := buf[sszVarOffset3:sszVarOffset4] // c.BuilderDeposits
+	sszSlice4 := buf[sszVarOffset4:sszVarOffset5] // c.BuilderExits
+	sszSlice5 := buf[sszVarOffset5:sszVarOffset6] // c.ValidatorPqRegistrations
+	sszSlice6 := buf[sszVarOffset6:]              // c.BuilderPqRegistrations
+
+	// Field 0: Deposits
+	{
+		if len(sszSlice0)%192 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Deposits length is %d, which is not a multiple of 192: %w", len(sszSlice0), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice0) / 192
+		c.Deposits = make([]*DepositRequest, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *DepositRequest
+			tmp = new(DepositRequest)
+			tmpSlice := sszSlice0[i*192 : (1+i)*192]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("Deposits: %w", err)
+			}
+			c.Deposits[i] = tmp
+		}
+	}
+
+	// Field 1: Withdrawals
+	{
+		if len(sszSlice1)%76 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Withdrawals length is %d, which is not a multiple of 76: %w", len(sszSlice1), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice1) / 76
+		if numElem > 16 {
+			return fmt.Errorf("ssz-max exceeded: c.Withdrawals has %d elements, ssz-max is 16: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.Withdrawals = make([]*WithdrawalRequest, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *WithdrawalRequest
+			tmp = new(WithdrawalRequest)
+			tmpSlice := sszSlice1[i*76 : (1+i)*76]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("Withdrawals: %w", err)
+			}
+			c.Withdrawals[i] = tmp
+		}
+	}
+
+	// Field 2: Consolidations
+	{
+		if len(sszSlice2)%116 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Consolidations length is %d, which is not a multiple of 116: %w", len(sszSlice2), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice2) / 116
+		if numElem > 2 {
+			return fmt.Errorf("ssz-max exceeded: c.Consolidations has %d elements, ssz-max is 2: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.Consolidations = make([]*ConsolidationRequest, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *ConsolidationRequest
+			tmp = new(ConsolidationRequest)
+			tmpSlice := sszSlice2[i*116 : (1+i)*116]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("Consolidations: %w", err)
+			}
+			c.Consolidations[i] = tmp
+		}
+	}
+
+	// Field 3: BuilderDeposits
+	{
+		if len(sszSlice3)%184 != 0 {
+			return fmt.Errorf("misaligned bytes: c.BuilderDeposits length is %d, which is not a multiple of 184: %w", len(sszSlice3), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice3) / 184
+		if numElem > 64 {
+			return fmt.Errorf("ssz-max exceeded: c.BuilderDeposits has %d elements, ssz-max is 64: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.BuilderDeposits = make([]*BuilderDepositRequest, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *BuilderDepositRequest
+			tmp = new(BuilderDepositRequest)
+			tmpSlice := sszSlice3[i*184 : (1+i)*184]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("BuilderDeposits: %w", err)
+			}
+			c.BuilderDeposits[i] = tmp
+		}
+	}
+
+	// Field 4: BuilderExits
+	{
+		if len(sszSlice4)%68 != 0 {
+			return fmt.Errorf("misaligned bytes: c.BuilderExits length is %d, which is not a multiple of 68: %w", len(sszSlice4), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice4) / 68
+		if numElem > 16 {
+			return fmt.Errorf("ssz-max exceeded: c.BuilderExits has %d elements, ssz-max is 16: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.BuilderExits = make([]*BuilderExitRequest, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *BuilderExitRequest
+			tmp = new(BuilderExitRequest)
+			tmpSlice := sszSlice4[i*68 : (1+i)*68]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("BuilderExits: %w", err)
+			}
+			c.BuilderExits[i] = tmp
+		}
+	}
+
+	// Field 5: ValidatorPqRegistrations
+	{
+		if len(sszSlice5)%132 != 0 {
+			return fmt.Errorf("misaligned bytes: c.ValidatorPqRegistrations length is %d, which is not a multiple of 132: %w", len(sszSlice5), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice5) / 132
+		if numElem > 1024 {
+			return fmt.Errorf("ssz-max exceeded: c.ValidatorPqRegistrations has %d elements, ssz-max is 1024: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.ValidatorPqRegistrations = make([]*ValidatorPQRegistrationRequest, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *ValidatorPQRegistrationRequest
+			tmp = new(ValidatorPQRegistrationRequest)
+			tmpSlice := sszSlice5[i*132 : (1+i)*132]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("ValidatorPqRegistrations: %w", err)
+			}
+			c.ValidatorPqRegistrations[i] = tmp
+		}
+	}
+
+	// Field 6: BuilderPqRegistrations
+	{
+		if len(sszSlice6)%100 != 0 {
+			return fmt.Errorf("misaligned bytes: c.BuilderPqRegistrations length is %d, which is not a multiple of 100: %w", len(sszSlice6), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice6) / 100
+		if numElem > 1024 {
+			return fmt.Errorf("ssz-max exceeded: c.BuilderPqRegistrations has %d elements, ssz-max is 1024: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.BuilderPqRegistrations = make([]*BuilderPQRegistrationRequest, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *BuilderPQRegistrationRequest
+			tmp = new(BuilderPQRegistrationRequest)
+			tmpSlice := sszSlice6[i*100 : (1+i)*100]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("BuilderPqRegistrations: %w", err)
+			}
+			c.BuilderPqRegistrations[i] = tmp
+		}
+	}
+	return err
+}
+
+func (c *ExecutionRequestsHeze) HashTreeRoot() ([32]byte, error) {
+	return c.ProgressiveHashTreeRoot()
+}
+
+func (c *ExecutionRequestsHeze) HashTreeRootWith(hh *ssz.Hasher) error {
+	return c.ProgressiveHashTreeRootWith(hh)
+}
+
+var activeFieldsExecutionRequestsHeze = []byte{0b01111111}
+
+func (c *ExecutionRequestsHeze) ProgressiveHashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.ProgressiveHashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *ExecutionRequestsHeze) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Position 0: Deposits
+	{
+		subIndx := hh.Index()
+		for _, o := range c.Deposits {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("Deposits: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.Deposits)))
+	}
+	// Position 1: Withdrawals
+	{
+		subIndx := hh.Index()
+		for _, o := range c.Withdrawals {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("Withdrawals: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.Withdrawals)))
+	}
+	// Position 2: Consolidations
+	{
+		subIndx := hh.Index()
+		for _, o := range c.Consolidations {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("Consolidations: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.Consolidations)))
+	}
+	// Position 3: BuilderDeposits
+	{
+		subIndx := hh.Index()
+		for _, o := range c.BuilderDeposits {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("BuilderDeposits: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BuilderDeposits)))
+	}
+	// Position 4: BuilderExits
+	{
+		subIndx := hh.Index()
+		for _, o := range c.BuilderExits {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("BuilderExits: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BuilderExits)))
+	}
+	// Position 5: ValidatorPqRegistrations
+	{
+		subIndx := hh.Index()
+		for _, o := range c.ValidatorPqRegistrations {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("ValidatorPqRegistrations: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.ValidatorPqRegistrations)))
+	}
+	// Position 6: BuilderPqRegistrations
+	{
+		subIndx := hh.Index()
+		for _, o := range c.BuilderPqRegistrations {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("BuilderPqRegistrations: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BuilderPqRegistrations)))
+	}
+	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsExecutionRequestsHeze)
+	return nil
+}
+
+func (c *ValidatorPQRegistrationRequest) SizeSSZ() int {
+	size := 132
+
+	return size
+}
+
+func (c *ValidatorPQRegistrationRequest) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *ValidatorPQRegistrationRequest) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: SourceAddress
+	if len(c.SourceAddress) != 20 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.SourceAddress...)
+
+	// Field 1: ValidatorPubkey
+	if len(c.ValidatorPubkey) != 48 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.ValidatorPubkey...)
+
+	// Field 2: PqData
+	if len(c.PqData) != 64 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.PqData...)
+
+	return dst, err
+}
+
+func (c *ValidatorPQRegistrationRequest) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 132 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:20]   // c.SourceAddress
+	sszSlice1 := buf[20:68]  // c.ValidatorPubkey
+	sszSlice2 := buf[68:132] // c.PqData
+
+	// Field 0: SourceAddress
+	c.SourceAddress = make([]byte, 0, 20)
+	c.SourceAddress = append(c.SourceAddress, sszSlice0...)
+
+	// Field 1: ValidatorPubkey
+	c.ValidatorPubkey = make([]byte, 0, 48)
+	c.ValidatorPubkey = append(c.ValidatorPubkey, sszSlice1...)
+
+	// Field 2: PqData
+	c.PqData = make([]byte, 0, 64)
+	c.PqData = append(c.PqData, sszSlice2...)
+	return err
+}
+
+func (c *ValidatorPQRegistrationRequest) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *ValidatorPQRegistrationRequest) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: SourceAddress
+	if len(c.SourceAddress) != 20 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.SourceAddress)
+	// Field 1: ValidatorPubkey
+	if len(c.ValidatorPubkey) != 48 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.ValidatorPubkey)
+	// Field 2: PqData
+	if len(c.PqData) != 64 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.PqData)
+	hh.Merkleize(indx)
 	return nil
 }
 

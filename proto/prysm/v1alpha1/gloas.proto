@@ -4,6 +4,7 @@ package ethereum.eth.v1alpha1;
 
 import "proto/engine/v1/execution_engine.proto";
 import "proto/engine/v1/gloas.proto";
+import "proto/engine/v1/heze.proto";
 import "proto/eth/ext/options.proto";
 import "proto/prysm/v1alpha1/attestation.proto";
 import "proto/prysm/v1alpha1/withdrawals.proto";
@@ -387,6 +388,8 @@ message ExecutionPayloadEnvelope {
                                  "consensus-types/primitives.BuilderIndex" ];
   bytes beacon_block_root = 4 [ (ethereum.eth.ext.ssz_size) = "32" ];
   bytes parent_beacon_block_root = 5 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  // Set from Heze onward in place of execution_requests.
+  ethereum.engine.v1.ExecutionRequestsHeze execution_requests_heze = 6;
 }
 
 // SignedExecutionPayloadEnvelope wraps an execution payload envelope with a
@@ -419,6 +422,8 @@ message BlindedExecutionPayloadEnvelope {
   ];
   bytes parent_block_hash = 7 [ (ethereum.eth.ext.ssz_size) = "32" ];
   bytes parent_beacon_block_root = 8 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  // Set from Heze onward in place of execution_requests.
+  ethereum.engine.v1.ExecutionRequestsHeze execution_requests_heze = 9;
 }
 
 // SignedBlindedExecutionPayloadEnvelope wraps a blinded execution payload

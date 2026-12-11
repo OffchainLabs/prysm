@@ -6,8 +6,8 @@ import (
 	stdtime "time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
-	coregloas "github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -135,7 +135,7 @@ func (s *Service) computePayloadWithdrawals(ctx context.Context, st state.Beacon
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get parent execution payload envelope")
 	}
-	if err := coregloas.ApplyParentExecutionPayload(ctx, st, envelope.Message.ExecutionRequests); err != nil {
+	if err := heze.ApplyParentEnvelope(ctx, st, envelope.Message); err != nil {
 		return nil, errors.Wrap(err, "could not apply parent execution payload")
 	}
 	result, err := st.ExpectedWithdrawalsGloas()

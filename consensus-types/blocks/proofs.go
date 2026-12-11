@@ -259,11 +259,11 @@ func computeGloasBlockBodyFieldRoots(blockBody *BeaconBlockBody, fieldRoots [][]
 	}
 	copy(fieldRoots[11], root[:])
 
-	parentExecutionRequests, err := blockBody.ParentExecutionRequests()
-	if err != nil {
-		return err
+	if blockBody.version >= version.Heze {
+		root, err = blockBody.parentExecutionRequestsHeze.HashTreeRoot()
+	} else {
+		root, err = blockBody.parentExecutionRequests.HashTreeRoot()
 	}
-	root, err = parentExecutionRequests.HashTreeRoot()
 	if err != nil {
 		return err
 	}

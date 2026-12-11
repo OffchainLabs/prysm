@@ -2,6 +2,8 @@ package eth
 
 import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // CopySignedBeaconBlockHeze copies the provided signed beacon block Heze object.
@@ -44,10 +46,31 @@ func copyBeaconBlockBodyHeze(body *BeaconBlockBodyHeze) *BeaconBlockBodyHeze {
 		BlsToExecutionChanges:     CopySlice(body.BlsToExecutionChanges),
 		SignedExecutionPayloadBid: copySignedExecutionPayloadBid(body.SignedExecutionPayloadBid),
 		PayloadAttestations:       copyPayloadAttestations(body.PayloadAttestations),
-		ParentExecutionRequests:   CopyExecutionRequestsGloas(body.ParentExecutionRequests),
+		ParentExecutionRequests:   CopyExecutionRequestsHeze(body.ParentExecutionRequests),
 	}
 	if body.SyncAggregate != nil {
 		copied.SyncAggregate = body.SyncAggregate.Copy()
 	}
 	return copied
+}
+
+func CopyExecutionRequestsHeze(e *enginev1.ExecutionRequestsHeze) *enginev1.ExecutionRequestsHeze {
+	if e == nil {
+		return nil
+	}
+	return proto.Clone(e).(*enginev1.ExecutionRequestsHeze)
+}
+
+func (r *ValidatorPQRegistration) Copy() *ValidatorPQRegistration {
+	if r == nil {
+		return nil
+	}
+	return &ValidatorPQRegistration{ValidatorIndex: r.ValidatorIndex, PqData: bytesutil.SafeCopyBytes(r.PqData)}
+}
+
+func (r *BuilderPQRegistration) Copy() *BuilderPQRegistration {
+	if r == nil {
+		return nil
+	}
+	return &BuilderPQRegistration{BuilderPubkey: bytesutil.SafeCopyBytes(r.BuilderPubkey), PqData: bytesutil.SafeCopyBytes(r.PqData)}
 }
