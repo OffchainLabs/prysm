@@ -63,9 +63,8 @@ func ValidatorSubStatus(val state.ReadOnlyValidator, balance uint64, epoch primi
 	if val.WithdrawableEpoch() <= epoch {
 		if balance != 0 {
 			return validator.WithdrawalPossible, nil
-		} else {
-			return validator.WithdrawalDone, nil
 		}
+		return validator.WithdrawalDone, nil
 	}
 
 	return 0, errors.New("invalid validator state")
