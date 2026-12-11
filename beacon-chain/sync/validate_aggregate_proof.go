@@ -106,27 +106,18 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 		return pubsub.ValidationReject, errors.New("bad block referenced in attestation data")
 	}
 
+	var seen bool
 	if features.Get().EnableExperimentalAttestationPool {
 		// It is possible that some aggregate in the pool already covers all bits
 		// of this aggregate, in which case we can ignore it.
-		isRedundant, err := s.cfg.attestationCache.AggregateIsRedundant(aggregate)
-		if err != nil {
-			tracing.AnnotateError(span, err)
-			return pubsub.ValidationIgnore, err
-		}
-		if isRedundant {
-			return pubsub.ValidationIgnore, nil
-		}
+		seen, err = s.cfg.attestationCache.AggregateIsRedundant(aggregate)
 	} else {
 		// Verify aggregate attestation has not already been seen via aggregate gossip, within a block, or through the creation locally.
-		seen, err := s.cfg.attPool.HasAggregatedAttestation(aggregate)
-		if err != nil {
-			tracing.AnnotateError(span, err)
-			return pubsub.ValidationIgnore, err
-		}
-		if seen {
-			return pubsub.ValidationIgnore, nil
-		}
+		seen, err = s.cfg.attPool.HasAggregatedAttestation(aggregate)
+	}
+	// A lookup error comes from a malformed aggregate, which the checks below reject.
+	if err == nil && seen {
+		return pubsub.ValidationIgnore, nil
 	}
 
 	// Verify the block being voted on is in the beacon chain.

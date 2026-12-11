@@ -1218,3 +1218,90 @@ func TestValidateAggregateAndProof_NotOneCommitteeBit(t *testing.T) {
 		require.Equal(t, pubsub.ValidationReject, res)
 	}
 }
+
+func TestValidateAggregateAndProof_BitsLengthDiffersFromPooled(t *testing.T) {
+	for _, experimental := range []bool{false, true} {
+		t.Run(fmt.Sprintf("experimental pool %t", experimental), func(t *testing.T) {
+			params.SetupTestConfigCleanup(t)
+			params.SetGenesisFork(t, params.BeaconConfig().Copy(), version.Electra)
+			resetCfg := features.InitWithReset(&features.Flags{EnableExperimentalAttestationPool: experimental})
+			defer resetCfg()
+
+			db := dbtest.SetupDB(t)
+			p := p2ptest.NewTestP2P(t)
+			beaconState, _ := util.DeterministicGenesisStateElectra(t, 64)
+			b := util.NewBeaconBlockElectra()
+			util.SaveBlock(t, t.Context(), db, b)
+			root, err := b.Block.HashTreeRoot()
+			require.NoError(t, err)
+			require.NoError(t, db.SaveState(t.Context(), beaconState, root))
+			committee, err := helpers.BeaconCommitteeFromState(t.Context(), beaconState, 1, 0)
+			require.NoError(t, err)
+
+			newAggregate := func(bits bitfield.Bitlist) *ethpb.AttestationElectra {
+				committeeBits := primitives.NewAttestationCommitteeBits()
+				committeeBits.SetBitAt(0, true)
+				return &ethpb.AttestationElectra{
+					Data: &ethpb.AttestationData{
+						Slot:            1,
+						BeaconBlockRoot: root[:],
+						Source:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength)},
+						Target:          &ethpb.Checkpoint{Root: root[:]},
+					},
+					AggregationBits: bits,
+					CommitteeBits:   committeeBits,
+					Signature:       make([]byte, fieldparams.BLSSignatureLength),
+				}
+			}
+			pooledBits := bitfield.NewBitlist(uint64(len(committee)))
+			for i := range committee {
+				pooledBits.SetBitAt(uint64(i), true)
+			}
+			pooled := newAggregate(pooledBits)
+			longBits := bitfield.NewBitlist(uint64(len(committee)) + 1)
+			longBits.SetBitAt(0, true)
+			signed := &ethpb.SignedAggregateAttestationAndProofElectra{
+				Message: &ethpb.AggregateAttestationAndProofElectra{
+					Aggregate:      newAggregate(longBits),
+					SelectionProof: make([]byte, fieldparams.BLSSignatureLength),
+				},
+				Signature: make([]byte, fieldparams.BLSSignatureLength),
+			}
+
+			chain := &mock.ChainService{
+				Genesis: time.Now().Add(-time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second),
+				DB:      db,
+				State:   beaconState,
+			}
+			r := &Service{
+				cfg: &config{
+					p2p:                 p,
+					beaconDB:            db,
+					initialSync:         &mockSync.Sync{IsSyncing: false},
+					attPool:             attestations.NewPool(),
+					attestationCache:    cache.NewAttestationCache(),
+					chain:               chain,
+					clock:               startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
+					attestationNotifier: (&mock.ChainService{}).OperationNotifier(),
+				},
+				blkRootToPendingAtts: make(map[[32]byte][]any),
+			}
+			r.initCaches()
+			if experimental {
+				require.NoError(t, r.cfg.attestationCache.Add(pooled))
+			} else {
+				require.NoError(t, r.cfg.attPool.SaveAggregatedAttestation(pooled))
+			}
+
+			buf := new(bytes.Buffer)
+			_, err = p.Encoding().EncodeGossip(buf, signed)
+			require.NoError(t, err)
+			topic := r.addDigestToTopic(p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.SignedAggregateAttestationAndProof]()], r.currentForkDigest())
+			msg := &pubsub.Message{Message: &pubsubpb.Message{Data: buf.Bytes(), Topic: &topic}}
+
+			res, err := r.validateAggregateAndProof(t.Context(), "", msg)
+			require.ErrorContains(t, "wanted participants bitfield length", err)
+			require.Equal(t, pubsub.ValidationReject, res)
+		})
+	}
+}
