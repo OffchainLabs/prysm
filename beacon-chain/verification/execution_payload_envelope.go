@@ -3,6 +3,7 @@ package verification
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -26,6 +27,7 @@ type ExecutionPayloadEnvelopeVerifier interface {
 	VerifyBlockRootValid(func([32]byte) bool) error
 	VerifySlotAboveFinalized(primitives.Epoch) error
 	VerifySlotMatchesBlock(primitives.Slot) error
+	VerifyPayloadMatchesBlock(block interfaces.ReadOnlyBeaconBlock, bid interfaces.ROExecutionPayloadBid, genesisTime time.Time) error
 	VerifyBuilderValid(interfaces.ROExecutionPayloadBid) error
 	VerifyPayloadHash(interfaces.ROExecutionPayloadBid) error
 	VerifyExecutionRequestsRoot(interfaces.ROExecutionPayloadBid) error
@@ -49,6 +51,7 @@ var ExecutionPayloadEnvelopeGossipRequirements = []Requirement{
 	RequireBlockRootValid,
 	RequireEnvelopeSlotAboveFinalized,
 	RequireEnvelopeSlotMatchesBlock,
+	RequirePayloadMatchesBlock,
 	RequireBuilderValid,
 	RequirePayloadHashValid,
 	RequireExecutionRequestsRootValid,
@@ -67,6 +70,7 @@ var (
 	ErrEnvelopeBlockRootInvalid       = errors.New("block root invalid")
 	ErrEnvelopeSlotBeforeFinalized    = errors.New("envelope slot is before finalized checkpoint")
 	ErrEnvelopeSlotMismatch           = errors.New("envelope slot does not match block slot")
+	ErrEnvelopeBlockMismatch          = errors.New("envelope does not match its block")
 	ErrIncorrectEnvelopeBuilder       = errors.New("builder index does not match committed header")
 	ErrIncorrectEnvelopeBlockHash     = errors.New("block hash does not match committed header")
 	ErrIncorrectExecutionRequestsRoot = errors.New("execution requests root does not match committed bid")
@@ -142,6 +146,20 @@ func (v *EnvelopeVerifier) VerifySlotMatchesBlock(blockSlot primitives.Slot) (er
 	}
 	if env.Slot() != blockSlot {
 		return fmt.Errorf("%w: envelope=%d block=%d", ErrEnvelopeSlotMismatch, env.Slot(), blockSlot)
+	}
+	return nil
+}
+
+// VerifyPayloadMatchesBlock checks the payload fields fixed by the block and its bid.
+// process_execution_payload_bid asserts bid.parent_block_hash == state.latest_block_hash, so no state is needed.
+func (v *EnvelopeVerifier) VerifyPayloadMatchesBlock(block interfaces.ReadOnlyBeaconBlock, bid interfaces.ROExecutionPayloadBid, genesisTime time.Time) (err error) {
+	defer v.record(RequirePayloadMatchesBlock, &err)
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	if err := gloas.ValidatePayloadMatchesBlock(env, block.ParentRoot(), bid, bid.ParentBlockHash(), genesisTime, block.Slot()); err != nil {
+		return fmt.Errorf("%w: %w", ErrEnvelopeBlockMismatch, err)
 	}
 	return nil
 }

@@ -93,6 +93,12 @@ func TestValidateExecutionPayloadEnvelope_ErrorPathsWithMock(t *testing.T) {
 			wantError: true,
 		},
 		{
+			name:      "payload does not match block",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errPayloadMatchesBlock: errors.New("prev randao mismatch")},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
 			name:      "builder mismatch",
 			verifier:  mockExecutionPayloadEnvelopeVerifier{errBuilderValid: errors.New("builder mismatch")},
 			result:    pubsub.ValidationReject,
@@ -268,6 +274,7 @@ type mockExecutionPayloadEnvelopeVerifier struct {
 	errBlockRootValid          error
 	errSlotAboveFinalized      error
 	errSlotMatchesBlock        error
+	errPayloadMatchesBlock     error
 	errBuilderValid            error
 	errPayloadHash             error
 	errExecutionRequestsLimits error
@@ -293,6 +300,10 @@ func (m *mockExecutionPayloadEnvelopeVerifier) VerifySlotAboveFinalized(_ primit
 
 func (m *mockExecutionPayloadEnvelopeVerifier) VerifySlotMatchesBlock(_ primitives.Slot) error {
 	return m.errSlotMatchesBlock
+}
+
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyPayloadMatchesBlock(_ interfaces.ReadOnlyBeaconBlock, _ interfaces.ROExecutionPayloadBid, _ time.Time) error {
+	return m.errPayloadMatchesBlock
 }
 
 func (m *mockExecutionPayloadEnvelopeVerifier) VerifyBuilderValid(_ interfaces.ROExecutionPayloadBid) error {
@@ -356,6 +367,11 @@ func (r *recordingEnvelopeVerifier) VerifySlotAboveFinalized(_ primitives.Epoch)
 
 func (r *recordingEnvelopeVerifier) VerifySlotMatchesBlock(_ primitives.Slot) error {
 	r.recorded[verification.RequireEnvelopeSlotMatchesBlock] = true
+	return nil
+}
+
+func (r *recordingEnvelopeVerifier) VerifyPayloadMatchesBlock(_ interfaces.ReadOnlyBeaconBlock, _ interfaces.ROExecutionPayloadBid, _ time.Time) error {
+	r.recorded[verification.RequirePayloadMatchesBlock] = true
 	return nil
 }
 

@@ -42,6 +42,7 @@ const (
 	RequireEnvelopeSlotAboveFinalized
 	RequireEnvelopeSlotMatchesBlock
 	RequireBuilderSignatureValid
+	RequirePayloadMatchesBlock
 
 	// Execution payload bid specific.
 	RequireBidCurrentOrNextSlot

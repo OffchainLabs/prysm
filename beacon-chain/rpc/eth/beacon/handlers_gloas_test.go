@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	ssz "github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/api"
@@ -59,6 +60,9 @@ func (m *mockEnvelopeVerifier) VerifySlotAboveFinalized(_ primitives.Epoch) erro
 }
 func (m *mockEnvelopeVerifier) VerifySlotMatchesBlock(_ primitives.Slot) error {
 	return m.errSlotMatchesBlock
+}
+func (*mockEnvelopeVerifier) VerifyPayloadMatchesBlock(_ interfaces.ReadOnlyBeaconBlock, _ interfaces.ROExecutionPayloadBid, _ time.Time) error {
+	return nil
 }
 func (m *mockEnvelopeVerifier) VerifyBuilderValid(_ interfaces.ROExecutionPayloadBid) error {
 	return m.errBuilderValid
