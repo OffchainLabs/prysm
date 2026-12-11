@@ -55,20 +55,7 @@ func TestValidateExecutionPayloadBidGossip_BlockHashEqualsParent(t *testing.T) {
 	require.ErrorContains(t, "bid block hash equals parent block hash", err)
 	require.Equal(t, pubsub.ValidationReject, result)
 
-	// The rejected bid must not be cached as seen.
-	require.Equal(t, false, s.hasSeenExecutionPayloadBid(executionPayloadBidTupleKey(mustBid(t, signedBid))))
-}
-
-func TestValidateExecutionPayloadBidGossip_AlreadySeenTuple(t *testing.T) {
-	ctx := context.Background()
-	s, msg, signedBid := setupExecutionPayloadBidService(t)
-	s.newExecutionPayloadBidVerifier = testNewExecutionPayloadBidVerifier(mockExecutionPayloadBidVerifier{})
-
-	key := executionPayloadBidTupleKey(mustBid(t, signedBid))
-	s.setSeenExecutionPayloadBid(signedBid.Message.Slot, key)
-	result, err := s.validateExecutionPayloadBidGossip(ctx, "", msg)
-	require.NoError(t, err)
-	require.Equal(t, pubsub.ValidationIgnore, result)
+	require.Equal(t, uint64(0), s.executionPayloadBidCount(executionPayloadBidTupleKey(mustBid(t, signedBid))))
 }
 
 func TestValidateExecutionPayloadBidGossip_SameBuilderDifferentParentAccepted(t *testing.T) {
@@ -86,26 +73,129 @@ func TestValidateExecutionPayloadBidGossip_SameBuilderDifferentParentAccepted(t 
 	result, err = s.validateExecutionPayloadBidGossip(ctx, "", msg)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationAccept, result)
+	require.Equal(t, uint64(1), s.executionPayloadBidCount(executionPayloadBidTupleKey(mustBid(t, signedBid))))
+	require.Equal(t, uint64(1), s.executionPayloadBidCount(executionPayloadBidTupleKey(mustBid(t, other))))
 }
 
-// Dedup must short-circuit before every later check; duplicates pay only the cache lookup.
-func TestValidateExecutionPayloadBidGossip_DedupShortCircuitsAllLaterChecks(t *testing.T) {
+func TestValidateExecutionPayloadBidGossip_BidLimit(t *testing.T) {
+	ctx := context.Background()
+	s, _, signedBid := setupExecutionPayloadBidService(t)
+	s.newExecutionPayloadBidVerifier = testNewExecutionPayloadBidVerifier(mockExecutionPayloadBidVerifier{})
+	key := executionPayloadBidTupleKey(mustBid(t, signedBid))
+
+	// The builder has 2 ETH, so it may send 2 bids for the slot and parent.
+	for i, want := range []pubsub.ValidationResult{pubsub.ValidationAccept, pubsub.ValidationAccept, pubsub.ValidationIgnore} {
+		bid := proto.Clone(signedBid).(*ethpb.SignedExecutionPayloadBid)
+		bid.Message.Value += primitives.Gwei(i)
+		result, err := s.validateExecutionPayloadBidGossip(ctx, "", executionPayloadBidToPubsub(t, s, s.cfg.p2p, bid))
+		require.NoError(t, err)
+		require.Equal(t, want, result)
+	}
+	require.Equal(t, uint64(2), s.executionPayloadBidCount(key))
+
+	// The limit is checked before the signature, so a past-limit bid is ignored, not rejected.
+	s.newExecutionPayloadBidVerifier = testNewExecutionPayloadBidVerifier(mockExecutionPayloadBidVerifier{errSignature: errors.New("sig")})
+	bid := proto.Clone(signedBid).(*ethpb.SignedExecutionPayloadBid)
+	bid.Message.Value += 10
+	result, err := s.validateExecutionPayloadBidGossip(ctx, "", executionPayloadBidToPubsub(t, s, s.cfg.p2p, bid))
+	require.NoError(t, err)
+	require.Equal(t, pubsub.ValidationIgnore, result)
+}
+
+func TestValidateExecutionPayloadBidGossip_BidLimitBelowOneETH(t *testing.T) {
 	ctx := context.Background()
 	s, msg, signedBid := setupExecutionPayloadBidService(t)
-	key := executionPayloadBidTupleKey(mustBid(t, signedBid))
-	s.setSeenExecutionPayloadBid(signedBid.Message.Slot, key)
-	// Every subsequent verifier method would Reject/Ignore if it ran; the cache hit must skip them all.
-	s.newExecutionPayloadBidVerifier = testNewExecutionPayloadBidVerifier(mockExecutionPayloadBidVerifier{
-		errCurrentOrNextSlot:    errors.New("slot"),
-		errBuilderActive:        errors.New("builder"),
-		errExecutionPayment:     errors.New("payment"),
-		errFeeRecipientMismatch: errors.New("fee"),
-		errSignature:            errors.New("sig"),
-	})
+	s.newExecutionPayloadBidVerifier = testNewExecutionPayloadBidVerifier(mockExecutionPayloadBidVerifier{})
+	setTestBuilderBalance(t, s, signedBid, params.BeaconConfig().GweiPerEth-1)
 
 	result, err := s.validateExecutionPayloadBidGossip(ctx, "", msg)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
+	require.Equal(t, uint64(0), s.executionPayloadBidCount(executionPayloadBidTupleKey(mustBid(t, signedBid))))
+}
+
+func TestValidateExecutionPayloadBidGossip_BidLimitExcludesPendingBalance(t *testing.T) {
+	ctx := context.Background()
+	s, _, signedBid := setupExecutionPayloadBidService(t)
+	s.newExecutionPayloadBidVerifier = testNewExecutionPayloadBidVerifier(mockExecutionPayloadBidVerifier{})
+	chain := s.cfg.chain.(*mock.ChainService)
+	st := chain.State.Copy()
+	require.NoError(t, st.AppendBuilderPendingWithdrawals([]*ethpb.BuilderPendingWithdrawal{{
+		FeeRecipient: make([]byte, 20),
+		Amount:       primitives.Gwei(params.BeaconConfig().GweiPerEth),
+		BuilderIndex: signedBid.Message.BuilderIndex,
+	}}))
+	require.NoError(t, transition.UpdateNextSlotCache(ctx, chain.Root, st))
+
+	// The builder has 2 ETH with 1 ETH pending withdrawal, so it may send 1 bid.
+	for i, want := range []pubsub.ValidationResult{pubsub.ValidationAccept, pubsub.ValidationIgnore} {
+		bid := proto.Clone(signedBid).(*ethpb.SignedExecutionPayloadBid)
+		bid.Message.Value += primitives.Gwei(i)
+		result, err := s.validateExecutionPayloadBidGossip(ctx, "", executionPayloadBidToPubsub(t, s, s.cfg.p2p, bid))
+		require.NoError(t, err)
+		require.Equal(t, want, result)
+	}
+}
+
+func TestValidateExecutionPayloadBidGossip_ConcurrentBidsDoNotExceedLimit(t *testing.T) {
+	s, _, signedBid := setupExecutionPayloadBidService(t)
+
+	bids := make([]*ethpb.SignedExecutionPayloadBid, 4)
+	for i := range bids {
+		bids[i] = proto.Clone(signedBid).(*ethpb.SignedExecutionPayloadBid)
+		bids[i].Message.Value += primitives.Gwei(i)
+	}
+	results := validateBidsInOrder(t, s, bids)
+	for i, want := range []pubsub.ValidationResult{pubsub.ValidationAccept, pubsub.ValidationAccept, pubsub.ValidationIgnore, pubsub.ValidationIgnore} {
+		require.Equal(t, want, results[i])
+	}
+}
+
+// validateBidsInOrder holds all bids at the signature check, so each passes the early checks, then releases them in order.
+func validateBidsInOrder(t *testing.T, s *Service, bids []*ethpb.SignedExecutionPayloadBid) []pubsub.ValidationResult {
+	t.Helper()
+	arrived := make(chan struct{}, len(bids))
+	release := make([]chan struct{}, len(bids))
+	done := make([]chan struct{}, len(bids))
+	for i := range bids {
+		release[i] = make(chan struct{})
+		done[i] = make(chan struct{})
+	}
+	s.newExecutionPayloadBidVerifier = func(b interfaces.ROSignedExecutionPayloadBid, _ []verification.Requirement) verification.ExecutionPayloadBidVerifier {
+		i := b.Signature()[0]
+		return &mockExecutionPayloadBidVerifier{beforeSignature: func() {
+			arrived <- struct{}{}
+			<-release[i]
+		}}
+	}
+	results := make([]pubsub.ValidationResult, len(bids))
+	for i, bid := range bids {
+		bid = proto.Clone(bid).(*ethpb.SignedExecutionPayloadBid)
+		bid.Signature[0] = byte(i)
+		msg := executionPayloadBidToPubsub(t, s, s.cfg.p2p, bid)
+		go func() {
+			defer close(done[i])
+			results[i], _ = s.validateExecutionPayloadBidGossip(context.Background(), "", msg)
+		}()
+	}
+	for range bids {
+		<-arrived
+	}
+	for i := range bids {
+		close(release[i])
+		<-done[i]
+	}
+	return results
+}
+
+func TestCountExecutionPayloadBid(t *testing.T) {
+	s := &Service{executionPayloadBidCounts: newSlotAwareCache(10)}
+	require.Equal(t, true, s.countExecutionPayloadBid(1, "k", 2))
+	require.Equal(t, true, s.countExecutionPayloadBid(1, "k", 2))
+	require.Equal(t, false, s.countExecutionPayloadBid(1, "k", 2))
+	require.Equal(t, uint64(2), s.executionPayloadBidCount("k"))
+	require.Equal(t, false, s.countExecutionPayloadBid(1, "zero", 0))
+	require.Equal(t, 1, len(s.executionPayloadBidCounts.slotToKeys[1]))
 }
 
 func TestValidateExecutionPayloadBidGossip_ProposerPreferencesUnseen(t *testing.T) {
@@ -238,8 +328,8 @@ func TestValidateExecutionPayloadBidGossip_ErrorPathsWithMock(t *testing.T) {
 				require.NotNil(t, err)
 			}
 			require.Equal(t, tc.result, result)
-			// A failed bid must not be marked seen, so the builder can re-send it once the condition clears.
-			require.Equal(t, false, s.hasSeenExecutionPayloadBid(executionPayloadBidTupleKey(mustBid(t, signedBid))))
+			// A failed bid must not be counted, so the builder can re-send it once the condition clears.
+			require.Equal(t, uint64(0), s.executionPayloadBidCount(executionPayloadBidTupleKey(mustBid(t, signedBid))))
 
 			s.newExecutionPayloadBidVerifier = testNewExecutionPayloadBidVerifier(mockExecutionPayloadBidVerifier{})
 			result, err = s.validateExecutionPayloadBidGossip(ctx, "", executionPayloadBidToPubsub(t, s, s.cfg.p2p, signedBid))
@@ -260,10 +350,10 @@ func TestValidateExecutionPayloadBidGossip_LowerOrEqualBidIgnored(t *testing.T) 
 	result, err := s.validateExecutionPayloadBidGossip(ctx, "", msg)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
-	require.Equal(t, false, s.hasSeenExecutionPayloadBid(executionPayloadBidTupleKey(mustBid(t, signedBid))))
+	require.Equal(t, uint64(0), s.executionPayloadBidCount(executionPayloadBidTupleKey(mustBid(t, signedBid))))
 }
 
-func TestValidateExecutionPayloadBidGossip_LowerBidIgnoredNotMarkedSeen(t *testing.T) {
+func TestValidateExecutionPayloadBidGossip_LowerBidIgnoredNotCounted(t *testing.T) {
 	ctx := context.Background()
 	s, msg, signedBid := setupExecutionPayloadBidService(t)
 	s.newExecutionPayloadBidVerifier = testNewExecutionPayloadBidVerifier(mockExecutionPayloadBidVerifier{})
@@ -276,7 +366,7 @@ func TestValidateExecutionPayloadBidGossip_LowerBidIgnoredNotMarkedSeen(t *testi
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 
-	// The ignored lower bid is not marked seen, so the same bid is accepted
+	// The ignored lower bid is not counted, so the same bid is accepted
 	// once it is the highest again.
 	s.highestExecutionPayloadBidCache = cache.NewHighestExecutionPayloadBidCache()
 	msg = executionPayloadBidToPubsub(t, s, s.cfg.p2p, signedBid)
@@ -311,7 +401,7 @@ func TestValidateExecutionPayloadBidGossip_HappyPath(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationAccept, result)
 
-	require.Equal(t, true, s.hasSeenExecutionPayloadBid(executionPayloadBidTupleKey(mustBid(t, signedBid))))
+	require.Equal(t, uint64(1), s.executionPayloadBidCount(executionPayloadBidTupleKey(mustBid(t, signedBid))))
 	got, ok := msg.ValidatorData.(*ethpb.SignedExecutionPayloadBid)
 	require.Equal(t, true, ok)
 	require.DeepEqual(t, signedBid, got)
@@ -335,7 +425,7 @@ func TestValidateExecutionPayloadBidGossip_BlacklistedBuilderIgnored(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 
-	require.Equal(t, false, s.hasSeenExecutionPayloadBid(executionPayloadBidTupleKey(mustBid(t, signedBid))))
+	require.Equal(t, uint64(0), s.executionPayloadBidCount(executionPayloadBidTupleKey(mustBid(t, signedBid))))
 	_, cached := s.highestExecutionPayloadBidCache.Get(
 		signedBid.Message.Slot,
 		bytesutil.ToBytes32(signedBid.Message.ParentBlockHash),
@@ -498,6 +588,7 @@ type mockExecutionPayloadBidVerifier struct {
 	errBuilderCanCoverBid    error
 	errBuilderNotExiting     error
 	errSignature             error
+	beforeSignature          func()
 }
 
 var _ verification.ExecutionPayloadBidVerifier = &mockExecutionPayloadBidVerifier{}
@@ -563,6 +654,9 @@ func (m *mockExecutionPayloadBidVerifier) VerifyBuilderNotExiting(state.ReadOnly
 }
 
 func (m *mockExecutionPayloadBidVerifier) VerifySignature(state.ReadOnlyBeaconState) error {
+	if m.beforeSignature != nil {
+		m.beforeSignature()
+	}
 	return m.errSignature
 }
 
@@ -595,6 +689,7 @@ func setupExecutionPayloadBidService(t *testing.T) (*Service, *pubsub.Message, *
 	require.NoError(t, err)
 	signedBid := util.GenerateTestSignedExecutionPayloadBid(1)
 	signedBid.Message.BuilderIndex = 1
+	require.NoError(t, state.SetBuilders([]*ethpb.Builder{testBuilder(0), testBuilder(2 * params.BeaconConfig().GweiPerEth)}))
 	chainService := &mock.ChainService{
 		Genesis:    time.Now(),
 		State:      state,
@@ -608,7 +703,7 @@ func setupExecutionPayloadBidService(t *testing.T) (*Service, *pubsub.Message, *
 	}
 	require.NoError(t, transition.UpdateNextSlotCache(context.Background(), chainService.Root, state))
 	s := &Service{
-		seenExecutionPayloadBidCache:    newSlotAwareCache(10),
+		executionPayloadBidCounts:       newSlotAwareCache(10),
 		highestExecutionPayloadBidCache: cache.NewHighestExecutionPayloadBidCache(),
 		proposerPreferencesCache:        cache.NewProposerPreferencesCache(),
 		cfg: &config{
@@ -629,6 +724,23 @@ func setupExecutionPayloadBidService(t *testing.T) (*Service, *pubsub.Message, *
 	}, signedBid.Message.Slot))
 	msg := executionPayloadBidToPubsub(t, s, p, signedBid)
 	return s, msg, signedBid
+}
+
+func testBuilder(balance uint64) *ethpb.Builder {
+	return &ethpb.Builder{
+		Pubkey:           make([]byte, 48),
+		Version:          []byte{0},
+		ExecutionAddress: make([]byte, 20),
+		Balance:          primitives.Gwei(balance),
+	}
+}
+
+func setTestBuilderBalance(t *testing.T, s *Service, signedBid *ethpb.SignedExecutionPayloadBid, balance uint64) {
+	t.Helper()
+	chain := s.cfg.chain.(*mock.ChainService)
+	st := chain.State.Copy()
+	require.NoError(t, st.UpdateBuilderAtIndex(signedBid.Message.BuilderIndex, testBuilder(balance)))
+	require.NoError(t, transition.UpdateNextSlotCache(context.Background(), chain.Root, st))
 }
 
 func executionPayloadBidToPubsub(t *testing.T, s *Service, p p2p.P2P, bid *ethpb.SignedExecutionPayloadBid) *pubsub.Message {
