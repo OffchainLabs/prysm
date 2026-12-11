@@ -100,8 +100,7 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 	// Generate cache key for unaggregated attestation tracking
 	attKey, err := generateUnaggregatedAttCacheKey(att)
 	if err != nil {
-		log.WithError(err).Error("Could not generate cache key for attestation tracking")
-		return pubsub.ValidationIgnore, nil
+		return pubsub.ValidationReject, wrapAttestationError(err, att)
 	}
 
 	if !s.slasherEnabled {
