@@ -61,6 +61,10 @@ func (s *Service) validateDataColumnGloas(
 		if msg.Topic == nil || !strings.Contains(*msg.Topic+"/", expectedSubTopic) {
 			return blocks.VerifiedRODataColumn{}, errors.New("gloas data column on wrong subnet")
 		}
+		// [REJECT] The block for the sidecar passes validation.
+		if s.hasBadBlock(roDataColumn.BlockRoot()) {
+			return blocks.VerifiedRODataColumn{}, errors.New("gloas data column block failed validation")
+		}
 		if err := s.queuePendingGloasColumn(roDataColumn, pid); err != nil {
 			return blocks.VerifiedRODataColumn{}, err
 		}
