@@ -219,12 +219,15 @@ func TestProcessPayloadAttestations_IndexedVerificationError(t *testing.T) {
 
 func TestProcessPayloadAttestations_PreGloasSlot(t *testing.T) {
 	setupTestConfig(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 2
+	params.OverrideBeaconConfig(cfg)
 
 	sk, pk := newKey(t)
 	st := newTestState(t, []*eth.Validator{activeValidator(pk)}, 2)
 	require.NoError(t, st.SetFork(&eth.Fork{
-		PreviousVersion: params.BeaconConfig().FuluForkVersion,
-		CurrentVersion:  params.BeaconConfig().GloasForkVersion,
+		PreviousVersion: params.BeaconConfig().GloasForkVersion,
+		CurrentVersion:  params.BeaconConfig().HezeForkVersion,
 		Epoch:           2,
 	}))
 	parentRoot := bytes.Repeat([]byte{0xaa}, 32)
@@ -296,6 +299,7 @@ func setupTestConfig(t *testing.T) {
 	cfg := params.BeaconConfig().Copy()
 	cfg.SlotsPerEpoch = 1
 	cfg.MaxEffectiveBalanceElectra = cfg.MaxEffectiveBalance
+	cfg.GloasForkEpoch = 0
 	params.OverrideBeaconConfig(cfg)
 }
 

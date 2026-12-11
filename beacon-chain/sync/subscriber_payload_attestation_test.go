@@ -7,6 +7,7 @@ import (
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/payloadattestation"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -33,6 +34,7 @@ func TestPayloadAttestationSubscriber_NilData(t *testing.T) {
 }
 
 func TestPayloadAttestationSubscriber_NoPool(t *testing.T) {
+	setGloasAtGenesis(t)
 	st, _ := util.DeterministicGenesisStateGloas(t, 64)
 	ptc, err := st.PayloadCommitteeReadOnly(0)
 	require.NoError(t, err)
@@ -103,6 +105,7 @@ func TestPayloadAttestationSubscriber_NoCoveringState(t *testing.T) {
 }
 
 func TestPayloadAttestationSubscriber_ValidatorInPTC(t *testing.T) {
+	setGloasAtGenesis(t)
 	st, _ := util.DeterministicGenesisStateGloas(t, 64)
 	ptc, err := st.PayloadCommitteeReadOnly(0)
 	require.NoError(t, err)
@@ -130,6 +133,7 @@ func TestPayloadAttestationSubscriber_ValidatorInPTC(t *testing.T) {
 }
 
 func TestPayloadAttestationSubscriber_ValidatorNotInPTC(t *testing.T) {
+	setGloasAtGenesis(t)
 	st, _ := util.DeterministicGenesisStateGloas(t, 64)
 	ptc, err := st.PayloadCommitteeReadOnly(0)
 	require.NoError(t, err)
@@ -163,4 +167,12 @@ func TestPayloadAttestationSubscriber_ValidatorNotInPTC(t *testing.T) {
 		Signature: make([]byte, 96),
 	}
 	require.ErrorContains(t, "not in PTC", s.payloadAttestationSubscriber(t.Context(), msg))
+}
+
+func setGloasAtGenesis(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.FuluForkEpoch = 0
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
 }
