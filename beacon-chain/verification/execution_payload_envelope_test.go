@@ -524,3 +524,34 @@ func TestEnvelopeVerifier_VerifyNoEmptyTransactions(t *testing.T) {
 	require.ErrorIs(t, verify([][]byte{{0x01}, {}}), ErrEmptyTransaction)
 	require.ErrorIs(t, verify([][]byte{{}}), ErrEmptyTransaction)
 }
+
+func TestEnvelopeVerifier_VerifyWithdrawalsMatchExpected(t *testing.T) {
+	root := bytesutil.ToBytes32(bytes.Repeat([]byte{0xAA}, 32))
+	blockHash := bytesutil.ToBytes32(bytes.Repeat([]byte{0xBB}, 32))
+	expected := []*enginev1.Withdrawal{
+		{Index: 7, ValidatorIndex: 3, Address: bytes.Repeat([]byte{0x01}, 20), Amount: 100},
+		{Index: 8, ValidatorIndex: 4, Address: bytes.Repeat([]byte{0x02}, 20), Amount: 200},
+	}
+	st := newGloasState(t, 1, nil, nil, nil)
+	require.NoError(t, st.SetPayloadExpectedWithdrawals(expected))
+
+	verify := func(withdrawals []*enginev1.Withdrawal) error {
+		env := testSignedExecutionPayloadEnvelope(t, 1, 1, root, blockHash)
+		env.Message.Payload.Withdrawals = withdrawals
+		wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+		require.NoError(t, err)
+		verifier := &EnvelopeVerifier{results: newResults(RequireWithdrawalsMatchExpected), e: wrapped}
+		return verifier.VerifyWithdrawalsMatchExpected(st)
+	}
+
+	require.NoError(t, verify([]*enginev1.Withdrawal{
+		{Index: 7, ValidatorIndex: 3, Address: bytes.Repeat([]byte{0x01}, 20), Amount: 100},
+		{Index: 8, ValidatorIndex: 4, Address: bytes.Repeat([]byte{0x02}, 20), Amount: 200},
+	}))
+	require.ErrorIs(t, verify(expected[:1]), ErrUnexpectedWithdrawals)
+	require.ErrorIs(t, verify([]*enginev1.Withdrawal{}), ErrUnexpectedWithdrawals)
+	require.ErrorIs(t, verify([]*enginev1.Withdrawal{
+		{Index: 7, ValidatorIndex: 3, Address: bytes.Repeat([]byte{0x01}, 20), Amount: 100},
+		{Index: 8, ValidatorIndex: 4, Address: bytes.Repeat([]byte{0x02}, 20), Amount: 201},
+	}), ErrUnexpectedWithdrawals)
+}
