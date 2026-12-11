@@ -230,6 +230,16 @@ func TestValidateBlob_ErrorPathsWithMock(t *testing.T) {
 			result: pubsub.ValidationReject,
 		},
 		{
+			error: errors.New("descends from finalized before signature"),
+			verifier: func(b blocks.ROBlob, reqs []verification.Requirement) verification.BlobVerifier {
+				return &verification.MockBlobVerifier{
+					ErrValidProposerSignature:       errors.New("valid proposer signature"),
+					ErrSidecarDescendsFromFinalized: errors.New("descends from finalized before signature"),
+				}
+			},
+			result: pubsub.ValidationReject,
+		},
+		{
 			error: errors.New("inclusion proven"),
 			verifier: func(b blocks.ROBlob, reqs []verification.Requirement) verification.BlobVerifier {
 				return &verification.MockBlobVerifier{ErrSidecarInclusionProven: errors.New("inclusion proven")}
@@ -287,4 +297,64 @@ func testNewBlobVerifier() verification.NewBlobVerifier {
 	return func(b blocks.ROBlob, reqs []verification.Requirement) verification.BlobVerifier {
 		return &verification.MockBlobVerifier{}
 	}
+}
+
+func TestSidecarParentSeen(t *testing.T) {
+	ctx := t.Context()
+	db := dbtest.SetupDB(t)
+	pruned := util.NewBeaconBlock()
+	util.SaveBlock(t, ctx, db, pruned)
+	prunedRoot, err := pruned.Block.HashTreeRoot()
+	require.NoError(t, err)
+	s := &Service{ctx: ctx, badBlockCache: lruwrpr.New(10), cfg: &config{chain: &mock.ChainService{DB: db, NotFinalized: true}}}
+	bad := [32]byte{'b'}
+	s.setBadBlock(ctx, bad)
+
+	require.Equal(t, true, s.sidecarParentSeen(prunedRoot))
+	require.Equal(t, true, s.sidecarParentSeen(bad))
+	require.Equal(t, false, s.sidecarParentSeen([32]byte{'u'}))
+}
+
+type parentSeenBlobVerifier struct {
+	verification.MockBlobVerifier
+	parent [32]byte
+}
+
+func (v *parentSeenBlobVerifier) SidecarParentSeen(seen func([32]byte) bool) error {
+	if seen(v.parent) {
+		return nil
+	}
+	return errors.New("parent not seen")
+}
+
+func TestValidateBlob_StoredParentOutsideForkchoiceRejected(t *testing.T) {
+	ctx := t.Context()
+	db := dbtest.SetupDB(t)
+	parent := util.NewBeaconBlock()
+	util.SaveBlock(t, ctx, db, parent)
+	parentRoot, err := parent.Block.HashTreeRoot()
+	require.NoError(t, err)
+	p := p2ptest.NewTestP2P(t)
+	chainService := &mock.ChainService{Genesis: time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0), DB: db}
+	s := &Service{
+		ctx:               ctx,
+		seenBlobCache:     lruwrpr.New(10),
+		badBlockCache:     lruwrpr.New(10),
+		seenPendingBlocks: make(map[[32]byte]parentLink),
+		cfg:               &config{chain: chainService, p2p: p, initialSync: &mockSync.Sync{}, clock: startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot)}}
+	notDescendant := errors.New("not descendant")
+	s.newBlobVerifier = func(blocks.ROBlob, []verification.Requirement) verification.BlobVerifier {
+		return &parentSeenBlobVerifier{MockBlobVerifier: verification.MockBlobVerifier{ErrSidecarDescendsFromFinalized: notDescendant}, parent: parentRoot}
+	}
+
+	_, scs := util.GenerateTestDenebBlockWithSidecar(t, [32]byte{}, chainService.CurrentSlot()+1, 1)
+	buf := new(bytes.Buffer)
+	_, err = p.Encoding().EncodeGossip(buf, scs[0].BlobSidecar)
+	require.NoError(t, err)
+	topic := p2p.GossipTypeMapping[reflect.TypeFor[*eth.BlobSidecar]()]
+	topic = s.addDigestAndIndexToTopic(topic, s.currentForkDigest(), 0) + p.Encoding().ProtocolSuffix()
+
+	result, err := s.validateBlob(ctx, "", &pubsub.Message{Message: &pb.Message{Data: buf.Bytes(), Topic: &topic}})
+	require.ErrorIs(t, err, notDescendant)
+	require.Equal(t, pubsub.ValidationReject, result)
 }
