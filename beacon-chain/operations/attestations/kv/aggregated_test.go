@@ -446,7 +446,6 @@ func TestKV_Aggregated_HasAggregatedAttestation(t *testing.T) {
 				AggregationBits: bitfield.Bitlist{0b1111},
 			},
 			want: false,
-			err:  bitfield.ErrBitlistDifferentLength,
 		},
 	}
 
