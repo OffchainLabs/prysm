@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	opfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
@@ -1155,6 +1156,62 @@ func TestValidateBeaconBlockPubSub_ParentNotFinalizedDescendant(t *testing.T) {
 	default:
 		// this case is needed, otherwise the test will never finish
 	}
+}
+
+func TestValidateBeaconBlockPubSub_GloasParentNotFinalizedDescendant(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.FuluForkEpoch = 0
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	ctx := t.Context()
+	db := dbtest.SetupDB(t)
+	p := p2ptest.NewTestP2P(t)
+	parent := util.NewBeaconBlockGloas()
+	util.SaveBlock(t, ctx, db, parent)
+	parentRoot, err := parent.Block.HashTreeRoot()
+	require.NoError(t, err)
+	msg := util.NewBeaconBlockGloas()
+	msg.Block.Slot = 1
+	msg.Block.ParentRoot = parentRoot[:]
+
+	notReady := false
+	chainService := &mock.ChainService{
+		Genesis:               time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
+		NotFinalized:          true,
+		ParentPayloadReadyVal: &notReady,
+		FinalizedCheckPoint:   &ethpb.Checkpoint{Root: make([]byte, 32)},
+		DB:                    db,
+	}
+	r := &Service{
+		cfg: &config{
+			beaconDB:          db,
+			p2p:               p,
+			initialSync:       &mockSync.Sync{IsSyncing: false},
+			chain:             chainService,
+			clock:             startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot),
+			blockNotifier:     chainService.BlockNotifier(),
+			operationNotifier: chainService.OperationNotifier(),
+		},
+		chainStarted:        &atomic.Bool{},
+		seenBlockCache:      lruwrpr.New(10),
+		badBlockCache:       lruwrpr.New(10),
+		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
+		badPayloadCache:     lruwrpr.New(10),
+	}
+
+	buf := new(bytes.Buffer)
+	_, err = p.Encoding().EncodeGossip(buf, msg)
+	require.NoError(t, err)
+	topic := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.SignedBeaconBlock]()]
+	topic = r.addDigestToTopic(topic, r.currentForkDigest())
+	m := &pubsub.Message{Message: &pubsubpb.Message{Data: buf.Bytes(), Topic: &topic}}
+
+	res, err := r.validateBeaconBlockPubSub(ctx, "", m)
+	require.ErrorIs(t, err, blockchain.ErrNotDescendantOfFinalized)
+	require.Equal(t, pubsub.ValidationReject, res)
 }
 
 func TestValidateBeaconBlockPubSub_InvalidParentBlock(t *testing.T) {
