@@ -44,6 +44,7 @@ const (
 	RequireBuilderSignatureValid
 	RequirePayloadMatchesBlock
 	RequireNoEmptyTransactions
+	RequireWithdrawalsMatchExpected
 
 	// Execution payload bid specific.
 	RequireBidCurrentOrNextSlot

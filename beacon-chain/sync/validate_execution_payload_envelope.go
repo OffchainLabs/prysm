@@ -148,6 +148,16 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	if err := v.VerifyNoEmptyTransactions(); err != nil {
 		return pubsub.ValidationReject, err
 	}
+	// [REJECT] hash_tree_root(payload.withdrawals) == hash_tree_root(state.payload_expected_withdrawals).
+	// The post-state comes only from the hot or epoch boundary state cache, so this never replays a state,
+	// and the verifier only reads it.
+	st := s.cfg.stateGen.StateByRootIfCachedNoCopy(root)
+	if st == nil {
+		return pubsub.ValidationIgnore, errors.New("block post-state not cached")
+	}
+	if err := v.VerifyWithdrawalsMatchExpected(st); err != nil {
+		return pubsub.ValidationReject, err
+	}
 
 	var pubkey [fieldparams.BLSPubkeyLength]byte
 	if env.BuilderIndex() == params.BeaconConfig().BuilderIndexSelfBuild {
