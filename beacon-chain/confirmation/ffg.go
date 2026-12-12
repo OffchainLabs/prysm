@@ -112,7 +112,7 @@ func ComputeHonestFFGSupport(
 	equivocating map[primitives.ValidatorIndex]bool,
 	currentTarget forkchoicetypes.Checkpoint,
 	currentSlot primitives.Slot,
-	equivScorer EquivocationScorer,
+	tables []*epochSlotTable,
 ) uint64 {
 	if currentSlot == 0 {
 		return 0
@@ -134,7 +134,8 @@ func ComputeHonestFFGSupport(
 	}
 	remainingHonestFFGWeight := remainingFFGWeight / 100 * (100 - params.BeaconConfig().ConfirmationByzantineThreshold)
 
-	equivScore := equivScorer(epochStart, currentSlot-1)
+	// The equivocation score reads the pulled up head state, the balance source of the committee weight.
+	equivScore := equivocationScore(ffg.Balances, ffg.SlashedBalances, tables, equivocating, epochStart, currentSlot-1)
 	adversarialWeight := ComputeAdversarialWeight(weigh, equivScore, epochStart, currentSlot-1)
 
 	minHonestFFGSupport := uint64(0)

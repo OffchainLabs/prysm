@@ -250,7 +250,7 @@ func (f *FastConfirmationRule) OnFastConfirmation(ctx context.Context, currentSl
 		return
 	}
 	honest := newHonestFFGSupport(totalActiveBalance, getFFG, func(ffg *FFGStateInfo) uint64 {
-		return ComputeHonestFFGSupport(ctx, f.fc, ffg, getFFGWeigher(), votes, equivocating, currentTarget, currentSlot, equivScorer)
+		return ComputeHonestFFGSupport(ctx, f.fc, ffg, getFFGWeigher(), votes, equivocating, currentTarget, currentSlot, f.tables)
 	})
 
 	// Back up the old confirmed root for fallback detection.

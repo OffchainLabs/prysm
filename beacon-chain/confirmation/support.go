@@ -330,16 +330,27 @@ func (s *SupportMap) AttestationScore(root [32]byte) uint64 {
 
 // EquivocationScore implements the spec's get_equivocation_score.
 func (s *SupportMap) EquivocationScore(startSlot, endSlot primitives.Slot) uint64 {
+	return equivocationScore(s.balances, s.slashedBalances, s.tables, s.equivocating, startSlot, endSlot)
+}
+
+// equivocationScore implements get_equivocation_score with balances and slashedBalances as the balance source.
+func equivocationScore(
+	balances []uint64,
+	slashedBalances map[primitives.ValidatorIndex]uint64,
+	tables []*epochSlotTable,
+	equivocating map[primitives.ValidatorIndex]bool,
+	startSlot, endSlot primitives.Slot,
+) uint64 {
 	total := uint64(0)
-	for idx, isEquivocating := range s.equivocating {
-		if !isEquivocating || uint64(idx) >= uint64(len(s.balances)) {
+	for idx, isEquivocating := range equivocating {
+		if !isEquivocating || uint64(idx) >= uint64(len(balances)) {
 			continue
 		}
-		bal := s.balances[idx] + s.slashedBalances[idx]
+		bal := balances[idx] + slashedBalances[idx]
 		if bal == 0 {
 			continue
 		}
-		for _, t := range s.tables {
+		for _, t := range tables {
 			if sl, ok := t.assignedSlot(idx); ok && sl >= startSlot && sl <= endSlot {
 				total += bal
 				break
