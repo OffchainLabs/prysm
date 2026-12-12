@@ -136,6 +136,12 @@ func TestValidateExecutionPayloadEnvelope_ErrorPathsWithMock(t *testing.T) {
 			wantError: true,
 		},
 		{
+			name:      "withdrawals do not match expected",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errWithdrawalsMatch: errors.New("withdrawals mismatch")},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
 			name:      "execution block hash mismatch",
 			verifier:  mockExecutionPayloadEnvelopeVerifier{errExecutionBlockHash: fmt.Errorf("%w: %w", verification.ErrEnvelopeExecutionBlockHash, blockhash.ErrMismatch)},
 			result:    pubsub.ValidationReject,
@@ -298,6 +304,7 @@ type mockExecutionPayloadEnvelopeVerifier struct {
 	errExecutionRequestsLimits error
 	errWithdrawalsLimit        error
 	errTransactionsLimit       error
+	errWithdrawalsMatch        error
 	errNoEmptyTransactions     error
 	errExecutionBlockHash      error
 	errSignature               error
@@ -351,6 +358,10 @@ func (m *mockExecutionPayloadEnvelopeVerifier) VerifyTransactionsLimit(_ interfa
 
 func (m *mockExecutionPayloadEnvelopeVerifier) VerifyNoEmptyTransactions() error {
 	return m.errNoEmptyTransactions
+}
+
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyWithdrawalsMatchExpected(_ state.ReadOnlyBeaconState) error {
+	return m.errWithdrawalsMatch
 }
 
 func (m *mockExecutionPayloadEnvelopeVerifier) VerifyExecutionBlockHash() error {
@@ -430,6 +441,11 @@ func (r *recordingEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecu
 
 func (r *recordingEnvelopeVerifier) VerifyNoEmptyTransactions() error {
 	r.recorded[verification.RequireNoEmptyTransactions] = true
+	return nil
+}
+
+func (r *recordingEnvelopeVerifier) VerifyWithdrawalsMatchExpected(_ state.ReadOnlyBeaconState) error {
+	r.recorded[verification.RequireWithdrawalsMatchExpected] = true
 	return nil
 }
 
@@ -523,6 +539,9 @@ func newEnvelopeServiceForTest(t *testing.T, envelopeSlot, blockSlot primitives.
 	require.NoError(t, err)
 	require.NoError(t, db.SaveState(ctx, state, root))
 	chainService.State = state
+	gloasState, err := util.NewBeaconStateGloas()
+	require.NoError(t, err)
+	require.NoError(t, stateGen.SaveState(ctx, root, gloasState))
 	chainService.BuilderPubkeys = map[[32]byte]*[fieldparams.BLSPubkeyLength]byte{root: {0x01}}
 
 	blockHash := bytesutil.ToBytes32(bid.Message.BlockHash)
@@ -648,4 +667,14 @@ func testSignedExecutionPayloadEnvelope(t *testing.T, slot primitives.Slot, buil
 		},
 		Signature: bytes.Repeat([]byte{0xAA}, 96),
 	}
+}
+
+func TestValidateExecutionPayloadEnvelope_PostStateNotCached(t *testing.T) {
+	s, msg, _, _ := setupExecutionPayloadEnvelopeService(t, 1, 1)
+	s.newExecutionPayloadEnvelopeVerifier = testNewExecutionPayloadEnvelopeVerifier(mockExecutionPayloadEnvelopeVerifier{})
+	s.cfg.stateGen = stategen.New(s.cfg.beaconDB, doublylinkedtree.New())
+
+	result, err := s.validateExecutionPayloadEnvelope(t.Context(), "", msg)
+	require.ErrorContains(t, "block post-state not cached", err)
+	require.Equal(t, pubsub.ValidationIgnore, result)
 }

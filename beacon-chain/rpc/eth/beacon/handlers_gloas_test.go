@@ -79,7 +79,10 @@ func (*mockEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPay
 	return nil
 }
 func (*mockEnvelopeVerifier) VerifyNoEmptyTransactions() error { return nil }
-func (*mockEnvelopeVerifier) VerifyExecutionBlockHash() error  { return nil }
+func (*mockEnvelopeVerifier) VerifyWithdrawalsMatchExpected(_ state.ReadOnlyBeaconState) error {
+	return nil
+}
+func (*mockEnvelopeVerifier) VerifyExecutionBlockHash() error { return nil }
 func (m *mockEnvelopeVerifier) VerifySignature(_ context.Context, _ state.ReadOnlyBeaconState) error {
 	return m.errSignature
 }
