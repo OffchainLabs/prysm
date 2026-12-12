@@ -3,6 +3,7 @@ package verification
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	ssz "github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
@@ -458,4 +459,67 @@ func signEnvelope(t *testing.T, sk bls.SecretKey, env *ethpb.ExecutionPayloadEnv
 	var out [96]byte
 	copy(out[:], sig)
 	return out
+}
+
+func TestEnvelopeVerifier_VerifyPayloadMatchesBlock(t *testing.T) {
+	slot := primitives.Slot(1)
+	genesis := time.Unix(100, 0)
+	root := bytesutil.ToBytes32(bytes.Repeat([]byte{0xAA}, 32))
+	blockHash := bytesutil.ToBytes32(bytes.Repeat([]byte{0xBB}, 32))
+
+	sb := util.NewBeaconBlockGloas()
+	sb.Block.Slot = slot
+	sb.Block.ParentRoot = bytes.Repeat([]byte{0x11}, 32)
+	sb.Block.Body.SignedExecutionPayloadBid = util.GenerateTestSignedExecutionPayloadBid(slot)
+	sb.Block.Body.SignedExecutionPayloadBid.Message.ParentBlockHash = bytes.Repeat([]byte{0x01}, 32)
+	sb.Block.Body.SignedExecutionPayloadBid.Message.PrevRandao = bytes.Repeat([]byte{0x06}, 32)
+	sb.Block.Body.SignedExecutionPayloadBid.Message.GasLimit = 2
+	signedBlock, err := blocks.NewSignedBeaconBlock(sb)
+	require.NoError(t, err)
+	bid, err := signedBlock.Block().Body().ExecutionPayloadBid()
+	require.NoError(t, err)
+
+	verify := func(mutate func(*ethpb.ExecutionPayloadEnvelope)) error {
+		env := testSignedExecutionPayloadEnvelope(t, slot, 0, root, blockHash)
+		env.Message.ParentBeaconBlockRoot = bytes.Repeat([]byte{0x11}, 32)
+		env.Message.Payload.Timestamp = uint64(genesis.Unix()) + params.BeaconConfig().SecondsPerSlot
+		if mutate != nil {
+			mutate(env.Message)
+		}
+		wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+		require.NoError(t, err)
+		verifier := &EnvelopeVerifier{results: newResults(RequirePayloadMatchesBlock), e: wrapped}
+		return verifier.VerifyPayloadMatchesBlock(signedBlock.Block(), bid, genesis)
+	}
+
+	require.NoError(t, verify(nil))
+	require.ErrorIs(t, verify(func(e *ethpb.ExecutionPayloadEnvelope) {
+		e.ParentBeaconBlockRoot = make([]byte, 32)
+	}), ErrEnvelopeBlockMismatch)
+	require.ErrorIs(t, verify(func(e *ethpb.ExecutionPayloadEnvelope) {
+		e.Payload.ParentHash = bytes.Repeat([]byte{0x02}, 32)
+	}), ErrEnvelopeBlockMismatch)
+	require.ErrorIs(t, verify(func(e *ethpb.ExecutionPayloadEnvelope) {
+		e.Payload.Timestamp++
+	}), ErrEnvelopeBlockMismatch)
+}
+
+func TestEnvelopeVerifier_VerifyNoEmptyTransactions(t *testing.T) {
+	root := bytesutil.ToBytes32(bytes.Repeat([]byte{0xAA}, 32))
+	blockHash := bytesutil.ToBytes32(bytes.Repeat([]byte{0xBB}, 32))
+	verify := func(txs [][]byte) error {
+		env := testSignedExecutionPayloadEnvelope(t, 1, 1, root, blockHash)
+		list, err := enginev1.NewProgressiveTransactionList(txs)
+		require.NoError(t, err)
+		env.Message.Payload.Transactions = list
+		wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+		require.NoError(t, err)
+		verifier := &EnvelopeVerifier{results: newResults(RequireNoEmptyTransactions), e: wrapped}
+		return verifier.VerifyNoEmptyTransactions()
+	}
+
+	require.NoError(t, verify(nil))
+	require.NoError(t, verify([][]byte{{0x01}, {0x02, 0x03}}))
+	require.ErrorIs(t, verify([][]byte{{0x01}, {}}), ErrEmptyTransaction)
+	require.ErrorIs(t, verify([][]byte{{}}), ErrEmptyTransaction)
 }

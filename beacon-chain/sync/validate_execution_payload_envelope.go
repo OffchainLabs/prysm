@@ -113,6 +113,12 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	if err != nil {
 		return pubsub.ValidationIgnore, err
 	}
+	// [REJECT] envelope.parent_beacon_block_root == block.parent_root, payload.prev_randao == bid.prev_randao,
+	// payload.gas_limit == bid.gas_limit, payload.parent_hash == state.latest_block_hash and
+	// payload.timestamp == compute_time_at_slot(state.genesis_time, block.slot).
+	if err := v.VerifyPayloadMatchesBlock(block.Block(), bid, s.cfg.clock.GenesisTime()); err != nil {
+		return pubsub.ValidationReject, err
+	}
 	// [REJECT] envelope.builder_index == bid.builder_index.
 	if err := v.VerifyBuilderValid(bid); err != nil {
 		return pubsub.ValidationReject, err
@@ -136,6 +142,10 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	// [REJECT] The number of transactions is within the limit implied by the parent payload's gas limit.
 	parentGasLimit, err := s.cfg.chain.GasLimit(block.Block().ParentRoot(), bid.ParentBlockHash())
 	if err := v.VerifyTransactionsLimit(bid, parentGasLimit, err == nil); err != nil {
+		return pubsub.ValidationReject, err
+	}
+	// [REJECT] The payload contains no empty transactions.
+	if err := v.VerifyNoEmptyTransactions(); err != nil {
 		return pubsub.ValidationReject, err
 	}
 
