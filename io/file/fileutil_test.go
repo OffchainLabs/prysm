@@ -132,17 +132,56 @@ func TestWriteFile_OK(t *testing.T) {
 }
 
 func TestCopyFile(t *testing.T) {
-	fName := t.TempDir() + "testfile"
-	err := os.WriteFile(fName, []byte{1, 2, 3}, params.BeaconIoConfig().ReadWritePermissions)
-	require.NoError(t, err)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("PRYSM_COPYFILE_TEST_DIR", dir)
+	permissions := params.BeaconIoConfig().ReadWritePermissions
+	content := []byte("backup contents")
+	src := filepath.Join(dir, "source.txt")
+	require.NoError(t, os.WriteFile(src, content, permissions))
 
-	err = file.CopyFile(fName, fName+"copy")
-	assert.NoError(t, err)
-	defer func() {
-		assert.NoError(t, os.Remove(fName+"copy"))
-	}()
+	tests := []struct {
+		name     string
+		src      string
+		dst      string
+		wantFile string
+	}{
+		{"plain absolute paths", src, filepath.Join(dir, "absolute.txt"), "absolute.txt"},
+		{"relative paths", "./source.txt", "./relative.txt", "relative.txt"},
+		{"environment variable in source", "$PRYSM_COPYFILE_TEST_DIR/source.txt", filepath.Join(dir, "env-source.txt"), "env-source.txt"},
+		{"environment variable in destination", src, "$PRYSM_COPYFILE_TEST_DIR/env-destination.txt", "env-destination.txt"},
+		{"environment variables in both paths", "$PRYSM_COPYFILE_TEST_DIR/source.txt", "$PRYSM_COPYFILE_TEST_DIR/env-both.txt", "env-both.txt"},
+		{"home directory and path cleanup", "~/unused/../source.txt", "~/unused/../home.txt", "home.txt"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, file.CopyFile(tt.src, tt.dst))
+			got, err := os.ReadFile(filepath.Join(dir, tt.wantFile))
+			require.NoError(t, err)
+			assert.DeepEqual(t, content, got)
+		})
+	}
 
-	assert.Equal(t, true, deepCompare(t, fName, fName+"copy"))
+	t.Run("paths are expanded once", func(t *testing.T) {
+		src := filepath.Join(dir, "$PRYSM_COPYFILE_TEST_NAME.source.txt")
+		dst := filepath.Join(dir, "$PRYSM_COPYFILE_TEST_NAME.destination.txt")
+		t.Setenv("PRYSM_COPYFILE_TEST_NAME", "expanded")
+		t.Setenv("PRYSM_COPYFILE_TEST_SRC", src)
+		t.Setenv("PRYSM_COPYFILE_TEST_DST", dst)
+		require.NoError(t, os.WriteFile(src, content, permissions))
+		require.NoError(t, file.CopyFile("$PRYSM_COPYFILE_TEST_SRC", "$PRYSM_COPYFILE_TEST_DST"))
+		got, err := os.ReadFile(dst)
+		require.NoError(t, err)
+		assert.DeepEqual(t, content, got)
+	})
+
+	t.Run("missing source", func(t *testing.T) {
+		dst := filepath.Join(dir, "missing-copy.txt")
+		assert.ErrorContains(t, "source file does not exist at provided path", file.CopyFile("$PRYSM_COPYFILE_TEST_DIR/missing.txt", dst))
+		_, err := os.Stat(dst)
+		assert.Equal(t, true, os.IsNotExist(err))
+	})
 }
 
 func TestCopyDir(t *testing.T) {
@@ -200,6 +239,22 @@ func TestCopyDir(t *testing.T) {
 		assert.Equal(t, true, deepCompare(t, filepath.Join(tmpDir1, fd.path), filepath.Join(tmpDir2, fd.path)))
 	}
 	assert.Equal(t, true, file.DirsEqual(tmpDir1, tmpDir2))
+
+	t.Run("literal dollar sign in file name", func(t *testing.T) {
+		t.Setenv("PRYSM_COPYFILE_TEST_NAME", "expanded")
+		src := t.TempDir()
+		dst := filepath.Join(t.TempDir(), "copy")
+		names := []string{"expanded.txt", "$PRYSM_COPYFILE_TEST_NAME.txt"}
+		for _, name := range names {
+			require.NoError(t, os.WriteFile(filepath.Join(src, name), []byte(name), params.BeaconIoConfig().ReadWritePermissions))
+		}
+		require.NoError(t, file.CopyDir(src, dst))
+		for _, name := range names {
+			got, err := os.ReadFile(filepath.Join(dst, name))
+			require.NoError(t, err)
+			assert.Equal(t, name, string(got))
+		}
+	})
 }
 
 func TestDirsEqual(t *testing.T) {

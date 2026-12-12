@@ -154,14 +154,18 @@ func Exists(filename string, objType ObjType) (bool, error) {
 	if err != nil {
 		return false, errors.Wrapf(err, "could not expend path of file %s", filename)
 	}
+	exists, err := existsAtPath(filePath, objType)
+	return exists, errors.Wrapf(err, "could not get file info for file %s", filename)
+}
 
+func existsAtPath(filePath string, objType ObjType) (bool, error) {
 	info, err := os.Stat(filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return false, nil
 		}
 
-		return false, errors.Wrapf(err, "could not get file info for file %s", filename)
+		return false, err
 	}
 
 	if info == nil {
@@ -248,9 +252,21 @@ func ReadFileAsBytes(filename string) ([]byte, error) {
 	return os.ReadFile(filePath) // #nosec G304
 }
 
-// CopyFile copy a file from source to destination path.
-func CopyFile(src, dst string) (err error) {
-	exists, err := Exists(src, Regular)
+// CopyFile expands both paths and copies the source file to the destination.
+func CopyFile(src, dst string) error {
+	srcPath, err := ExpandPath(src)
+	if err != nil {
+		return errors.Wrapf(err, "could not expand source path %s", src)
+	}
+	dstPath, err := ExpandPath(dst)
+	if err != nil {
+		return errors.Wrapf(err, "could not expand destination path %s", dst)
+	}
+	return copyFile(srcPath, dstPath)
+}
+
+func copyFile(src, dst string) (err error) {
+	exists, err := existsAtPath(src, Regular)
 	if err != nil {
 		return errors.Wrapf(err, "could not check if file exists at path %s", src)
 	}
@@ -304,7 +320,7 @@ func CopyDir(src, dst string) error {
 				return errors.Wrapf(err, "error copying directory %s -> %s", srcPath, dstPath)
 			}
 		} else {
-			if err = CopyFile(srcPath, dstPath); err != nil {
+			if err = copyFile(srcPath, dstPath); err != nil {
 				return errors.Wrapf(err, "error copying file %s -> %s", srcPath, dstPath)
 			}
 		}
