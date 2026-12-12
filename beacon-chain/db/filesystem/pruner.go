@@ -45,6 +45,10 @@ func (p *blobPruner) notify(latest primitives.Epoch, layout fsLayout) chan struc
 		start := time.Now()
 		defer p.mu.Unlock()
 		sum, err := layout.pruneBefore(floor)
+		if sum == nil {
+			// The layouts return a nil summary together with an error.
+			sum = &pruneSummary{}
+		}
 		if err != nil {
 			log.WithError(err).WithFields(sum.LogFields()).Warn("Encountered errors during blob pruning.")
 		}
