@@ -140,7 +140,7 @@ func (vs *Server) GetSyncCommitteeDuties(ctx context.Context, req *ethpb.SyncCom
 		return nil, status.Errorf(codes.Internal, "Could not get state for epoch: %v", err)
 	}
 
-	duties, rpcErr := vs.CoreService.SyncCommitteeDuties(ctx, s, req.Epoch, currentEpoch, req.ValidatorIndices)
+	duties, rpcErr := vs.CoreService.SyncCommitteeDuties(ctx, s, req.Epoch, req.ValidatorIndices)
 	if rpcErr != nil {
 		return nil, status.Errorf(core.ErrorReasonToGRPC(rpcErr.Reason), "%v", rpcErr.Err)
 	}
