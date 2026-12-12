@@ -54,6 +54,7 @@ type Flags struct {
 	ReorgLatePayloads                   bool // ReorgLatePayloads enables reorging late payloads in the beacon node.
 	SubmitBlacklistedBuilderBids        bool // SubmitBlacklistedBuilderBids skips the circuit breaker check when submitting a signed execution payload bid.
 	DisableBuilderRelayCircuitBreaker   bool // DisableBuilderRelayCircuitBreaker stops the circuit breaker from tracking and banning direct connection endpoints.
+	RejectAttesterSlashings             bool // RejectAttesterSlashings treats blocks containing attester slashings as invalid and never packs them.
 
 	// Logging related toggles.
 	DisableGRPCConnectionLogs bool // Disables logging when a new grpc client has connected.
@@ -329,6 +330,10 @@ func ConfigureBeaconChain(ctx *cli.Context) error {
 	if ctx.Bool(disableBuilderRelayCircuitBreaker.Name) {
 		logEnabled(disableBuilderRelayCircuitBreaker)
 		cfg.DisableBuilderRelayCircuitBreaker = true
+	}
+	if ctx.Bool(rejectAttesterSlashings.Name) {
+		logEnabled(rejectAttesterSlashings)
+		cfg.RejectAttesterSlashings = true
 	}
 
 	cfg.AggregateIntervals = [3]time.Duration{aggregateFirstInterval.Value, aggregateSecondInterval.Value, aggregateThirdInterval.Value}
