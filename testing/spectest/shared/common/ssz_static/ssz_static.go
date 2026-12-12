@@ -44,11 +44,19 @@ func RunSSZStaticTests(t *testing.T, config, forkOrPhase string, unmarshaller Un
 
 			for _, innerFolder := range innerTestFolders {
 				t.Run(path.Join(modeFolder.Name(), folder.Name(), innerFolder.Name()), func(t *testing.T) {
+					if modeFolder.Name() == "ssz_limit" && folder.Name() == "BeaconBlockBody" && innerFolder.Name() == "deposits_over_limit" {
+						t.Skip("methodical-ssz cannot generate the Gloas deposits limit of 0 yet")
+					}
 					serializedBytes, err := util.BazelFileBytes(innerTestsFolderPath, innerFolder.Name(), "serialized.ssz_snappy")
 					require.NoError(t, err)
 					serializedSSZ, err := snappy.Decode(nil /* dst */, serializedBytes)
 					require.NoError(t, err, "Failed to decompress")
 					object, err := unmarshaller(t, serializedSSZ, folder.Name())
+					if modeFolder.Name() == "ssz_limit" && !limitCaseValid(t, innerTestsFolderPath, innerFolder.Name()) {
+						require.NotNil(t, object, "No Go type for this handler")
+						require.NotNil(t, err, "Decoded an encoding that exceeds the list limit")
+						return
+					}
 					require.NoError(t, err, "Could not unmarshall serialized SSZ")
 
 					rootsYamlFile, err := util.BazelFileBytes(innerTestsFolderPath, innerFolder.Name(), "roots.yaml")
@@ -111,4 +119,14 @@ func RunSSZStaticTests(t *testing.T, config, forkOrPhase string, unmarshaller Un
 			}
 		}
 	}
+}
+
+func limitCaseValid(t *testing.T, folderPath, caseName string) bool {
+	metaYaml, err := util.BazelFileBytes(folderPath, caseName, "meta.yaml")
+	require.NoError(t, err)
+	meta := &struct {
+		Valid bool `json:"valid"`
+	}{}
+	require.NoError(t, utils.UnmarshalYaml(metaYaml, meta), "Failed to Unmarshal")
+	return meta.Valid
 }

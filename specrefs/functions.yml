@@ -186,7 +186,7 @@
     - file: beacon-chain/core/gloas/parent_payload.go
       search: func ApplyParentExecutionPayload(
   spec: |
-    <spec fn="apply_parent_execution_payload" fork="gloas" hash="de5916a9">
+    <spec fn="apply_parent_execution_payload" fork="gloas" hash="ee7713bc">
     def apply_parent_execution_payload(
         state: BeaconState,
         requests: ExecutionRequests,
@@ -194,11 +194,6 @@
         parent_bid = state.latest_execution_payload_bid
         parent_slot = state.latest_block_header.slot
         parent_epoch = compute_epoch_at_slot(parent_slot)
-
-        assert len(requests.withdrawals) <= MAX_WITHDRAWAL_REQUESTS_PER_PAYLOAD
-        assert len(requests.consolidations) <= MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD
-        assert len(requests.builder_deposits) <= MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD
-        assert len(requests.builder_exits) <= MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD
 
         # Settle the builder payment before the requests so that a builder exit
         # request is rejected while the payment is pending
@@ -230,6 +225,58 @@
         for_ops(requests.consolidations, process_consolidation_request)
         for_ops(requests.builder_deposits, process_builder_deposit_request)
         for_ops(requests.builder_exits, process_builder_exit_request)
+
+        # Update parent payload availability and latest block hash
+        state.execution_payload_availability[parent_slot % SLOTS_PER_HISTORICAL_ROOT] = Boolean(True)
+        state.latest_block_hash = parent_bid.block_hash
+    </spec>
+
+- name: apply_parent_execution_payload#heze
+  sources: []
+  spec: |
+    <spec fn="apply_parent_execution_payload" fork="heze" hash="cef2c171">
+    def apply_parent_execution_payload(
+        state: BeaconState,
+        requests: ExecutionRequests,
+    ) -> None:
+        parent_bid = state.latest_execution_payload_bid
+        parent_slot = state.latest_block_header.slot
+        parent_epoch = compute_epoch_at_slot(parent_slot)
+
+        # Settle the builder payment before the requests so that a builder exit
+        # request is rejected while the payment is pending
+        if parent_epoch == get_current_epoch(state):
+            payment_index = SLOTS_PER_EPOCH + parent_slot % SLOTS_PER_EPOCH
+            settle_builder_payment(state, payment_index)
+        elif parent_epoch == get_previous_epoch(state):
+            payment_index = parent_slot % SLOTS_PER_EPOCH
+            settle_builder_payment(state, payment_index)
+        elif parent_bid.value > 0:
+            # Parent is older than the previous epoch, its payment entry has been
+            # evicted from builder_pending_payments. Append the withdrawal directly.
+            state.builder_pending_withdrawals.append(
+                BuilderPendingWithdrawal(
+                    fee_recipient=parent_bid.fee_recipient,
+                    amount=parent_bid.value,
+                    builder_index=parent_bid.builder_index,
+                )
+            )
+
+        # Process execution requests from parent's payload. The execution
+        # requests are processed at state.slot (child's slot), not the parent's slot.
+        def for_ops(operations: Sequence[Any], fn: Callable[[BeaconState, Any], None]) -> None:
+            for operation in operations:
+                fn(state, operation)
+
+        for_ops(requests.deposits, process_deposit_request)
+        for_ops(requests.withdrawals, process_withdrawal_request)
+        for_ops(requests.consolidations, process_consolidation_request)
+        for_ops(requests.builder_deposits, process_builder_deposit_request)
+        for_ops(requests.builder_exits, process_builder_exit_request)
+        # [New in Heze:EIP8483]
+        for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
+        # [New in Heze:EIP8483]
+        for_ops(requests.builder_pq_registrations, process_builder_pq_registration_request)
 
         # Update parent payload availability and latest block hash
         state.execution_payload_availability[parent_slot % SLOTS_PER_HISTORICAL_ROOT] = Boolean(True)
@@ -478,6 +525,23 @@
                 data=compute_merkle_proof(block.message.body, EXECUTION_BLOCK_HASH_GINDEX_GLOAS)
             ),
         )
+    </spec>
+
+- name: bls_aggregate_signatures#phase0
+  sources: []
+  spec: |
+    <spec fn="bls_aggregate_signatures" fork="phase0" hash="b3d7aff0">
+    def bls_aggregate_signatures(signatures: Sequence[BLSSignature]) -> BLSSignature | None:
+        """
+        Wrapper to ``bls.Aggregate`` returning ``None`` for an aggregate at the
+        point at infinity, which ``bls.FastAggregateVerify`` rejects. Valid
+        signatures on a shared message add up to it when their signers' public keys
+        do, e.g., ``P`` and ``-P``.
+        """
+        signature = bls.Aggregate(signatures)
+        if signature == bls.G2_POINT_AT_INFINITY:
+            return None
+        return signature
     </spec>
 
 - name: bytes_to_uint64#phase0
@@ -1416,8 +1480,8 @@
     - file: beacon-chain/rpc/prysm/v1alpha1/validator/proposer_attestations_electra.go
       search: func computeOnChainAggregate(
   spec: |
-    <spec fn="compute_on_chain_aggregate" fork="electra" hash="f8d5b525">
-    def compute_on_chain_aggregate(network_aggregates: Sequence[Attestation]) -> Attestation:
+    <spec fn="compute_on_chain_aggregate" fork="electra" hash="93a0d217">
+    def compute_on_chain_aggregate(network_aggregates: Sequence[Attestation]) -> Attestation | None:
         aggregates = sorted(
             network_aggregates, key=lambda a: get_committee_indices(a.committee_bits)[0]
         )
@@ -1428,7 +1492,9 @@
             for b in a.aggregation_bits:
                 aggregation_bits.append(b)
 
-        signature = bls.Aggregate([aggregate.signature for aggregate in aggregates])
+        signature = bls_aggregate_signatures([aggregate.signature for aggregate in aggregates])
+        if signature is None:
+            return None
 
         committee_indices = [
             get_committee_indices(aggregate.committee_bits)[0] for aggregate in aggregates
@@ -2093,7 +2159,7 @@
     - file: beacon-chain/light-client/lightclient.go
       search: func NewLightClientUpdateFromBeaconState(
   spec: |
-    <spec fn="create_light_client_update" fork="altair" hash="259a8786">
+    <spec fn="create_light_client_update" fork="altair" hash="b66b5cab">
     def create_light_client_update(
         state: BeaconState,
         block: SignedBeaconBlock,
@@ -2139,14 +2205,14 @@
 
         # Indicate finality whenever possible
         if finalized_block is not None:
-            if finalized_block.message.slot != GENESIS_SLOT:
+            if attested_state.finalized_checkpoint.root != Bytes32():
                 update.finalized_header = block_to_light_client_header(finalized_block)
                 assert (
                     hash_tree_root(update.finalized_header.beacon)
                     == attested_state.finalized_checkpoint.root
                 )
             else:
-                assert attested_state.finalized_checkpoint.root == Bytes32()
+                assert finalized_block.message.slot == GENESIS_SLOT
             update.finality_branch = FinalityBranch(
                 data=compute_merkle_proof(
                     attested_state,
@@ -2595,10 +2661,10 @@
     - file: crypto/bls/bls.go
       search: func AggregateSignatures(
   spec: |
-    <spec fn="get_aggregate_signature" fork="phase0" hash="1797b223">
-    def get_aggregate_signature(attestations: Sequence[Attestation]) -> BLSSignature:
+    <spec fn="get_aggregate_signature" fork="phase0" hash="aa06d98f">
+    def get_aggregate_signature(attestations: Sequence[Attestation]) -> BLSSignature | None:
         signatures = [attestation.signature for attestation in attestations]
-        return bls.Aggregate(signatures)
+        return bls_aggregate_signatures(signatures)
     </spec>
 
 - name: get_ancestor#phase0
@@ -3767,7 +3833,9 @@
     </spec>
 
 - name: get_data_column_sidecars#gloas
-  sources: []
+  sources:
+    - file: beacon-chain/core/peerdas/validator.go
+      search: func DataColumnSidecarsGloas(
   spec: |
     <spec fn="get_data_column_sidecars" fork="gloas" hash="42e40dca">
     def get_data_column_sidecars(
@@ -4219,6 +4287,78 @@
         )
     </spec>
 
+- name: get_execution_requests#heze
+  sources: []
+  spec: |
+    <spec fn="get_execution_requests" fork="heze" hash="f4fd8f27">
+    def get_execution_requests(execution_requests_list: Sequence[bytes]) -> ExecutionRequests:
+        deposits = DepositRequests()
+        withdrawals = WithdrawalRequests()
+        consolidations = ConsolidationRequests()
+        builder_deposits = BuilderDepositRequests()
+        builder_exits = BuilderExitRequests()
+        # [New in Heze:EIP8483]
+        validator_pq_registrations = ValidatorPQRegistrationRequests()
+        # [New in Heze:EIP8483]
+        builder_pq_registrations = BuilderPQRegistrationRequests()
+
+        request_types = [
+            DEPOSIT_REQUEST_TYPE,
+            WITHDRAWAL_REQUEST_TYPE,
+            CONSOLIDATION_REQUEST_TYPE,
+            BUILDER_DEPOSIT_REQUEST_TYPE,
+            BUILDER_EXIT_REQUEST_TYPE,
+            # [New in Heze:EIP8483]
+            VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE,
+            # [New in Heze:EIP8483]
+            BUILDER_PQ_REGISTRATION_REQUEST_TYPE,
+        ]
+
+        prev_request_type = None
+        for request in execution_requests_list:
+            request_type, request_data = request[0:1], request[1:]
+
+            # Check that the request type is valid
+            assert request_type in request_types
+            # Check that the request data is not empty
+            assert len(request_data) != 0
+            # Check that requests are in strictly ascending order
+            # Each successive type must be greater than the last with no duplicates
+            assert prev_request_type is None or prev_request_type < request_type
+            prev_request_type = request_type
+
+            if request_type == DEPOSIT_REQUEST_TYPE:
+                deposits = ssz_deserialize(DepositRequests, request_data)
+            elif request_type == WITHDRAWAL_REQUEST_TYPE:
+                withdrawals = ssz_deserialize(WithdrawalRequests, request_data)
+            elif request_type == CONSOLIDATION_REQUEST_TYPE:
+                consolidations = ssz_deserialize(ConsolidationRequests, request_data)
+            elif request_type == BUILDER_DEPOSIT_REQUEST_TYPE:
+                builder_deposits = ssz_deserialize(BuilderDepositRequests, request_data)
+            elif request_type == BUILDER_EXIT_REQUEST_TYPE:
+                builder_exits = ssz_deserialize(BuilderExitRequests, request_data)
+            # [New in Heze:EIP8483]
+            elif request_type == VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE:
+                validator_pq_registrations = ssz_deserialize(
+                    ValidatorPQRegistrationRequests, request_data
+                )
+            # [New in Heze:EIP8483]
+            elif request_type == BUILDER_PQ_REGISTRATION_REQUEST_TYPE:
+                builder_pq_registrations = ssz_deserialize(BuilderPQRegistrationRequests, request_data)
+
+        return ExecutionRequests(
+            deposits=deposits,
+            withdrawals=withdrawals,
+            consolidations=consolidations,
+            builder_deposits=builder_deposits,
+            builder_exits=builder_exits,
+            # [New in Heze:EIP8483]
+            validator_pq_registrations=validator_pq_registrations,
+            # [New in Heze:EIP8483]
+            builder_pq_registrations=builder_pq_registrations,
+        )
+    </spec>
+
 - name: get_execution_requests_list#electra
   sources:
     - file: proto/engine/v1/electra.go
@@ -4252,6 +4392,30 @@
             (BUILDER_DEPOSIT_REQUEST_TYPE, execution_requests.builder_deposits),
             # [New in Gloas:EIP8282]
             (BUILDER_EXIT_REQUEST_TYPE, execution_requests.builder_exits),
+        ]
+
+        return [
+            request_type + ssz_serialize(request_data)
+            for request_type, request_data in requests
+            if len(request_data) != 0
+        ]
+    </spec>
+
+- name: get_execution_requests_list#heze
+  sources: []
+  spec: |
+    <spec fn="get_execution_requests_list" fork="heze" hash="de6b5b7d">
+    def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequence[bytes]:
+        requests: Sequence[tuple[Bytes1, ProgressiveList]] = [
+            (DEPOSIT_REQUEST_TYPE, execution_requests.deposits),
+            (WITHDRAWAL_REQUEST_TYPE, execution_requests.withdrawals),
+            (CONSOLIDATION_REQUEST_TYPE, execution_requests.consolidations),
+            (BUILDER_DEPOSIT_REQUEST_TYPE, execution_requests.builder_deposits),
+            (BUILDER_EXIT_REQUEST_TYPE, execution_requests.builder_exits),
+            # [New in Heze:EIP8483]
+            (VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.validator_pq_registrations),
+            # [New in Heze:EIP8483]
+            (BUILDER_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.builder_pq_registrations),
         ]
 
         return [
@@ -4534,7 +4698,7 @@
 - name: get_forkchoice_store#heze
   sources: []
   spec: |
-    <spec fn="get_forkchoice_store" fork="heze" hash="1cd913e3">
+    <spec fn="get_forkchoice_store" fork="heze" hash="9d5e9448">
     def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -> Store:
         assert anchor_block.state_root == hash_tree_root(anchor_state)
         anchor_root = hash_tree_root(anchor_block)
@@ -4553,15 +4717,17 @@
             equivocating_indices=set(),
             blocks={anchor_root: anchor_block.copy()},
             block_states={anchor_root: anchor_state.copy()},
+            # [New in Gloas:EIP7732]
             block_timeliness={anchor_root: [True, True]},
             checkpoint_states={justified_checkpoint: anchor_state.copy()},
             latest_messages={},
             unrealized_justifications={anchor_root: justified_checkpoint},
+            # [New in Gloas:EIP7732]
             payloads={},
+            # [New in Gloas:EIP7732]
             payload_timeliness_vote={anchor_root: [None] * PTC_SIZE},
+            # [New in Gloas:EIP7732]
             payload_data_availability_vote={anchor_root: [None] * PTC_SIZE},
-            # [New in Heze:EIP7805]
-            payload_inclusion_list_satisfaction={anchor_root: True},
         )
     </spec>
 
@@ -4758,142 +4924,6 @@
         # No penalties associated with inclusion delay
         penalties = [Gwei(0)] * len(state.validators)
         return rewards, penalties
-    </spec>
-
-- name: get_inclusion_list_bits#heze
-  sources: []
-  spec: |
-    <spec fn="get_inclusion_list_bits" fork="heze" hash="06fa667d">
-    def get_inclusion_list_bits(
-        store: InclusionListStore,
-        committee: InclusionListCommittee,
-        slot: Slot,
-        dependent_root: Root,
-        only_timely: bool = True,
-    ) -> InclusionListBits:
-        key = (slot, dependent_root)
-        inclusion_lists = store.inclusion_lists.get(key, {})
-        equivocators = store.equivocators.get(key, set())
-
-        validator_indices = []
-        for validator_index, inclusion_list in inclusion_lists.items():
-            # Ignore inclusion lists from equivocators
-            if validator_index in equivocators:
-                continue
-
-            # Ignore untimely inclusion lists if only timely ones are requested
-            if only_timely and not inclusion_list.timely:
-                continue
-
-            validator_indices.append(validator_index)
-
-        return InclusionListBits(data=[index in validator_indices for index in committee])
-    </spec>
-
-- name: get_inclusion_list_committee#heze
-  sources: []
-  spec: |
-    <spec fn="get_inclusion_list_committee" fork="heze" hash="6c0625d9">
-    def get_inclusion_list_committee(state: BeaconState, slot: Slot) -> InclusionListCommittee:
-        """
-        Get the inclusion list committee for the given ``slot``.
-        """
-        epoch = compute_epoch_at_slot(slot)
-        indices: list[ValidatorIndex] = []
-        # Concatenate all committees for this slot in order
-        committees_per_slot = get_committee_count_per_slot(state, epoch)
-        for i in range(committees_per_slot):
-            committee = get_beacon_committee(state, slot, CommitteeIndex(i))
-            indices.extend(committee)
-        return InclusionListCommittee(
-            data=[indices[index % len(indices)] for index in range(INCLUSION_LIST_COMMITTEE_SIZE)]
-        )
-    </spec>
-
-- name: get_inclusion_list_committee_assignment#heze
-  sources: []
-  spec: |
-    <spec fn="get_inclusion_list_committee_assignment" fork="heze" hash="338b0ead">
-    def get_inclusion_list_committee_assignment(
-        state: BeaconState, epoch: Epoch, validator_index: ValidatorIndex
-    ) -> Slot | None:
-        """
-        Returns the slot during the requested epoch in which the validator with
-        index ``validator_index`` is a member of the inclusion list committee.
-        Returns None if no assignment is found.
-        """
-        next_epoch = get_current_epoch(state) + 1
-        assert epoch <= next_epoch
-
-        start_slot = compute_start_slot_at_epoch(epoch)
-        for slot in range(start_slot, start_slot + SLOTS_PER_EPOCH):
-            if validator_index in get_inclusion_list_committee(state, Slot(slot)):
-                return Slot(slot)
-        return None
-    </spec>
-
-- name: get_inclusion_list_due_ms#heze
-  sources: []
-  spec: |
-    <spec fn="get_inclusion_list_due_ms" fork="heze" hash="48bbb794">
-    def get_inclusion_list_due_ms() -> Uint64:
-        return get_slot_component_duration_ms(INCLUSION_LIST_DUE_BPS)
-    </spec>
-
-- name: get_inclusion_list_signature#heze
-  sources: []
-  spec: |
-    <spec fn="get_inclusion_list_signature" fork="heze" hash="8d9fc0d7">
-    def get_inclusion_list_signature(
-        state: BeaconState, inclusion_list: InclusionList, privkey: int
-    ) -> BLSSignature:
-        domain = compute_domain(
-            DOMAIN_INCLUSION_LIST_COMMITTEE,
-            compute_fork_version(compute_epoch_at_slot(inclusion_list.slot)),
-            state.genesis_validators_root,
-        )
-        signing_root = compute_signing_root(inclusion_list, domain)
-        return bls.Sign(privkey, signing_root)
-    </spec>
-
-- name: get_inclusion_list_store#heze
-  sources: []
-  spec: |
-    <spec fn="get_inclusion_list_store" fork="heze" hash="73075f19">
-    def get_inclusion_list_store() -> InclusionListStore:
-        # `cached_or_new_inclusion_list_store` is implementation and context dependent.
-        # It returns the cached `InclusionListStore`; if none exists,
-        # it initializes a new instance, caches it and returns it.
-        inclusion_list_store = cached_or_new_inclusion_list_store()
-
-        return inclusion_list_store
-    </spec>
-
-- name: get_inclusion_list_transactions#heze
-  sources: []
-  spec: |
-    <spec fn="get_inclusion_list_transactions" fork="heze" hash="787245f5">
-    def get_inclusion_list_transactions(
-        store: InclusionListStore, slot: Slot, dependent_root: Root, only_timely: bool = True
-    ) -> Sequence[Transaction]:
-        key = (slot, dependent_root)
-        inclusion_lists = store.inclusion_lists.get(key, {})
-        equivocators = store.equivocators.get(key, set())
-
-        transactions: list[Transaction] = []
-        for validator_index, inclusion_list in inclusion_lists.items():
-            # Ignore inclusion lists from equivocators
-            if validator_index in equivocators:
-                continue
-
-            # Ignore untimely inclusion lists if only timely ones are requested
-            if only_timely and not inclusion_list.timely:
-                continue
-
-            transactions.extend(inclusion_list.signed_inclusion_list.message.transactions)
-
-        # Deduplicate inclusion list transactions. Order does not need to be preserved.
-        return list(set(transactions))
     </spec>
 
 - name: get_index_for_new_builder#gloas
@@ -5123,7 +5153,7 @@
 - name: get_lc_execution_root#gloas
   sources: []
   spec: |
-    <spec fn="get_lc_execution_root" fork="gloas" hash="34b206df">
+    <spec fn="get_lc_execution_root" fork="gloas" hash="2df8d9cb">
     def get_lc_execution_root(header: LightClientHeader) -> Root:
         epoch = compute_epoch_at_slot(header.beacon.slot)
 
@@ -5133,11 +5163,11 @@
 
         # [Modified in Gloas:EIP7732]
         if epoch >= DENEB_FORK_EPOCH:
-            if header.beacon.slot == GENESIS_SLOT:
+            if header == LightClientHeader.empty():
                 return hash_tree_root(deneb.ExecutionPayloadHeader.empty())
             BLOCK_HASH_GINDEX = get_generalized_index(deneb.ExecutionPayloadHeader, "block_hash")
         elif epoch >= CAPELLA_FORK_EPOCH:
-            if header.beacon.slot == GENESIS_SLOT:
+            if header == LightClientHeader.empty():
                 return hash_tree_root(capella.ExecutionPayloadHeader.empty())
             BLOCK_HASH_GINDEX = get_generalized_index(capella.ExecutionPayloadHeader, "block_hash")
         else:
@@ -6009,29 +6039,6 @@
         return Uint64(sum(1 for bit in bits if bit))
     </spec>
 
-- name: get_signed_inclusion_list#heze
-  sources: []
-  spec: |
-    <spec fn="get_signed_inclusion_list" fork="heze" hash="138553a7">
-    def get_signed_inclusion_list(
-        store: Store,
-        state: BeaconState,
-        head_root: Root,
-        slot: Slot,
-        validator_index: ValidatorIndex,
-        inclusion_list_transactions: Sequence[Transaction],
-        privkey: int,
-    ) -> SignedInclusionList:
-        inclusion_list = InclusionList(
-            slot=slot,
-            validator_index=validator_index,
-            dependent_root=get_shuffling_dependent_root(store, head_root, compute_epoch_at_slot(slot)),
-            transactions=Transactions(data=inclusion_list_transactions),
-        )
-        signature = get_inclusion_list_signature(state, inclusion_list, privkey)
-        return SignedInclusionList(message=inclusion_list, signature=signature)
-    </spec>
-
 - name: get_slot_committee#phase0
   sources: []
   spec: |
@@ -6453,12 +6460,14 @@
     - file: beacon-chain/core/peerdas/validator.go
       search: func ValidatorsCustodyRequirement(
   spec: |
-    <spec fn="get_validators_custody_requirement" fork="fulu" hash="0f12230b">
+    <spec fn="get_validators_custody_requirement" fork="fulu" hash="6192b48b">
     def get_validators_custody_requirement(
         state: BeaconState, validator_indices: Sequence[ValidatorIndex]
     ) -> Uint64:
         total_node_balance = sum(
-            state.validators[index].effective_balance for index in validator_indices
+            state.validators[index].effective_balance
+            for index in validator_indices
+            if index < len(state.validators)
         )
         count = total_node_balance // BALANCE_PER_ADDITIONAL_CUSTODY_GROUP
         return min(max(count, VALIDATOR_CUSTODY_REQUIREMENT), NUMBER_OF_CUSTODY_GROUPS)
@@ -6858,6 +6867,22 @@
         builder.withdrawable_epoch = get_current_epoch(state) + MIN_BUILDER_WITHDRAWABILITY_DELAY
     </spec>
 
+- name: initiate_builder_exit#heze
+  sources: []
+  spec: |
+    <spec fn="initiate_builder_exit" fork="heze" hash="e398760b">
+    def initiate_builder_exit(state: BeaconState, builder_index: BuilderIndex) -> None:
+        """
+        Initiate the exit of the builder with index ``index``.
+        """
+        # Set builder exit epoch
+        builder = state.builders[builder_index]
+        builder.withdrawable_epoch = get_current_epoch(state) + MIN_BUILDER_WITHDRAWABILITY_DELAY
+
+        # [New in Heze:EIP8483]
+        remove_builder_pq_registration(state, builder.pubkey)
+    </spec>
+
 - name: initiate_validator_consolidation#electra
   sources:
     - file: beacon-chain/core/requests/consolidations.go
@@ -6881,6 +6906,32 @@
         state.pending_consolidations.append(
             PendingConsolidation(source_index=source_index, target_index=target_index)
         )
+    </spec>
+
+- name: initiate_validator_consolidation#heze
+  sources: []
+  spec: |
+    <spec fn="initiate_validator_consolidation" fork="heze" hash="fecfd256">
+    def initiate_validator_consolidation(
+        state: BeaconState, source_index: ValidatorIndex, target_index: ValidatorIndex
+    ) -> None:
+        """
+        Initiate the consolidation of the validator with index ``source_index`` into
+        the validator with index ``target_index``.
+        """
+        source_validator = state.validators[source_index]
+        source_validator.exit_epoch = compute_consolidation_epoch_and_update_churn(
+            state, source_validator.effective_balance
+        )
+        source_validator.withdrawable_epoch = (
+            source_validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        )
+        state.pending_consolidations.append(
+            PendingConsolidation(source_index=source_index, target_index=target_index)
+        )
+
+        # [New in Heze:EIP8483]
+        remove_validator_pq_registration(state, source_index)
     </spec>
 
 - name: initiate_validator_exit#phase0
@@ -6937,6 +6988,30 @@
         # Set validator exit epoch and withdrawable epoch
         validator.exit_epoch = exit_queue_epoch
         validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    </spec>
+
+- name: initiate_validator_exit#heze
+  sources: []
+  spec: |
+    <spec fn="initiate_validator_exit" fork="heze" hash="2dccf5b9">
+    def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
+        """
+        Initiate the exit of the validator with index ``index``.
+        """
+        # Return if validator already initiated exit
+        validator = state.validators[index]
+        if validator.exit_epoch != FAR_FUTURE_EPOCH:
+            return
+
+        # Compute exit queue epoch
+        exit_queue_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
+
+        # Set validator exit epoch and withdrawable epoch
+        validator.exit_epoch = exit_queue_epoch
+        validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+
+        # [New in Heze:EIP8483]
+        remove_validator_pq_registration(state, index)
     </spec>
 
 - name: integer_squareroot#phase0
@@ -7500,7 +7575,7 @@
 - name: is_future_epoch#phase0
   sources: []
   spec: |
-    <spec fn="is_future_epoch" fork="phase0" hash="f1bbea8c">
+    <spec fn="is_future_epoch" fork="phase0" hash="c5ab6689">
     def is_future_epoch(
         store: Store,
         epoch: Epoch,
@@ -7511,6 +7586,8 @@
         (with MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance).
         """
         current_time_with_disparity_ms = current_time_ms + MAXIMUM_GOSSIP_CLOCK_DISPARITY
+        if current_time_with_disparity_ms < store.genesis_time_ms:
+            return True
         current_slot = compute_slot_at_time_ms(store.genesis_time_ms, current_time_with_disparity_ms)
         return compute_epoch_at_slot(current_slot) < epoch
     </spec>
@@ -7518,7 +7595,7 @@
 - name: is_future_slot#phase0
   sources: []
   spec: |
-    <spec fn="is_future_slot" fork="phase0" hash="30761290">
+    <spec fn="is_future_slot" fork="phase0" hash="5193fd84">
     def is_future_slot(
         store: Store,
         slot: Slot,
@@ -7528,8 +7605,11 @@
         Check if the given slot is in the future
         (with MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance).
         """
-        slot_time_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot)
-        return current_time_ms + MAXIMUM_GOSSIP_CLOCK_DISPARITY < slot_time_ms
+        current_time_with_disparity_ms = current_time_ms + MAXIMUM_GOSSIP_CLOCK_DISPARITY
+        if current_time_with_disparity_ms < store.genesis_time_ms:
+            return True
+        current_slot = compute_slot_at_time_ms(store.genesis_time_ms, current_time_with_disparity_ms)
+        return current_slot < slot
     </spec>
 
 - name: is_gas_limit_target_compatible#gloas
@@ -7635,28 +7715,6 @@
     <spec fn="is_in_inactivity_leak" fork="phase0" hash="e95b1146">
     def is_in_inactivity_leak(state: BeaconState) -> bool:
         return get_finality_delay(state) > MIN_EPOCHS_TO_INACTIVITY_PENALTY
-    </spec>
-
-- name: is_inclusion_list_bits_inclusive#heze
-  sources: []
-  spec: |
-    <spec fn="is_inclusion_list_bits_inclusive" fork="heze" hash="ea1a888b">
-    def is_inclusion_list_bits_inclusive(
-        store: InclusionListStore,
-        committee: InclusionListCommittee,
-        slot: Slot,
-        dependent_root: Root,
-        inclusion_list_bits: InclusionListBits,
-        only_timely: bool = True,
-    ) -> bool:
-        local_inclusion_list_bits = get_inclusion_list_bits(
-            store, committee, slot, dependent_root, only_timely
-        )
-
-        for i in range(INCLUSION_LIST_COMMITTEE_SIZE):
-            if local_inclusion_list_bits[i] and not inclusion_list_bits[i]:
-                return False
-        return True
     </spec>
 
 - name: is_merge_transition_block#bellatrix
@@ -7848,7 +7906,7 @@
 - name: is_past_slot#gloas
   sources: []
   spec: |
-    <spec fn="is_past_slot" fork="gloas" hash="ad519271">
+    <spec fn="is_past_slot" fork="gloas" hash="72642536">
     def is_past_slot(
         store: Store,
         slot: Slot,
@@ -7858,28 +7916,10 @@
         Check if the given slot is in the past
         (with MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance).
         """
+        if is_future_slot(store, slot, current_time_ms):
+            return False
         slot_time_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot)
         return current_time_ms > slot_time_ms + MAXIMUM_GOSSIP_CLOCK_DISPARITY
-    </spec>
-
-- name: is_payload_inclusion_list_satisfied#heze
-  sources: []
-  spec: |
-    <spec fn="is_payload_inclusion_list_satisfied" fork="heze" hash="2f119ca9">
-    def is_payload_inclusion_list_satisfied(store: Store, root: Root) -> bool:
-        """
-        Return whether the execution payload for the beacon block with root ``root``
-        satisfied the inclusion list constraints, and was locally determined to be available.
-        """
-        # The beacon block root must be known
-        assert root in store.payload_inclusion_list_satisfaction
-
-        # If the payload is not locally available, the payload
-        # is not considered to satisfy the inclusion list constraints
-        if not is_payload_verified(store, root):
-            return False
-
-        return store.payload_inclusion_list_satisfaction[root]
     </spec>
 
 - name: is_payload_verified#gloas
@@ -8106,28 +8146,6 @@
         return True
     </spec>
 
-- name: is_valid_inclusion_list_signature#heze
-  sources: []
-  spec: |
-    <spec fn="is_valid_inclusion_list_signature" fork="heze" hash="ab8ab841">
-    def is_valid_inclusion_list_signature(
-        state: BeaconState, signed_inclusion_list: SignedInclusionList
-    ) -> bool:
-        """
-        Check if ``signed_inclusion_list`` has a valid signature.
-        """
-        message = signed_inclusion_list.message
-        index = message.validator_index
-        pubkey = state.validators[index].pubkey
-        domain = compute_domain(
-            DOMAIN_INCLUSION_LIST_COMMITTEE,
-            compute_fork_version(compute_epoch_at_slot(message.slot)),
-            state.genesis_validators_root,
-        )
-        signing_root = compute_signing_root(message, domain)
-        return bls.Verify(pubkey, signing_root, signed_inclusion_list.signature)
-    </spec>
-
 - name: is_valid_indexed_attestation#phase0
   sources:
     - file: beacon-chain/core/blocks/attestation.go
@@ -8156,7 +8174,7 @@
     - file: beacon-chain/core/blocks/attestation.go
       search: func VerifyIndexedAttestation(
   spec: |
-    <spec fn="is_valid_indexed_attestation" fork="gloas" hash="31f5cc96">
+    <spec fn="is_valid_indexed_attestation" fork="gloas" hash="d8c6b9c1">
     def is_valid_indexed_attestation(
         state: BeaconState, indexed_attestation: IndexedAttestation
     ) -> bool:
@@ -8165,12 +8183,7 @@
         """
         # Verify indices are sorted and unique
         indices = indexed_attestation.attesting_indices
-        if (
-            len(indices) == 0
-            # [New in Gloas:EIP7688]
-            or len(indices) > MAX_VALIDATORS_PER_COMMITTEE * MAX_COMMITTEES_PER_SLOT
-            or list(indices) != sorted(set(indices))
-        ):
+        if len(indices) == 0 or list(indices) != sorted(set(indices)):
             return False
         # Verify aggregate signature
         pubkeys = [state.validators[index].pubkey for index in indices]
@@ -8407,7 +8420,7 @@
 - name: is_within_slot_range#phase0
   sources: []
   spec: |
-    <spec fn="is_within_slot_range" fork="phase0" hash="8d4c066f">
+    <spec fn="is_within_slot_range" fork="phase0" hash="0b3114fc">
     def is_within_slot_range(
         store: Store,
         slot: Slot,
@@ -8418,8 +8431,7 @@
         Check if the current time is within the inclusive slot range ``[slot, slot + slot_range]``
         (with MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance on both ends).
         """
-        start_time_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot)
-        if current_time_ms + MAXIMUM_GOSSIP_CLOCK_DISPARITY < start_time_ms:
+        if is_future_slot(store, slot, current_time_ms):
             return False
         end_time_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot + slot_range + 1)
         if end_time_ms + MAXIMUM_GOSSIP_CLOCK_DISPARITY < current_time_ms:
@@ -9076,7 +9088,7 @@
 - name: on_execution_payload_envelope#heze
   sources: []
   spec: |
-    <spec fn="on_execution_payload_envelope" fork="heze" hash="3631d522">
+    <spec fn="on_execution_payload_envelope" fork="heze" hash="c28e6c12">
     def on_execution_payload_envelope(
         store: Store, signed_envelope: SignedExecutionPayloadEnvelope
     ) -> None:
@@ -9084,12 +9096,6 @@
         Run ``on_execution_payload_envelope`` upon receiving a new execution payload envelope.
         """
         envelope = signed_envelope.message
-
-        # [New in Heze:EIP7805]
-        # Return early if the payload is already known
-        if is_payload_verified(store, envelope.beacon_block_root):
-            return
-
         # The corresponding beacon block root needs to be known
         assert envelope.beacon_block_root in store.block_states
 
@@ -9102,13 +9108,6 @@
         # Verify the execution payload envelope
         verify_execution_payload_envelope(state, signed_envelope, EXECUTION_ENGINE)
 
-        # [New in Heze:EIP7805]
-        # Check if this payload satisfies the inclusion list constraints
-        # If not, add this payload to the store as inclusion list constraints unsatisfied
-        record_payload_inclusion_list_satisfaction(
-            store, envelope.beacon_block_root, envelope.payload, EXECUTION_ENGINE
-        )
-
         # Add execution payload envelope to the store
         store.payloads[envelope.beacon_block_root] = envelope
     </spec>
@@ -9120,61 +9119,6 @@
     def on_fast_confirmation(fcr_store: FastConfirmationStore) -> None:
         update_fast_confirmation_variables(fcr_store)
         fcr_store.confirmed_root = get_latest_confirmed(fcr_store)
-    </spec>
-
-- name: on_inclusion_list#heze
-  sources: []
-  spec: |
-    <spec fn="on_inclusion_list" fork="heze" hash="bdb8a7e8">
-    def on_inclusion_list(store: Store, signed_inclusion_list: SignedInclusionList) -> None:
-        """
-        Run ``on_inclusion_list`` upon receiving a new inclusion list.
-        """
-        inclusion_list = signed_inclusion_list.message
-        current_slot = get_current_slot(store)
-
-        # The slot must be within the retention window. If inclusion lists are in the future,
-        # their consideration must be delayed until their slot starts.
-        assert inclusion_list.slot <= current_slot
-        assert inclusion_list.slot + MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS >= current_slot
-
-        # The transactions must be non-empty and not exceed the maximum size
-        transactions_size = sum(len(transaction) for transaction in inclusion_list.transactions)
-        assert transactions_size > 0
-        assert transactions_size <= MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST
-
-        # Every transaction must be non-empty
-        assert all(len(transaction) > 0 for transaction in inclusion_list.transactions)
-
-        # The dependent block must be known
-        assert inclusion_list.dependent_root in store.blocks
-        assert inclusion_list.dependent_root in store.block_states
-
-        # The dependent block's slot must not be after the shuffling dependent slot
-        epoch = compute_epoch_at_slot(inclusion_list.slot)
-        dependent_slot = compute_shuffling_dependent_slot(epoch)
-        assert store.blocks[inclusion_list.dependent_root].slot <= dependent_slot
-
-        # The dependent block must be a possible dependent block for the committee lookahead
-        assert is_valid_dependent_root(store, inclusion_list.dependent_root, dependent_slot)
-
-        # Verify the validator is in the inclusion list committee
-        state = store.block_states[inclusion_list.dependent_root].copy()
-        lookahead_start_slot = compute_shuffling_lookahead_start_slot(epoch)
-        if state.slot < lookahead_start_slot:
-            process_slots(state, lookahead_start_slot)
-        committee = get_inclusion_list_committee(state, inclusion_list.slot)
-        assert inclusion_list.validator_index in committee
-
-        # Verify the signature
-        assert is_valid_inclusion_list_signature(state, signed_inclusion_list)
-
-        # The inclusion list is timely if it arrives in its slot before the deadline
-        is_current_slot = inclusion_list.slot == current_slot
-        is_timely = is_current_slot and get_time_into_slot_ms(store) < get_inclusion_list_due_ms()
-
-        # Process the inclusion list
-        process_inclusion_list(get_inclusion_list_store(), signed_inclusion_list, is_timely)
     </spec>
 
 - name: on_payload_attestation_message#gloas
@@ -9273,7 +9217,7 @@
 - name: payload_data_availability#gloas
   sources: []
   spec: |
-    <spec fn="payload_data_availability" fork="gloas" hash="3c04b6ec">
+    <spec fn="payload_data_availability" fork="gloas" hash="816ccc33">
     def payload_data_availability(store: Store, root: Root, available: bool) -> bool:
         """
         Return whether the blob data for the beacon block with root ``root`` is
@@ -9289,13 +9233,14 @@
             return not available
 
         votes = [bool(vote) for vote in store.payload_data_availability_vote[root] if vote is not None]
-        return sum(vote == available for vote in votes) > DATA_AVAILABILITY_TIMELY_THRESHOLD
+        threshold = PTC_SIZE // DATA_AVAILABILITY_THRESHOLD_DENOMINATOR
+        return sum(vote == available for vote in votes) > threshold
     </spec>
 
 - name: payload_timeliness#gloas
   sources: []
   spec: |
-    <spec fn="payload_timeliness" fork="gloas" hash="841f53bf">
+    <spec fn="payload_timeliness" fork="gloas" hash="eb02ee12">
     def payload_timeliness(store: Store, root: Root, timely: bool) -> bool:
         """
         Return whether the execution payload for the beacon block with root ``root``
@@ -9311,7 +9256,8 @@
             return not timely
 
         votes = [bool(vote) for vote in store.payload_timeliness_vote[root] if vote is not None]
-        return sum(vote == timely for vote in votes) > PAYLOAD_TIMELY_THRESHOLD
+        threshold = PTC_SIZE // PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR
+        return sum(vote == timely for vote in votes) > threshold
     </spec>
 
 - name: prepare_execution_payload#bellatrix
@@ -9455,20 +9401,28 @@
         )
     </spec>
 
-- name: prepare_execution_payload#heze
-  sources: []
+- name: prepare_execution_payload#gloas
+  sources:
+    - file: beacon-chain/rpc/prysm/v1alpha1/validator/proposer_execution_payload.go
+      search: func (vs *Server) getLocalPayloadFromEngine(
+    - file: beacon-chain/blockchain/gloas.go
+      search: func (s *Service) shouldBuildOnFull(
   spec: |
-    <spec fn="prepare_execution_payload" fork="heze" hash="5dab736d">
+    <spec fn="prepare_execution_payload" fork="gloas" hash="176524e4">
     def prepare_execution_payload(
+        # [New in Gloas:EIP7732]
         store: Store,
+        # [New in Gloas:EIP7732]
         head: ForkChoiceNode,
         state: BeaconState,
         safe_block_hash: Hash32,
         finalized_block_hash: Hash32,
         suggested_fee_recipient: ExecutionAddress,
+        # [New in Gloas]
         target_gas_limit: Uint64,
         execution_engine: ExecutionEngine,
     ) -> PayloadId | None:
+        # [New in Gloas:EIP7732]
         parent_bid = state.latest_execution_payload_bid
         if should_build_on_full(store, head, state.slot):
             envelope = store.payloads[head.root]
@@ -9487,23 +9441,21 @@
             timestamp=compute_time_at_slot(state.genesis_time, state.slot),
             prev_randao=get_randao_mix(state, get_current_epoch(state)),
             suggested_fee_recipient=suggested_fee_recipient,
+            # [Modified in Gloas:EIP7732]
             withdrawals=withdrawals,
             parent_beacon_block_root=hash_tree_root(state.latest_block_header),
+            # [New in Gloas:EIP7843]
             slot_number=state.slot,
+            # [New in Gloas]
             target_gas_limit=target_gas_limit,
-            # [New in Heze:EIP7805]
-            inclusion_list_transactions=get_inclusion_list_transactions(
-                get_inclusion_list_store(),
-                state.slot - 1,
-                get_shuffling_dependent_root(store, head.root, compute_epoch_at_slot(state.slot - 1)),
-                only_timely=False,
-            ),
         )
         return execution_engine.notify_forkchoice_updated(
+            # [Modified in Gloas:EIP7732]
             head_block_hash=head_block_hash,
             safe_block_hash=safe_block_hash,
             finalized_block_hash=finalized_block_hash,
             payload_attributes=payload_attributes,
+            # [New in Gloas:EIP8070]
             custody_columns=None,
         )
     </spec>
@@ -10085,6 +10037,46 @@
         state.builder_pending_payments[:SLOTS_PER_EPOCH] = old_payments
         new_payments = [BuilderPendingPayment.empty() for _ in range(SLOTS_PER_EPOCH)]
         state.builder_pending_payments[SLOTS_PER_EPOCH:] = new_payments
+    </spec>
+
+- name: process_builder_pq_registration_request#heze
+  sources: []
+  spec: |
+    <spec fn="process_builder_pq_registration_request" fork="heze" hash="f7d8f2c9">
+    def process_builder_pq_registration_request(
+        state: BeaconState, request: BuilderPQRegistrationRequest
+    ) -> None:
+        builder_pubkeys = [builder.pubkey for builder in state.builders]
+        if request.builder_pubkey not in builder_pubkeys:
+            return
+        builder_index = BuilderIndex(builder_pubkeys.index(request.builder_pubkey))
+        builder = state.builders[builder_index]
+
+        # Verify the builder has not initiated an exit
+        if builder.withdrawable_epoch != FAR_FUTURE_EPOCH:
+            return
+
+        # Verify the request comes from the builder's execution address
+        if builder.execution_address != request.source_address:
+            return
+
+        # Verify the PQ data is not already registered
+        for registration in state.builder_pq_registrations:
+            if registration.pq_data == request.pq_data:
+                return
+
+        # Overwrite an existing registration for this builder
+        for registration in state.builder_pq_registrations:
+            if registration.builder_pubkey == request.builder_pubkey:
+                registration.pq_data = request.pq_data
+                return
+
+        state.builder_pq_registrations.append(
+            BuilderPQRegistration(
+                builder_pubkey=request.builder_pubkey,
+                pq_data=request.pq_data,
+            )
+        )
     </spec>
 
 - name: process_consolidation_request#electra
@@ -10974,34 +10966,6 @@
                 )
     </spec>
 
-- name: process_inclusion_list#heze
-  sources: []
-  spec: |
-    <spec fn="process_inclusion_list" fork="heze" hash="a441f361">
-    def process_inclusion_list(
-        store: InclusionListStore, signed_inclusion_list: SignedInclusionList, timely: bool
-    ) -> None:
-        inclusion_list = signed_inclusion_list.message
-        validator_index = inclusion_list.validator_index
-        key = (inclusion_list.slot, inclusion_list.dependent_root)
-
-        if validator_index in store.inclusion_lists[key]:
-            # Mark the validator as an equivocator if it published a different inclusion list
-            stored_entry = store.inclusion_lists[key][validator_index]
-            stored_inclusion_list = stored_entry.signed_inclusion_list.message
-            if stored_inclusion_list != inclusion_list:
-                store.equivocators[key].add(validator_index)
-
-            # Ignore an inclusion list that has already been processed
-            return
-
-        # Store the signed inclusion list and its timeliness
-        store.inclusion_lists[key][validator_index] = InclusionListEntry(
-            signed_inclusion_list=signed_inclusion_list,
-            timely=timely,
-        )
-    </spec>
-
 - name: process_justification_and_finalization#phase0
   sources:
     - file: beacon-chain/core/epoch/precompute/justification_finalization.go
@@ -11282,27 +11246,17 @@
 - name: process_operations#gloas
   sources: []
   spec: |
-    <spec fn="process_operations" fork="gloas" hash="52aee81b">
+    <spec fn="process_operations" fork="gloas" hash="d3a6e772">
     def process_operations(
         state: BeaconState,
         body: BeaconBlockBody,
         # [New in Gloas:EIP7732]
         parent_slot: Slot,
     ) -> None:
-        assert len(body.deposits) == 0
-
         # [Modified in Gloas:EIP7732]
         def for_ops(operations: Sequence[Any], fn: Callable[..., None], *args: Any) -> None:
             for operation in operations:
                 fn(state, operation, *args)
-
-        # [New in Gloas:EIP7688]
-        assert len(body.proposer_slashings) <= MAX_PROPOSER_SLASHINGS
-        assert len(body.attester_slashings) <= MAX_ATTESTER_SLASHINGS_ELECTRA
-        assert len(body.attestations) <= MAX_ATTESTATIONS_ELECTRA
-        assert len(body.voluntary_exits) <= MAX_VOLUNTARY_EXITS
-        assert len(body.bls_to_execution_changes) <= MAX_BLS_TO_EXECUTION_CHANGES
-        assert len(body.payload_attestations) <= MAX_PAYLOAD_ATTESTATIONS
 
         # [Modified in Gloas:EIP7732]
         for_ops(body.proposer_slashings, process_proposer_slashing)
@@ -11324,24 +11278,32 @@
 - name: process_operations#heze
   sources: []
   spec: |
-    <spec fn="process_operations" fork="heze" hash="d70acce9">
-    def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: Slot) -> None:
+    <spec fn="process_operations" fork="heze" hash="d3a6e772">
+    def process_operations(
+        state: BeaconState,
+        body: BeaconBlockBody,
+        # [New in Gloas:EIP7732]
+        parent_slot: Slot,
+    ) -> None:
+        # [Modified in Gloas:EIP7732]
         def for_ops(operations: Sequence[Any], fn: Callable[..., None], *args: Any) -> None:
             for operation in operations:
                 fn(state, operation, *args)
 
-        assert len(body.proposer_slashings) <= MAX_PROPOSER_SLASHINGS
-        assert len(body.attester_slashings) <= MAX_ATTESTER_SLASHINGS_ELECTRA
-        assert len(body.attestations) <= MAX_ATTESTATIONS_ELECTRA
-        assert len(body.voluntary_exits) <= MAX_VOLUNTARY_EXITS
-        assert len(body.bls_to_execution_changes) <= MAX_BLS_TO_EXECUTION_CHANGES
-        assert len(body.payload_attestations) <= MAX_PAYLOAD_ATTESTATIONS
-
+        # [Modified in Gloas:EIP7732]
         for_ops(body.proposer_slashings, process_proposer_slashing)
         for_ops(body.attester_slashings, process_attester_slashing)
+        # [Modified in Gloas:EIP7732]
         for_ops(body.attestations, process_attestation, parent_slot)
         for_ops(body.voluntary_exits, process_voluntary_exit)
         for_ops(body.bls_to_execution_changes, process_bls_to_execution_change)
+        # [Modified in Gloas:EIP7732]
+        # Removed `process_deposit_request`
+        # [Modified in Gloas:EIP7732]
+        # Removed `process_withdrawal_request`
+        # [Modified in Gloas:EIP7732]
+        # Removed `process_consolidation_request`
+        # [New in Gloas:EIP7732]
         for_ops(body.payload_attestations, process_payload_attestation)
     </spec>
 
@@ -11363,6 +11325,43 @@
 
         # Parent was FULL -- verify the bid commitment and apply the payload
         assert hash_tree_root(requests) == parent_bid.execution_requests_root
+        apply_parent_execution_payload(state, requests)
+    </spec>
+
+- name: process_parent_execution_payload#heze
+  sources: []
+  spec: |
+    <spec fn="process_parent_execution_payload" fork="heze" hash="9076f9d5">
+    def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> None:
+        bid = block.body.signed_execution_payload_bid.message
+        parent_bid = state.latest_execution_payload_bid
+        requests = block.body.parent_execution_requests
+
+        if bid.parent_block_hash != parent_bid.block_hash:
+            # Parent was EMPTY -- no execution requests expected
+            assert requests == ExecutionRequests.empty()
+            return
+
+        # [New in Heze:EIP8483]
+        if compute_epoch_at_slot(parent_bid.slot) < HEZE_FORK_EPOCH:
+            # Parent was FULL before the fork -- its bid commits to the Gloas type
+            assert len(requests.validator_pq_registrations) == 0
+            assert len(requests.builder_pq_registrations) == 0
+            requests_root = hash_tree_root(
+                gloas.ExecutionRequests(
+                    deposits=requests.deposits,
+                    withdrawals=requests.withdrawals,
+                    consolidations=requests.consolidations,
+                    builder_deposits=requests.builder_deposits,
+                    builder_exits=requests.builder_exits,
+                )
+            )
+        else:
+            requests_root = hash_tree_root(requests)
+
+        # [Modified in Heze:EIP8483]
+        # Parent was FULL -- verify the bid commitment and apply the payload
+        assert requests_root == parent_bid.execution_requests_root
         apply_parent_execution_payload(state, requests)
     </spec>
 
@@ -12139,7 +12138,7 @@
 - name: process_sync_committee_contributions#altair
   sources: []
   spec: |
-    <spec fn="process_sync_committee_contributions" fork="altair" hash="24d187fa">
+    <spec fn="process_sync_committee_contributions" fork="altair" hash="35bfd373">
     def process_sync_committee_contributions(
         block: BeaconBlock, contributions: set[SyncCommitteeContribution]
     ) -> None:
@@ -12155,7 +12154,14 @@
                     sync_aggregate.sync_committee_bits[participant_index] = Boolean(True)
             signatures.append(contribution.signature)
 
-        sync_aggregate.sync_committee_signature = bls.Aggregate(signatures)
+        signature = bls_aggregate_signatures(signatures)
+        if signature is None:
+            sync_aggregate = SyncAggregate(
+                sync_committee_bits=SyncCommitteeBits(),
+                sync_committee_signature=G2_POINT_AT_INFINITY,
+            )
+        else:
+            sync_aggregate.sync_committee_signature = signature
 
         block.body.sync_aggregate = sync_aggregate
     </spec>
@@ -12171,6 +12177,52 @@
         if next_epoch % EPOCHS_PER_SYNC_COMMITTEE_PERIOD == 0:
             state.current_sync_committee = state.next_sync_committee
             state.next_sync_committee = get_next_sync_committee(state)
+    </spec>
+
+- name: process_validator_pq_registration_request#heze
+  sources: []
+  spec: |
+    <spec fn="process_validator_pq_registration_request" fork="heze" hash="dcaf741d">
+    def process_validator_pq_registration_request(
+        state: BeaconState, request: ValidatorPQRegistrationRequest
+    ) -> None:
+        validator_pubkeys = [validator.pubkey for validator in state.validators]
+        if request.validator_pubkey not in validator_pubkeys:
+            return
+        validator_index = ValidatorIndex(validator_pubkeys.index(request.validator_pubkey))
+        validator = state.validators[validator_index]
+
+        # Verify the validator has not initiated an exit
+        if validator.exit_epoch != FAR_FUTURE_EPOCH:
+            return
+
+        # Verify the validator has execution withdrawal credentials
+        if not has_execution_withdrawal_credential(validator):
+            return
+
+        # Verify the request comes from the validator's withdrawal address
+        if validator.withdrawal_credentials[12:] != request.source_address:
+            return
+
+        # Verify the first 36 bytes of the PQ data are not already registered
+        for registration in state.validator_pq_registrations:
+            if registration.validator_index == validator_index:
+                continue
+            if registration.pq_data[:36] == request.pq_data[:36]:
+                return
+
+        # Overwrite an existing registration for this validator
+        for registration in state.validator_pq_registrations:
+            if registration.validator_index == validator_index:
+                registration.pq_data = request.pq_data
+                return
+
+        state.validator_pq_registrations.append(
+            ValidatorPQRegistration(
+                validator_index=validator_index,
+                pq_data=request.pq_data,
+            )
+        )
     </spec>
 
 - name: process_voluntary_exit#phase0
@@ -12489,27 +12541,6 @@
         ]
     </spec>
 
-- name: record_payload_inclusion_list_satisfaction#heze
-  sources: []
-  spec: |
-    <spec fn="record_payload_inclusion_list_satisfaction" fork="heze" hash="c05f1180">
-    def record_payload_inclusion_list_satisfaction(
-        store: Store,
-        root: Root,
-        payload: ExecutionPayload,
-        execution_engine: ExecutionEngine,
-    ) -> None:
-        slot = store.blocks[root].slot - 1
-        dependent_root = get_shuffling_dependent_root(store, root, compute_epoch_at_slot(slot))
-        inclusion_list_transactions = get_inclusion_list_transactions(
-            get_inclusion_list_store(), slot, dependent_root, only_timely=True
-        )
-        is_inclusion_list_satisfied = execution_engine.is_inclusion_list_satisfied(
-            payload, inclusion_list_transactions
-        )
-        store.payload_inclusion_list_satisfaction[root] = is_inclusion_list_satisfied
-    </spec>
-
 - name: recover_matrix#fulu
   sources: []
   spec: |
@@ -12540,6 +12571,32 @@
                     )
                 )
         return matrix
+    </spec>
+
+- name: remove_builder_pq_registration#heze
+  sources: []
+  spec: |
+    <spec fn="remove_builder_pq_registration" fork="heze" hash="66942246">
+    def remove_builder_pq_registration(state: BeaconState, builder_pubkey: BLSPubkey) -> None:
+        registrations = state.builder_pq_registrations
+        for i, registration in enumerate(registrations):
+            if registration.builder_pubkey == builder_pubkey:
+                registrations[i] = registrations[len(registrations) - 1]
+                registrations.pop()
+                return
+    </spec>
+
+- name: remove_validator_pq_registration#heze
+  sources: []
+  spec: |
+    <spec fn="remove_validator_pq_registration" fork="heze" hash="769aeb15">
+    def remove_validator_pq_registration(state: BeaconState, validator_index: ValidatorIndex) -> None:
+        registrations = state.validator_pq_registrations
+        for i, registration in enumerate(registrations):
+            if registration.validator_index == validator_index:
+                registrations[i] = registrations[len(registrations) - 1]
+                registrations.pop()
+                return
     </spec>
 
 - name: saturating_sub#phase0
@@ -12681,13 +12738,10 @@
 - name: should_extend_payload#heze
   sources: []
   spec: |
-    <spec fn="should_extend_payload" fork="heze" hash="323b3263">
+    <spec fn="should_extend_payload" fork="heze" hash="4c7f1056">
     def should_extend_payload(store: Store, root: Root) -> bool:
         assert store.blocks[root].slot + 1 == get_current_slot(store)
         if not is_payload_verified(store, root):
-            return False
-        # [New in Heze:EIP7805]
-        if not is_payload_inclusion_list_satisfied(store, root):
             return False
         proposer_root = store.proposer_boost_root
         payload_is_timely = payload_timeliness(store, root, timely=True)
@@ -14216,25 +14270,9 @@
 - name: upgrade_to_heze#heze
   sources: []
   spec: |
-    <spec fn="upgrade_to_heze" fork="heze" hash="067dc7e0">
+    <spec fn="upgrade_to_heze" fork="heze" hash="f503ccfc">
     def upgrade_to_heze(pre: gloas.BeaconState) -> BeaconState:
         epoch = gloas.get_current_epoch(pre)
-        latest_execution_payload_bid = ExecutionPayloadBid(
-            parent_block_hash=pre.latest_execution_payload_bid.parent_block_hash,
-            parent_block_root=pre.latest_execution_payload_bid.parent_block_root,
-            block_hash=pre.latest_execution_payload_bid.block_hash,
-            prev_randao=pre.latest_execution_payload_bid.prev_randao,
-            fee_recipient=pre.latest_execution_payload_bid.fee_recipient,
-            gas_limit=pre.latest_execution_payload_bid.gas_limit,
-            builder_index=pre.latest_execution_payload_bid.builder_index,
-            slot=pre.latest_execution_payload_bid.slot,
-            value=pre.latest_execution_payload_bid.value,
-            execution_payment=pre.latest_execution_payload_bid.execution_payment,
-            blob_kzg_commitments=pre.latest_execution_payload_bid.blob_kzg_commitments,
-            execution_requests_root=pre.latest_execution_payload_bid.execution_requests_root,
-            # [New in Heze:EIP7805]
-            inclusion_list_bits=InclusionListBits(),
-        )
 
         post = BeaconState(
             genesis_time=pre.genesis_time,
@@ -14289,10 +14327,13 @@
             execution_payload_availability=pre.execution_payload_availability,
             builder_pending_payments=pre.builder_pending_payments,
             builder_pending_withdrawals=pre.builder_pending_withdrawals,
-            # [Modified in Heze:EIP7805]
-            latest_execution_payload_bid=latest_execution_payload_bid,
+            latest_execution_payload_bid=pre.latest_execution_payload_bid,
             payload_expected_withdrawals=pre.payload_expected_withdrawals,
             ptc_window=pre.ptc_window,
+            # [New in Heze:EIP8483]
+            validator_pq_registrations=ValidatorPQRegistrations(),
+            # [New in Heze:EIP8483]
+            builder_pq_registrations=BuilderPQRegistrations(),
         )
 
         return post
@@ -15829,7 +15870,7 @@
 - name: validate_beacon_block_gossip#gloas
   sources: []
   spec: |
-    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="b2e4ead4">
+    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="423dcaae">
     def validate_beacon_block_gossip(
         seen: Seen,
         store: Store,
@@ -15861,14 +15902,6 @@
         finalized_slot = compute_start_slot_at_epoch(store.finalized_checkpoint.epoch)
         if block.slot <= finalized_slot:
             raise GossipIgnore("block is not from a slot greater than the latest finalized slot")
-
-        # [New in Gloas:EIP7688]
-        # [REJECT] The block body operation counts are within their limits
-        verify_block_body_operation_limits(block.body)
-
-        # [New in Gloas:EIP7688]
-        # [REJECT] The parent execution request counts are within their limits
-        verify_execution_requests_limits(block.body.parent_execution_requests)
 
         # [IGNORE] The block's parent has been seen (via gossip or non-gossip sources)
         # (MAY be queued until parent is retrieved)
@@ -15940,7 +15973,7 @@
 - name: validate_blob_sidecar_gossip#deneb
   sources: []
   spec: |
-    <spec fn="validate_blob_sidecar_gossip" fork="deneb" hash="1d982b79">
+    <spec fn="validate_blob_sidecar_gossip" fork="deneb" hash="2e40e0c4">
     def validate_blob_sidecar_gossip(
         seen: Seen,
         store: Store,
@@ -16016,10 +16049,12 @@
             raise GossipReject("invalid blob sidecar inclusion proof")
 
         # [REJECT] The sidecar's blob is valid as verified by verify_blob_kzg_proof
-        if not kzg.verify_blob_kzg_proof(
-            blob_sidecar.blob, blob_sidecar.kzg_commitment, blob_sidecar.kzg_proof
-        ):
-            raise GossipReject("invalid blob kzg proof")
+        try:
+            assert kzg.verify_blob_kzg_proof(
+                blob_sidecar.blob, blob_sidecar.kzg_commitment, blob_sidecar.kzg_proof
+            )
+        except Exception:
+            raise GossipReject("invalid blob kzg proof") from None
 
         # [REJECT] The sidecar is proposed by the expected proposer_index
         # (if shuffling is not available, IGNORE instead and MAY be queued for later)
@@ -16036,7 +16071,7 @@
 - name: validate_blob_sidecar_gossip#electra
   sources: []
   spec: |
-    <spec fn="validate_blob_sidecar_gossip" fork="electra" hash="a38ab71f">
+    <spec fn="validate_blob_sidecar_gossip" fork="electra" hash="7614cb0a">
     def validate_blob_sidecar_gossip(
         seen: Seen,
         store: Store,
@@ -16113,10 +16148,12 @@
             raise GossipReject("invalid blob sidecar inclusion proof")
 
         # [REJECT] The sidecar's blob is valid as verified by verify_blob_kzg_proof
-        if not kzg.verify_blob_kzg_proof(
-            blob_sidecar.blob, blob_sidecar.kzg_commitment, blob_sidecar.kzg_proof
-        ):
-            raise GossipReject("invalid blob kzg proof")
+        try:
+            assert kzg.verify_blob_kzg_proof(
+                blob_sidecar.blob, blob_sidecar.kzg_commitment, blob_sidecar.kzg_proof
+            )
+        except Exception:
+            raise GossipReject("invalid blob kzg proof") from None
 
         # [REJECT] The sidecar is proposed by the expected proposer_index
         # (if shuffling is not available, IGNORE instead and MAY be queued for later)
@@ -16481,7 +16518,7 @@
 - name: validate_execution_payload_bid_gossip#heze
   sources: []
   spec: |
-    <spec fn="validate_execution_payload_bid_gossip" fork="heze" hash="0c3ae3f4">
+    <spec fn="validate_execution_payload_bid_gossip" fork="heze" hash="c466743e">
     def validate_execution_payload_bid_gossip(
         seen: Seen,
         store: Store,
@@ -16610,20 +16647,6 @@
                     if request.source_address == builder.execution_address:
                         raise GossipIgnore("builder may exit")
 
-        # [New in Heze:EIP7805]
-        # [IGNORE] The bid's inclusion list bits is inclusive
-        inclusion_list_slot = bid.slot - 1
-        inclusion_list_epoch = compute_epoch_at_slot(inclusion_list_slot)
-        if not is_inclusion_list_bits_inclusive(
-            get_inclusion_list_store(),
-            get_inclusion_list_committee(state, inclusion_list_slot),
-            inclusion_list_slot,
-            get_shuffling_dependent_root(store, bid.parent_block_root, inclusion_list_epoch),
-            bid.inclusion_list_bits,
-            only_timely=True,
-        ):
-            raise GossipIgnore("bid's inclusion list bits is not inclusive")
-
         # [REJECT] The bid signature is valid
         if not verify_execution_payload_bid_signature(state, signed_execution_payload_bid):
             raise GossipReject("invalid bid signature")
@@ -16636,7 +16659,7 @@
 - name: validate_execution_payload_envelope_gossip#gloas
   sources: []
   spec: |
-    <spec fn="validate_execution_payload_envelope_gossip" fork="gloas" hash="ee7ca239">
+    <spec fn="validate_execution_payload_envelope_gossip" fork="gloas" hash="9b878db2">
     def validate_execution_payload_envelope_gossip(
         seen: Seen,
         store: Store,
@@ -16702,13 +16725,6 @@
         if hash_tree_root(envelope.execution_requests) != bid.execution_requests_root:
             raise GossipReject("envelope's execution requests root does not match the bid's")
 
-        # [REJECT] The execution request counts are within their limits
-        verify_execution_requests_limits(envelope.execution_requests)
-
-        # [REJECT] The number of withdrawals is within the limit
-        if len(payload.withdrawals) > MAX_WITHDRAWALS_PER_PAYLOAD:
-            raise GossipReject("too many withdrawals")
-
         # [REJECT] The number of transactions is within the limit implied by the parent payload's gas limit
         max_gas_limit = get_max_payload_gas_limit(store, block)
         max_payload_transactions = max_gas_limit // MIN_TRANSACTION_GAS
@@ -16749,86 +16765,10 @@
         seen.execution_payloads[payload.block_hash] = payload
     </spec>
 
-- name: validate_inclusion_list_gossip#heze
-  sources: []
-  spec: |
-    <spec fn="validate_inclusion_list_gossip" fork="heze" hash="fd58a724">
-    def validate_inclusion_list_gossip(
-        seen: Seen,
-        store: Store,
-        signed_inclusion_list: SignedInclusionList,
-        current_time_ms: Uint64,
-    ) -> None:
-        """
-        Validate a SignedInclusionList for gossip propagation.
-        Raises GossipIgnore or GossipReject on validation failure.
-        """
-        inclusion_list = signed_inclusion_list.message
-
-        # [IGNORE] This is the first or second valid message from this validator
-        includer_index = inclusion_list.validator_index
-        inclusion_list_key = (inclusion_list.slot, inclusion_list.dependent_root, includer_index)
-        if seen.inclusion_list_counts[inclusion_list_key] >= 2:
-            raise GossipIgnore("already seen two valid inclusion lists from this validator")
-
-        # [IGNORE] The inclusion list's slot is for the current slot
-        if not is_current_slot(store, inclusion_list.slot, current_time_ms):
-            raise GossipIgnore("inclusion list is not for the current slot")
-
-        transactions_size = sum(len(transaction) for transaction in inclusion_list.transactions)
-
-        # [IGNORE] The size of inclusion list transactions must be non-empty
-        if transactions_size == 0:
-            raise GossipIgnore("inclusion list contains no transactions")
-
-        # [REJECT] The size of inclusion list transactions must not exceed the maximum size
-        if transactions_size > MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST:
-            raise GossipReject("inclusion list transactions exceed the maximum size")
-
-        # [REJECT] Every transaction must be non-empty
-        if any(len(transaction) == 0 for transaction in inclusion_list.transactions):
-            raise GossipReject("inclusion list contains an empty transaction")
-
-        # [IGNORE] The dependent block has been seen (via gossip or non-gossip sources)
-        # (MAY be queued until block is retrieved)
-        if inclusion_list.dependent_root not in store.blocks:
-            raise GossipIgnore("dependent block has not been seen")
-
-        # [IGNORE] The dependent block passes validation
-        if inclusion_list.dependent_root not in store.block_states:
-            raise GossipIgnore("dependent block failed validation")
-
-        # [REJECT] The dependent block's slot is not after the shuffling dependent slot
-        epoch = compute_epoch_at_slot(inclusion_list.slot)
-        dependent_slot = compute_shuffling_dependent_slot(epoch)
-        if store.blocks[inclusion_list.dependent_root].slot > dependent_slot:
-            raise GossipReject("dependent block is after the shuffling dependent slot")
-
-        # [IGNORE] The dependent block is a possible dependent block for the committee lookahead
-        if not is_valid_dependent_root(store, inclusion_list.dependent_root, dependent_slot):
-            raise GossipIgnore("dependent block is not a possible dependent block")
-
-        state = store.block_states[inclusion_list.dependent_root].copy()
-        lookahead_start_slot = compute_shuffling_lookahead_start_slot(epoch)
-        if state.slot < lookahead_start_slot:
-            process_slots(state, lookahead_start_slot)
-
-        # [REJECT] The includer is a member of the committee
-        if includer_index not in get_inclusion_list_committee(state, inclusion_list.slot):
-            raise GossipReject("includer is not a member of the committee")
-
-        # [REJECT] The signature is valid
-        if not is_valid_inclusion_list_signature(state, signed_inclusion_list):
-            raise GossipReject("invalid inclusion list signature")
-
-        # Mark this inclusion list as seen
-        seen.inclusion_list_counts[inclusion_list_key] += 1
-    </spec>
-
 - name: validate_light_client_update#altair
   sources: []
   spec: |
-    <spec fn="validate_light_client_update" fork="altair" hash="cce61c12">
+    <spec fn="validate_light_client_update" fork="altair" hash="86bc9598">
     def validate_light_client_update(
         store: LightClientStore,
         update: LightClientUpdate,
@@ -16866,8 +16806,7 @@
         if not is_finality_update(update):
             assert update.finalized_header == LightClientHeader.empty()
         else:
-            if update_finalized_slot == GENESIS_SLOT:
-                assert update.finalized_header == LightClientHeader.empty()
+            if update.finalized_header == LightClientHeader.empty():
                 finalized_root = Bytes32()
             else:
                 assert is_valid_light_client_header(update.finalized_header)
@@ -17849,78 +17788,6 @@
         )
     </spec>
 
-- name: verify_block_body_operation_limits#gloas
-  sources: []
-  spec: |
-    <spec fn="verify_block_body_operation_limits" fork="gloas" hash="cc23d563">
-    def verify_block_body_operation_limits(body: BeaconBlockBody) -> None:
-        """
-        Verify that each block body operation count is within its limit.
-        Raises GossipReject on validation failure.
-        """
-        # [REJECT] The proposer slashing count is within the limit
-        if len(body.proposer_slashings) > MAX_PROPOSER_SLASHINGS:
-            raise GossipReject("too many proposer slashings")
-
-        # [REJECT] The attester slashing count is within the limit
-        if len(body.attester_slashings) > MAX_ATTESTER_SLASHINGS_ELECTRA:
-            raise GossipReject("too many attester slashings")
-
-        # [REJECT] The attestation count is within the limit
-        if len(body.attestations) > MAX_ATTESTATIONS_ELECTRA:
-            raise GossipReject("too many attestations")
-
-        # [REJECT] The block contains no deposits
-        if len(body.deposits) != 0:
-            raise GossipReject("block must not contain deposits")
-
-        # [REJECT] The voluntary exit count is within the limit
-        if len(body.voluntary_exits) > MAX_VOLUNTARY_EXITS:
-            raise GossipReject("too many voluntary exits")
-
-        # [REJECT] The BLS to execution change count is within the limit
-        if len(body.bls_to_execution_changes) > MAX_BLS_TO_EXECUTION_CHANGES:
-            raise GossipReject("too many bls to execution changes")
-
-        # [REJECT] The payload attestation count is within the limit
-        if len(body.payload_attestations) > MAX_PAYLOAD_ATTESTATIONS:
-            raise GossipReject("too many payload attestations")
-    </spec>
-
-- name: verify_block_body_operation_limits#heze
-  sources: []
-  spec: |
-    <spec fn="verify_block_body_operation_limits" fork="heze" hash="e26d062e">
-    def verify_block_body_operation_limits(body: BeaconBlockBody) -> None:
-        """
-        Verify that each block body operation count is within its limit.
-        Raises GossipReject on validation failure.
-        """
-        # [REJECT] The proposer slashing count is within the limit
-        if len(body.proposer_slashings) > MAX_PROPOSER_SLASHINGS:
-            raise GossipReject("too many proposer slashings")
-
-        # [REJECT] The attester slashing count is within the limit
-        if len(body.attester_slashings) > MAX_ATTESTER_SLASHINGS_ELECTRA:
-            raise GossipReject("too many attester slashings")
-
-        # [REJECT] The attestation count is within the limit
-        if len(body.attestations) > MAX_ATTESTATIONS_ELECTRA:
-            raise GossipReject("too many attestations")
-
-        # [REJECT] The voluntary exit count is within the limit
-        if len(body.voluntary_exits) > MAX_VOLUNTARY_EXITS:
-            raise GossipReject("too many voluntary exits")
-
-        # [REJECT] The BLS to execution change count is within the limit
-        if len(body.bls_to_execution_changes) > MAX_BLS_TO_EXECUTION_CHANGES:
-            raise GossipReject("too many bls to execution changes")
-
-        # [REJECT] The payload attestation count is within the limit
-        if len(body.payload_attestations) > MAX_PAYLOAD_ATTESTATIONS:
-            raise GossipReject("too many payload attestations")
-    </spec>
-
 - name: verify_block_signature#phase0
   sources:
     - file: beacon-chain/core/blocks/signature.go
@@ -18026,7 +17893,7 @@
     - file: beacon-chain/core/peerdas/p2p_interface.go
       search: func VerifyDataColumnsCellsKZGProofs(
   spec: |
-    <spec fn="verify_data_column_sidecar_kzg_proofs" fork="fulu" hash="34fa68b5">
+    <spec fn="verify_data_column_sidecar_kzg_proofs" fork="fulu" hash="e9e3230f">
     def verify_data_column_sidecar_kzg_proofs(sidecar: DataColumnSidecar) -> bool:
         """
         Verify if the KZG proofs are correct.
@@ -18035,12 +17902,15 @@
         cell_indices = [CellIndex(sidecar.index)] * len(sidecar.column)
 
         # Batch verify that the cells match the corresponding commitments and proofs
-        return kzg.verify_cell_kzg_proof_batch(
-            commitments_bytes=sidecar.kzg_commitments,
-            cell_indices=cell_indices,
-            cells=sidecar.column,
-            proofs_bytes=sidecar.kzg_proofs,
-        )
+        try:
+            return kzg.verify_cell_kzg_proof_batch(
+                commitments_bytes=sidecar.kzg_commitments,
+                cell_indices=cell_indices,
+                cells=sidecar.column,
+                proofs_bytes=sidecar.kzg_proofs,
+            )
+        except Exception:
+            return False
     </spec>
 
 - name: verify_execution_payload_bid_signature#gloas
@@ -18129,32 +17999,6 @@
         return bls.Verify(pubkey, signing_root, signed_envelope.signature)
     </spec>
 
-- name: verify_execution_requests_limits#gloas
-  sources: []
-  spec: |
-    <spec fn="verify_execution_requests_limits" fork="gloas" hash="a15850cf">
-    def verify_execution_requests_limits(execution_requests: ExecutionRequests) -> None:
-        """
-        Verify that each execution request count is within its limit.
-        Raises GossipReject on validation failure.
-        """
-        # [REJECT] The withdrawal request count is within the limit
-        if len(execution_requests.withdrawals) > MAX_WITHDRAWAL_REQUESTS_PER_PAYLOAD:
-            raise GossipReject("too many withdrawal requests")
-
-        # [REJECT] The consolidation request count is within the limit
-        if len(execution_requests.consolidations) > MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD:
-            raise GossipReject("too many consolidation requests")
-
-        # [REJECT] The builder deposit request count is within the limit
-        if len(execution_requests.builder_deposits) > MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD:
-            raise GossipReject("too many builder deposit requests")
-
-        # [REJECT] The builder exit request count is within the limit
-        if len(execution_requests.builder_exits) > MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD:
-            raise GossipReject("too many builder exit requests")
-    </spec>
-
 - name: verify_partial_data_column_header_inclusion_proof#fulu
   sources: []
   spec: |
@@ -18175,7 +18019,7 @@
 - name: verify_partial_data_column_sidecar_kzg_proofs#fulu
   sources: []
   spec: |
-    <spec fn="verify_partial_data_column_sidecar_kzg_proofs" fork="fulu" hash="223df83a">
+    <spec fn="verify_partial_data_column_sidecar_kzg_proofs" fork="fulu" hash="769b7ce4">
     def verify_partial_data_column_sidecar_kzg_proofs(
         sidecar: PartialDataColumnSidecar,
         all_commitments: BlobKZGCommitments,
@@ -18191,12 +18035,15 @@
         cell_indices = [CellIndex(column_index)] * len(blob_indices)
 
         # Batch verify that the cells match the corresponding commitments and proofs
-        return kzg.verify_cell_kzg_proof_batch(
-            commitments_bytes=[all_commitments[index] for index in blob_indices],
-            cell_indices=cell_indices,
-            cells=sidecar.partial_column,
-            proofs_bytes=sidecar.kzg_proofs,
-        )
+        try:
+            return kzg.verify_cell_kzg_proof_batch(
+                commitments_bytes=[all_commitments[index] for index in blob_indices],
+                cell_indices=cell_indices,
+                cells=sidecar.partial_column,
+                proofs_bytes=sidecar.kzg_proofs,
+            )
+        except Exception:
+            return False
     </spec>
 
 - name: voting_period_start_time#phase0

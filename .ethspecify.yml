@@ -1,4 +1,4 @@
-version: v1.7.0-beta.5
+version: v1.7.0-beta.6
 style: full
 
 specrefs:
@@ -22,8 +22,6 @@ exceptions:
     - PTC_SIZE#gloas
 
   constants:
-    # heze
-    - DOMAIN_INCLUSION_LIST_COMMITTEE#heze
     # phase0
     - BASIS_POINTS#phase0
     - ENDIANNESS#phase0
@@ -57,6 +55,11 @@ exceptions:
     - BUILDER_INDEX_SELF_BUILD#gloas
     - NUM_BLOCK_TIMELINESS_DEADLINES#gloas
     - PTC_TIMELINESS_INDEX#gloas
+    - DATA_AVAILABILITY_THRESHOLD_DENOMINATOR#gloas
+    - PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR#gloas
+    # heze (EIP-8483)
+    - BUILDER_PQ_REGISTRATION_REQUEST_TYPE#heze
+    - VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE#heze
 
     # gloas (EIP-8282)
     - BUILDER_DEPOSIT_REQUEST_TYPE#gloas
@@ -79,10 +82,6 @@ exceptions:
     # heze
     - HEZE_FORK_EPOCH#heze
     - HEZE_FORK_VERSION#heze
-    - INCLUSION_LIST_DUE_BPS#heze
-    - MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST#heze
-    - MAX_REQUEST_INCLUSION_LIST#heze
-    - MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS#heze
 
     - GAS_LIMIT_SCHEDULE#gloas
   ssz_objects:
@@ -98,10 +97,18 @@ exceptions:
     # heze
     - BeaconState#heze
     - ExecutionPayloadBid#heze
-    - InclusionList#heze
     - SignedExecutionPayloadBid#heze
-    - SignedInclusionList#heze
     - BeaconBlockBody#heze
+    # heze (EIP-8483)
+    - BuilderPQRegistration#heze
+    - BuilderPQRegistrationRequest#heze
+    - BuilderPQRegistrationRequests#heze
+    - BuilderPQRegistrations#heze
+    - ExecutionRequests#heze
+    - ValidatorPQRegistration#heze
+    - ValidatorPQRegistrationRequest#heze
+    - ValidatorPQRegistrationRequests#heze
+    - ValidatorPQRegistrations#heze
     # capella
     - LightClientBootstrap#capella
     - LightClientFinalityUpdate#capella
@@ -203,8 +210,6 @@ exceptions:
     - HistoricalSummaries#capella
     - InactivityScores#altair
     - InactivityScores#gloas
-    - InclusionListBits#heze
-    - InclusionListCommittee#heze
     - JustificationBits#phase0
     - KZGCommitmentInclusionProof#deneb
     - KZGCommitmentsInclusionProof#fulu
@@ -238,7 +243,6 @@ exceptions:
     - SignedBeaconBlocks#deneb
     - SignedBeaconBlocks#phase0
     - SignedExecutionPayloadEnvelopes#gloas
-    - SignedInclusionLists#heze
     - Slashings#phase0
     - StateRoots#phase0
     - SyncCommitteeBits#altair
@@ -292,15 +296,13 @@ exceptions:
     - Seen#gloas
     - Store#gloas
     # heze
-    - GetInclusionListResponse#heze
-    - InclusionListStore#heze
     - PayloadAttributes#heze
     - Store#heze
     - Seen#heze
 
-    - InclusionListEntry#heze
   functions:
     # phase0
+    - bls_aggregate_signatures#phase0
     - compute_adversarial_weight#phase0
     - compute_committee_weight_between_slots#phase0
     - compute_empty_slot_support_discount#phase0
@@ -552,7 +554,6 @@ exceptions:
     - get_builder_payment_quorum_threshold#gloas
     - get_checkpoint_block#gloas
     - get_contribution_due_ms#gloas
-    - get_data_column_sidecars#gloas
     - get_data_column_sidecars_from_block#gloas
     - get_data_column_sidecars_from_column_sidecar#gloas
     - get_execution_payload_envelope_signature#gloas
@@ -590,7 +591,6 @@ exceptions:
     - notify_ptc_messages#gloas
     - on_block#gloas
     - on_payload_attestation_message#gloas
-    - prepare_execution_payload#gloas
     - process_attestation#gloas
     - process_block#gloas
     - process_builder_pending_payments#gloas
@@ -667,28 +667,24 @@ exceptions:
     - on_execution_payload_envelope#heze
     - compute_fork_version#heze
     - get_forkchoice_store#heze
-    - get_inclusion_list_committee_assignment#heze
-    - get_inclusion_list_bits#heze
-    - get_inclusion_list_committee#heze
-    - get_inclusion_list_signature#heze
-    - is_inclusion_list_bits_inclusive#heze
-    - get_inclusion_list_store#heze
-    - get_inclusion_list_transactions#heze
-    - is_payload_inclusion_list_satisfied#heze
-    - is_valid_inclusion_list_signature#heze
-    - on_inclusion_list#heze
-    - prepare_execution_payload#heze
-    - process_inclusion_list#heze
-    - record_payload_inclusion_list_satisfaction#heze
     - should_extend_payload#heze
     - upgrade_to_heze#heze
-    - get_inclusion_list_due_ms#heze
     - process_block#heze
     - process_epoch#heze
     - process_operations#heze
     - validate_execution_payload_bid_gossip#heze
-    - validate_inclusion_list_gossip#heze
-    - verify_block_body_operation_limits#heze
+    # heze (EIP-8483)
+    - apply_parent_execution_payload#heze
+    - get_execution_requests#heze
+    - get_execution_requests_list#heze
+    - initiate_builder_exit#heze
+    - initiate_validator_consolidation#heze
+    - initiate_validator_exit#heze
+    - process_builder_pq_registration_request#heze
+    - process_parent_execution_payload#heze
+    - process_validator_pq_registration_request#heze
+    - remove_builder_pq_registration#heze
+    - remove_validator_pq_registration#heze
 
     # gloas (EIP-8282)
     - get_execution_requests#gloas
@@ -703,7 +699,6 @@ exceptions:
     - get_proposer_head#fulu
     - get_scheduled_gas_limit#gloas
     - get_set_bit_count#phase0
-    - get_signed_inclusion_list#heze
     - is_current_or_next_slot#gloas
     - is_future_slot#phase0
     - is_past_slot#gloas
@@ -718,20 +713,14 @@ exceptions:
     - validate_payload_attestation_message_gossip#gloas
     - validate_proposer_preferences_gossip#gloas
     - verify_attestation_payload_status#gloas
-    - verify_block_body_operation_limits#gloas
-    - verify_execution_requests_limits#gloas
   presets:
     # gloas
-    - MAX_ATTESTER_SLASHING_SIZE#gloas
     - MAX_BUILDERS_PER_WITHDRAWALS_SWEEP#gloas
     - MAX_PAYLOAD_ATTESTATIONS#gloas
-    - MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE#gloas
-    - MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE#gloas
     - PTC_SIZE#gloas
-    # heze
-    - INCLUSION_LIST_COMMITTEE_SIZE#heze
-    - MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE#heze
-    - MAX_SIGNED_INCLUSION_LIST_SIZE#heze
+    # heze (EIP-8483)
+    - MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
+    - MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
     # gloas (EIP-8282)
     - MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD#gloas
     - MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD#gloas
