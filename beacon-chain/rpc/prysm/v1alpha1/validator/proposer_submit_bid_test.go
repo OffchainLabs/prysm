@@ -88,6 +88,31 @@ func TestSubmitSignedExecutionPayloadBid_OK(t *testing.T) {
 	require.Equal(t, req, cached)
 }
 
+func TestSubmitSignedExecutionPayloadBid_BeforePayloadAttestationDue(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	p2p := &p2pmock.MockBroadcaster{}
+	bidCache := cache.NewHighestExecutionPayloadBidCache()
+	vs := &Server{
+		SyncChecker:     &mockSync.Sync{IsSyncing: false},
+		P2P:             p2p,
+		HighestBidCache: bidCache,
+		NewExecutionPayloadBidVerifier: func(interfaces.ROSignedExecutionPayloadBid, []verification.Requirement) verification.ExecutionPayloadBidVerifier {
+			return &fakeBidVerifier{dueErr: verification.ErrBidBeforePayloadAttestationDue}
+		},
+	}
+
+	parentRoot := [32]byte{'p'}
+	_, err := vs.SubmitSignedExecutionPayloadBid(t.Context(), testSignedBid(1, parentRoot))
+	require.ErrorContains(t, verification.ErrBidBeforePayloadAttestationDue.Error(), err)
+	assert.Equal(t, false, p2p.BroadcastCalled.Load())
+	_, ok := bidCache.Get(1, [32]byte{}, parentRoot)
+	require.Equal(t, false, ok)
+}
+
 func TestSubmitSignedExecutionPayloadBid_Blacklisted(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
 	cfg := params.BeaconConfig().Copy()

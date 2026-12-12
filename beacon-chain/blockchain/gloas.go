@@ -42,7 +42,12 @@ func (s *Service) IsBidCompatibleWithHead(bid interfaces.ROExecutionPayloadBid) 
 	buildsOnParentBlock := bid.ParentBlockRoot() == headBlock.ParentRoot()
 	buildsOnParentPayload := bid.ParentBlockHash() == headBid.ParentBlockHash()
 	if buildsOnParentBlock && buildsOnParentPayload {
-		return true
+		if headBlock.Slot()+1 != bid.Slot() {
+			return false
+		}
+		s.cfg.ForkChoiceStore.RLock()
+		defer s.cfg.ForkChoiceStore.RUnlock()
+		return s.cfg.ForkChoiceStore.ArrivedLate(headRoot) || s.cfg.ForkChoiceStore.IsProposerEquivocation(headRoot)
 	}
 	if bid.ParentBlockRoot() != headRoot {
 		return false
