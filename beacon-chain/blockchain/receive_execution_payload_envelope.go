@@ -223,7 +223,7 @@ func (s *Service) setHeadFull(root [32]byte) interfaces.ReadOnlySignedBeaconBloc
 	return s.head.block
 }
 
-func (s *Service) postPayloadTasks(ctx context.Context, envelope interfaces.ROExecutionPayloadEnvelope, st state.BeaconState) error {
+func (s *Service) postPayloadTasks(ctx context.Context, envelope interfaces.ROExecutionPayloadEnvelope, st state.ReadOnlyBeaconState) error {
 	if !s.inRegularSync() {
 		return nil
 	}
@@ -272,7 +272,9 @@ func (s *Service) postPayloadTasks(ctx context.Context, envelope interfaces.ROEx
 	return nil
 }
 
-func (s *Service) getPayloadEnvelopePrestate(ctx context.Context, envelope interfaces.ROExecutionPayloadEnvelope) (state.BeaconState, error) {
+// getPayloadEnvelopePrestate returns the post-state of the block the envelope belongs to, without copying it.
+// The returned state is shared with the state caches, so callers must treat it as read-only.
+func (s *Service) getPayloadEnvelopePrestate(ctx context.Context, envelope interfaces.ROExecutionPayloadEnvelope) (state.ReadOnlyBeaconState, error) {
 	ctx, span := trace.StartSpan(ctx, "blockChain.getPayloadEnvelopePrestate")
 	defer span.End()
 
@@ -283,7 +285,7 @@ func (s *Service) getPayloadEnvelopePrestate(ctx context.Context, envelope inter
 	if err := s.verifyBlkPreState(ctx, root); err != nil {
 		return nil, errors.Wrap(err, "could not verify pre-state")
 	}
-	preState, err := s.cfg.StateGen.StateByRoot(ctx, root)
+	preState, err := s.cfg.StateGen.StateByRootNoCopy(ctx, root)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get pre-state by root")
 	}
@@ -341,7 +343,7 @@ func (s *Service) notifyNewEnvelopeFromBlock(ctx context.Context, b blocks.ROBlo
 }
 
 // The returned boolean indicates whether the payload was valid or if it was accepted as syncing (optimistic).
-func (s *Service) notifyNewEnvelope(ctx context.Context, st state.BeaconState, envelope interfaces.ROExecutionPayloadEnvelope) (bool, error) {
+func (s *Service) notifyNewEnvelope(ctx context.Context, st state.ReadOnlyBeaconState, envelope interfaces.ROExecutionPayloadEnvelope) (bool, error) {
 	ctx, span := trace.StartSpan(ctx, "blockChain.notifyNewEnvelope")
 	defer span.End()
 
@@ -364,7 +366,7 @@ func (s *Service) notifyNewEnvelope(ctx context.Context, st state.BeaconState, e
 	return s.callNewPayload(ctx, payload, versionedHashes, common.Hash(envelope.ParentBeaconBlockRoot()), envelope.ExecutionRequests(), envelope.Slot())
 }
 
-func (s *Service) validateExecutionOnEnvelope(ctx context.Context, st state.BeaconState, envelope interfaces.ROExecutionPayloadEnvelope) (bool, error) {
+func (s *Service) validateExecutionOnEnvelope(ctx context.Context, st state.ReadOnlyBeaconState, envelope interfaces.ROExecutionPayloadEnvelope) (bool, error) {
 	isValid, err := s.notifyNewEnvelope(ctx, st, envelope)
 	if err == nil {
 		return isValid, nil
