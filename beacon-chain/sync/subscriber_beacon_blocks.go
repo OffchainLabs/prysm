@@ -67,18 +67,22 @@ func (s *Service) beaconBlockSubscriber(ctx context.Context, msg proto.Message) 
 	}()
 
 	if err := s.cfg.chain.ReceiveBlock(ctx, signed, root, nil); err != nil {
+		setBadBlock := s.setBadBlock
+		if signed.Version() < version.Gloas && blockchain.IsInvalidPayload(err) {
+			setBadBlock = s.setInvalidPayloadBlock
+		}
 		if blockchain.IsInvalidBlock(err) {
 			r := blockchain.InvalidBlockRoot(err)
 			if r != [32]byte{} {
-				s.setBadBlock(ctx, r) // Setting head block as bad.
+				setBadBlock(ctx, r) // Setting head block as bad.
 			} else {
 				saveInvalidBlockToTemp(signed)
-				s.setBadBlock(ctx, root)
+				setBadBlock(ctx, root)
 			}
 		}
 		// Set the returned invalid ancestors as bad.
 		for _, root := range blockchain.InvalidAncestorRoots(err) {
-			s.setBadBlock(ctx, root)
+			setBadBlock(ctx, root)
 		}
 		return err
 	}

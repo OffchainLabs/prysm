@@ -21,6 +21,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	prysmTrace "github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/libp2p/go-libp2p/core"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -353,7 +354,11 @@ func (s *Service) receiveAndBroadCastBlock(ctx context.Context, b interfaces.Rea
 // handleBlockProcessingError handles errors during block processing.
 func (s *Service) handleBlockProcessingError(ctx context.Context, err error, b interfaces.ReadOnlySignedBeaconBlock, blkRoot [32]byte) {
 	if blockchain.IsInvalidBlock(err) {
-		s.setBadBlock(ctx, blkRoot)
+		if b.Version() < version.Gloas && blockchain.IsInvalidPayload(err) {
+			s.setInvalidPayloadBlock(ctx, blkRoot)
+		} else {
+			s.setBadBlock(ctx, blkRoot)
+		}
 	}
 	log.WithError(err).WithField("slot", b.Block().Slot()).Debug("Could not process block")
 }
@@ -380,7 +385,11 @@ func (s *Service) checkIfBlockIsBad(
 	if parentIsBad || blockIsBad {
 		// Set block as bad if its parent block is bad too.
 		if parentIsBad {
-			s.setBadBlock(ctx, blkRoot)
+			if b.Version() < version.Gloas && s.hasInvalidPayloadBlock(b.Block().ParentRoot()) {
+				s.setInvalidPayloadBlock(ctx, blkRoot)
+			} else {
+				s.setBadBlock(ctx, blkRoot)
+			}
 		}
 		// Remove block from queue.
 		s.pendingQueueLock.Lock()

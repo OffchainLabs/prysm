@@ -156,6 +156,14 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 	}
 	// Check if parent is a bad block and then reject the block.
 	if s.hasBadBlock(blk.Block().ParentRoot()) {
+		// The execution engine already completed the verification of the parent's payload and found it INVALID:
+		// the Bellatrix gossip rules ignore such a block instead of rejecting it.
+		if blk.Version() < version.Gloas && s.hasInvalidPayloadBlock(blk.Block().ParentRoot()) {
+			s.setInvalidPayloadBlock(ctx, blockRoot)
+			err := fmt.Errorf("received block with root %#x that has a parent %#x with an invalid execution payload", blockRoot, blk.Block().ParentRoot())
+			log.WithError(err).WithFields(getBlockFields(blk)).Debug("Ignored block with an invalid execution payload parent")
+			return pubsub.ValidationIgnore, err
+		}
 		s.setBadBlock(ctx, blockRoot)
 		err := fmt.Errorf("received block with root %#x that has an invalid parent %#x", blockRoot, blk.Block().ParentRoot())
 		log.WithError(err).WithFields(getBlockFields(blk)).Debug("Received block with an invalid parent")
@@ -592,6 +600,17 @@ func (s *Service) setSeenBlockIndexSlot(slot primitives.Slot, proposerIdx primit
 	s.seenBlockCache.Add(string(b), true)
 }
 
+// badBlockReason records why a block is in the bad block cache.
+type badBlockReason uint8
+
+const (
+	// badBlockInvalid marks a block that failed validation.
+	badBlockInvalid badBlockReason = iota
+	// badBlockInvalidPayload marks a block whose execution payload, or the payload of one of its ancestors, the
+	// execution engine found INVALID.
+	badBlockInvalidPayload
+)
+
 // Returns true if the block is marked as a bad block.
 func (s *Service) hasBadBlock(root [32]byte) bool {
 	if features.BlacklistedBlock(root) {
@@ -622,15 +641,34 @@ func (s *Service) setBadPayload(ctx context.Context, root [32]byte) {
 	s.badPayloadCache.Add(string(root[:]), true)
 }
 
+// Returns true if the block is marked as bad because the execution engine found its payload, or the payload of one
+// of its ancestors, INVALID.
+func (s *Service) hasInvalidPayloadBlock(root [32]byte) bool {
+	s.badBlockLock.RLock()
+	defer s.badBlockLock.RUnlock()
+	reason, seen := s.badBlockCache.Get(string(root[:]))
+	return seen && reason == badBlockInvalidPayload
+}
+
 // Set bad block in the cache.
 func (s *Service) setBadBlock(ctx context.Context, root [32]byte) {
+	s.addBadBlock(ctx, root, badBlockInvalid)
+}
+
+// Set bad block in the cache, because the execution engine found its payload, or the payload of one of its
+// ancestors, INVALID.
+func (s *Service) setInvalidPayloadBlock(ctx context.Context, root [32]byte) {
+	s.addBadBlock(ctx, root, badBlockInvalidPayload)
+}
+
+func (s *Service) addBadBlock(ctx context.Context, root [32]byte, reason badBlockReason) {
 	s.badBlockLock.Lock()
 	defer s.badBlockLock.Unlock()
 	if ctx.Err() != nil { // Do not mark block as bad if it was due to context error.
 		return
 	}
 	log.WithField("root", fmt.Sprintf("%#x", root)).Debug("Inserting in invalid block cache")
-	s.badBlockCache.Add(string(root[:]), true)
+	s.badBlockCache.Add(string(root[:]), reason)
 }
 
 // This captures metrics for block arrival time by subtracts slot start time.
