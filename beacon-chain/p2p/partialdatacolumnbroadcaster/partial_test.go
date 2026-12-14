@@ -1553,10 +1553,18 @@ func TestPartialColumnBroadcaster_onIncomingRPC_inputValidation(t *testing.T) {
 		{
 			name:           "malformed group ID is rejected",
 			topic:          "/eth2/abcd1234/data_column_sidecar_0/ssz_snappy",
-			group:          []byte("too-short"),
+			group:          []byte{0x00, 1, 2},
 			expectedErr:    "parse partial column group id",
 			expectReject:   true,
 			expectEnqueued: false,
+		},
+		{
+			name:           "unknown group ID version is ignored",
+			topic:          fuluTopic,
+			group:          append([]byte{0x02}, make([]byte, 32)...),
+			expectReject:   false,
+			expectEnqueued: false,
+			subscribed:     true,
 		},
 		{
 			name:           "column index at NumberOfColumns is rejected",
