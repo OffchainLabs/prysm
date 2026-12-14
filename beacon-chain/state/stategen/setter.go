@@ -37,6 +37,9 @@ func (s *State) ForceCheckpoint(ctx context.Context, blockRoot []byte) error {
 	if root32 == params.BeaconConfig().ZeroHash {
 		return nil
 	}
+	if !features.Get().EnableStateDiff && s.beaconDB.HasState(ctx, root32) {
+		return nil
+	}
 
 	fs, err := s.loadStateByRoot(ctx, root32)
 	if err != nil {
