@@ -4,7 +4,6 @@ import (
 	"bytes"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
-	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
@@ -33,10 +32,10 @@ func ProcessValidatorPQRegistrationRequests(st state.BeaconState, reqs []*engine
 		if !bytes.Equal(val.GetWithdrawalCredentials()[12:], req.SourceAddress) {
 			continue
 		}
-		if len(req.PqData) != 64 {
+		if len(req.PqData) != 72 {
 			return errors.Errorf("invalid validator pq data length %d", len(req.PqData))
 		}
-		if _, err := st.SetValidatorPQRegistration(idx, [64]byte(req.PqData)); err != nil {
+		if _, err := st.SetValidatorPQRegistration(idx, [72]byte(req.PqData)); err != nil {
 			return err
 		}
 	}
@@ -63,10 +62,10 @@ func ProcessBuilderPQRegistrationRequests(st state.BeaconState, reqs []*enginev1
 		if !bytes.Equal(builder.ExecutionAddress, req.SourceAddress) {
 			continue
 		}
-		if len(req.PqData) != fieldparams.RootLength {
+		if len(req.PqData) != 36 {
 			return errors.Errorf("invalid builder pq data length %d", len(req.PqData))
 		}
-		if _, err := st.SetBuilderPQRegistration(pubkey, [32]byte(req.PqData)); err != nil {
+		if _, err := st.SetBuilderPQRegistration(pubkey, [36]byte(req.PqData)); err != nil {
 			return err
 		}
 	}

@@ -96,10 +96,10 @@ message ValidatorPQRegistration {
   uint64 validator_index = 1 [ (ethereum.eth.ext.cast_type) =
                                    "github.com/OffchainLabs/prysm/v7/"
                                    "consensus-types/primitives.ValidatorIndex" ];
-  bytes pq_data = 2 [ (ethereum.eth.ext.ssz_size) = "64" ];
+  bytes pq_data = 2 [ (ethereum.eth.ext.ssz_size) = "72" ];
 }
 
 message BuilderPQRegistration {
   bytes builder_pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "48" ];
-  bytes pq_data = 2 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes pq_data = 2 [ (ethereum.eth.ext.ssz_size) = "36" ];
 }

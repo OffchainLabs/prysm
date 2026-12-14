@@ -934,8 +934,8 @@ func (c *BeaconStateHeze) SizeSSZ() int {
 	}
 	size += c.LatestExecutionPayloadBid.SizeSSZ()
 	size += len(c.PayloadExpectedWithdrawals) * 44
-	size += len(c.ValidatorPqRegistrations) * 72
-	size += len(c.BuilderPqRegistrations) * 80
+	size += len(c.ValidatorPqRegistrations) * 80
+	size += len(c.BuilderPqRegistrations) * 84
 	return size
 }
 
@@ -1206,11 +1206,11 @@ func (c *BeaconStateHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
 
 	// Field 42: ValidatorPqRegistrations
 	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.ValidatorPqRegistrations) * 72
+	offset += len(c.ValidatorPqRegistrations) * 80
 
 	// Field 43: BuilderPqRegistrations
 	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.BuilderPqRegistrations) * 80
+	offset += len(c.BuilderPqRegistrations) * 84
 
 	// Field 7: HistoricalRoots
 	if len(c.HistoricalRoots) > 16777216 {
@@ -1876,10 +1876,10 @@ func (c *BeaconStateHeze) UnmarshalSSZ(buf []byte) error {
 
 	// Field 42: ValidatorPqRegistrations
 	{
-		if len(sszSlice42)%72 != 0 {
-			return fmt.Errorf("misaligned bytes: c.ValidatorPqRegistrations length is %d, which is not a multiple of 72: %w", len(sszSlice42), ssz.ErrIncorrectListSize)
+		if len(sszSlice42)%80 != 0 {
+			return fmt.Errorf("misaligned bytes: c.ValidatorPqRegistrations length is %d, which is not a multiple of 80: %w", len(sszSlice42), ssz.ErrIncorrectListSize)
 		}
-		numElem := len(sszSlice42) / 72
+		numElem := len(sszSlice42) / 80
 		if numElem > 1099511627776 {
 			return fmt.Errorf("ssz-max exceeded: c.ValidatorPqRegistrations has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
 		}
@@ -1887,7 +1887,7 @@ func (c *BeaconStateHeze) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < numElem; i++ {
 			var tmp *ValidatorPQRegistration
 			tmp = new(ValidatorPQRegistration)
-			tmpSlice := sszSlice42[i*72 : (1+i)*72]
+			tmpSlice := sszSlice42[i*80 : (1+i)*80]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("ValidatorPqRegistrations: %w", err)
 			}
@@ -1897,10 +1897,10 @@ func (c *BeaconStateHeze) UnmarshalSSZ(buf []byte) error {
 
 	// Field 43: BuilderPqRegistrations
 	{
-		if len(sszSlice43)%80 != 0 {
-			return fmt.Errorf("misaligned bytes: c.BuilderPqRegistrations length is %d, which is not a multiple of 80: %w", len(sszSlice43), ssz.ErrIncorrectListSize)
+		if len(sszSlice43)%84 != 0 {
+			return fmt.Errorf("misaligned bytes: c.BuilderPqRegistrations length is %d, which is not a multiple of 84: %w", len(sszSlice43), ssz.ErrIncorrectListSize)
 		}
-		numElem := len(sszSlice43) / 80
+		numElem := len(sszSlice43) / 84
 		if numElem > 1099511627776 {
 			return fmt.Errorf("ssz-max exceeded: c.BuilderPqRegistrations has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
 		}
@@ -1908,7 +1908,7 @@ func (c *BeaconStateHeze) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < numElem; i++ {
 			var tmp *BuilderPQRegistration
 			tmp = new(BuilderPQRegistration)
-			tmpSlice := sszSlice43[i*80 : (1+i)*80]
+			tmpSlice := sszSlice43[i*84 : (1+i)*84]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("BuilderPqRegistrations: %w", err)
 			}
@@ -2279,7 +2279,7 @@ func (c *BeaconStateHeze) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error
 }
 
 func (c *BuilderPQRegistration) SizeSSZ() int {
-	size := 80
+	size := 84
 
 	return size
 }
@@ -2299,7 +2299,7 @@ func (c *BuilderPQRegistration) MarshalSSZTo(dst []byte) ([]byte, error) {
 	dst = append(dst, c.BuilderPubkey...)
 
 	// Field 1: PqData
-	if len(c.PqData) != 32 {
+	if len(c.PqData) != 36 {
 		return nil, ssz.ErrBytesLength
 	}
 	dst = append(dst, c.PqData...)
@@ -2310,19 +2310,19 @@ func (c *BuilderPQRegistration) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *BuilderPQRegistration) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size != 80 {
+	if size != 84 {
 		return ssz.ErrSize
 	}
 
 	sszSlice0 := buf[0:48]  // c.BuilderPubkey
-	sszSlice1 := buf[48:80] // c.PqData
+	sszSlice1 := buf[48:84] // c.PqData
 
 	// Field 0: BuilderPubkey
 	c.BuilderPubkey = make([]byte, 0, 48)
 	c.BuilderPubkey = append(c.BuilderPubkey, sszSlice0...)
 
 	// Field 1: PqData
-	c.PqData = make([]byte, 0, 32)
+	c.PqData = make([]byte, 0, 36)
 	c.PqData = append(c.PqData, sszSlice1...)
 	return err
 }
@@ -2346,7 +2346,7 @@ func (c *BuilderPQRegistration) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	}
 	hh.PutBytes(c.BuilderPubkey)
 	// Field 1: PqData
-	if len(c.PqData) != 32 {
+	if len(c.PqData) != 36 {
 		return ssz.ErrBytesLength
 	}
 	hh.PutBytes(c.PqData)
@@ -2355,7 +2355,7 @@ func (c *BuilderPQRegistration) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 }
 
 func (c *ValidatorPQRegistration) SizeSSZ() int {
-	size := 72
+	size := 80
 
 	return size
 }
@@ -2374,7 +2374,7 @@ func (c *ValidatorPQRegistration) MarshalSSZTo(dst []byte) ([]byte, error) {
 	}
 
 	// Field 1: PqData
-	if len(c.PqData) != 64 {
+	if len(c.PqData) != 72 {
 		return nil, ssz.ErrBytesLength
 	}
 	dst = append(dst, c.PqData...)
@@ -2385,12 +2385,12 @@ func (c *ValidatorPQRegistration) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *ValidatorPQRegistration) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size != 72 {
+	if size != 80 {
 		return ssz.ErrSize
 	}
 
 	sszSlice0 := buf[0:8]  // c.ValidatorIndex
-	sszSlice1 := buf[8:72] // c.PqData
+	sszSlice1 := buf[8:80] // c.PqData
 
 	// Field 0: ValidatorIndex
 	if err = c.ValidatorIndex.UnmarshalSSZ(sszSlice0); err != nil {
@@ -2398,7 +2398,7 @@ func (c *ValidatorPQRegistration) UnmarshalSSZ(buf []byte) error {
 	}
 
 	// Field 1: PqData
-	c.PqData = make([]byte, 0, 64)
+	c.PqData = make([]byte, 0, 72)
 	c.PqData = append(c.PqData, sszSlice1...)
 	return err
 }
@@ -2421,7 +2421,7 @@ func (c *ValidatorPQRegistration) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 		return fmt.Errorf("ValidatorIndex: %w", err)
 	}
 	// Field 1: PqData
-	if len(c.PqData) != 64 {
+	if len(c.PqData) != 72 {
 		return ssz.ErrBytesLength
 	}
 	hh.PutBytes(c.PqData)

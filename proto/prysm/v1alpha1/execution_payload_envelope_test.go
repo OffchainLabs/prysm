@@ -24,7 +24,7 @@ func envelopePayload() *enginev1.ExecutionPayloadGloas {
 		StateRoot:     rep(0x03, 32),
 		ReceiptsRoot:  rep(0x04, 32),
 		LogsBloom:     rep(0x05, 256),
-		PrevRandao:    rep(0x06, 32),
+		PrevRandao:    rep(0x06, 36),
 		BlockNumber:   1,
 		GasLimit:      2,
 		GasUsed:       3,
@@ -40,8 +40,8 @@ func envelopePayload() *enginev1.ExecutionPayloadGloas {
 func hezeRequests() *enginev1.ExecutionRequestsHeze {
 	return &enginev1.ExecutionRequestsHeze{
 		Deposits:                 []*enginev1.DepositRequest{{Pubkey: rep(0x09, 48), WithdrawalCredentials: rep(0x0A, 32), Signature: rep(0x0B, 96)}},
-		ValidatorPqRegistrations: []*enginev1.ValidatorPQRegistrationRequest{{SourceAddress: rep(0x01, 20), ValidatorPubkey: rep(0x02, 48), PqData: rep(0x03, 64)}},
-		BuilderPqRegistrations:   []*enginev1.BuilderPQRegistrationRequest{{SourceAddress: rep(0x04, 20), BuilderPubkey: rep(0x05, 48), PqData: rep(0x06, 32)}},
+		ValidatorPqRegistrations: []*enginev1.ValidatorPQRegistrationRequest{{SourceAddress: rep(0x01, 20), ValidatorPubkey: rep(0x02, 48), PqData: rep(0x03, 72)}},
+		BuilderPqRegistrations:   []*enginev1.BuilderPQRegistrationRequest{{SourceAddress: rep(0x04, 20), BuilderPubkey: rep(0x05, 48), PqData: rep(0x06, 36)}},
 	}
 }
 

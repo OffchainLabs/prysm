@@ -12,9 +12,9 @@ import (
 
 func TestValidatorExit_RemovesPQRegistration(t *testing.T) {
 	st := pqState(t)
-	_, err := st.SetValidatorPQRegistration(0, [64]byte{1})
+	_, err := st.SetValidatorPQRegistration(0, [72]byte{1})
 	require.NoError(t, err)
-	_, err = st.SetValidatorPQRegistration(3, [64]byte{2})
+	_, err = st.SetValidatorPQRegistration(3, [72]byte{2})
 	require.NoError(t, err)
 
 	_, err = validators.InitiateValidatorExit(t.Context(), st, 0, nil)
@@ -28,9 +28,9 @@ func TestValidatorExit_RemovesPQRegistration(t *testing.T) {
 
 func TestBuilderExit_RemovesPQRegistration(t *testing.T) {
 	st := pqState(t)
-	_, err := st.SetBuilderPQRegistration(bytesutil.ToBytes48(pqPubkey(11)), [32]byte{1})
+	_, err := st.SetBuilderPQRegistration(bytesutil.ToBytes48(pqPubkey(11)), [36]byte{1})
 	require.NoError(t, err)
-	_, err = st.SetBuilderPQRegistration(bytesutil.ToBytes48(pqPubkey(13)), [32]byte{2})
+	_, err = st.SetBuilderPQRegistration(bytesutil.ToBytes48(pqPubkey(13)), [36]byte{2})
 	require.NoError(t, err)
 
 	require.NoError(t, gloas.InitiateBuilderExit(st, 0))
