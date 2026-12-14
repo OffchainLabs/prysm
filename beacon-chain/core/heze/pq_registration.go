@@ -27,7 +27,7 @@ func ProcessValidatorPQRegistrationRequests(st state.BeaconState, reqs []*engine
 		if val.ExitEpoch() != params.BeaconConfig().FarFutureEpoch {
 			continue
 		}
-		if !val.HasCompoundingWithdrawalCredentials() {
+		if !val.HasExecutionWithdrawalCredentials() {
 			continue
 		}
 		if !bytes.Equal(val.GetWithdrawalCredentials()[12:], req.SourceAddress) {
