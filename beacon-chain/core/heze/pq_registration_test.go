@@ -46,6 +46,7 @@ func pqState(t *testing.T) state.BeaconState {
 			{PublicKey: pqPubkey(2), WithdrawalCredentials: pqCredentials(cfg.CompoundingWithdrawalPrefixByte, 2), ExitEpoch: 5, WithdrawableEpoch: 10},
 			{PublicKey: pqPubkey(3), WithdrawalCredentials: pqCredentials(cfg.ETH1AddressWithdrawalPrefixByte, 3), ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
 			{PublicKey: pqPubkey(4), WithdrawalCredentials: pqCredentials(cfg.CompoundingWithdrawalPrefixByte, 4), ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
+			{PublicKey: pqPubkey(5), WithdrawalCredentials: pqCredentials(cfg.BLSWithdrawalPrefixByte, 5), ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
 		}
 		s.Balances = make([]uint64, len(s.Validators))
 		s.Builders = []*ethpb.Builder{
@@ -68,7 +69,8 @@ func TestProcessValidatorPQRegistrationRequests(t *testing.T) {
 		{"registers", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(1), ValidatorPubkey: pqPubkey(1), PqData: pqData(64, 1)}, []primitives.ValidatorIndex{0}},
 		{"unknown pubkey", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(1), ValidatorPubkey: pqPubkey(9), PqData: pqData(64, 1)}, nil},
 		{"exited", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(2), ValidatorPubkey: pqPubkey(2), PqData: pqData(64, 1)}, nil},
-		{"not compounding", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(3), ValidatorPubkey: pqPubkey(3), PqData: pqData(64, 1)}, nil},
+		{"eth1 credentials", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(3), ValidatorPubkey: pqPubkey(3), PqData: pqData(64, 1)}, []primitives.ValidatorIndex{2}},
+		{"bls credentials", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(5), ValidatorPubkey: pqPubkey(5), PqData: pqData(64, 1)}, nil},
 		{"wrong source address", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(9), ValidatorPubkey: pqPubkey(1), PqData: pqData(64, 1)}, nil},
 	}
 	for _, tt := range tests {
