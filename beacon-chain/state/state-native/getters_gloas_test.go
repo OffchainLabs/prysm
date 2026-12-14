@@ -252,6 +252,57 @@ func TestBuilderHelpers(t *testing.T) {
 	})
 }
 
+func TestBuilderBidLimit(t *testing.T) {
+	gwei := params.BeaconConfig().GweiPerEth
+	newState := func(t *testing.T, balance, withdrawal, payment uint64) *BeaconState {
+		st, err := New(&ethpb.BeaconStateGloas{
+			Builders: []*ethpb.Builder{{Balance: primitives.Gwei(balance)}, {Balance: primitives.Gwei(balance)}},
+			BuilderPendingWithdrawals: []*ethpb.BuilderPendingWithdrawal{
+				{Amount: primitives.Gwei(withdrawal), BuilderIndex: 0},
+				{Amount: primitives.Gwei(gwei), BuilderIndex: 1},
+			},
+			BuilderPendingPayments: []*ethpb.BuilderPendingPayment{
+				{Withdrawal: &ethpb.BuilderPendingWithdrawal{Amount: primitives.Gwei(payment), BuilderIndex: 0}},
+				{Withdrawal: &ethpb.BuilderPendingWithdrawal{Amount: primitives.Gwei(gwei), BuilderIndex: 1}},
+			},
+		})
+		require.NoError(t, err)
+		return st.(*BeaconState)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		balance    uint64
+		withdrawal uint64
+		payment    uint64
+		want       uint64
+	}{
+		{name: "below one ETH", balance: gwei - 1, want: 0},
+		{name: "exactly one ETH", balance: gwei, want: 1},
+		{name: "rounds down", balance: 3*gwei - 1, want: 2},
+		{name: "excludes pending withdrawal", balance: 5 * gwei, withdrawal: 2 * gwei, want: 3},
+		{name: "excludes pending payment", balance: 5 * gwei, payment: gwei + 1, want: 3},
+		{name: "excludes both", balance: 5 * gwei, withdrawal: gwei, payment: gwei, want: 3},
+		{name: "pending above balance", balance: gwei, withdrawal: gwei, payment: 1, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := newState(t, tc.balance, tc.withdrawal, tc.payment).BuilderBidLimit(0)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+
+	t.Run("index out of range", func(t *testing.T) {
+		_, err := newState(t, gwei, 0, 0).BuilderBidLimit(2)
+		require.ErrorContains(t, "out of range", err)
+	})
+
+	t.Run("unsupported version", func(t *testing.T) {
+		_, err := (&BeaconState{version: version.Fulu}).BuilderBidLimit(0)
+		require.ErrorContains(t, "is not supported", err)
+	})
+}
+
 func TestBuilderPendingPayments_UnsupportedVersion(t *testing.T) {
 	stIface, err := New(&ethpb.BeaconStateElectra{})
 	require.NoError(t, err)

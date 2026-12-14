@@ -34,6 +34,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -508,6 +509,67 @@ func TestGetAggregateAttestationV2(t *testing.T) {
 			require.NoError(t, got.UnmarshalSSZ(writer.Body.Bytes()))
 			assert.DeepEqual(t, att, got)
 		})
+	})
+}
+
+func TestGetAggregateAttestationV2_CancellingSignatures(t *testing.T) {
+	root := bytesutil.PadTo([]byte("root"), 32)
+	sk, err := bls.RandKey()
+	require.NoError(t, err)
+	negKey := util.NegateSecretKey(t, sk)
+	att := func(slot primitives.Slot, bits bitfield.Bitlist, key bls.SecretKey) *ethpbalpha.Attestation {
+		return &ethpbalpha.Attestation{
+			AggregationBits: bits,
+			Data:            createAttestationData(slot, 0, root),
+			Signature:       key.Sign([]byte("sig")).Marshal(),
+		}
+	}
+	get := func(t *testing.T, s *Server, data *ethpbalpha.AttestationData) *httptest.ResponseRecorder {
+		reqRoot, err := data.HashTreeRoot()
+		require.NoError(t, err)
+		url := fmt.Sprintf("http://example.com?attestation_data_root=%s&slot=%d&committee_index=0", hexutil.Encode(reqRoot[:]), data.Slot)
+		writer := httptest.NewRecorder()
+		s.GetAggregateAttestationV2(writer, httptest.NewRequest(http.MethodGet, url, nil))
+		return writer
+	}
+
+	t.Run("aggregate with infinite signature is skipped", func(t *testing.T) {
+		cancelled := att(1, bitfield.Bitlist{0b11110}, sk)
+		cancelled.Signature = common.InfiniteSignature[:]
+		valid := att(1, bitfield.Bitlist{0b10011}, sk)
+		pool := attestations.NewPool()
+		require.NoError(t, pool.SaveAggregatedAttestations([]ethpbalpha.Att{cancelled, valid}))
+
+		writer := get(t, &Server{AttestationsPool: pool}, valid.Data)
+		require.Equal(t, http.StatusOK, writer.Code)
+		var resp structs.AggregateAttestationResponse
+		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), &resp))
+		var got structs.Attestation
+		require.NoError(t, json.Unmarshal(resp.Data, &got))
+		require.Equal(t, hexutil.Encode(valid.AggregationBits), got.AggregationBits)
+		require.Equal(t, hexutil.Encode(valid.Signature), got.Signature)
+	})
+
+	t.Run("unaggregated attestations that cancel out", func(t *testing.T) {
+		pool := attestations.NewPool()
+		require.NoError(t, pool.SaveUnaggregatedAttestations([]ethpbalpha.Att{
+			att(2, bitfield.Bitlist{0b11000}, sk),
+			att(2, bitfield.Bitlist{0b10100}, negKey),
+		}))
+
+		writer := get(t, &Server{AttestationsPool: pool}, createAttestationData(2, 0, root))
+		require.Equal(t, http.StatusNotFound, writer.Code)
+	})
+
+	t.Run("experimental pool attestations that cancel out", func(t *testing.T) {
+		resetCfg := features.InitWithReset(&features.Flags{EnableExperimentalAttestationPool: true})
+		defer resetCfg()
+		attCache := cache.NewAttestationCache()
+		require.NoError(t, attCache.Add(att(3, bitfield.Bitlist{0b11000}, sk)))
+		require.NoError(t, attCache.Add(att(3, bitfield.Bitlist{0b10100}, negKey)))
+
+		writer := get(t, &Server{AttestationCache: attCache}, createAttestationData(3, 0, root))
+		require.Equal(t, http.StatusNotFound, writer.Code)
 	})
 }
 

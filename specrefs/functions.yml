@@ -3312,7 +3312,9 @@
     </spec>
 
 - name: get_builder_bid_limit#gloas
-  sources: []
+  sources:
+    - file: beacon-chain/state/state-native/getters_gloas.go
+      search: func (b *BeaconState) BuilderBidLimit(
   spec: |
     <spec fn="get_builder_bid_limit" fork="gloas" hash="a4aadb9b">
     def get_builder_bid_limit(state: BeaconState, builder_index: BuilderIndex) -> Uint64:

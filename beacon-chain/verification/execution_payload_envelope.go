@@ -353,7 +353,12 @@ func validatePayloadEnvelopeSignature(ctx context.Context, st state.ReadOnlyBeac
 		}
 		pubkey = builderPubkey[:]
 	}
-	return verifyPayloadEnvelopeSignature(e, pubkey, st.Fork(), slots.ToEpoch(st.Slot()), st.GenesisValidatorsRoot())
+	epoch := slots.ToEpoch(env.Slot())
+	fork, err := params.Fork(epoch)
+	if err != nil {
+		return errors.Wrap(err, "failed to get fork")
+	}
+	return verifyPayloadEnvelopeSignature(e, pubkey, fork, epoch, st.GenesisValidatorsRoot())
 }
 
 func verifyPayloadEnvelopeSignature(e interfaces.ROSignedExecutionPayloadEnvelope, pubkey []byte, fork *ethpb.Fork, epoch primitives.Epoch, genesisValidatorsRoot []byte) error {
