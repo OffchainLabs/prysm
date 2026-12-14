@@ -58,6 +58,16 @@ func TestConfig_DataRace(t *testing.T) {
 	wg.Wait()
 }
 
+func TestConfig_MinEpochsForBlockRequestsGloas(t *testing.T) {
+	require.Equal(t, primitives.Epoch(14299), params.MainnetConfig().MinEpochsForBlockRequestsGloas())
+	require.Equal(t, primitives.Epoch(262), params.MinimalSpecConfig().MinEpochsForBlockRequestsGloas())
+
+	cfg := params.MainnetConfig().Copy()
+	cfg.ChurnLimitQuotientGloas = 0
+	cfg.ConsolidationChurnLimitQuotient = 0
+	require.Equal(t, primitives.Epoch(cfg.MinEpochsForBlockRequests), cfg.MinEpochsForBlockRequestsGloas())
+}
+
 func TestConfig_WithinDAPeriod(t *testing.T) {
 	cases := []struct {
 		name    string
