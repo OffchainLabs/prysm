@@ -1,4 +1,4 @@
-version: v1.7.0-beta.4
+version: v1.7.0-beta.5
 style: full
 
 specrefs:
@@ -26,7 +26,6 @@ exceptions:
     - DOMAIN_INCLUSION_LIST_COMMITTEE#heze
     # phase0
     - BASIS_POINTS#phase0
-    - COMMITTEE_WEIGHT_ESTIMATION_ADJUSTMENT_FACTOR#phase0
     - ENDIANNESS#phase0
     - MAX_CONCURRENT_REQUESTS#phase0
     - UINT64_MAX#phase0
@@ -288,6 +287,7 @@ exceptions:
     - ExpectedWithdrawals#gloas
     - ForkChoiceNode#gloas
     - LatestMessage#gloas
+    - OptimisticStore#gloas
     - PayloadAttributes#gloas
     - Seen#gloas
     - Store#gloas
@@ -301,13 +301,12 @@ exceptions:
     - InclusionListEntry#heze
   functions:
     # phase0
-    - adjust_committee_weight_estimate_to_ensure_safety#phase0
     - compute_adversarial_weight#phase0
+    - compute_committee_weight_between_slots#phase0
     - compute_empty_slot_support_discount#phase0
     - compute_honest_ffg_support_for_current_target#phase0
     - compute_safety_threshold#phase0
     - compute_shuffled_permutation#phase0
-    - estimate_committee_weight_between_slots#phase0
     - find_latest_confirmed_descendant#phase0
     - get_adversarial_weight#phase0
     - get_ancestor_roots#phase0
@@ -509,6 +508,7 @@ exceptions:
     - validate_beacon_attestation_gossip#electra
     - validate_beacon_block_gossip#electra
     - validate_blob_sidecar_gossip#electra
+    - validate_voluntary_exit_gossip#electra
     # fulu
     - compute_max_request_data_column_sidecars#fulu
     - compute_matrix#fulu
@@ -542,6 +542,7 @@ exceptions:
     - is_pending_validator#gloas
     - process_ptc_window#gloas
     - compute_balance_weighted_selection#gloas
+    - compute_empty_slot_support_discount#gloas
     - compute_fork_version#gloas
     - compute_proposer_indices#gloas
     - get_ancestor#gloas
@@ -575,14 +576,17 @@ exceptions:
     - get_pending_balance_to_withdraw#gloas
     - get_sync_message_due_ms#gloas
     - get_ptc#gloas
+    - get_builder_bid_limit#gloas
     - get_ptc_assignment#gloas
     - get_weight#gloas
     - has_compounding_withdrawal_credential#gloas
     - is_attestation_same_slot#gloas
     - is_builder_withdrawal_credential#gloas
     - is_merge_transition_complete#gloas
+    - is_optimistic#gloas
     - is_parent_node_full#gloas
     - is_valid_indexed_payload_attestation#gloas
+    - latest_verified_ancestor#gloas
     - notify_ptc_messages#gloas
     - on_block#gloas
     - on_payload_attestation_message#gloas

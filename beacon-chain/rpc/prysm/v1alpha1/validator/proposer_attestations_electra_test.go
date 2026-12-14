@@ -14,6 +14,7 @@ import (
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
+	"github.com/OffchainLabs/prysm/v7/testing/util"
 )
 
 func Test_computeOnChainAggregate(t *testing.T) {
@@ -68,6 +69,27 @@ func Test_computeOnChainAggregate(t *testing.T) {
 		assert.DeepEqual(t, att.AggregationBits, result[0].GetAggregationBits())
 		assert.DeepEqual(t, att.Data, result[0].GetData())
 		assert.DeepEqual(t, att.CommitteeBits, result[0].CommitteeBitsVal())
+	})
+	t.Run("aggregates that cancel out", func(t *testing.T) {
+		negSig := util.NegateSecretKey(t, key).Sign([]byte{'X'})
+		att := func(committee uint64, data *ethpb.AttestationData, signature []byte) *ethpb.AttestationElectra {
+			cb := primitives.NewAttestationCommitteeBits()
+			cb.SetBitAt(committee, true)
+			return &ethpb.AttestationElectra{
+				AggregationBits: bitfield.Bitlist{0b00010001},
+				Data:            data,
+				CommitteeBits:   cb,
+				Signature:       signature,
+			}
+		}
+		result, err := computeOnChainAggregate([]ethpb.Att{
+			att(0, data1, sig.Marshal()),
+			att(1, data1, negSig.Marshal()),
+			att(0, data2, sig.Marshal()),
+		})
+		require.NoError(t, err)
+		require.Equal(t, 1, len(result))
+		assert.DeepEqual(t, data2, result[0].GetData())
 	})
 	t.Run("all aggregates for one root", func(t *testing.T) {
 		cb := primitives.NewAttestationCommitteeBits()
