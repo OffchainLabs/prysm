@@ -62,6 +62,7 @@ const (
 	RequireBidSignatureValid
 	RequireBidSlotMatches
 	RequireBidCompatibleWithHead
+	RequireBidAfterPayloadAttestationDue
 
 	// Signed proposer preferences specific.
 	RequireProposerPreferencesCurrentOrNextEpoch

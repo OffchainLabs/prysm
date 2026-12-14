@@ -77,6 +77,10 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 	if err := v.VerifyCurrentOrNextSlot(); err != nil {
 		return pubsub.ValidationIgnore, err
 	}
+	// [IGNORE] the bid is received after the payload attestation deadline of the previous slot.
+	if err := v.VerifyAfterPayloadAttestationDue(); err != nil {
+		return pubsub.ValidationIgnore, err
+	}
 	parentBlockRoot := bid.ParentBlockRoot()
 	st := transition.NextSlotStateReadOnly(parentBlockRoot[:], bid.Slot())
 	if st == nil || st.Slot() != bid.Slot() {

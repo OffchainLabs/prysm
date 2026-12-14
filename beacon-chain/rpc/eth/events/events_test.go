@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
@@ -1527,4 +1528,15 @@ func wedgedWriterTestCase(t *testing.T, queueDepth func([]*feed.Event) int) {
 	case <-ctx.Done():
 		t.Fatalf("context canceled / timed out waiting to write all events, err=%v", ctx.Err())
 	}
+}
+
+func TestPayloadAttributesReader_DoesNotLeakGoroutine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &mockChain.ChainService{Genesis: time.Now()}
+		s := &Server{ChainInfoFetcher: c, HeadFetcher: c}
+		ctx, cancel := context.WithCancel(t.Context())
+		_, err := s.payloadAttributesReader(ctx, payloadattribute.EventData{ProposalSlot: 1})
+		require.NoError(t, err)
+		cancel()
+	})
 }

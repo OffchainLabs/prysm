@@ -20,6 +20,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
 func setupGloas(t testing.TB, justified, finalized primitives.Epoch) *ForkChoice {
@@ -2617,4 +2618,38 @@ func TestInsertChain_SetsBuilderPubkey(t *testing.T) {
 	pk, err = f.BuilderPubkey(fullRoot)
 	require.NoError(t, err)
 	require.IsNil(t, pk)
+}
+
+func TestArrivedLate(t *testing.T) {
+	f := New()
+	f.store.genesisTime = time.Now().Truncate(time.Second).Add(-time.Hour)
+	slot := primitives.Slot(3)
+	slotStart, err := slots.StartTime(f.store.genesisTime, slot)
+	require.NoError(t, err)
+	due := params.BeaconConfig().SlotComponentDuration(params.BeaconConfig().AttestationDueBPSAtSlot(slot))
+	timely, late := [32]byte{'t'}, [32]byte{'l'}
+	f.store.emptyNodeByRoot[timely] = &PayloadNode{node: &Node{slot: slot}, timestamp: slotStart.Add(due - time.Second)}
+	f.store.emptyNodeByRoot[late] = &PayloadNode{node: &Node{slot: slot}, timestamp: slotStart.Add(due)}
+
+	require.Equal(t, false, f.ArrivedLate(timely))
+	require.Equal(t, true, f.ArrivedLate(late))
+	require.Equal(t, false, f.ArrivedLate([32]byte{'u'}))
+}
+
+func TestIsProposerEquivocation(t *testing.T) {
+	newStore := func(second *Node) *ForkChoice {
+		f := New()
+		f.store.emptyNodeByRoot[[32]byte{'a'}] = &PayloadNode{node: &Node{slot: 5, proposerIndex: 7}}
+		f.store.emptyNodeByRoot[[32]byte{'p'}] = &PayloadNode{node: &Node{slot: 4, proposerIndex: 7}}
+		if second != nil {
+			f.store.emptyNodeByRoot[[32]byte{'b'}] = &PayloadNode{node: second}
+		}
+		return f
+	}
+
+	require.Equal(t, false, newStore(nil).IsProposerEquivocation([32]byte{'a'}))
+	require.Equal(t, true, newStore(&Node{slot: 5, proposerIndex: 7}).IsProposerEquivocation([32]byte{'a'}))
+	require.Equal(t, false, newStore(&Node{slot: 5, proposerIndex: 8}).IsProposerEquivocation([32]byte{'a'}))
+	require.Equal(t, false, newStore(&Node{slot: 6, proposerIndex: 7}).IsProposerEquivocation([32]byte{'a'}))
+	require.Equal(t, false, newStore(nil).IsProposerEquivocation([32]byte{'u'}))
 }

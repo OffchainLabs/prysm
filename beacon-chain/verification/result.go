@@ -81,6 +81,8 @@ func (r Requirement) String() string {
 		return "RequirePayloadMatchesBlock"
 	case RequireNoEmptyTransactions:
 		return "RequireNoEmptyTransactions"
+	case RequireBidAfterPayloadAttestationDue:
+		return "RequireBidAfterPayloadAttestationDue"
 	case RequireBidCurrentOrNextSlot:
 		return "RequireBidCurrentOrNextSlot"
 	case RequireBidBuilderActive:

@@ -110,7 +110,7 @@ func TestGetPayloadAttestations_DropsZeroSumAggregate(t *testing.T) {
 
 	sk, err := bls.RandKey()
 	require.NoError(t, err)
-	negKey := negateSecretKey(t, sk)
+	negKey := util.NegateSecretKey(t, sk)
 	honestKey, err := bls.RandKey()
 	require.NoError(t, err)
 

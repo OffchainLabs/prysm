@@ -149,6 +149,12 @@ func TestValidateExecutionPayloadBidGossip_ErrorPathsWithMock(t *testing.T) {
 			wantError: true,
 		},
 		{
+			name:      "before previous slot payload attestation deadline",
+			verifier:  mockExecutionPayloadBidVerifier{errAfterPayloadAttDue: errors.New("too early")},
+			result:    pubsub.ValidationIgnore,
+			wantError: true,
+		},
+		{
 			name:      "non-zero execution payment",
 			verifier:  mockExecutionPayloadBidVerifier{errExecutionPayment: errors.New("non-zero payment")},
 			result:    pubsub.ValidationReject,
@@ -483,6 +489,7 @@ func TestExecutionPayloadBidSubscriber_NilMessage(t *testing.T) {
 
 type mockExecutionPayloadBidVerifier struct {
 	errCurrentOrNextSlot     error
+	errAfterPayloadAttDue    error
 	errSlotMatches           error
 	errBuilderActive         error
 	errBuilderVersion        error
@@ -504,6 +511,10 @@ var _ verification.ExecutionPayloadBidVerifier = &mockExecutionPayloadBidVerifie
 
 func (m *mockExecutionPayloadBidVerifier) VerifyCurrentOrNextSlot() error {
 	return m.errCurrentOrNextSlot
+}
+
+func (m *mockExecutionPayloadBidVerifier) VerifyAfterPayloadAttestationDue() error {
+	return m.errAfterPayloadAttDue
 }
 
 func (m *mockExecutionPayloadBidVerifier) VerifyBidSlotMatches(primitives.Slot) error {
