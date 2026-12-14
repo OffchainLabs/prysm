@@ -66,12 +66,12 @@ func TestProcessValidatorPQRegistrationRequests(t *testing.T) {
 		req  *enginev1.ValidatorPQRegistrationRequest
 		want []primitives.ValidatorIndex
 	}{
-		{"registers", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(1), ValidatorPubkey: pqPubkey(1), PqData: pqData(64, 1)}, []primitives.ValidatorIndex{0}},
-		{"unknown pubkey", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(1), ValidatorPubkey: pqPubkey(9), PqData: pqData(64, 1)}, nil},
-		{"exited", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(2), ValidatorPubkey: pqPubkey(2), PqData: pqData(64, 1)}, nil},
-		{"eth1 credentials", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(3), ValidatorPubkey: pqPubkey(3), PqData: pqData(64, 1)}, []primitives.ValidatorIndex{2}},
-		{"bls credentials", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(5), ValidatorPubkey: pqPubkey(5), PqData: pqData(64, 1)}, nil},
-		{"wrong source address", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(9), ValidatorPubkey: pqPubkey(1), PqData: pqData(64, 1)}, nil},
+		{"registers", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(1), ValidatorPubkey: pqPubkey(1), PqData: pqData(72, 1)}, []primitives.ValidatorIndex{0}},
+		{"unknown pubkey", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(1), ValidatorPubkey: pqPubkey(9), PqData: pqData(72, 1)}, nil},
+		{"exited", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(2), ValidatorPubkey: pqPubkey(2), PqData: pqData(72, 1)}, nil},
+		{"eth1 credentials", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(3), ValidatorPubkey: pqPubkey(3), PqData: pqData(72, 1)}, []primitives.ValidatorIndex{2}},
+		{"bls credentials", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(5), ValidatorPubkey: pqPubkey(5), PqData: pqData(72, 1)}, nil},
+		{"wrong source address", &enginev1.ValidatorPQRegistrationRequest{SourceAddress: pqAddress(9), ValidatorPubkey: pqPubkey(1), PqData: pqData(72, 1)}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -90,13 +90,13 @@ func TestProcessValidatorPQRegistrationRequests(t *testing.T) {
 
 func TestProcessValidatorPQRegistrationRequests_ReplaceAndDedup(t *testing.T) {
 	st := pqState(t)
-	shared := pqData(64, 1)
-	sameKey := pqData(64, 1)
+	shared := pqData(72, 1)
+	sameKey := pqData(72, 1)
 	sameKey[63] = 9
 	reqs := []*enginev1.ValidatorPQRegistrationRequest{
 		{SourceAddress: pqAddress(1), ValidatorPubkey: pqPubkey(1), PqData: shared},
 		{SourceAddress: pqAddress(4), ValidatorPubkey: pqPubkey(4), PqData: sameKey},
-		{SourceAddress: pqAddress(1), ValidatorPubkey: pqPubkey(1), PqData: pqData(64, 2)},
+		{SourceAddress: pqAddress(1), ValidatorPubkey: pqPubkey(1), PqData: pqData(72, 2)},
 		{SourceAddress: pqAddress(4), ValidatorPubkey: pqPubkey(4), PqData: sameKey},
 	}
 	require.NoError(t, heze.ProcessValidatorPQRegistrationRequests(st, reqs[:2]))
@@ -110,7 +110,7 @@ func TestProcessValidatorPQRegistrationRequests_ReplaceAndDedup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, len(regs))
 	require.Equal(t, primitives.ValidatorIndex(0), regs[0].ValidatorIndex)
-	require.DeepEqual(t, pqData(64, 2), regs[0].PqData)
+	require.DeepEqual(t, pqData(72, 2), regs[0].PqData)
 	require.Equal(t, primitives.ValidatorIndex(3), regs[1].ValidatorIndex)
 	require.DeepEqual(t, sameKey, regs[1].PqData)
 }
@@ -121,10 +121,10 @@ func TestProcessBuilderPQRegistrationRequests(t *testing.T) {
 		req  *enginev1.BuilderPQRegistrationRequest
 		want int
 	}{
-		{"registers", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11), PqData: pqData(32, 1)}, 1},
-		{"unknown pubkey", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(99), PqData: pqData(32, 1)}, 0},
-		{"exiting", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(12), BuilderPubkey: pqPubkey(12), PqData: pqData(32, 1)}, 0},
-		{"wrong source address", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(9), BuilderPubkey: pqPubkey(11), PqData: pqData(32, 1)}, 0},
+		{"registers", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11), PqData: pqData(36, 1)}, 1},
+		{"unknown pubkey", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(99), PqData: pqData(36, 1)}, 0},
+		{"exiting", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(12), BuilderPubkey: pqPubkey(12), PqData: pqData(36, 1)}, 0},
+		{"wrong source address", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(9), BuilderPubkey: pqPubkey(11), PqData: pqData(36, 1)}, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -144,18 +144,18 @@ func TestProcessBuilderPQRegistrationRequests(t *testing.T) {
 func TestProcessBuilderPQRegistrationRequests_ReplaceAndDedup(t *testing.T) {
 	st := pqState(t)
 	require.NoError(t, heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{
-		{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11), PqData: pqData(32, 1)},
-		{SourceAddress: pqAddress(13), BuilderPubkey: pqPubkey(13), PqData: pqData(32, 1)},
-		{SourceAddress: pqAddress(13), BuilderPubkey: pqPubkey(13), PqData: pqData(32, 2)},
-		{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11), PqData: pqData(32, 3)},
+		{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11), PqData: pqData(36, 1)},
+		{SourceAddress: pqAddress(13), BuilderPubkey: pqPubkey(13), PqData: pqData(36, 1)},
+		{SourceAddress: pqAddress(13), BuilderPubkey: pqPubkey(13), PqData: pqData(36, 2)},
+		{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11), PqData: pqData(36, 3)},
 	}))
 	regs, err := st.BuilderPQRegistrations()
 	require.NoError(t, err)
 	require.Equal(t, 2, len(regs))
 	require.DeepEqual(t, pqPubkey(11), regs[0].BuilderPubkey)
-	require.DeepEqual(t, pqData(32, 3), regs[0].PqData)
+	require.DeepEqual(t, pqData(36, 3), regs[0].PqData)
 	require.DeepEqual(t, pqPubkey(13), regs[1].BuilderPubkey)
-	require.DeepEqual(t, pqData(32, 2), regs[1].PqData)
+	require.DeepEqual(t, pqData(36, 2), regs[1].PqData)
 }
 
 func TestApplyParent_Limits(t *testing.T) {

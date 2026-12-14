@@ -19,7 +19,7 @@ func (b *BeaconState) replaceSharedField(field types.FieldIndex) {
 	b.markFieldAsDirty(field)
 }
 
-func (b *BeaconState) SetValidatorPQRegistration(idx primitives.ValidatorIndex, pqData [64]byte) (bool, error) {
+func (b *BeaconState) SetValidatorPQRegistration(idx primitives.ValidatorIndex, pqData [72]byte) (bool, error) {
 	if b.version < version.Heze {
 		return false, errNotSupported("SetValidatorPQRegistration", b.version)
 	}
@@ -32,7 +32,7 @@ func (b *BeaconState) SetValidatorPQRegistration(idx primitives.ValidatorIndex, 
 			own = i
 			continue
 		}
-		if bytes.Equal(r.PqData[:32], pqData[:32]) {
+		if bytes.Equal(r.PqData[:36], pqData[:36]) {
 			return false, nil
 		}
 	}
@@ -59,12 +59,16 @@ func (b *BeaconState) RemoveValidatorPQRegistration(idx primitives.ValidatorInde
 	if i < 0 {
 		return nil
 	}
-	b.validatorPQRegistrations = slices.Delete(slices.Clone(b.validatorPQRegistrations), i, i+1)
+	// Spec moves the last entry into the gap, the order feeds the state root.
+	regs := slices.Clone(b.validatorPQRegistrations)
+	last := len(regs) - 1
+	regs[i] = regs[last]
+	b.validatorPQRegistrations = regs[:last]
 	b.replaceSharedField(types.ValidatorPQRegistrations)
 	return nil
 }
 
-func (b *BeaconState) SetBuilderPQRegistration(pubkey [fieldparams.BLSPubkeyLength]byte, pqData [32]byte) (bool, error) {
+func (b *BeaconState) SetBuilderPQRegistration(pubkey [fieldparams.BLSPubkeyLength]byte, pqData [36]byte) (bool, error) {
 	if b.version < version.Heze {
 		return false, errNotSupported("SetBuilderPQRegistration", b.version)
 	}
@@ -103,7 +107,11 @@ func (b *BeaconState) RemoveBuilderPQRegistration(pubkey [fieldparams.BLSPubkeyL
 	if i < 0 {
 		return nil
 	}
-	b.builderPQRegistrations = slices.Delete(slices.Clone(b.builderPQRegistrations), i, i+1)
+	// Spec moves the last entry into the gap, the order feeds the state root.
+	regs := slices.Clone(b.builderPQRegistrations)
+	last := len(regs) - 1
+	regs[i] = regs[last]
+	b.builderPQRegistrations = regs[:last]
 	b.replaceSharedField(types.BuilderPQRegistrations)
 	return nil
 }

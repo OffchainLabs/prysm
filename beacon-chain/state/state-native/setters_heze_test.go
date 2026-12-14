@@ -10,9 +10,9 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 )
 
-func validatorPQData(b byte) [64]byte {
-	var d [64]byte
-	d[0], d[63] = b, b
+func validatorPQData(b byte) [72]byte {
+	var d [72]byte
+	d[0], d[71] = b, b
 	return d
 }
 
@@ -50,23 +50,23 @@ func TestSetBuilderPQRegistration(t *testing.T) {
 	require.NoError(t, err)
 	a, b := [48]byte{1}, [48]byte{2}
 
-	ok, err := st.SetBuilderPQRegistration(a, [32]byte{9})
+	ok, err := st.SetBuilderPQRegistration(a, [36]byte{9})
 	require.NoError(t, err)
 	require.Equal(t, true, ok)
 
-	ok, err = st.SetBuilderPQRegistration(b, [32]byte{9})
+	ok, err = st.SetBuilderPQRegistration(b, [36]byte{9})
 	require.NoError(t, err)
 	require.Equal(t, false, ok)
 
-	ok, err = st.SetBuilderPQRegistration(a, [32]byte{9})
+	ok, err = st.SetBuilderPQRegistration(a, [36]byte{9})
 	require.NoError(t, err)
 	require.Equal(t, false, ok)
 
-	ok, err = st.SetBuilderPQRegistration(b, [32]byte{8})
+	ok, err = st.SetBuilderPQRegistration(b, [36]byte{8})
 	require.NoError(t, err)
 	require.Equal(t, true, ok)
 
-	ok, err = st.SetBuilderPQRegistration(a, [32]byte{7})
+	ok, err = st.SetBuilderPQRegistration(a, [36]byte{7})
 	require.NoError(t, err)
 	require.Equal(t, true, ok)
 
@@ -78,31 +78,31 @@ func TestSetBuilderPQRegistration(t *testing.T) {
 	require.DeepEqual(t, b[:], regs[1].BuilderPubkey)
 }
 
-func TestRemovePQRegistration_KeepsOrder(t *testing.T) {
+func TestRemovePQRegistration_MovesLastIntoGap(t *testing.T) {
 	st, err := util.NewBeaconStateHeze()
 	require.NoError(t, err)
 	for i := byte(1); i <= 3; i++ {
 		_, err := st.SetValidatorPQRegistration(primitives.ValidatorIndex(i), validatorPQData(i))
 		require.NoError(t, err)
-		_, err = st.SetBuilderPQRegistration([48]byte{i}, [32]byte{i})
+		_, err = st.SetBuilderPQRegistration([48]byte{i}, [36]byte{i})
 		require.NoError(t, err)
 	}
-	require.NoError(t, st.RemoveValidatorPQRegistration(2))
+	require.NoError(t, st.RemoveValidatorPQRegistration(1))
 	require.NoError(t, st.RemoveValidatorPQRegistration(99))
-	require.NoError(t, st.RemoveBuilderPQRegistration([48]byte{2}))
+	require.NoError(t, st.RemoveBuilderPQRegistration([48]byte{1}))
 	require.NoError(t, st.RemoveBuilderPQRegistration([48]byte{99}))
 
 	vals, err := st.ValidatorPQRegistrations()
 	require.NoError(t, err)
 	require.Equal(t, 2, len(vals))
-	require.Equal(t, primitives.ValidatorIndex(1), vals[0].ValidatorIndex)
-	require.Equal(t, primitives.ValidatorIndex(3), vals[1].ValidatorIndex)
+	require.Equal(t, primitives.ValidatorIndex(3), vals[0].ValidatorIndex)
+	require.Equal(t, primitives.ValidatorIndex(2), vals[1].ValidatorIndex)
 
 	builders, err := st.BuilderPQRegistrations()
 	require.NoError(t, err)
 	require.Equal(t, 2, len(builders))
-	require.Equal(t, byte(1), builders[0].BuilderPubkey[0])
-	require.Equal(t, byte(3), builders[1].BuilderPubkey[0])
+	require.Equal(t, byte(3), builders[0].BuilderPubkey[0])
+	require.Equal(t, byte(2), builders[1].BuilderPubkey[0])
 }
 
 func TestPQRegistrations_CopyOnWrite(t *testing.T) {
@@ -110,7 +110,7 @@ func TestPQRegistrations_CopyOnWrite(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.SetValidatorPQRegistration(1, validatorPQData(1))
 	require.NoError(t, err)
-	_, err = st.SetBuilderPQRegistration([48]byte{1}, [32]byte{1})
+	_, err = st.SetBuilderPQRegistration([48]byte{1}, [36]byte{1})
 	require.NoError(t, err)
 	before, err := st.HashTreeRoot(t.Context())
 	require.NoError(t, err)
@@ -146,7 +146,7 @@ func TestPQRegistrations_HashTreeRoot(t *testing.T) {
 	for i := byte(1); i <= 3; i++ {
 		_, err := st.SetValidatorPQRegistration(primitives.ValidatorIndex(i), validatorPQData(i))
 		require.NoError(t, err)
-		_, err = st.SetBuilderPQRegistration([48]byte{i}, [32]byte{i})
+		_, err = st.SetBuilderPQRegistration([48]byte{i}, [36]byte{i})
 		require.NoError(t, err)
 	}
 	got, err := st.HashTreeRoot(t.Context())
@@ -180,7 +180,7 @@ func TestPQRegistrations_NotSupportedBeforeHeze(t *testing.T) {
 	require.ErrorContains(t, "not supported", err)
 	_, err = st.SetValidatorPQRegistration(0, validatorPQData(1))
 	require.ErrorContains(t, "not supported", err)
-	_, err = st.SetBuilderPQRegistration([48]byte{1}, [32]byte{1})
+	_, err = st.SetBuilderPQRegistration([48]byte{1}, [36]byte{1})
 	require.ErrorContains(t, "not supported", err)
 	require.ErrorContains(t, "not supported", st.RemoveValidatorPQRegistration(0))
 	require.ErrorContains(t, "not supported", st.RemoveBuilderPQRegistration([48]byte{1}))

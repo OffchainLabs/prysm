@@ -92,7 +92,7 @@ func (e *ExecutionRequestsHeze) ToConsensus() (*enginev1.ExecutionRequestsHeze, 
 		if vr[i].ValidatorPubkey, err = bytesutil.DecodeHexWithLength(r.ValidatorPubkey, fieldparams.BLSPubkeyLength); err != nil {
 			return nil, server.NewDecodeError(err, fmt.Sprintf("ExecutionRequests.ValidatorPQRegistrations[%d].ValidatorPubkey", i))
 		}
-		if vr[i].PqData, err = bytesutil.DecodeHexWithLength(r.PQData, 64); err != nil {
+		if vr[i].PqData, err = bytesutil.DecodeHexWithLength(r.PQData, 72); err != nil {
 			return nil, server.NewDecodeError(err, fmt.Sprintf("ExecutionRequests.ValidatorPQRegistrations[%d].PQData", i))
 		}
 	}
@@ -108,7 +108,7 @@ func (e *ExecutionRequestsHeze) ToConsensus() (*enginev1.ExecutionRequestsHeze, 
 		if br[i].BuilderPubkey, err = bytesutil.DecodeHexWithLength(r.BuilderPubkey, fieldparams.BLSPubkeyLength); err != nil {
 			return nil, server.NewDecodeError(err, fmt.Sprintf("ExecutionRequests.BuilderPQRegistrations[%d].BuilderPubkey", i))
 		}
-		if br[i].PqData, err = bytesutil.DecodeHexWithLength(r.PQData, 32); err != nil {
+		if br[i].PqData, err = bytesutil.DecodeHexWithLength(r.PQData, 36); err != nil {
 			return nil, server.NewDecodeError(err, fmt.Sprintf("ExecutionRequests.BuilderPQRegistrations[%d].PQData", i))
 		}
 	}

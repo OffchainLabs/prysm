@@ -17,13 +17,13 @@ option php_namespace = "Ethereum\\Engine\\v1";
 message ValidatorPQRegistrationRequest {
   bytes source_address = 1 [ (ethereum.eth.ext.ssz_size) = "20" ];
   bytes validator_pubkey = 2 [ (ethereum.eth.ext.ssz_size) = "48" ];
-  bytes pq_data = 3 [ (ethereum.eth.ext.ssz_size) = "64" ];
+  bytes pq_data = 3 [ (ethereum.eth.ext.ssz_size) = "72" ];
 }
 
 message BuilderPQRegistrationRequest {
   bytes source_address = 1 [ (ethereum.eth.ext.ssz_size) = "20" ];
   bytes builder_pubkey = 2 [ (ethereum.eth.ext.ssz_size) = "48" ];
-  bytes pq_data = 3 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes pq_data = 3 [ (ethereum.eth.ext.ssz_size) = "36" ];
 }
 
 message ExecutionRequestsHeze {
