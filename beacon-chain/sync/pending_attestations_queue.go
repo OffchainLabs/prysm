@@ -70,6 +70,8 @@ func (s *Service) processPendingAttsForBlock(ctx context.Context, bRoot [32]byte
 	s.pendingAttsLock.Lock()
 	delete(s.blkRootToPendingAtts, bRoot)
 	delete(s.pendingAttSenders, bRoot)
+	delete(s.pendingAttVerifiedRoots, bRoot)
+	delete(s.pendingAttRequestedRoots, bRoot)
 
 	maxRoots := params.MaxRequestBlock(slots.ToEpoch(s.cfg.clock.CurrentSlot()))
 	randGen := rand.NewGenerator()
@@ -82,13 +84,13 @@ func (s *Service) processPendingAttsForBlock(ctx context.Context, bRoot [32]byte
 		}
 
 		available := make([]peer.ID, 0, len(senders))
-		for sender := range senders {
+		for sender, eligible := range senders {
 			if s.cfg.p2p.Host().Network().Connectedness(sender) != network.Connected {
 				delete(senders, sender)
 				continue
 			}
 
-			if !s.pendingAttRequestPeers[sender] && uint64(len(requests[sender])) < maxRoots {
+			if eligible && !s.pendingAttRequestPeers[sender] && uint64(len(requests[sender])) < maxRoots {
 				available = append(available, sender)
 			}
 		}
@@ -120,6 +122,44 @@ func (s *Service) processPendingAttsForBlock(ctx context.Context, bRoot [32]byte
 	return nil
 }
 
+// shouldVerifyForUnknownBlock reports whether an attestation for the unknown block root should be fully verified
+// against its target state so that the block can be requested right away. Only one valid attestation per root is needed.
+func (s *Service) shouldVerifyForUnknownBlock(root [32]byte, target *ethpb.Checkpoint) bool {
+	s.pendingAttsLock.RLock()
+	verified := s.pendingAttVerifiedRoots[root]
+	s.pendingAttsLock.RUnlock()
+	if verified || s.pendingAttBlockIncoming(root) {
+		return false
+	}
+	return s.cfg.chain.InForkchoice(bytesutil.ToBytes32(target.Root))
+}
+
+func (s *Service) pendingAttBlockIncoming(root [32]byte) bool {
+	return s.isBlockInQueue(root) || s.cfg.chain.InForkchoice(root) || s.cfg.chain.BlockBeingSynced(root)
+}
+
+// requestBlockForPendingAtt requests the unknown block root from pid once a valid attestation for it has been seen.
+func (s *Service) requestBlockForPendingAtt(pid peer.ID, root [32]byte, verified bool) {
+	s.pendingAttsLock.Lock()
+	defer s.pendingAttsLock.Unlock()
+
+	if len(s.blkRootToPendingAtts[root]) == 0 {
+		return
+	}
+	if verified {
+		s.pendingAttVerifiedRoots[root] = true
+	}
+	if !s.pendingAttVerifiedRoots[root] || s.pendingAttRequestedRoots[root] || s.pendingAttRequestPeers[pid] || !s.pendingAttSenders[root][pid] {
+		return
+	}
+	if s.pendingAttBlockIncoming(root) {
+		return
+	}
+	s.pendingAttRequestedRoots[root] = true
+	s.pendingAttRequestPeers[pid] = true
+	s.requestPendingAttBlocks(pid, [][32]byte{root})
+}
+
 // requestPendingAttBlocks requests the blocks for roots from pid in the background.
 // If pid does not serve all of them, it is downscored.
 func (s *Service) requestPendingAttBlocks(pid peer.ID, roots [][32]byte) {
@@ -135,9 +175,9 @@ func (s *Service) requestPendingAttBlocks(pid peer.ID, roots [][32]byte) {
 		delete(s.pendingAttRequestPeers, pid)
 
 		for _, root := range missing {
-			delete(s.pendingAttSenders[root], pid)
-			if len(s.pendingAttSenders[root]) == 0 {
-				delete(s.pendingAttSenders, root)
+			delete(s.pendingAttRequestedRoots, root)
+			if senders := s.pendingAttSenders[root]; senders != nil {
+				senders[pid] = false
 			}
 		}
 		s.pendingAttsLock.Unlock()
@@ -498,7 +538,9 @@ func (s *Service) savePending(root [32]byte, pid peer.ID, pending any, isEqual f
 	if s.pendingAttSenders[root] == nil {
 		s.pendingAttSenders[root] = make(map[peer.ID]bool)
 	}
-	s.pendingAttSenders[root][pid] = true
+	if _, known := s.pendingAttSenders[root][pid]; !known {
+		s.pendingAttSenders[root][pid] = true
+	}
 }
 
 // pendingAggregatesAreEqual checks if two pending aggregate attestations are equal.
@@ -580,6 +622,8 @@ func (s *Service) validatePendingAtts(ctx context.Context, slot primitives.Slot)
 		if len(s.blkRootToPendingAtts[bRoot]) == 0 {
 			delete(s.blkRootToPendingAtts, bRoot)
 			delete(s.pendingAttSenders, bRoot)
+			delete(s.pendingAttVerifiedRoots, bRoot)
+			delete(s.pendingAttRequestedRoots, bRoot)
 		}
 	}
 }

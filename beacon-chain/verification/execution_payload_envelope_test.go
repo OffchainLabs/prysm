@@ -279,63 +279,62 @@ func TestEnvelopeVerifier_VerifyExecutionBlockHash(t *testing.T) {
 	})
 }
 
-func TestEnvelopeVerifier_VerifySignature_Builder(t *testing.T) {
-	slot := primitives.Slot(1)
-	root := bytesutil.ToBytes32(bytes.Repeat([]byte{0xAA}, 32))
-	blockHash := bytesutil.ToBytes32(bytes.Repeat([]byte{0xBB}, 32))
-	env := testSignedExecutionPayloadEnvelope(t, slot, 0, root, blockHash)
-
-	sk, err := bls.RandKey()
-	require.NoError(t, err)
-	builderPubkey := sk.PublicKey().Marshal()
-
-	st := newGloasState(t, slot, nil, nil, []*ethpb.Builder{{Pubkey: builderPubkey}})
-
-	sig := signEnvelope(t, sk, env.Message, st.Fork(), st.GenesisValidatorsRoot(), slot)
-	env.Signature = sig[:]
-	wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
-	require.NoError(t, err)
-
-	verifier := &EnvelopeVerifier{results: newResults(RequireBuilderSignatureValid), e: wrapped}
-	require.NoError(t, verifier.VerifySignature(t.Context(), st))
-
-	sk2, err := bls.RandKey()
-	require.NoError(t, err)
-	badSig := signEnvelope(t, sk2, env.Message, st.Fork(), st.GenesisValidatorsRoot(), slot)
-	env.Signature = badSig[:]
-	wrapped, err = blocks.WrappedROSignedExecutionPayloadEnvelope(env)
-	require.NoError(t, err)
-	verifier = &EnvelopeVerifier{results: newResults(RequireBuilderSignatureValid), e: wrapped}
-	require.ErrorIs(t, verifier.VerifySignature(t.Context(), st), signing.ErrSigFailedToVerify)
-}
-
-func TestEnvelopeVerifier_VerifySignature_SelfBuild(t *testing.T) {
+func TestEnvelopeVerifier_VerifySignature(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
 	cfg := params.BeaconConfig().Copy()
 	cfg.FuluForkEpoch = 0
-	cfg.GloasForkEpoch = 0
+	cfg.GloasForkEpoch = 1
 	params.OverrideBeaconConfig(cfg)
 
-	slot := primitives.Slot(2)
+	gloasSlot, err := slots.EpochStart(cfg.GloasForkEpoch)
+	require.NoError(t, err)
 	root := bytesutil.ToBytes32(bytes.Repeat([]byte{0xAA}, 32))
 	blockHash := bytesutil.ToBytes32(bytes.Repeat([]byte{0xBB}, 32))
-	env := testSignedExecutionPayloadEnvelope(t, slot, params.BeaconConfig().BuilderIndexSelfBuild, root, blockHash)
+	gloasFork, err := params.Fork(cfg.GloasForkEpoch)
+	require.NoError(t, err)
+	require.DeepEqual(t, cfg.GloasForkVersion, gloasFork.CurrentVersion)
 
 	sk, err := bls.RandKey()
 	require.NoError(t, err)
-	validatorPubkey := sk.PublicKey().Marshal()
-
-	validators := []*ethpb.Validator{{PublicKey: validatorPubkey}}
-	balances := []uint64{0}
-	st := newGloasState(t, slot, validators, balances, nil)
-
-	sig := signEnvelope(t, sk, env.Message, st.Fork(), st.GenesisValidatorsRoot(), slot)
-	env.Signature = sig[:]
-	wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+	pubkey := sk.PublicKey().Marshal()
+	otherKey, err := bls.RandKey()
 	require.NoError(t, err)
 
-	verifier := &EnvelopeVerifier{results: newResults(RequireBuilderSignatureValid), e: wrapped}
-	require.NoError(t, verifier.VerifySignature(t.Context(), st))
+	verify := func(t *testing.T, st state.BeaconState, builderIdx primitives.BuilderIndex, signer bls.SecretKey) error {
+		env := testSignedExecutionPayloadEnvelope(t, gloasSlot, builderIdx, root, blockHash)
+		sig := signEnvelope(t, signer, env.Message, gloasFork, st.GenesisValidatorsRoot(), gloasSlot)
+		env.Signature = sig[:]
+		wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+		require.NoError(t, err)
+		verifier := &EnvelopeVerifier{results: newResults(RequireBuilderSignatureValid), e: wrapped}
+		return verifier.VerifySignature(t.Context(), st)
+	}
+	validators := []*ethpb.Validator{{PublicKey: pubkey}}
+
+	t.Run("builder", func(t *testing.T) {
+		st := newGloasState(t, gloasSlot, nil, nil, []*ethpb.Builder{{Pubkey: pubkey}})
+		require.NoError(t, verify(t, st, 0, sk))
+	})
+	t.Run("builder wrong key", func(t *testing.T) {
+		st := newGloasState(t, gloasSlot, nil, nil, []*ethpb.Builder{{Pubkey: pubkey}})
+		require.ErrorIs(t, verify(t, st, 0, otherKey), signing.ErrSigFailedToVerify)
+	})
+	t.Run("self build", func(t *testing.T) {
+		st := newGloasState(t, gloasSlot, validators, []uint64{0}, nil)
+		require.NoError(t, verify(t, st, cfg.BuilderIndexSelfBuild, sk))
+	})
+	t.Run("self build with state from the previous fork", func(t *testing.T) {
+		st, err := util.NewBeaconStateFulu(func(s *ethpb.BeaconStateFulu) error {
+			s.Slot = gloasSlot - 1
+			s.Validators = validators
+			s.Balances = []uint64{0}
+			s.Fork = &ethpb.Fork{PreviousVersion: cfg.ElectraForkVersion, CurrentVersion: cfg.FuluForkVersion}
+			return nil
+		})
+		require.NoError(t, err)
+		require.NoError(t, verify(t, st, cfg.BuilderIndexSelfBuild, sk))
+		require.ErrorIs(t, verify(t, st, cfg.BuilderIndexSelfBuild, otherKey), signing.ErrSigFailedToVerify)
+	})
 }
 
 func TestEnvelopeVerifier_VerifySignatureWithPubkey(t *testing.T) {

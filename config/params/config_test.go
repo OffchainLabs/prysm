@@ -329,10 +329,22 @@ func TestBeaconChainConfigSlotComponentDuration(t *testing.T) {
 			want: 3 * time.Second,
 		},
 		{
-			name: "fractional slot rounds down",
+			name: "fractional slot rounds up from half",
 			cfg:  params.BeaconChainConfig{SlotDurationMilliseconds: 1_001},
 			bp:   params.BasisPoints / 3,
-			want: 333 * time.Millisecond,
+			want: 334 * time.Millisecond,
+		},
+		{
+			name: "fractional slot rounds down below half",
+			cfg:  params.BeaconChainConfig{SlotDurationMilliseconds: 1_001},
+			bp:   params.BasisPoints / 5,
+			want: 200 * time.Millisecond,
+		},
+		{
+			name: "attestation due is a third of a mainnet slot",
+			cfg:  params.BeaconChainConfig{SlotDurationMilliseconds: 12_000},
+			bp:   3333,
+			want: 4 * time.Second,
 		},
 		{
 			name: "uses seconds per slot fallback",

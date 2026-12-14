@@ -30,9 +30,7 @@ func (s *Service) processPayloadAttestationMessage(ctx context.Context, a *eth.P
 		},
 	})
 
-	if err := s.payloadAttestationCache.Add(a.Data.Slot, a.ValidatorIndex); err != nil {
-		return err
-	}
+	s.payloadAttestationCache.Add(a.Data.Slot, a.ValidatorIndex)
 
 	st, err := s.cfg.chain.PtcLookupState(ctx, bytesutil.ToBytes32(a.Data.BeaconBlockRoot), a.Data.Slot)
 	if err != nil {

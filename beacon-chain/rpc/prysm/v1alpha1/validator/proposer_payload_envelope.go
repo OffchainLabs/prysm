@@ -7,6 +7,8 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/kzg"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
+	opfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/peerdas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -220,6 +222,17 @@ func (vs *Server) PublishExecutionPayloadEnvelopeV2(
 	if err := vs.P2P.Broadcast(ctx, signed); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to broadcast execution payload envelope: %v", err)
 	}
+
+	// Self-published gossip skips validation, so fire execution_payload_gossip here.
+	vs.OperationNotifier.OperationFeed().Send(&feed.Event{
+		Type: opfeed.ExecutionPayloadGossipReceived,
+		Data: &opfeed.ExecutionPayloadGossipReceivedData{
+			Slot:         envSlot,
+			BuilderIndex: signed.Message.BuilderIndex,
+			BlockHash:    bytesutil.ToBytes32(signed.Message.Payload.BlockHash),
+			BlockRoot:    beaconBlockRoot,
+		},
+	})
 
 	// Import in the background so the reveal is not delayed past the PTC deadline.
 	go vs.importPublishedEnvelope(log, verifiedSidecars, roSigned)

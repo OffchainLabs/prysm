@@ -2,6 +2,7 @@ package confirmation
 
 import (
 	"context"
+	"sync"
 
 	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -11,6 +12,17 @@ import (
 
 // HonestFFGSupport lazily yields compute_honest_ffg_support_for_current_target and the total active balance.
 type HonestFFGSupport func() (support uint64, totalActiveBalance uint64)
+
+// newHonestFFGSupport reports no honest support without the pulled up head state, which closes the FFG gates.
+func newHonestFFGSupport(totalActiveBalance uint64, getFFG func() *FFGStateInfo, compute func(*FFGStateInfo) uint64) HonestFFGSupport {
+	return sync.OnceValues(func() (uint64, uint64) {
+		ffg := getFFG()
+		if ffg == nil {
+			return 0, totalActiveBalance
+		}
+		return compute(ffg), ffg.TotalActiveBalance
+	})
+}
 
 // GetCurrentTargetScore returns the estimated FFG support for the current epoch
 // target checkpoint by examining LMD-GHOST votes.
@@ -82,8 +94,8 @@ func GetCurrentTargetScore(
 //	<spec fn="compute_honest_ffg_support_for_current_target" fork="phase0">
 //
 //	ffg_support_for_checkpoint = get_current_target_score(store)
-//	ffg_weight_till_now = estimate_committee_weight_between_slots(
-//	    total_active_balance, compute_start_slot_at_epoch(current_epoch), current_slot - 1)
+//	ffg_weight_till_now = compute_committee_weight_between_slots(
+//	    store, balance_source, compute_start_slot_at_epoch(current_epoch), current_slot - 1)
 //	remaining_ffg_weight = total_active_balance - ffg_weight_till_now
 //	remaining_honest_ffg_weight = remaining_ffg_weight // 100 * (100 - CONFIRMATION_BYZANTINE_THRESHOLD)
 //	adversarial_weight = compute_adversarial_weight(
@@ -95,6 +107,7 @@ func ComputeHonestFFGSupport(
 	ctx context.Context,
 	fc ForkchoiceReader,
 	ffg *FFGStateInfo,
+	weigh CommitteeWeigher,
 	votes []forkchoicetypes.VoteData,
 	equivocating map[primitives.ValidatorIndex]bool,
 	currentTarget forkchoicetypes.Checkpoint,
@@ -113,7 +126,7 @@ func ComputeHonestFFGSupport(
 
 	ffgSupport := GetCurrentTargetScore(ctx, fc, ffg, votes, equivocating, currentTarget)
 
-	ffgWeightTillNow := EstimateCommitteeWeightBetweenSlots(totalActiveBalance, epochStart, currentSlot-1)
+	ffgWeightTillNow := weigh(epochStart, currentSlot-1)
 
 	remainingFFGWeight := uint64(0)
 	if totalActiveBalance > ffgWeightTillNow {
@@ -122,7 +135,7 @@ func ComputeHonestFFGSupport(
 	remainingHonestFFGWeight := remainingFFGWeight / 100 * (100 - params.BeaconConfig().ConfirmationByzantineThreshold)
 
 	equivScore := equivScorer(epochStart, currentSlot-1)
-	adversarialWeight := ComputeAdversarialWeight(totalActiveBalance, equivScore, epochStart, currentSlot-1)
+	adversarialWeight := ComputeAdversarialWeight(weigh, equivScore, epochStart, currentSlot-1)
 
 	minHonestFFGSupport := uint64(0)
 	if ffgSupport > adversarialWeight {
