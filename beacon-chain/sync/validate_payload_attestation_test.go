@@ -132,6 +132,10 @@ func TestValidatePayloadAttestationMessage_ErrorPathsWithMock(t *testing.T) {
 }
 
 func TestValidatePayloadAttestationMessage_BadBlockRejectedBeforeQueue(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
 	ctx := context.Background()
 	p := p2ptest.NewTestP2P(t)
 	st, err := util.NewBeaconState()
