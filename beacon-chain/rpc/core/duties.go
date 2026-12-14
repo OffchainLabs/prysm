@@ -131,7 +131,8 @@ func (s *Service) SyncCommitteeDuties(ctx context.Context, st state.ReadOnlyBeac
 	defer span.End()
 
 	// The state holds the sync committees for its own period and the next one.
-	currentPeriod := slots.SyncCommitteePeriod(slots.ToEpoch(st.Slot()))
+	currentEpoch := slots.ToEpoch(st.Slot())
+	currentPeriod := slots.SyncCommitteePeriod(currentEpoch)
 	nextPeriod := currentPeriod + 1
 	requestedPeriod := slots.SyncCommitteePeriod(requestedEpoch)
 

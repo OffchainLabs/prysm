@@ -134,27 +134,53 @@ func TestSyncCommitteeDuties(t *testing.T) {
 		assert.Equal(t, primitives.ValidatorIndex(5), duties[0].ValidatorIndex)
 	})
 
-t.Run("next committee registers subnets for the next period", func(t *testing.T) {
-	cache.SyncSubnetIDs.EmptyAllCaches()
-	t.Cleanup(cache.SyncSubnetIDs.EmptyAllCaches)
+	t.Run("next committee registers subnets for the next period", func(t *testing.T) {
+		cache.SyncSubnetIDs.EmptyAllCaches()
+		t.Cleanup(cache.SyncSubnetIDs.EmptyAllCaches)
 
-	period := params.BeaconConfig().EpochsPerSyncCommitteePeriod
-	currentEpoch := period - 1
-	requestedEpoch := 2*period - 1
+		period := params.BeaconConfig().EpochsPerSyncCommitteePeriod
+		currentEpoch := period - 1
+		requestedEpoch := 2*period - 1
 
-	advanced := st.Copy()
-	require.NoError(t, advanced.SetSlot(params.BeaconConfig().SlotsPerEpoch*primitives.Slot(currentEpoch)))
-	duties, rpcErr := s.SyncCommitteeDuties(t.Context(), advanced, requestedEpoch, []primitives.ValidatorIndex{5})
-	require.Equal(t, (*RpcError)(nil), rpcErr)
-	require.Equal(t, 1, len(duties))
+		advanced := st.Copy()
+		require.NoError(t, advanced.SetSlot(params.BeaconConfig().SlotsPerEpoch*primitives.Slot(currentEpoch)))
+		duties, rpcErr := s.SyncCommitteeDuties(t.Context(), advanced, requestedEpoch, []primitives.ValidatorIndex{5})
+		require.Equal(t, (*RpcError)(nil), rpcErr)
+		require.Equal(t, 1, len(duties))
 
-	pubkey := vals[5].PublicKey
-	subnets, _, ok, _ := cache.SyncSubnetIDs.GetSyncCommitteeSubnets(pubkey, period)
-	require.Equal(t, true, ok)
-	require.DeepEqual(t, []uint64{0}, subnets)
-	_, _, ok, _ = cache.SyncSubnetIDs.GetSyncCommitteeSubnets(pubkey, 2*period)
-	require.Equal(t, false, ok)
-})
+		pubkey := vals[5].PublicKey
+		subnets, _, ok, _ := cache.SyncSubnetIDs.GetSyncCommitteeSubnets(pubkey, period)
+		require.Equal(t, true, ok)
+		require.DeepEqual(t, []uint64{0}, subnets)
+		_, _, ok, _ = cache.SyncSubnetIDs.GetSyncCommitteeSubnets(pubkey, 2*period)
+		require.Equal(t, false, ok)
+	})
+
+	t.Run("state already in the requested period uses its current committee", func(t *testing.T) {
+		nextEpoch := params.BeaconConfig().EpochsPerSyncCommitteePeriod
+		advanced := st.Copy()
+		require.NoError(t, advanced.SetSlot(params.BeaconConfig().SlotsPerEpoch*primitives.Slot(nextEpoch)))
+		duties, rpcErr := s.SyncCommitteeDuties(t.Context(), advanced, nextEpoch, []primitives.ValidatorIndex{1, 5})
+		require.Equal(t, (*RpcError)(nil), rpcErr)
+		require.Equal(t, 1, len(duties))
+		assert.Equal(t, primitives.ValidatorIndex(1), duties[0].ValidatorIndex)
+	})
+
+	t.Run("period before the state returns error", func(t *testing.T) {
+		advanced := st.Copy()
+		period := params.BeaconConfig().EpochsPerSyncCommitteePeriod
+		require.NoError(t, advanced.SetSlot(params.BeaconConfig().SlotsPerEpoch*primitives.Slot(period)))
+		_, rpcErr := s.SyncCommitteeDuties(t.Context(), advanced, period-1, []primitives.ValidatorIndex{1})
+		require.NotNil(t, rpcErr)
+		require.Equal(t, ErrorReason(BadRequest), rpcErr.Reason)
+	})
+
+	t.Run("two periods after the state returns error", func(t *testing.T) {
+		epoch := 2 * params.BeaconConfig().EpochsPerSyncCommitteePeriod
+		_, rpcErr := s.SyncCommitteeDuties(t.Context(), st, epoch, []primitives.ValidatorIndex{1})
+		require.NotNil(t, rpcErr)
+		require.Equal(t, ErrorReason(BadRequest), rpcErr.Reason)
+	})
 
 	t.Run("validator not in committee", func(t *testing.T) {
 		// Validator 10 is not in either committee.
