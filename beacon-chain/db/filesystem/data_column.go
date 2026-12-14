@@ -223,7 +223,6 @@ func (dcs *DataColumnStorage) WarmCache() {
 // It returns false if some directories could not be listed or some files could not be processed.
 func (dcs *DataColumnStorage) walkFilesystem() bool {
 	complete := true
-	highestStoredEpoch := primitives.Epoch(0)
 
 	// List all period directories
 	periodFileInfos, err := afero.ReadDir(dcs.fs, ".")
@@ -269,13 +268,10 @@ func (dcs *DataColumnStorage) walkFilesystem() bool {
 			}
 
 			// Process all files in this epoch in parallel
-			epochHighest, err := dcs.processEpochFiles(files)
-			if err != nil {
+			if err := dcs.processEpochFiles(files); err != nil {
 				log.WithError(err).WithField("epoch", epochPath).Error("Error processing epoch files during warm cache")
 				complete = false
 			}
-
-			highestStoredEpoch = max(highestStoredEpoch, epochHighest)
 		}
 	}
 
@@ -349,48 +345,39 @@ func listEpochFiles(fs afero.Fs, epochPath string) ([]string, error) {
 }
 
 // processEpochFiles processes all .sszs files in an epoch directory in parallel.
-func (dcs *DataColumnStorage) processEpochFiles(files []string) (primitives.Epoch, error) {
-	var (
-		eg errgroup.Group
-		mu sync.Mutex
-	)
+func (dcs *DataColumnStorage) processEpochFiles(files []string) error {
+	var eg errgroup.Group
 
-	highestEpoch := primitives.Epoch(0)
 	for _, filePath := range files {
 		eg.Go(func() error {
-			epoch, err := dcs.processFile(filePath)
-			if err != nil {
+			if err := dcs.processFile(filePath); err != nil {
 				log.WithError(err).WithField("file", filePath).Error("Error processing file during warm cache")
 				return fmt.Errorf("process file %s: %w", filePath, err)
 			}
-
-			mu.Lock()
-			defer mu.Unlock()
-			highestEpoch = max(highestEpoch, epoch)
 
 			return nil
 		})
 	}
 
 	if err := eg.Wait(); err != nil {
-		return highestEpoch, err
+		return fmt.Errorf("wait for epoch files processing: %w", err)
 	}
 
-	return highestEpoch, nil
+	return nil
 }
 
 // processFile processes a single .sszs file.
-func (dcs *DataColumnStorage) processFile(filePath string) (primitives.Epoch, error) {
+func (dcs *DataColumnStorage) processFile(filePath string) error {
 	// Extract metadata from the file path
 	fileMetadata, err := extractFileMetadata(filePath)
 	if err != nil {
-		return 0, errors.Wrap(err, "extract file metadata")
+		return fmt.Errorf("extract file metadata: %w", err)
 	}
 
 	// Open the file (each goroutine gets its own FD)
 	f, err := dcs.fs.Open(filePath)
 	if err != nil {
-		return 0, errors.Wrap(err, "open file")
+		return fmt.Errorf("open file: %w", err)
 	}
 	defer func() {
 		if closeErr := f.Close(); closeErr != nil {
@@ -401,13 +388,13 @@ func (dcs *DataColumnStorage) processFile(filePath string) (primitives.Epoch, er
 	// Read metadata
 	metadata, err := dcs.metadata(f)
 	if err != nil {
-		return 0, errors.Wrap(err, "read metadata")
+		return fmt.Errorf("read metadata: %w", err)
 	}
 
 	// Extract indices
 	indices := metadata.indices.all()
 	if len(indices) == 0 {
-		return fileMetadata.epoch, nil // No indices, skip
+		return nil // No indices, skip
 	}
 
 	// Build ident and set in cache (thread-safe)
@@ -418,10 +405,10 @@ func (dcs *DataColumnStorage) processFile(filePath string) (primitives.Epoch, er
 	}
 
 	if err := dcs.cache.set(dataColumnsIdent); err != nil {
-		return 0, errors.Wrap(err, "cache set")
+		return fmt.Errorf("cache set: %w", err)
 	}
 
-	return fileMetadata.epoch, nil
+	return nil
 }
 
 // Summary returns the DataColumnStorageSummary.
