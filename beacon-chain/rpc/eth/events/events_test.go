@@ -1233,9 +1233,6 @@ func wedgedWriterTestCase(t *testing.T, queueDepth func([]*feed.Event) int) {
 	}
 }
 
-// TestPayloadAttributesReader_DoesNotLeakGoroutine checks that the goroutine computing the
-// payload_attributes event exits even when its lazy reader is never invoked. synctest fails
-// the test if any goroutine started inside the bubble is still blocked when it ends.
 func TestPayloadAttributesReader_DoesNotLeakGoroutine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := &mockChain.ChainService{Genesis: time.Now()}
