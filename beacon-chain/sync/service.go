@@ -162,7 +162,8 @@ type Service struct {
 	seenBlockLock                        sync.RWMutex
 	seenBlockCache                       *lru.Cache
 	seenPayloadEnvelopeCache             *lru.Cache
-	seenExecutionPayloadBidCache         *slotAwareCache
+	executionPayloadBidCounts            *slotAwareCache
+	executionPayloadBidCountLock         sync.Mutex
 	highestExecutionPayloadBidCache      *cache.HighestExecutionPayloadBidCache
 	seenBlobLock                         sync.RWMutex
 	seenBlobCache                        *lru.Cache
@@ -430,7 +431,7 @@ func (s *Service) HighestExecutionPayloadBidCache() *cache.HighestExecutionPaylo
 func (s *Service) initCaches() {
 	s.seenBlockCache = lruwrpr.New(seenBlockSize)
 	s.seenPayloadEnvelopeCache = lruwrpr.New(seenPayloadEnvelopeSize)
-	s.seenExecutionPayloadBidCache = newSlotAwareCache(seenExecutionPayloadBidSize)
+	s.executionPayloadBidCounts = newSlotAwareCache(seenExecutionPayloadBidSize)
 	s.highestExecutionPayloadBidCache = cache.NewHighestExecutionPayloadBidCache()
 	s.seenBlobCache = lruwrpr.New(seenBlockSize * params.BeaconConfig().DeprecatedMaxBlobsPerBlockElectra)
 	s.seenDataColumnCache = newSlotAwareCache(seenDataColumnSize)
