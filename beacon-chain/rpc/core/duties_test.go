@@ -3,6 +3,7 @@ package core
 import (
 	"testing"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -131,6 +132,28 @@ func TestSyncCommitteeDuties(t *testing.T) {
 		require.Equal(t, (*RpcError)(nil), rpcErr)
 		require.Equal(t, 1, len(duties))
 		assert.Equal(t, primitives.ValidatorIndex(5), duties[0].ValidatorIndex)
+	})
+
+	t.Run("next committee registers subnets for the next period", func(t *testing.T) {
+		cache.SyncSubnetIDs.EmptyAllCaches()
+		t.Cleanup(cache.SyncSubnetIDs.EmptyAllCaches)
+
+		period := params.BeaconConfig().EpochsPerSyncCommitteePeriod
+		currentEpoch := period - 1
+		requestedEpoch := 2*period - 1
+
+		advanced := st.Copy()
+		require.NoError(t, advanced.SetSlot(params.BeaconConfig().SlotsPerEpoch*primitives.Slot(currentEpoch)))
+		duties, rpcErr := s.SyncCommitteeDuties(t.Context(), advanced, requestedEpoch, []primitives.ValidatorIndex{5})
+		require.Equal(t, (*RpcError)(nil), rpcErr)
+		require.Equal(t, 1, len(duties))
+
+		pubkey := vals[5].PublicKey
+		subnets, _, ok, _ := cache.SyncSubnetIDs.GetSyncCommitteeSubnets(pubkey, period)
+		require.Equal(t, true, ok)
+		require.DeepEqual(t, []uint64{0}, subnets)
+		_, _, ok, _ = cache.SyncSubnetIDs.GetSyncCommitteeSubnets(pubkey, 2*period)
+		require.Equal(t, false, ok)
 	})
 
 	t.Run("state already in the requested period uses its current committee", func(t *testing.T) {

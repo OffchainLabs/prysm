@@ -131,7 +131,8 @@ func (s *Service) SyncCommitteeDuties(ctx context.Context, st state.ReadOnlyBeac
 	defer span.End()
 
 	// The state holds the sync committees for its own period and the next one.
-	currentPeriod := slots.SyncCommitteePeriod(slots.ToEpoch(st.Slot()))
+	currentEpoch := slots.ToEpoch(st.Slot())
+	currentPeriod := slots.SyncCommitteePeriod(currentEpoch)
 	nextPeriod := currentPeriod + 1
 	requestedPeriod := slots.SyncCommitteePeriod(requestedEpoch)
 
@@ -182,7 +183,8 @@ func (s *Service) SyncCommitteeDuties(ctx context.Context, st state.ReadOnlyBeac
 				return nil, &RpcError{Err: errors.Wrapf(err, "could not register sync subnet for validator %d", index), Reason: Internal}
 			}
 		} else {
-			if err := RegisterSyncSubnetNextPeriod(st, requestedEpoch, pubkey[:], syncDutyStatus(st, index)); err != nil {
+			// The next period is relative to the current epoch, not to the requested one.
+			if err := RegisterSyncSubnetNextPeriod(st, currentEpoch, pubkey[:], syncDutyStatus(st, index)); err != nil {
 				return nil, &RpcError{Err: errors.Wrapf(err, "could not register sync subnet for validator %d", index), Reason: Internal}
 			}
 		}
