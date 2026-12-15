@@ -18,7 +18,7 @@ const (
 	headerSize = 8
 
 	maxBlockSize = 1 << 26
-	maxStateSize = 1 << 31
+	maxStateSize = 1 << 30
 
 	maxIndexCount = 1 << 20
 )
@@ -169,7 +169,7 @@ func (e *File) readSlotIndexAt(end int64) (int64, primitives.Slot, []int64, erro
 	if _, err := e.f.ReadAt(buf[:], end-8); err != nil {
 		return 0, 0, nil, fmt.Errorf("read slot index count: %w", err)
 	}
-	count := leInt64(buf[:])
+	count := leInt(buf[:])
 	if count <= 0 || count > maxIndexCount {
 		return 0, 0, nil, fmt.Errorf("slot index count %d: %w", count, errInvalidFile)
 	}
@@ -195,7 +195,7 @@ func (e *File) readSlotIndexAt(end int64) (int64, primitives.Slot, []int64, erro
 	}
 	offsets := make([]int64, count)
 	for i := range offsets {
-		rel := leInt64(data[8+8*i:])
+		rel := leInt(data[8+8*i : 16+8*i])
 		if rel == 0 {
 			continue
 		}
@@ -220,9 +220,10 @@ func (e *File) readHeader(off int64) ([2]byte, int64, error) {
 	if _, err := e.f.ReadAt(h[:], off); err != nil {
 		return [2]byte{}, 0, fmt.Errorf("read header at %d: %w", off, err)
 	}
-	var l [8]byte
-	copy(l[:6], h[2:])
-	length := leInt64(l[:])
+	if h[6] != 0 || h[7] != 0 {
+		return [2]byte{}, 0, fmt.Errorf("record at %d has a nonzero reserved field: %w", off, errInvalidFile)
+	}
+	length := leInt(h[2:6])
 	if length > e.size-off-headerSize {
 		return [2]byte{}, 0, fmt.Errorf("record at %d of length %d runs past end of file: %w", off, length, errInvalidFile)
 	}
@@ -248,10 +249,10 @@ func (e *File) readCompressed(off int64, want [2]byte, limit int64) ([]byte, err
 	return out, nil
 }
 
-// leInt64 decodes 8 little-endian bytes as a two's complement integer.
-func leInt64(b []byte) int64 {
+// leInt decodes little-endian bytes. Eight bytes decode as a two's complement integer.
+func leInt(b []byte) int64 {
 	var v int64
-	for i := 7; i >= 0; i-- {
+	for i := len(b) - 1; i >= 0; i-- {
 		v = v<<8 | int64(b[i])
 	}
 	return v

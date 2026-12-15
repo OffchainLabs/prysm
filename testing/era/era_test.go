@@ -3,7 +3,6 @@ package era
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,9 +15,7 @@ import (
 func record(typ [2]byte, data []byte) []byte {
 	h := make([]byte, headerSize, headerSize+len(data))
 	copy(h, typ[:])
-	var l [8]byte
-	binary.LittleEndian.PutUint64(l[:], uint64(len(data)))
-	copy(h[2:], l[:6])
+	binary.LittleEndian.PutUint32(h[2:6], uint32(len(data)))
 	return append(h, data...)
 }
 
@@ -169,6 +166,15 @@ func TestReadEraBadRecords(t *testing.T) {
 		_, err = f.Block(8)
 		require.ErrorIs(t, err, errInvalidFile)
 	})
+	t.Run("nonzero reserved field", func(t *testing.T) {
+		b := bytes.Clone(good)
+		b[8+6] = 1
+		f, err := Open(writeFile(t, b))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, f.Close()) }()
+		_, err = f.Block(8)
+		require.ErrorIs(t, err, errInvalidFile)
+	})
 	t.Run("wrong record type", func(t *testing.T) {
 		b := bytes.Clone(good)
 		b[8] = 0x02
@@ -195,7 +201,7 @@ func TestReadEraTooLarge(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, f.Close()) }()
 	_, err = f.readCompressed(f.blockOffsets[0], typeCompressedBlock, 1<<20-1)
-	require.Equal(t, true, errors.Is(err, errTooLarge))
+	require.ErrorIs(t, err, errTooLarge)
 	b, err := f.readCompressed(f.blockOffsets[0], typeCompressedBlock, 1<<20)
 	require.NoError(t, err)
 	require.Equal(t, 1<<20, len(b))
