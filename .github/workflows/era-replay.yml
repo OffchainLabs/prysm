@@ -1,0 +1,49 @@
+name: "era replay"
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      era:
+        description: "Era N to replay (random when empty)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-4
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+      - name: Pick and download era files
+        env:
+          ERA: ${{ inputs.era }}
+        run: |
+          set -euo pipefail
+          base=https://mainnet.era.nimbus.team
+          names=$(curl --fail --silent --show-error --retry 5 "$base/" | grep -oE 'mainnet-[0-9]{5}-[0-9a-f]{8}\.era' | sort -u)
+          last=$(sed -E 's/^mainnet-0*([0-9]+)-.*/\1/' <<<"$names" | sort -n | tail -n 1)
+          if [ -n "${ERA:-}" ]; then
+            [[ "$ERA" =~ ^[0-9]+$ ]] || { echo "era must be digits only"; exit 1; }
+            n=$((10#$ERA))
+          else
+            # Era N+2 must stay outside the 16-era sidecar retention window.
+            n=$(( (RANDOM << 15 | RANDOM) % (last - 18) + 1 ))
+          fi
+          echo "Replaying era $n (latest era in the index: $last)"
+          echo "Era $n, latest era $last. Repeat with workflow_dispatch era=$n." >> "$GITHUB_STEP_SUMMARY"
+          echo "ERA_N=$n" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/era"
+          for i in "$n" $((n + 1)) $((n + 2)); do
+            name=$(grep -E "^mainnet-$(printf '%05d' "$i")-" <<<"$names") || { echo "era $i is not in the index"; exit 1; }
+            curl --fail --silent --show-error --retry 5 -o "$RUNNER_TEMP/era/$name" "$base/$name"
+          done
+          ls -l "$RUNNER_TEMP/era"
+      - name: Replay
+        run: PRYSM_ERA_DIR="$RUNNER_TEMP/era" PRYSM_ERA_NUMBER="$ERA_N" go test ./beacon-chain/blockchain/erareplay/ -run TestReplayMainnetEra -v -count=1 -timeout 0
