@@ -150,7 +150,7 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 	if err != nil {
 		return errors.Wrap(err, "could not process rewards and penalties")
 	}
-	if err := electra.ProcessRegistryUpdates(ctx, state); err != nil {
+	if err := electra.ProcessRegistryUpdates(ctx, state, vp); err != nil {
 		return errors.Wrap(err, "could not process registry updates")
 	}
 	if err := electra.ProcessSlashings(ctx, state); err != nil {
@@ -172,7 +172,7 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 	if err = gloas.ProcessBuilderPendingPayments(ctx, state); err != nil {
 		return err
 	}
-	if err = electra.ProcessEffectiveBalanceUpdates(state); err != nil {
+	if err = electra.ProcessEffectiveBalanceUpdates(state, vp); err != nil {
 		return err
 	}
 	state, err = electra.ProcessSlashingsReset(state)

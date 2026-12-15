@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/epoch/precompute"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/validators"
@@ -36,7 +37,7 @@ import (
 //	    for validator in state.validators:
 //	        if is_eligible_for_activation(state, validator):
 //	            validator.activation_epoch = activation_epoch
-func ProcessRegistryUpdates(ctx context.Context, st state.BeaconState) error {
+func ProcessRegistryUpdates(ctx context.Context, st state.BeaconState, vp []precompute.Validator) error {
 	currentEpoch := time.CurrentEpoch(st)
 	ejectionBal := params.BeaconConfig().EjectionBalance
 	activationEpoch := helpers.ActivationExitEpoch(currentEpoch)
@@ -48,7 +49,11 @@ func ProcessRegistryUpdates(ctx context.Context, st state.BeaconState) error {
 	eligibleForEjection := make([]primitives.ValidatorIndex, 0)
 	eligibleForActivation := make([]primitives.ValidatorIndex, 0)
 
-	for idx, val := range st.ValidatorsReadOnlySeq() {
+	// A frozen validator fails all three checks below.
+	keep := func(idx primitives.ValidatorIndex) bool {
+		return uint64(idx) >= uint64(len(vp)) || !vp[idx].IsFrozen
+	}
+	for idx, val := range st.ValidatorsReadOnlySeqWhere(keep) {
 		// Collect validators eligible to enter the activation queue.
 		if helpers.IsEligibleForActivationQueue(val, currentEpoch) {
 			eligibleForActivationQ = append(eligibleForActivationQ, idx)

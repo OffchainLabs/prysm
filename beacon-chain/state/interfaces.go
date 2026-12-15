@@ -138,6 +138,7 @@ type ReadOnlyValidators interface {
 	Validators() []*ethpb.Validator
 	ValidatorsReadOnly() []ReadOnlyValidator
 	ValidatorsReadOnlySeq() iter.Seq2[primitives.ValidatorIndex, ReadOnlyValidator]
+	ValidatorsReadOnlySeqWhere(keep func(primitives.ValidatorIndex) bool) iter.Seq2[primitives.ValidatorIndex, ReadOnlyValidator]
 	ValidatorAtIndex(idx primitives.ValidatorIndex) (*ethpb.Validator, error)
 	ValidatorAtIndexReadOnly(idx primitives.ValidatorIndex) (ReadOnlyValidator, error)
 	ValidatorIndexByPubkey(key [fieldparams.BLSPubkeyLength]byte) (primitives.ValidatorIndex, bool)
