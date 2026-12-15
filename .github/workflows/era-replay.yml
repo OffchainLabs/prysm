@@ -8,6 +8,11 @@ on:
         description: "Era N to replay (random when empty)"
         required: false
         default: ""
+  pull_request:
+    paths:
+      - ".github/workflows/era-replay.yml"
+      - "beacon-chain/blockchain/erareplay/**"
+      - "testing/era/**"
 
 permissions:
   contents: read
@@ -32,9 +37,13 @@ jobs:
           if [ -n "${ERA:-}" ]; then
             [[ "$ERA" =~ ^[0-9]+$ ]] || { echo "era must be digits only"; exit 1; }
             n=$((10#$ERA))
+          elif [ "$(date -u +%u)" = 7 ]; then
+            # The boundary step of these eras runs a fork upgrade: Altair, Bellatrix, Capella, Deneb, Electra, Fulu.
+            forks=(289 565 757 1052 1421 1606)
+            n=${forks[$((10#$(date -u +%V) % 6))]}
           else
             # Era N+2 must stay outside the 16-era sidecar retention window.
-            n=$(( (RANDOM << 15 | RANDOM) % (last - 18) + 1 ))
+            n=$(( (RANDOM << 15 | RANDOM) % (last - 17) ))
           fi
           echo "Replaying era $n (latest era in the index: $last)"
           echo "Era $n, latest era $last. Repeat with workflow_dispatch era=$n." >> "$GITHUB_STEP_SUMMARY"
@@ -46,4 +55,7 @@ jobs:
           done
           ls -l "$RUNNER_TEMP/era"
       - name: Replay
-        run: PRYSM_ERA_DIR="$RUNNER_TEMP/era" PRYSM_ERA_NUMBER="$ERA_N" go test ./beacon-chain/blockchain/erareplay/ -run TestReplayMainnetEra -v -count=1 -timeout 0
+        run: |
+          set -euo pipefail
+          PRYSM_ERA_DIR="$RUNNER_TEMP/era" PRYSM_ERA_NUMBER="$ERA_N" go test ./beacon-chain/blockchain/erareplay/ -run TestReplayMainnetEra -v -count=1 -timeout 0 2>&1 | tee "$RUNNER_TEMP/replay.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/replay.log"; then echo "The replay test skipped"; exit 1; fi
