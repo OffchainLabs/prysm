@@ -139,6 +139,7 @@ func (s *Service) executionPayloadEnvelopesByRootRPCHandler(ctx context.Context,
 				Message: &ethpb.ExecutionPayloadEnvelope{
 					Payload:               payload,
 					ExecutionRequests:     req.env.Message.ExecutionRequests,
+					ExecutionRequestsHeze: req.env.Message.ExecutionRequestsHeze,
 					BuilderIndex:          req.env.Message.BuilderIndex,
 					BeaconBlockRoot:       req.env.Message.BeaconBlockRoot,
 					ParentBeaconBlockRoot: req.env.Message.ParentBeaconBlockRoot,

@@ -335,6 +335,8 @@ type BeaconStateHeze struct {
 	BuilderPendingPayments        []*BuilderPendingPayment    `ssz-size:"64"`
 	BuilderPendingWithdrawals     []*BuilderPendingWithdrawal `ssz-max:"1048576"`
 	LatestExecutionPayloadBid     *ExecutionPayloadBid
-	PayloadExpectedWithdrawals    []*enginev1.Withdrawal `ssz-max:"16"`
-	PtcWindow                     []*PTCs                `ssz-size:"96"`
+	PayloadExpectedWithdrawals    []*enginev1.Withdrawal     `ssz-max:"16"`
+	PtcWindow                     []*PTCs                    `ssz-size:"96"`
+	ValidatorPqRegistrations      []*ValidatorPQRegistration `ssz-max:"1099511627776"`
+	BuilderPqRegistrations        []*BuilderPQRegistration   `ssz-max:"1099511627776"`
 }
