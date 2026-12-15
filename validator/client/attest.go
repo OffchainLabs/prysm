@@ -328,10 +328,10 @@ func attestationLogFields(pubKey [fieldparams.BLSPubkeyLength]byte, indexedAtt e
 		"pubkey":         fmt.Sprintf("%#x", pubKey),
 		"slot":           indexedAtt.GetData().Slot,
 		"committeeIndex": indexedAtt.GetData().CommitteeIndex,
-		"blockRoot":      fmt.Sprintf("%#x", indexedAtt.GetData().BeaconBlockRoot),
+		"blockRoot":      bytesutil.ShortRoot(indexedAtt.GetData().BeaconBlockRoot),
 		"sourceEpoch":    indexedAtt.GetData().Source.Epoch,
-		"sourceRoot":     fmt.Sprintf("%#x", indexedAtt.GetData().Source.Root),
+		"sourceRoot":     bytesutil.ShortRoot(indexedAtt.GetData().Source.Root),
 		"targetEpoch":    indexedAtt.GetData().Target.Epoch,
-		"targetRoot":     fmt.Sprintf("%#x", indexedAtt.GetData().Target.Root),
+		"targetRoot":     bytesutil.ShortRoot(indexedAtt.GetData().Target.Root),
 	}
 }

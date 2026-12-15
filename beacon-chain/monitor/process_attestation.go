@@ -52,9 +52,9 @@ func logMessageTimelyFlagsForIndex(idx primitives.ValidatorIndex, data *ethpb.At
 	return logrus.Fields{
 		"validatorIndex": idx,
 		"slot":           data.Slot,
-		"source":         fmt.Sprintf("%#x", bytesutil.Trunc(data.Source.Root)),
-		"target":         fmt.Sprintf("%#x", bytesutil.Trunc(data.Target.Root)),
-		"head":           fmt.Sprintf("%#x", bytesutil.Trunc(data.BeaconBlockRoot)),
+		"source":         bytesutil.ShortRoot(data.Source.Root),
+		"target":         bytesutil.ShortRoot(data.Target.Root),
+		"head":           bytesutil.ShortRoot(data.BeaconBlockRoot),
 	}
 }
 
@@ -190,7 +190,7 @@ func (s *Service) processUnaggregatedAttestation(ctx context.Context, att ethpb.
 	root := bytesutil.ToBytes32(att.GetData().BeaconBlockRoot)
 	st := s.config.StateGen.StateByRootIfCachedNoCopy(root)
 	if st == nil {
-		log.WithField("beaconBlockRoot", fmt.Sprintf("%#x", bytesutil.Trunc(root[:]))).Debug(
+		log.WithField("beaconBlockRoot", bytesutil.ShortRoot(root[:])).Debug(
 			"Skipping unaggregated attestation due to state not found in cache")
 		return
 	}
@@ -215,12 +215,9 @@ func (s *Service) processAggregatedAttestation(ctx context.Context, att ethpb.Ag
 		log.WithFields(logrus.Fields{
 			"aggregatorIndex": att.GetAggregatorIndex(),
 			"slot":            att.AggregateVal().GetData().Slot,
-			"beaconBlockRoot": fmt.Sprintf("%#x", bytesutil.Trunc(
-				att.AggregateVal().GetData().BeaconBlockRoot)),
-			"sourceRoot": fmt.Sprintf("%#x", bytesutil.Trunc(
-				att.AggregateVal().GetData().Source.Root)),
-			"targetRoot": fmt.Sprintf("%#x", bytesutil.Trunc(
-				att.AggregateVal().GetData().Target.Root)),
+			"beaconBlockRoot": bytesutil.ShortRoot(att.AggregateVal().GetData().BeaconBlockRoot),
+			"sourceRoot":      bytesutil.ShortRoot(att.AggregateVal().GetData().Source.Root),
+			"targetRoot":      bytesutil.ShortRoot(att.AggregateVal().GetData().Target.Root),
 		}).Info("Processed attestation aggregation")
 		aggregatedPerf := s.aggregatedPerformance[att.GetAggregatorIndex()]
 		aggregatedPerf.totalAggregations++
@@ -232,7 +229,7 @@ func (s *Service) processAggregatedAttestation(ctx context.Context, att ethpb.Ag
 	copy(root[:], att.AggregateVal().GetData().BeaconBlockRoot)
 	st := s.config.StateGen.StateByRootIfCachedNoCopy(root)
 	if st == nil {
-		log.WithField("beaconBlockRoot", fmt.Sprintf("%#x", bytesutil.Trunc(root[:]))).Debug(
+		log.WithField("beaconBlockRoot", bytesutil.ShortRoot(root[:])).Debug(
 			"Skipping aggregated attestation due to state not found in cache")
 		return
 	}

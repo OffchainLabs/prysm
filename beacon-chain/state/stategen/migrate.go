@@ -2,7 +2,6 @@ package stategen
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -130,7 +129,7 @@ func (s *State) MigrateToCold(ctx context.Context, fRoot [32]byte) (err error) {
 		log.WithFields(
 			logrus.Fields{
 				"slot":     aState.Slot(),
-				"root":     hex.EncodeToString(bytesutil.Trunc(aRoot[:])),
+				"root":     bytesutil.ShortRoot(aRoot[:]),
 				"duration": duration,
 			}).Info("Saved state in DB")
 	}
@@ -196,7 +195,7 @@ func (s *State) migrateToColdHdiff(ctx context.Context, fRoot [32]byte, start ti
 		if exists && !s.beaconDB.IsFinalizedBlock(ctx, cached.root) {
 			log.WithFields(logrus.Fields{
 				"slot": slot,
-				"root": fmt.Sprintf("%#x", cached.root),
+				"root": bytesutil.ShortRoot(cached.root[:]),
 			}).Debug("Ignoring non-canonical epoch boundary state while migrating to cold")
 			exists = false
 			source = migrationSourceStateByRootNonCanonical
@@ -242,7 +241,7 @@ func (s *State) migrateToColdHdiff(ctx context.Context, fRoot [32]byte, start ti
 		log.WithFields(
 			logrus.Fields{
 				"slot":     aState.Slot(),
-				"root":     fmt.Sprintf("%#x", aRoot),
+				"root":     bytesutil.ShortRoot(aRoot[:]),
 				"duration": duration,
 			}).Info("Saved state in DB")
 	}

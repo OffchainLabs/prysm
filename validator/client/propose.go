@@ -245,8 +245,8 @@ func logProposedBlock(log *logrus.Entry, blk interfaces.SignedBeaconBlock, blkRo
 			return errors.Wrap(err, "failed to get execution payload")
 		}
 		log = log.WithFields(logrus.Fields{
-			"payloadHash": fmt.Sprintf("%#x", bytesutil.Trunc(p.BlockHash())),
-			"parentHash":  fmt.Sprintf("%#x", bytesutil.Trunc(p.ParentHash())),
+			"payloadHash": bytesutil.ShortRoot(p.BlockHash()),
+			"parentHash":  bytesutil.ShortRoot(p.ParentHash()),
 			"blockNumber": p.BlockNumber(),
 		})
 		if !blk.IsBlinded() {
@@ -284,8 +284,8 @@ func logProposedBlock(log *logrus.Entry, blk interfaces.SignedBeaconBlock, blkRo
 		log = log.WithFields(logrus.Fields{
 			"builderIndex": logs.BuilderIndexLabel(bid.BuilderIndex()),
 			"bidValue":     bid.Value(),
-			"blockHash":    fmt.Sprintf("%#x", bytesutil.Trunc(blockHash[:])),
-			"parentHash":   fmt.Sprintf("%#x", bytesutil.Trunc(parentHash[:])),
+			"blockHash":    bytesutil.ShortRoot(blockHash[:]),
+			"parentHash":   bytesutil.ShortRoot(parentHash[:]),
 			"gasLimit":     bid.GasLimit(),
 		})
 		if n := bid.BlobKzgCommitmentCount(); n != 0 {
@@ -298,7 +298,7 @@ func logProposedBlock(log *logrus.Entry, blk interfaces.SignedBeaconBlock, blkRo
 		log = log.WithField("payloadAttestationCount", len(payloadAtts))
 	}
 
-	br := fmt.Sprintf("%#x", bytesutil.Trunc(blkRoot))
+	br := bytesutil.ShortRoot(blkRoot)
 	graffiti := blk.Block().Body().Graffiti()
 	log.WithFields(logrus.Fields{
 		"slot":             blk.Block().Slot(),
