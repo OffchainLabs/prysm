@@ -718,8 +718,8 @@ func initForkSchedule(b *BeaconChainConfig) *NetworkSchedule {
 		{Epoch: b.ElectraForkEpoch, isFork: true, ForkVersion: to4(b.ElectraForkVersion), MaxBlobsPerBlock: uint64(b.DeprecatedMaxBlobsPerBlockElectra), VersionEnum: version.Electra},
 		{Epoch: b.FuluForkEpoch, isFork: true, ForkVersion: to4(b.FuluForkVersion), VersionEnum: version.Fulu},
 		{Epoch: b.GloasForkEpoch, isFork: true, ForkVersion: to4(b.GloasForkVersion), VersionEnum: version.Gloas},
-		{Epoch: b.PQForkEpoch, isFork: true, ForkVersion: to4(b.PQForkVersion), VersionEnum: version.PQ},
 		{Epoch: b.HezeForkEpoch, isFork: true, ForkVersion: to4(b.HezeForkVersion), VersionEnum: version.Heze},
+		{Epoch: b.PQForkEpoch, isFork: true, ForkVersion: to4(b.PQForkVersion), VersionEnum: version.PQ},
 	})
 }
 

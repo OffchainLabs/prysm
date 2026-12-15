@@ -58,16 +58,16 @@ func GossipTopicMappings(topic string, epoch primitives.Epoch) proto.Message {
 		}
 		return &ethpb.SignedProposerPreferences{}
 	case ExecutionPayloadEnvelopeTopicFormat:
-		if epoch >= params.BeaconConfig().PQForkEpoch && epoch < params.BeaconConfig().HezeForkEpoch {
+		if epoch >= params.BeaconConfig().PQForkEpoch {
 			return &ethpb.SignedExecutionPayloadEnvelopePQ{}
 		}
 		return &ethpb.SignedExecutionPayloadEnvelope{}
 	case BlockSubnetTopicFormat:
-		if epoch >= params.BeaconConfig().HezeForkEpoch {
-			return &ethpb.SignedBeaconBlockHeze{}
-		}
 		if epoch >= params.BeaconConfig().PQForkEpoch {
 			return &ethpb.SignedBeaconBlockPQ{}
+		}
+		if epoch >= params.BeaconConfig().HezeForkEpoch {
+			return &ethpb.SignedBeaconBlockHeze{}
 		}
 		if epoch >= params.BeaconConfig().GloasForkEpoch {
 			return &ethpb.SignedBeaconBlockGloas{}

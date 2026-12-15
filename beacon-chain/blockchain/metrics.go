@@ -398,7 +398,7 @@ func reportEpochMetrics(ctx context.Context, postState, headState state.BeaconSt
 	beaconFinalizedRoot.Set(float64(bytesutil.ToLowInt64(postState.FinalizedCheckpoint().Root)))
 
 	// The Heze state has no eth1 data and no eth1 deposit index (EIP-8015).
-	if postState.Version() != version.PQ && postState.Version() < version.Heze {
+	if postState.Version() < version.Heze {
 		currentEth1DataDepositCount.Set(float64(postState.Eth1Data().DepositCount))
 		processedDepositsCount.Set(float64(postState.Eth1DepositIndex() + 1))
 	}

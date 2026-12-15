@@ -74,10 +74,10 @@ func ToEpoch(slot primitives.Slot) primitives.Epoch {
 func ToForkVersion(slot primitives.Slot) int {
 	epoch := ToEpoch(slot)
 	switch {
-	case epoch >= params.BeaconConfig().HezeForkEpoch:
-		return version.Heze
 	case epoch >= params.BeaconConfig().PQForkEpoch:
 		return version.PQ
+	case epoch >= params.BeaconConfig().HezeForkEpoch:
+		return version.Heze
 	case epoch >= params.BeaconConfig().GloasForkEpoch:
 		return version.Gloas
 	case epoch >= params.BeaconConfig().FuluForkEpoch:

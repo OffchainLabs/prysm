@@ -541,7 +541,7 @@ func ProcessBlockForStateRoot(
 	}
 
 	// Heze removes process_eth1_data from process_block (EIP-8015).
-	if blk.Version() != version.PQ && state.Version() < version.Heze {
+	if state.Version() < version.Heze {
 		state, err = b.ProcessEth1DataInBlock(ctx, state, signed.Block().Body().Eth1Data())
 		if err != nil {
 			tracing.AnnotateError(span, err)

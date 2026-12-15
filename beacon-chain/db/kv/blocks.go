@@ -1248,12 +1248,12 @@ func encodeBlock(blk interfaces.ReadOnlySignedBeaconBlock) ([]byte, error) {
 func keyForBlock(blk interfaces.ReadOnlySignedBeaconBlock) ([]byte, error) {
 	v := blk.Version()
 
-	if v >= version.Heze {
-		return hezeKey, nil
-	}
-
 	if v == version.PQ {
 		return pqKey, nil
+	}
+
+	if v >= version.Heze {
+		return hezeKey, nil
 	}
 
 	if v >= version.Gloas {

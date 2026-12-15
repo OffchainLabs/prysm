@@ -15,8 +15,8 @@ const (
 	Electra
 	Fulu
 	Gloas
-	PQ
 	Heze
+	PQ
 )
 
 var versionToString = map[int]string{
@@ -28,8 +28,8 @@ var versionToString = map[int]string{
 	Electra:   "electra",
 	Fulu:      "fulu",
 	Gloas:     "gloas",
-	PQ:        "pq",
 	Heze:      "heze",
+	PQ:        "pq",
 }
 
 // stringToVersion and allVersions are populated in init()

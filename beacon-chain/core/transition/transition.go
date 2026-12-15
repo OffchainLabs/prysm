@@ -536,7 +536,7 @@ func VerifyOperationLengths(_ context.Context, state state.BeaconState, b interf
 	}
 
 	// Heze removes the deposits field from the block body and the eth1 data from the state (EIP-8015).
-	if state.Version() == version.PQ || state.Version() >= version.Heze {
+	if state.Version() >= version.Heze {
 		return state, nil
 	}
 
