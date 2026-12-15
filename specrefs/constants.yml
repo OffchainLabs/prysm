@@ -88,13 +88,6 @@
     BYTES_PER_FIELD_ELEMENT: Uint64 = 32
     </spec>
 
-- name: COMMITTEE_WEIGHT_ESTIMATION_ADJUSTMENT_FACTOR#phase0
-  sources: []
-  spec: |
-    <spec constant_var="COMMITTEE_WEIGHT_ESTIMATION_ADJUSTMENT_FACTOR" fork="phase0" hash="0e734eab">
-    COMMITTEE_WEIGHT_ESTIMATION_ADJUSTMENT_FACTOR: Uint64 = 5
-    </spec>
-
 - name: COMPOUNDING_WITHDRAWAL_PREFIX#electra
   sources:
     - file: config/params/config.go

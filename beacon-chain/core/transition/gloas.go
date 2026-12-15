@@ -161,7 +161,8 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 	if err := electra.ProcessSlashings(ctx, state); err != nil {
 		return err
 	}
-	if state.Version() != version.PQ {
+	// Heze removes process_eth1_data_reset from process_epoch (EIP-8015).
+	if state.Version() != version.PQ && state.Version() < version.Heze {
 		state, err = electra.ProcessEth1DataReset(state)
 		if err != nil {
 			return err

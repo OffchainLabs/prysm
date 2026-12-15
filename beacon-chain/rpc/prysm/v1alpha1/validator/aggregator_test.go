@@ -10,6 +10,7 @@ import (
 
 	"github.com/OffchainLabs/go-bitfield"
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
@@ -18,9 +19,12 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/attestation"
@@ -620,5 +624,84 @@ func Test_bestAggregate(t *testing.T) {
 
 	for _, tc := range testCases {
 		assert.Equal(t, tc.best, bestAggregate(tc.atts, 0, 0), tc.name)
+	}
+}
+
+func TestSubmitAggregateAndProof_SkipsCancellingAggregate(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		electra      bool
+		experimental bool
+	}{
+		{name: "phase0"},
+		{name: "phase0 experimental pool", experimental: true},
+		{name: "electra", electra: true},
+		{name: "electra experimental pool", electra: true, experimental: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resetCfg := features.InitWithReset(&features.Flags{EnableExperimentalAttestationPool: tt.experimental})
+			defer resetCfg()
+			params.SetupTestConfigCleanup(t)
+			c := params.MinimalSpecConfig().Copy()
+			c.TargetAggregatorsPerCommittee = 16
+			params.OverrideBeaconConfig(c)
+
+			beaconState, _ := util.DeterministicGenesisState(t, 32)
+			require.NoError(t, beaconState.SetSlot(beaconState.Slot()+params.BeaconConfig().MinAttestationInclusionDelay))
+
+			sk, err := bls.RandKey()
+			require.NoError(t, err)
+			negKey := util.NegateSecretKey(t, sk)
+			single := func(bit uint64, key bls.SecretKey) ethpb.Att {
+				bits := bitfield.NewBitlist(4)
+				bits.SetBitAt(bit, true)
+				sig := key.Sign([]byte("attestation")).Marshal()
+				if !tt.electra {
+					return util.HydrateAttestation(&ethpb.Attestation{
+						Data:            &ethpb.AttestationData{CommitteeIndex: 1},
+						AggregationBits: bits,
+						Signature:       sig,
+					})
+				}
+				cb := primitives.NewAttestationCommitteeBits()
+				cb.SetBitAt(1, true)
+				return util.HydrateAttestationElectra(&ethpb.AttestationElectra{
+					AggregationBits: bits,
+					CommitteeBits:   cb,
+					Signature:       sig,
+				})
+			}
+			singles := []ethpb.Att{single(0, sk), single(1, negKey)}
+
+			server := &Server{
+				HeadFetcher:      &mock.ChainService{State: beaconState},
+				SyncChecker:      &mockSync.Sync{IsSyncing: false},
+				AttPool:          attestations.NewPool(),
+				AttestationCache: cache.NewAttestationCache(),
+				P2P:              &mockp2p.MockBroadcaster{},
+				TimeFetcher:      &mock.ChainService{Genesis: time.Now()},
+			}
+			if tt.experimental {
+				for _, a := range singles {
+					require.NoError(t, server.AttestationCache.Add(a))
+				}
+			} else {
+				require.NoError(t, server.AttPool.SaveUnaggregatedAttestations(singles))
+				require.NoError(t, server.AttPool.AggregateUnaggregatedAttestations(t.Context()))
+				require.Equal(t, 1, len(server.AttPool.AggregatedAttestations()))
+				require.DeepEqual(t, common.InfiniteSignature[:], server.AttPool.AggregatedAttestations()[0].GetSignature())
+			}
+
+			v, err := beaconState.ValidatorAtIndex(1)
+			require.NoError(t, err)
+			req := &ethpb.AggregateSelectionRequest{CommitteeIndex: 1, SlotSignature: sk.Sign([]byte{'B'}).Marshal(), PublicKey: v.PublicKey}
+			var selectErr error
+			if tt.electra {
+				_, selectErr = server.SubmitAggregateSelectionProofElectra(t.Context(), req)
+			} else {
+				_, selectErr = server.SubmitAggregateSelectionProof(t.Context(), req)
+			}
+			require.ErrorContains(t, "Could not find attestation", selectErr)
+		})
 	}
 }

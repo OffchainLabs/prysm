@@ -758,7 +758,6 @@ func hydrateBeaconBlockBodyHeze() *eth.BeaconBlockBodyHeze {
 	g := hydrateBeaconBlockBodyGloas()
 	return &eth.BeaconBlockBodyHeze{
 		RandaoReveal:              g.RandaoReveal,
-		Eth1Data:                  g.Eth1Data,
 		Graffiti:                  g.Graffiti,
 		SyncAggregate:             g.SyncAggregate,
 		SignedExecutionPayloadBid: g.SignedExecutionPayloadBid,
