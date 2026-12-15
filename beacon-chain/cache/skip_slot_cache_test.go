@@ -58,3 +58,28 @@ func TestSkipSlotCache_DisabledAndEnabled(t *testing.T) {
 	c.MarkNotInProgress(r)
 	wg.Wait()
 }
+
+func TestSkipSlotCache_ConcurrentToggle(t *testing.T) {
+	ctx := t.Context()
+	c := cache.NewSkipSlotCache()
+	s, err := state_native.New(&ethpb.BeaconState{Slot: 10})
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 100 {
+			c.Disable()
+			c.Enable()
+		}
+	})
+	for i := range 4 {
+		wg.Go(func() {
+			r := [32]byte{byte(i)}
+			for range 100 {
+				c.Put(ctx, r, s)
+				_, _ = c.Get(ctx, r)
+			}
+		})
+	}
+	wg.Wait()
+}
