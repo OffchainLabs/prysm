@@ -2,6 +2,7 @@ package erareplay_test
 
 import (
 	"context"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache/depositsnapshot"
+	coreBlocks "github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/das"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/filesystem"
@@ -27,23 +29,19 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/voluntaryexits"
 	p2pTesting "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
-	p2ptypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/ssz/detect"
 	"github.com/OffchainLabs/prysm/v7/genesis"
-	pb "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
-	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/era"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/sirupsen/logrus"
+	logTest "github.com/sirupsen/logrus/hooks/test"
 )
 
 const shortEpochs = 4
@@ -72,26 +70,25 @@ func pickEra(t *testing.T, files map[uint64]string) uint64 {
 		require.NoError(t, err)
 		return n
 	}
-	var pairs []uint64
+	var pairs, triples []uint64
 	for n := range files {
-		if _, ok := files[n+1]; ok {
+		if files[n+1] != "" {
 			pairs = append(pairs, n)
+			if files[n+2] != "" {
+				triples = append(triples, n)
+			}
 		}
 	}
-	require.NotEqual(t, 0, len(pairs), "no pair of consecutive era files")
-	sort.Slice(pairs, func(i, j int) bool { return pairs[i] < pairs[j] })
+	candidates := pairs
+	if len(triples) > 0 {
+		candidates = triples
+	}
+	require.NotEqual(t, 0, len(candidates), "no pair of consecutive era files")
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i] < candidates[j] })
 	seed := uint64(time.Now().UnixNano())
-	n := pairs[rand.New(rand.NewPCG(seed, 0)).IntN(len(pairs))]
-	t.Logf("Picked era %d from pairs %v with seed %d (set PRYSM_ERA_NUMBER=%d to repeat)", n, pairs, seed, n)
+	n := candidates[rand.New(rand.NewPCG(seed, 0)).IntN(len(candidates))]
+	t.Logf("Picked era %d from %v with seed %d (set PRYSM_ERA_NUMBER=%d to repeat)", n, candidates, seed, n)
 	return n
-}
-
-type syncingEngine struct {
-	*mockExecution.EngineClient
-}
-
-func (*syncingEngine) NewPayload(context.Context, interfaces.ExecutionData, []common.Hash, *common.Hash, pb.ExecutionRequester) ([]byte, error) {
-	return nil, execution.ErrAcceptedSyncingPayloadStatus
 }
 
 func openEra(t *testing.T, path string) *era.File {
@@ -124,26 +121,24 @@ func eraBlock(t *testing.T, f *era.File, slot primitives.Slot) blocks.ROBlock {
 	return rb
 }
 
-// originBlock returns the era block whose root matches the latest block header of the era state.
+// origin returns a state and the block at its latest block header, for SaveOrigin.
 // An era state includes the block at its own slot when that slot is not empty, and that block is the first block of
-// the next era.
-func originBlock(t *testing.T, st state.BeaconState, cur, next *era.File) blocks.ROBlock {
+// the next era. When that slot is empty, the latest block is the last block of the era. If that block is from an
+// older fork than the state, the origin moves to the first block of the next era and its post-state.
+func origin(t *testing.T, st state.BeaconState, cur, next *era.File) (state.BeaconState, blocks.ROBlock) {
 	h := st.LatestBlockHeader()
-	var b blocks.ROBlock
 	if h.Slot == st.Slot() {
-		b = eraBlock(t, next, h.Slot)
-	} else {
-		b = eraBlock(t, cur, h.Slot)
+		return st, eraBlock(t, next, h.Slot)
 	}
-	if [32]byte(h.StateRoot) == [32]byte{} {
-		sr, err := st.HashTreeRoot(context.Background())
-		require.NoError(t, err)
-		h.StateRoot = sr[:]
+	b := eraBlock(t, cur, h.Slot)
+	if b.Version() == st.Version() {
+		return st, b
 	}
-	hr, err := h.HashTreeRoot()
-	require.NoError(t, err)
-	require.Equal(t, hr, b.Root(), "era state latest header root vs block root at slot %d", h.Slot)
-	return b
+	b = eraBlock(t, next, next.BlockSlots()[0])
+	require.NoError(t, coreBlocks.VerifyBlockSignatureUsingCurrentFork(st, b, b.Root()))
+	post, err := transition.ExecuteStateTransition(context.Background(), st, b)
+	require.NoError(t, err, "apply block at slot %d to the era state", b.Block().Slot())
+	return post, b
 }
 
 func newNode(t *testing.T, origin state.BeaconState, originBlock blocks.ROBlock) (*blockchain.Service, *filesystem.BlobStorage) {
@@ -182,7 +177,7 @@ func newNode(t *testing.T, origin state.BeaconState, originBlock blocks.ROBlock)
 		blockchain.WithFinalizedStateAtStartUp(fst),
 		blockchain.WithGenesisTime(fst.GenesisTime()),
 		blockchain.WithClockSynchronizer(startup.NewClockSynchronizer()),
-		blockchain.WithExecutionEngineCaller(&syncingEngine{EngineClient: &mockExecution.EngineClient{}}),
+		blockchain.WithExecutionEngineCaller(&mockExecution.EngineClient{ErrNewPayload: execution.ErrAcceptedSyncingPayloadStatus}),
 		blockchain.WithAttestationService(attSrv),
 		blockchain.WithAttestationPool(attPool),
 		blockchain.WithSlashingPool(slashings.NewPool()),
@@ -200,12 +195,18 @@ func newNode(t *testing.T, origin state.BeaconState, originBlock blocks.ROBlock)
 	)
 	require.NoError(t, err)
 	require.NoError(t, svc.StartFromSavedState(fst))
-	t.Cleanup(func() { require.NoError(t, svc.Stop()) })
+	t.Cleanup(func() {
+		if err := svc.Stop(); err != nil && t.Failed() {
+			t.Logf("Stop after a failure: %v", err)
+		} else {
+			require.NoError(t, err)
+		}
+	})
 	return svc, blobs
 }
 
 // requireOutsideRetention fails when blocks up to the slot may need sidecars, which the test does not have.
-// Both windows end at the current slot, so the newest slot decides for every older one.
+// On mainnet the blob and column windows both begin 4096 epochs before the current slot, so the newest slot decides.
 func requireOutsideRetention(t *testing.T, svc *blockchain.Service, newest primitives.Slot) das.RetentionChecker {
 	needs, err := das.NewSyncNeeds(svc.CurrentSlot, nil, nil, 0)
 	require.NoError(t, err)
@@ -217,8 +218,8 @@ func requireOutsideRetention(t *testing.T, svc *blockchain.Service, newest primi
 	return retainBlobs
 }
 
-// TestReplayMainnetEra loads the state of era N as a checkpoint origin, imports the blocks of era N+1 the way
-// initial sync does, and compares the result with the state of era N+1. When the file of era N+2 is present, the
+// TestReplayMainnetEra loads the state of era N as a checkpoint origin, imports the blocks of era N+1 with
+// ReceiveBlockBatch, and compares the result with the state of era N+1. When the file of era N+2 is present, the
 // first block of era N+2 is imported too, so that the era boundary transition is checked.
 // PRYSM_ERA_DIR names a directory with mainnet era files. PRYSM_ERA_NUMBER fixes N.
 // With -short, only the first few epochs are imported.
@@ -233,7 +234,23 @@ func TestReplayMainnetEra(t *testing.T) {
 	require.NotEqual(t, "", files[n+1], "era %d not in %s", n+1, dir)
 	level := logrus.GetLevel()
 	logrus.SetLevel(logrus.WarnLevel)
-	t.Cleanup(func() { logrus.SetLevel(level) })
+	hooks := logrus.StandardLogger().ReplaceHooks(make(logrus.LevelHooks))
+	hook := logTest.NewGlobal()
+	t.Cleanup(func() {
+		logrus.SetLevel(level)
+		logrus.StandardLogger().ReplaceHooks(hooks)
+		var errs []string
+		for _, e := range hook.AllEntries() {
+			if e.Level <= logrus.ErrorLevel {
+				errs = append(errs, fmt.Sprintf("%s %v", e.Message, e.Data))
+			}
+		}
+		if len(errs) > 0 {
+			t.Errorf("%d error-level log entries, first: %q", len(errs), errs[:min(3, len(errs))])
+		}
+	})
+	transition.SkipSlotCache.Disable()
+	t.Cleanup(transition.SkipSlotCache.Enable)
 
 	cur := openEra(t, files[n])
 	next := openEra(t, files[n+1])
@@ -243,25 +260,16 @@ func TestReplayMainnetEra(t *testing.T) {
 	eraEnd := next.StateSlot()
 
 	st := eraState(t, cur)
-	params.SetupTestConfigCleanup(t)
-	cfg := params.BeaconConfig().Copy()
-	cfg.GenesisValidatorsRoot = [32]byte(st.GenesisValidatorsRoot())
-	params.OverrideBeaconConfig(cfg)
-	p2ptypes.InitializeDataMaps()
-
-	origin := originBlock(t, st, cur, next)
-	if origin.Version() != st.Version() {
-		t.Skipf("Era %d state is %s but its latest block at slot %d is %s: SaveOrigin needs both in the same fork",
-			n, version.String(st.Version()), origin.Block().Slot(), version.String(origin.Version()))
-	}
+	require.Equal(t, params.BeaconConfig().GenesisValidatorsRoot, [32]byte(st.GenesisValidatorsRoot()), "not a mainnet era file")
+	st, ob := origin(t, st, cur, next)
 	var toImport []primitives.Slot
 	for _, s := range next.BlockSlots() {
-		if s > origin.Block().Slot() {
+		if s > ob.Block().Slot() {
 			toImport = append(toImport, s)
 		}
 	}
 	require.NotEqual(t, 0, len(toImport))
-	shortEnd := toImport[0] + shortEpochs*params.BeaconConfig().SlotsPerEpoch
+	shortEnd := cur.StateSlot() + shortEpochs*params.BeaconConfig().SlotsPerEpoch
 	if testing.Short() {
 		for len(toImport) > 0 && toImport[len(toImport)-1] >= shortEnd {
 			toImport = toImport[:len(toImport)-1]
@@ -277,7 +285,7 @@ func TestReplayMainnetEra(t *testing.T) {
 		newest = eraEnd
 	}
 
-	svc, blobs := newNode(t, st, origin)
+	svc, blobs := newNode(t, st, ob)
 	st = nil
 	ctx := t.Context()
 	retainBlobs := requireOutsideRetention(t, svc, newest)
@@ -301,7 +309,7 @@ func TestReplayMainnetEra(t *testing.T) {
 
 	imported := 0
 	start := time.Now()
-	// Initial sync requests 64-slot windows that start at an epoch boundary when the head is at one.
+	// Initial sync requests 64 slots at a time by default.
 	batchSlots := 2 * params.BeaconConfig().SlotsPerEpoch
 	for i := 0; i < len(toImport); {
 		window := toImport[i] / batchSlots
@@ -316,11 +324,11 @@ func TestReplayMainnetEra(t *testing.T) {
 		}
 	}
 	lastSlot := toImport[len(toImport)-1]
-	span := lastSlot - origin.Block().Slot()
+	span := lastSlot - ob.Block().Slot()
 	summary := func(check string) {
 		d := time.Since(start)
 		t.Logf("Imported %d blocks over slots (%d, %d], %d empty, %.1f slots/s; final check: %s",
-			len(toImport), origin.Block().Slot(), lastSlot, int(span)-len(toImport), float64(span)/d.Seconds(), check)
+			len(toImport), ob.Block().Slot(), lastSlot, int(span)-len(toImport), float64(span)/d.Seconds(), check)
 	}
 	if testing.Short() {
 		summary("per-block state roots")
@@ -330,7 +338,7 @@ func TestReplayMainnetEra(t *testing.T) {
 	want := eraState(t, next)
 	hs, err := svc.HeadState(ctx)
 	require.NoError(t, err)
-	got := hs.Copy()
+	got := hs
 	if got.Slot() < eraEnd-1 {
 		got, err = transition.ProcessSlots(ctx, got, eraEnd-1)
 		require.NoError(t, err)

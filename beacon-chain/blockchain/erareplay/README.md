@@ -28,36 +28,37 @@ PRYSM_ERA_DIR=/tmp/era PRYSM_ERA_NUMBER=1 go test ./beacon-chain/blockchain/erar
 | Knob | Effect |
 |---|---|
 | `PRYSM_ERA_DIR` | Directory with the era files. The test skips when it is not set. |
-| `PRYSM_ERA_NUMBER` | Era N to replay. When it is not set, the test picks a random N with files N and N+1 present and logs the seed. |
-| `-short` | Imports only the first 4 epochs and relies on the per-block state root checks. |
+| `PRYSM_ERA_NUMBER` | Era N to replay. When it is not set, the test picks a random N and logs the seed. It prefers an N with files N, N+1 and N+2. |
+| `-short` | Imports only the first 4 epochs of era N+1 and relies on the per-block state root checks. |
 
 If a batch fails, the test prints the era, the slot range of the batch, the error and how to repeat the run.
+An error-level log entry from Prysm also fails the test.
 The Bazel target has the `manual` tag, so `bazel test //...` does not run it.
 
 ## What it checks
 
-- The origin is the state of era N plus its latest block, saved with `SaveOrigin`.
-  That block is at slot N*8192 (in the file of era N+1) unless the slot is empty.
-- Every block of era N+1 goes through `ReceiveBlockBatch` with real signature checks and a per-block `state_root` check.
+- The origin is the state of era N and the block of its latest block header, saved with `SaveOrigin`.
+  If that block is from an older fork than the state, the test applies the next block to the state and uses that block instead.
+- The blocks after the origin go through `ReceiveBlockBatch` with real signature checks and a per-block `state_root` check.
 - The state root at the last slot of era N+1 must match `state_roots` in the era N+1 state. This root also covers `block_roots`.
 - The era boundary transition is checked only if the boundary slot is empty or the file of era N+2 is present.
   Then the full state root must match the era N+1 state.
 
 ## Limits
 
-- Execution payloads are not validated. The engine answers SYNCING to every payload.
+- The execution engine is a stub that answers SYNCING. The consensus checks on payload fields still run.
 - The test has no blob or data column sidecars. The sidecar retention window is 4096 epochs (16 eras).
   The test fails before import if a block it imports is inside that window.
-- If the era N state and its latest block are in different forks, the test skips. Era 1607 is an example.
 
 ## Cost
 
 Measured on an 18-core Apple machine:
 
-- Era 1: about 40 s and 0.8 GB RSS.
-- A recent era (1300, 1606, 1900): 11 to 16 minutes and up to about 10 GB RSS.
+- Era 1: about 30 s and 0.5 GB RSS.
+- A recent era (1300, 1606, 1607, 1900): 8 to 16 minutes and up to about 11 GB RSS.
 - Files of recent eras are 0.5 to 1 GB each.
 
 ## Nightly
 
-`.github/workflows/era-replay.yml` replays a random era every night. To repeat a failed era, run the workflow with `workflow_dispatch` and set `era`.
+`.github/workflows/era-replay.yml` replays a random era every night. On Sundays it replays an era whose boundary step runs a fork upgrade.
+It also runs on pull requests that change the test, the reader or the workflow. To repeat a failed era, run the workflow with `workflow_dispatch` and set `era`.
