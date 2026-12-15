@@ -1004,7 +1004,7 @@ func (c *BeaconBlockPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 }
 
 func (c *BeaconStatePQ) SizeSSZ() int {
-	size := 11165
+	size := 9629
 	size += len(c.HistoricalRoots) * 32
 	size += len(c.Validators) * 153
 	size += len(c.Balances) * 8
@@ -1038,7 +1038,7 @@ func (c *BeaconStatePQ) MarshalSSZ() ([]byte, error) {
 
 func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 11165
+	offset := 9629
 
 	// Field 0: GenesisTime
 	dst = binary.LittleEndian.AppendUint64(dst, c.GenesisTime)
@@ -1427,40 +1427,40 @@ func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 11165 {
+	if size < 9629 {
 		return ssz.ErrSize
 	}
 
-	sszSlice0 := buf[0:8]          // c.GenesisTime
-	sszSlice1 := buf[8:40]         // c.GenesisValidatorsRoot
-	sszSlice2 := buf[40:48]        // c.Slot
-	sszSlice3 := buf[48:64]        // c.Fork
-	sszSlice4 := buf[64:176]       // c.LatestBlockHeader
-	sszSlice5 := buf[176:2224]     // c.BlockRoots
-	sszSlice6 := buf[2224:4272]    // c.StateRoots
-	sszSlice10 := buf[4284:6332]   // c.RandaoMixes
-	sszSlice11 := buf[6332:6844]   // c.Slashings
-	sszSlice14 := buf[6852:6853]   // c.JustificationBits
-	sszSlice15 := buf[6853:6893]   // c.PreviousJustifiedCheckpoint
-	sszSlice16 := buf[6893:6933]   // c.CurrentJustifiedCheckpoint
-	sszSlice17 := buf[6933:6973]   // c.FinalizedCheckpoint
-	sszSlice19 := buf[6977:7009]   // c.LatestBlockHash
-	sszSlice20 := buf[7009:7017]   // c.NextWithdrawalIndex
-	sszSlice21 := buf[7017:7025]   // c.NextWithdrawalValidatorIndex
-	sszSlice23 := buf[7029:7037]   // c.DepositBalanceToConsume
-	sszSlice24 := buf[7037:7045]   // c.ExitBalanceToConsume
-	sszSlice25 := buf[7045:7053]   // c.EarliestExitEpoch
-	sszSlice26 := buf[7053:7061]   // c.ConsolidationBalanceToConsume
-	sszSlice27 := buf[7061:7069]   // c.EarliestConsolidationEpoch
-	sszSlice31 := buf[7081:7209]   // c.ProposerLookahead
-	sszSlice33 := buf[7213:7221]   // c.NextWithdrawalBuilderIndex
-	sszSlice34 := buf[7221:7229]   // c.ExecutionPayloadAvailability
-	sszSlice35 := buf[7229:8061]   // c.BuilderPendingPayments
-	sszSlice39 := buf[8073:11145]  // c.PtcWindow
-	sszSlice43 := buf[11157:11165] // c.CoreEntryBalance
+	sszSlice0 := buf[0:8]        // c.GenesisTime
+	sszSlice1 := buf[8:40]       // c.GenesisValidatorsRoot
+	sszSlice2 := buf[40:48]      // c.Slot
+	sszSlice3 := buf[48:64]      // c.Fork
+	sszSlice4 := buf[64:176]     // c.LatestBlockHeader
+	sszSlice5 := buf[176:2224]   // c.BlockRoots
+	sszSlice6 := buf[2224:4272]  // c.StateRoots
+	sszSlice10 := buf[4284:6332] // c.RandaoMixes
+	sszSlice11 := buf[6332:6844] // c.Slashings
+	sszSlice14 := buf[6852:6853] // c.JustificationBits
+	sszSlice15 := buf[6853:6893] // c.PreviousJustifiedCheckpoint
+	sszSlice16 := buf[6893:6933] // c.CurrentJustifiedCheckpoint
+	sszSlice17 := buf[6933:6973] // c.FinalizedCheckpoint
+	sszSlice19 := buf[6977:7009] // c.LatestBlockHash
+	sszSlice20 := buf[7009:7017] // c.NextWithdrawalIndex
+	sszSlice21 := buf[7017:7025] // c.NextWithdrawalValidatorIndex
+	sszSlice23 := buf[7029:7037] // c.DepositBalanceToConsume
+	sszSlice24 := buf[7037:7045] // c.ExitBalanceToConsume
+	sszSlice25 := buf[7045:7053] // c.EarliestExitEpoch
+	sszSlice26 := buf[7053:7061] // c.ConsolidationBalanceToConsume
+	sszSlice27 := buf[7061:7069] // c.EarliestConsolidationEpoch
+	sszSlice31 := buf[7081:7209] // c.ProposerLookahead
+	sszSlice33 := buf[7213:7221] // c.NextWithdrawalBuilderIndex
+	sszSlice34 := buf[7221:7229] // c.ExecutionPayloadAvailability
+	sszSlice35 := buf[7229:8061] // c.BuilderPendingPayments
+	sszSlice39 := buf[8073:9609] // c.PtcWindow
+	sszSlice43 := buf[9621:9629] // c.CoreEntryBalance
 
 	sszVarOffset7 := ssz.ReadOffset(buf[4272:4276]) // c.HistoricalRoots
-	if sszVarOffset7 != 11165 {
+	if sszVarOffset7 != 9629 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset7 > size {
@@ -1518,15 +1518,15 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	if sszVarOffset38 > size || sszVarOffset38 < sszVarOffset37 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset40 := ssz.ReadOffset(buf[11145:11149]) // c.ValidatorPreregistrations
+	sszVarOffset40 := ssz.ReadOffset(buf[9609:9613]) // c.ValidatorPreregistrations
 	if sszVarOffset40 > size || sszVarOffset40 < sszVarOffset38 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset41 := ssz.ReadOffset(buf[11149:11153]) // c.BuilderPreregistrations
+	sszVarOffset41 := ssz.ReadOffset(buf[9613:9617]) // c.BuilderPreregistrations
 	if sszVarOffset41 > size || sszVarOffset41 < sszVarOffset40 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset42 := ssz.ReadOffset(buf[11153:11157]) // c.AttestingSets
+	sszVarOffset42 := ssz.ReadOffset(buf[9617:9621]) // c.AttestingSets
 	if sszVarOffset42 > size || sszVarOffset42 < sszVarOffset41 {
 		return ssz.ErrOffset
 	}
@@ -1963,7 +1963,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < 24; i++ {
 			var tmp *PTCs
 			tmp = new(PTCs)
-			tmpSlice := sszSlice39[i*128 : (1+i)*128]
+			tmpSlice := sszSlice39[i*64 : (1+i)*64]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("PtcWindow: %w", err)
 			}
@@ -2434,7 +2434,7 @@ func (c *BeaconStatePQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) 
 }
 
 func (c *BeaconStatePQGenesis) SizeSSZ() int {
-	size := 11157
+	size := 9621
 	size += len(c.HistoricalRoots) * 32
 	size += len(c.Validators) * 153
 	size += len(c.Balances) * 8
@@ -2468,7 +2468,7 @@ func (c *BeaconStatePQGenesis) MarshalSSZ() ([]byte, error) {
 
 func (c *BeaconStatePQGenesis) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 11157
+	offset := 9621
 
 	// Field 0: GenesisTime
 	dst = binary.LittleEndian.AppendUint64(dst, c.GenesisTime)
@@ -2852,39 +2852,39 @@ func (c *BeaconStatePQGenesis) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *BeaconStatePQGenesis) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 11157 {
+	if size < 9621 {
 		return ssz.ErrSize
 	}
 
-	sszSlice0 := buf[0:8]         // c.GenesisTime
-	sszSlice1 := buf[8:40]        // c.GenesisValidatorsRoot
-	sszSlice2 := buf[40:48]       // c.Slot
-	sszSlice3 := buf[48:64]       // c.Fork
-	sszSlice4 := buf[64:176]      // c.LatestBlockHeader
-	sszSlice5 := buf[176:2224]    // c.BlockRoots
-	sszSlice6 := buf[2224:4272]   // c.StateRoots
-	sszSlice10 := buf[4284:6332]  // c.RandaoMixes
-	sszSlice11 := buf[6332:6844]  // c.Slashings
-	sszSlice14 := buf[6852:6853]  // c.JustificationBits
-	sszSlice15 := buf[6853:6893]  // c.PreviousJustifiedCheckpoint
-	sszSlice16 := buf[6893:6933]  // c.CurrentJustifiedCheckpoint
-	sszSlice17 := buf[6933:6973]  // c.FinalizedCheckpoint
-	sszSlice19 := buf[6977:7009]  // c.LatestBlockHash
-	sszSlice20 := buf[7009:7017]  // c.NextWithdrawalIndex
-	sszSlice21 := buf[7017:7025]  // c.NextWithdrawalValidatorIndex
-	sszSlice23 := buf[7029:7037]  // c.DepositBalanceToConsume
-	sszSlice24 := buf[7037:7045]  // c.ExitBalanceToConsume
-	sszSlice25 := buf[7045:7053]  // c.EarliestExitEpoch
-	sszSlice26 := buf[7053:7061]  // c.ConsolidationBalanceToConsume
-	sszSlice27 := buf[7061:7069]  // c.EarliestConsolidationEpoch
-	sszSlice31 := buf[7081:7209]  // c.ProposerLookahead
-	sszSlice33 := buf[7213:7221]  // c.NextWithdrawalBuilderIndex
-	sszSlice34 := buf[7221:7229]  // c.ExecutionPayloadAvailability
-	sszSlice35 := buf[7229:8061]  // c.BuilderPendingPayments
-	sszSlice39 := buf[8073:11145] // c.PtcWindow
+	sszSlice0 := buf[0:8]        // c.GenesisTime
+	sszSlice1 := buf[8:40]       // c.GenesisValidatorsRoot
+	sszSlice2 := buf[40:48]      // c.Slot
+	sszSlice3 := buf[48:64]      // c.Fork
+	sszSlice4 := buf[64:176]     // c.LatestBlockHeader
+	sszSlice5 := buf[176:2224]   // c.BlockRoots
+	sszSlice6 := buf[2224:4272]  // c.StateRoots
+	sszSlice10 := buf[4284:6332] // c.RandaoMixes
+	sszSlice11 := buf[6332:6844] // c.Slashings
+	sszSlice14 := buf[6852:6853] // c.JustificationBits
+	sszSlice15 := buf[6853:6893] // c.PreviousJustifiedCheckpoint
+	sszSlice16 := buf[6893:6933] // c.CurrentJustifiedCheckpoint
+	sszSlice17 := buf[6933:6973] // c.FinalizedCheckpoint
+	sszSlice19 := buf[6977:7009] // c.LatestBlockHash
+	sszSlice20 := buf[7009:7017] // c.NextWithdrawalIndex
+	sszSlice21 := buf[7017:7025] // c.NextWithdrawalValidatorIndex
+	sszSlice23 := buf[7029:7037] // c.DepositBalanceToConsume
+	sszSlice24 := buf[7037:7045] // c.ExitBalanceToConsume
+	sszSlice25 := buf[7045:7053] // c.EarliestExitEpoch
+	sszSlice26 := buf[7053:7061] // c.ConsolidationBalanceToConsume
+	sszSlice27 := buf[7061:7069] // c.EarliestConsolidationEpoch
+	sszSlice31 := buf[7081:7209] // c.ProposerLookahead
+	sszSlice33 := buf[7213:7221] // c.NextWithdrawalBuilderIndex
+	sszSlice34 := buf[7221:7229] // c.ExecutionPayloadAvailability
+	sszSlice35 := buf[7229:8061] // c.BuilderPendingPayments
+	sszSlice39 := buf[8073:9609] // c.PtcWindow
 
 	sszVarOffset7 := ssz.ReadOffset(buf[4272:4276]) // c.HistoricalRoots
-	if sszVarOffset7 != 11157 {
+	if sszVarOffset7 != 9621 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset7 > size {
@@ -2942,15 +2942,15 @@ func (c *BeaconStatePQGenesis) UnmarshalSSZ(buf []byte) error {
 	if sszVarOffset38 > size || sszVarOffset38 < sszVarOffset37 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset40 := ssz.ReadOffset(buf[11145:11149]) // c.ValidatorPreregistrations
+	sszVarOffset40 := ssz.ReadOffset(buf[9609:9613]) // c.ValidatorPreregistrations
 	if sszVarOffset40 > size || sszVarOffset40 < sszVarOffset38 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset41 := ssz.ReadOffset(buf[11149:11153]) // c.BuilderPreregistrations
+	sszVarOffset41 := ssz.ReadOffset(buf[9613:9617]) // c.BuilderPreregistrations
 	if sszVarOffset41 > size || sszVarOffset41 < sszVarOffset40 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset42 := ssz.ReadOffset(buf[11153:11157]) // c.AggregationCommitteeWindow
+	sszVarOffset42 := ssz.ReadOffset(buf[9617:9621]) // c.AggregationCommitteeWindow
 	if sszVarOffset42 > size || sszVarOffset42 < sszVarOffset41 {
 		return ssz.ErrOffset
 	}
@@ -3387,7 +3387,7 @@ func (c *BeaconStatePQGenesis) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < 24; i++ {
 			var tmp *PTCs
 			tmp = new(PTCs)
-			tmpSlice := sszSlice39[i*128 : (1+i)*128]
+			tmpSlice := sszSlice39[i*64 : (1+i)*64]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("PtcWindow: %w", err)
 			}

@@ -71,7 +71,7 @@ minimal = {
     "bytes_per_cell.size": "2048",  # FIELD_ELEMENTS_PER_CELL * BYTES_PER_FIELD_ELEMENT
     "cells_per_blob.size": "128",
     "kzg_commitments_inclusion_proof_depth.size": "4",
-    "ptc_committee_indices.size": "16",  # PTC_SIZE
+    "ptc_committee_indices.size": "8",  # PTC_SIZE
     "ptc.size": "2",  # Gloas: Payload Timeliness Committee aggregation bits (PTC_SIZE = 16)
     "ptc.type": "github.com/OffchainLabs/go-bitfield.Bitvector16",
     "committee_bits_pq.size": "1",  # MAX_COMMITTEES_PER_SLOT = 4
