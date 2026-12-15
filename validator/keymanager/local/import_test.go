@@ -268,6 +268,38 @@ func TestLocalKeymanager_ImportKeystores(t *testing.T) {
 	})
 }
 
+func TestLocalKeymanager_ImportKeystores_ChecksSecretKey(t *testing.T) {
+	newKeymanager := func() *Keymanager {
+		return &Keymanager{
+			wallet:        &mock.Wallet{Files: make(map[string]map[string][]byte), WalletPassword: password},
+			accountsStore: &accountStore{},
+		}
+	}
+
+	t.Run("pubkey field of another key", func(t *testing.T) {
+		km := newKeymanager()
+		keystore := createRandomKeystore(t, password)
+		keystore.Pubkey = createRandomKeystore(t, password).Pubkey
+		statuses, err := km.ImportKeystores(t.Context(), []*keymanager.Keystore{keystore}, []string{password})
+		require.NoError(t, err)
+		require.Equal(t, keymanager.StatusError, statuses[0].Status)
+		require.StringContains(t, "does not match", statuses[0].Message)
+		require.Equal(t, 0, len(km.accountsStore.PublicKeys))
+	})
+
+	t.Run("invalid secret key", func(t *testing.T) {
+		km := newKeymanager()
+		keystore := createRandomKeystore(t, password)
+		cryptoFields, err := keystorev4.New().Encrypt(make([]byte, 32), password)
+		require.NoError(t, err)
+		keystore.Crypto = cryptoFields
+		statuses, err := km.ImportKeystores(t.Context(), []*keymanager.Keystore{keystore}, []string{password})
+		require.NoError(t, err)
+		require.Equal(t, keymanager.StatusError, statuses[0].Status)
+		require.Equal(t, 0, len(km.accountsStore.PublicKeys))
+	})
+}
+
 // fsWallet is a minimal wallet backed by real files so the keystore file watcher runs.
 type fsWallet struct {
 	dir      string
