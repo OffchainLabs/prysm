@@ -249,7 +249,7 @@ func TestService_BroadcastAttestationWithDiscoveryAttempts(t *testing.T) {
 
 	close(s.custodyInfoSet)
 
-	bootListener, err := s.createListener(ipAddr, pkey)
+	bootListener, err := s.createListener(ipAddr, pkey, nil)
 	require.NoError(t, err)
 	defer bootListener.Close()
 
