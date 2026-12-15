@@ -260,6 +260,54 @@ func TestProcessSyncCommittee_processSyncAggregate(t *testing.T) {
 	require.Equal(t, uint64(32000035108), balances[proposerIndex])
 }
 
+func TestProcessSyncCommittee_processSyncAggregate_ProposerMissesSeatWithZeroBalance(t *testing.T) {
+	beaconState, _ := util.DeterministicGenesisStateAltair(t, params.BeaconConfig().MaxValidatorsPerCommittee)
+	require.NoError(t, beaconState.SetSlot(1))
+	committee, err := altair.NextSyncCommittee(t.Context(), beaconState)
+	require.NoError(t, err)
+
+	// Seat 1 is the proposer's only seat; every other seat is held by another validator.
+	proposerIndex, err := helpers.BeaconProposerIndex(t.Context(), beaconState)
+	require.NoError(t, err)
+	numVals := uint64(beaconState.NumValidators())
+	for i := range committee.Pubkeys {
+		idx := (uint64(proposerIndex) + 1 + uint64(i)) % numVals
+		if i == 1 {
+			idx = uint64(proposerIndex)
+		}
+		pk := beaconState.PubkeyAtIndex(primitives.ValidatorIndex(idx))
+		committee.Pubkeys[i] = pk[:]
+	}
+	require.NoError(t, beaconState.SetCurrentSyncCommittee(committee))
+	require.NoError(t, beaconState.UpdateBalancesAtIndex(proposerIndex, 0))
+
+	// Every seat participates except the proposer's.
+	syncBits := bitfield.NewBitvector512()
+	for i := range syncBits {
+		syncBits[i] = 0xFF
+	}
+	syncBits.SetBitAt(1, false)
+	syncAggregate := &ethpb.SyncAggregate{
+		SyncCommitteeBits: syncBits,
+	}
+
+	activeBalance, err := helpers.TotalActiveBalance(t.Context(), beaconState)
+	require.NoError(t, err)
+	proposerReward, participantReward, err := altair.SyncRewards(activeBalance)
+	require.NoError(t, err)
+	require.Equal(t, true, proposerReward < participantReward)
+
+	st, _, _, err := altair.ProcessSyncAggregateEported(t.Context(), beaconState, syncAggregate)
+	require.NoError(t, err)
+
+	// Seat 0 credits one proposer reward, the penalty of seat 1 brings the balance to 0,
+	// and the remaining participating seats credit one proposer reward each.
+	participants := syncBits.Count()
+	balance, err := st.BalanceAtIndex(proposerIndex)
+	require.NoError(t, err)
+	require.Equal(t, (participants-1)*proposerReward, balance)
+}
+
 func Test_VerifySyncCommitteeSig(t *testing.T) {
 	beaconState, privKeys := util.DeterministicGenesisStateAltair(t, params.BeaconConfig().MaxValidatorsPerCommittee)
 	require.NoError(t, beaconState.SetSlot(1))

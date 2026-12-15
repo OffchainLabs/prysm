@@ -1240,9 +1240,14 @@ func (s *Server) GetCommittees(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	epoch := slots.ToEpoch(st.Slot())
+	stateEpoch := slots.ToEpoch(st.Slot())
+	epoch := stateEpoch
 	if rawEpoch != "" {
 		epoch = primitives.Epoch(e)
+	}
+	if epoch > stateEpoch+1 {
+		httputil.HandleError(w, fmt.Sprintf("Epoch %d is more than one epoch after the state epoch %d", epoch, stateEpoch), http.StatusBadRequest)
+		return
 	}
 	activeCount, err := corehelpers.ActiveValidatorCount(ctx, st, epoch)
 	if err != nil {
@@ -1335,6 +1340,18 @@ func (s *Server) GetBlockHeaders(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			httputil.HandleError(w, errors.Wrapf(err, "Could not retrieve blocks for parent root %s", parentRoot).Error(), http.StatusInternalServerError)
 			return
+		}
+		// When both filters are given, a header must match the slot as well as the parent root.
+		if rawSlot != "" {
+			filteredBlks := make([]interfaces.ReadOnlySignedBeaconBlock, 0, len(blks))
+			filteredRoots := make([][32]byte, 0, len(blkRoots))
+			for i, blk := range blks {
+				if blk.Block().Slot() == primitives.Slot(slot) {
+					filteredBlks = append(filteredBlks, blk)
+					filteredRoots = append(filteredRoots, blkRoots[i])
+				}
+			}
+			blks, blkRoots = filteredBlks, filteredRoots
 		}
 	} else {
 		if rawSlot == "" {

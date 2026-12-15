@@ -156,6 +156,19 @@ func TestValidateExecutionPayloadEnvelope_ErrorPathsWithMock(t *testing.T) {
 	}
 }
 
+func TestValidateExecutionPayloadEnvelope_BadBlockRejectedBeforeQueue(t *testing.T) {
+	ctx := context.Background()
+	s, msg, _, root := newEnvelopeServiceForTest(t, 1, 1, false /* saveBlockToDB */)
+	s.newExecutionPayloadEnvelopeVerifier = verification.NewEnvelopeVerifier
+	s.badBlockCache = lruwrpr.New(10)
+	s.setBadBlock(ctx, root)
+
+	result, err := s.validateExecutionPayloadEnvelope(ctx, "", msg)
+	require.ErrorIs(t, err, verification.ErrEnvelopeBlockRootInvalid)
+	require.Equal(t, pubsub.ValidationReject, result)
+	require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
+}
+
 func TestValidateExecutionPayloadEnvelope_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	s, msg, builderIdx, root := setupExecutionPayloadEnvelopeService(t, 1, 1)

@@ -589,6 +589,30 @@ func (f *ForkChoice) HasFullNode(root [32]byte) bool {
 	return ok
 }
 
+// ArrivedLate reports whether the block at root arrived after the attestation deadline of its slot.
+func (f *ForkChoice) ArrivedLate(root [32]byte) bool {
+	en := f.store.emptyNodeByRoot[root]
+	if en == nil {
+		return false
+	}
+	early, _ := en.arrivedEarly(f.store.genesisTime)
+	return !early
+}
+
+// IsProposerEquivocation reports whether another block has the same slot and proposer as the block at root.
+func (f *ForkChoice) IsProposerEquivocation(root [32]byte) bool {
+	en := f.store.emptyNodeByRoot[root]
+	if en == nil {
+		return false
+	}
+	for r, n := range f.store.emptyNodeByRoot {
+		if r != root && n.node.slot == en.node.slot && n.node.proposerIndex == en.node.proposerIndex {
+			return true
+		}
+	}
+	return false
+}
+
 // HasPayloadBlockHash reports whether blockHash is an available payload parent at root.
 func (f *ForkChoice) HasPayloadBlockHash(root, blockHash [32]byte) bool {
 	en := f.store.emptyNodeByRoot[root]

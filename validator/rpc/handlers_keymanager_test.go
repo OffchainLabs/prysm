@@ -1310,20 +1310,12 @@ func TestServer_DeleteGasLimit(t *testing.T) {
 					},
 				},
 			},
-			wantError: fmt.Errorf("%d", http.StatusNotFound),
-			w: []want{
-				// pubkey1's gaslimit is unaffected
-				{
-					pubkey:   pubkey1,
-					gaslimit: validator.Uint64(987654321),
-				},
-			},
+			w: []want{},
 		},
 		{
-			name:      "delete nonexist gas limit 2",
-			pubkey:    pubkey2,
-			wantError: fmt.Errorf("%d", http.StatusNotFound),
-			w:         []want{},
+			name:   "delete nonexist gas limit 2",
+			pubkey: pubkey2,
+			w:      []want{},
 		},
 	}
 	for _, isSlashingProtectionMinimal := range [...]bool{false, true} {
@@ -1469,15 +1461,16 @@ func TestServer_GasLimit_V2Schema(t *testing.T) {
 		assert.Equal(t, validator.Uint64(0xbbdd), ps.GasLimit(bytesutil.ToBytes48(pubkey1)))
 	})
 
-	t.Run("DeleteGasLimit returns 404 on v2 when no per-validator entry exists", func(t *testing.T) {
-		s, _ := setupServer(t, nil)
+	t.Run("DeleteGasLimit returns 204 on v2 when no per-validator entry exists", func(t *testing.T) {
+		s, written := setupServer(t, nil)
 		req := httptest.NewRequest(http.MethodDelete, "/eth/v1/validator/{pubkey}/gas_limit", nil)
 		req.SetPathValue("pubkey", hexutil.Encode(pubkey1))
 		w := httptest.NewRecorder()
 		w.Body = &bytes.Buffer{}
 
 		s.DeleteGasLimit(w, req)
-		assert.Equal(t, http.StatusNotFound, w.Code)
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		assert.Equal(t, true, written() == nil)
 	})
 }
 
@@ -1973,6 +1966,28 @@ func TestServer_SetFeeRecipientByPubkey_InvalidPubKey(t *testing.T) {
 	s.SetFeeRecipientByPubkey(w, req)
 	assert.NotEqual(t, http.StatusAccepted, w.Code)
 	require.StringContains(t, "Invalid pubkey", w.Body.String())
+}
+
+func TestServer_SetFeeRecipientByPubkey_ZeroFeeRecipient(t *testing.T) {
+	pubkey := "0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493"
+
+	s := &Server{
+		validatorService: &client.ValidatorService{},
+	}
+	request := &SetFeeRecipientByPubkeyRequest{
+		Ethaddress: "0x0000000000000000000000000000000000000000",
+	}
+
+	var buf bytes.Buffer
+	err := json.NewEncoder(&buf).Encode(request)
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/eth/v1/validator/{pubkey}/feerecipient", &buf)
+	req.SetPathValue("pubkey", pubkey)
+	w := httptest.NewRecorder()
+	w.Body = &bytes.Buffer{}
+	s.SetFeeRecipientByPubkey(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	require.StringContains(t, "Cannot set the zero fee recipient address", w.Body.String())
 }
 
 func TestServer_SetFeeRecipientByPubkey_InvalidFeeRecipient(t *testing.T) {

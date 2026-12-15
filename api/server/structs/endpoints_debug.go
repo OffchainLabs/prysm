@@ -19,6 +19,7 @@ type ForkChoiceHead struct {
 	Root                string `json:"root"`
 	Slot                string `json:"slot"`
 	ExecutionOptimistic bool   `json:"execution_optimistic"`
+	PayloadStatus       string `json:"payload_status,omitempty"` // TODO: set per beacon-APIs#673; unset since tips returns one entry per block root
 }
 
 type GetForkChoiceDumpResponse struct {
