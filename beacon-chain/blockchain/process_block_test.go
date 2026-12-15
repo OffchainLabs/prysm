@@ -983,6 +983,46 @@ func TestOnBlock_CanFinalize(t *testing.T) {
 	require.Equal(t, f.Epoch, cp.Epoch)
 }
 
+func TestUpdateCheckpoints_VerifiesWeakSubjectivity(t *testing.T) {
+	service, tr := minimalTestService(t)
+	ctx := tr.ctx
+
+	gs, keys := util.DeterministicGenesisState(t, 32)
+	require.NoError(t, service.saveGenesisData(ctx, gs))
+
+	testState := gs.Copy()
+	for i := primitives.Slot(1); i <= 4*params.BeaconConfig().SlotsPerEpoch; i++ {
+		blk, err := util.GenerateFullBlock(testState, keys, util.DefaultBlockGenConfig(), i)
+		require.NoError(t, err)
+		r, err := blk.Block.HashTreeRoot()
+		require.NoError(t, err)
+		wsb, err := consensusblocks.NewSignedBeaconBlock(blk)
+		require.NoError(t, err)
+		roblock, err := consensusblocks.NewROBlockWithRoot(wsb, r)
+		require.NoError(t, err)
+		preState, err := service.GetBlockPreState(ctx, roblock)
+		require.NoError(t, err)
+		checkpoints := service.saveCurrentCheckpoints(preState)
+		postState, err := service.validateStateTransition(ctx, preState, wsb)
+		require.NoError(t, err)
+		require.NoError(t, service.savePostStateInfo(ctx, r, wsb, postState))
+		service.cfg.ForkChoiceStore.Lock()
+		require.NoError(t, service.postBlockProcess(&postBlockProcessConfig{ctx, roblock, [32]byte{}, postState, true}))
+		require.NoError(t, service.updateCheckpoints(ctx, checkpoints, preState, postState, r))
+		service.cfg.ForkChoiceStore.Unlock()
+		if i == params.BeaconConfig().SlotsPerEpoch {
+			// Pin the epoch 1 checkpoint, which this chain finalizes.
+			service.wsVerifier, err = NewWeakSubjectivityVerifier(&ethpb.Checkpoint{Epoch: 1, Root: r[:]}, service.cfg.BeaconDB)
+			require.NoError(t, err)
+		}
+
+		testState, err = service.cfg.StateGen.StateByRoot(ctx, r)
+		require.NoError(t, err)
+	}
+	require.Equal(t, primitives.Epoch(2), service.FinalizedCheckpt().Epoch)
+	require.Equal(t, true, service.wsVerifier.verified)
+}
+
 func TestOnBlock_NilBlock(t *testing.T) {
 	service, tr := minimalTestService(t)
 	signed := &consensusblocks.SignedBeaconBlock{}
