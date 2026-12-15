@@ -49,7 +49,7 @@ func pqGenesisBlock(root [fieldparams.RootLength]byte, latestBid *ethpb.Executio
 			ParentRoot: params.BeaconConfig().ZeroHash[:],
 			StateRoot:  root[:],
 			Body: &ethpb.BeaconBlockBodyPQ{
-				RandaoReveal: make([]byte, fieldparams.VRFProofLength*fieldparams.VRFNodeLength),
+				RandaoReveal: ethpb.VRFProofNodes(make([]byte, fieldparams.VRFProofLength*fieldparams.VRFNodeLength)),
 				Graffiti:     make([]byte, 32),
 				SignedExecutionPayloadBid: &ethpb.SignedExecutionPayloadBidPQ{
 					Message:   bid,

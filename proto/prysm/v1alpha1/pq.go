@@ -11,6 +11,15 @@ import (
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 )
 
+// The spec hashes a VRF proof as a vector of nodes, the node keeps it as their concatenation.
+func VRFProofNodes(proof []byte) [][]byte {
+	nodes := make([][]byte, 0, len(proof)/fieldparams.VRFNodeLength)
+	for chunk := range slices.Chunk(proof, fieldparams.VRFNodeLength) {
+		nodes = append(nodes, chunk)
+	}
+	return nodes
+}
+
 func (v *ValidatorPQ) Copy() *ValidatorPQ {
 	if v == nil {
 		return nil
@@ -357,7 +366,7 @@ func copyBeaconBlockBodyPQ(body *BeaconBlockBodyPQ) *BeaconBlockBodyPQ {
 		return nil
 	}
 	return &BeaconBlockBodyPQ{
-		RandaoReveal:              bytesutil.SafeCopyBytes(body.RandaoReveal),
+		RandaoReveal:              bytesutil.SafeCopy2dBytes(body.RandaoReveal),
 		Graffiti:                  bytesutil.SafeCopyBytes(body.Graffiti),
 		ProposerSlashings:         CopySlice(body.ProposerSlashings),
 		AttesterSlashings:         CopySlice(body.AttesterSlashings),

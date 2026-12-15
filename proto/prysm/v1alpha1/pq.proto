@@ -186,7 +186,7 @@ message SignedProposerPreferencesPQ {
 }
 
 message BeaconBlockBodyPQ {
-  bytes randao_reveal = 1 [ (ethereum.eth.ext.ssz_size) = "1320" ];
+  repeated bytes randao_reveal = 1 [ (ethereum.eth.ext.ssz_size) = "33,40" ];
   bytes graffiti = 3 [ (ethereum.eth.ext.ssz_size) = "32" ];
   repeated ProposerSlashingPQ proposer_slashings = 4
       [ (ethereum.eth.ext.ssz_max) = "16" ];

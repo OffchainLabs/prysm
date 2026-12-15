@@ -757,7 +757,7 @@ func (b *BeaconBlockBody) Proto() (proto.Message, error) {
 		}, nil
 	case version.PQ:
 		return &eth.BeaconBlockBodyPQ{
-			RandaoReveal:              b.vrfProof,
+			RandaoReveal:              eth.VRFProofNodes(b.vrfProof),
 			Graffiti:                  b.graffiti[:],
 			ProposerSlashings:         b.proposerSlashingsPQ,
 			AttesterSlashings:         b.attesterSlashingsPQ,

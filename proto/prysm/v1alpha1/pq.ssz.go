@@ -481,10 +481,15 @@ func (c *BeaconBlockBodyPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 	offset := 1372
 
 	// Field 0: RandaoReveal
-	if len(c.RandaoReveal) != 1320 {
+	if len(c.RandaoReveal) != 33 {
 		return nil, ssz.ErrBytesLength
 	}
-	dst = append(dst, c.RandaoReveal...)
+	for _, o := range c.RandaoReveal {
+		if len(o) != 40 {
+			return nil, ssz.ErrBytesLength
+		}
+		dst = append(dst, o...)
+	}
 
 	// Field 1: Graffiti
 	if len(c.Graffiti) != 32 {
@@ -611,8 +616,17 @@ func (c *BeaconBlockBodyPQ) UnmarshalSSZ(buf []byte) error {
 	sszSlice6 := buf[sszVarOffset6:]              // c.ParentExecutionRequests
 
 	// Field 0: RandaoReveal
-	c.RandaoReveal = make([]byte, 0, 1320)
-	c.RandaoReveal = append(c.RandaoReveal, sszSlice0...)
+	{
+		c.RandaoReveal = make([][]byte, 33)
+		for i := 0; i < 33; i++ {
+			var tmp []byte
+
+			tmpSlice := sszSlice0[i*40 : (1+i)*40]
+			tmp = make([]byte, 0, 40)
+			tmp = append(tmp, tmpSlice...)
+			c.RandaoReveal[i] = tmp
+		}
+	}
 
 	// Field 1: Graffiti
 	c.Graffiti = make([]byte, 0, 32)
@@ -777,10 +791,19 @@ func (c *BeaconBlockBodyPQ) ProgressiveHashTreeRoot() ([32]byte, error) {
 func (c *BeaconBlockBodyPQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) {
 	indx := hh.Index()
 	// Position 0: RandaoReveal
-	if len(c.RandaoReveal) != 1320 {
-		return ssz.ErrBytesLength
+	{
+		if len(c.RandaoReveal) != 33 {
+			return ssz.ErrVectorLength
+		}
+		subIndx := hh.Index()
+		for _, o := range c.RandaoReveal {
+			if len(o) != 40 {
+				return ssz.ErrBytesLength
+			}
+			hh.PutBytes(o)
+		}
+		hh.Merkleize(subIndx)
 	}
-	hh.PutBytes(c.RandaoReveal)
 	// Position 1: inactive (zero chunk)
 	hh.PutBool(false)
 	// Position 2: Graffiti

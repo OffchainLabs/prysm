@@ -1,6 +1,7 @@
 package structs
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 
@@ -13,12 +14,12 @@ import (
 )
 
 func TestVRFProofToConsensus(t *testing.T) {
-	proof := testBlockPQProto().Body.RandaoReveal
+	proof := bytes.Join(testBlockPQProto().Body.RandaoReveal, nil)
 
 	t.Run("round trip", func(t *testing.T) {
 		nodes := VRFProofFromConsensus(proof)
 		require.Equal(t, fieldparams.VRFProofLength, len(nodes))
-		require.Equal(t, hexutil.Encode(proof[fieldparams.RootLength:2*fieldparams.RootLength]), nodes[1])
+		require.Equal(t, hexutil.Encode(proof[fieldparams.VRFNodeLength:2*fieldparams.VRFNodeLength]), nodes[1])
 
 		decoded, err := VRFProofToConsensus(nodes)
 		require.NoError(t, err)
@@ -28,7 +29,7 @@ func TestVRFProofToConsensus(t *testing.T) {
 	t.Run("wrong node count", func(t *testing.T) {
 		nodes := VRFProofFromConsensus(proof)
 		_, err := VRFProofToConsensus(nodes[1:])
-		require.ErrorContains(t, "VRF proof of 31 nodes, expected 32 nodes", err)
+		require.ErrorContains(t, "VRF proof of 32 nodes, expected 33 nodes", err)
 	})
 
 	t.Run("wrong node length", func(t *testing.T) {
@@ -322,9 +323,9 @@ func testEnvelopePQProto() *eth.ExecutionPayloadEnvelopePQ {
 }
 
 func testBlockPQProto() *eth.BeaconBlockPQ {
-	randaoReveal := make([]byte, 0, fieldparams.VRFProofLength*fieldparams.RootLength)
+	randaoReveal := make([]byte, 0, fieldparams.VRFProofLength*fieldparams.VRFNodeLength)
 	for i := range fieldparams.VRFProofLength {
-		randaoReveal = append(randaoReveal, fillByteSlice(fieldparams.RootLength, byte(i))...)
+		randaoReveal = append(randaoReveal, fillByteSlice(fieldparams.VRFNodeLength, byte(i))...)
 	}
 
 	return &eth.BeaconBlockPQ{
@@ -333,7 +334,7 @@ func testBlockPQProto() *eth.BeaconBlockPQ {
 		ParentRoot:    fillByteSlice(fieldparams.RootLength, 0x61),
 		StateRoot:     fillByteSlice(fieldparams.RootLength, 0x62),
 		Body: &eth.BeaconBlockBodyPQ{
-			RandaoReveal: randaoReveal,
+			RandaoReveal: eth.VRFProofNodes(randaoReveal),
 			Graffiti:     fillByteSlice(fieldparams.RootLength, 0x65),
 			ProposerSlashings: []*eth.ProposerSlashingPQ{{
 				Header_1: testSignedHeaderPQProto(0x66),

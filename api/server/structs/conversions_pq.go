@@ -1,6 +1,7 @@
 package structs
 
 import (
+	"bytes"
 	"fmt"
 	"strconv"
 
@@ -933,7 +934,7 @@ func BeaconBlockPQFromConsensus(b *eth.BeaconBlockPQ) *BeaconBlockPQ {
 		ParentRoot:    hexutil.Encode(b.ParentRoot),
 		StateRoot:     hexutil.Encode(b.StateRoot),
 		Body: &BeaconBlockBodyPQ{
-			RandaoReveal:              VRFProofFromConsensus(body.RandaoReveal),
+			RandaoReveal:              VRFProofFromConsensus(bytes.Join(body.RandaoReveal, nil)),
 			Graffiti:                  hexutil.Encode(body.Graffiti),
 			ProposerSlashings:         proposerSlashings,
 			AttesterSlashings:         attesterSlashings,
@@ -1049,7 +1050,7 @@ func (b *BeaconBlockBodyPQ) ToConsensus() (*eth.BeaconBlockBodyPQ, error) {
 	}
 
 	return &eth.BeaconBlockBodyPQ{
-		RandaoReveal:              randaoReveal,
+		RandaoReveal:              eth.VRFProofNodes(randaoReveal),
 		Graffiti:                  graffiti,
 		ProposerSlashings:         proposerSlashings,
 		AttesterSlashings:         attesterSlashings,

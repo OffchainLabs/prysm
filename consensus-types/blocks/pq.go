@@ -53,7 +53,7 @@ func initBlockBodyFromProtoPQ(pb *eth.BeaconBlockBodyPQ) (*BeaconBlockBody, erro
 	}
 	return &BeaconBlockBody{
 		version:                     version.PQ,
-		vrfProof:                    pb.RandaoReveal,
+		vrfProof:                    bytes.Join(pb.RandaoReveal, nil),
 		graffiti:                    bytesutil.ToBytes32(pb.Graffiti),
 		proposerSlashingsPQ:         pb.ProposerSlashings,
 		attesterSlashingsPQ:         pb.AttesterSlashings,
