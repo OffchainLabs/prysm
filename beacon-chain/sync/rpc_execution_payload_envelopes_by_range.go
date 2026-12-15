@@ -190,6 +190,7 @@ func (s *Service) streamCanonicalEnvelopes(ctx context.Context, rp rangeParams, 
 			Message: &pb.ExecutionPayloadEnvelope{
 				Payload:               payload,
 				ExecutionRequests:     c.env.Message.ExecutionRequests,
+				ExecutionRequestsHeze: c.env.Message.ExecutionRequestsHeze,
 				BuilderIndex:          c.env.Message.BuilderIndex,
 				BeaconBlockRoot:       c.env.Message.BeaconBlockRoot,
 				ParentBeaconBlockRoot: c.env.Message.ParentBeaconBlockRoot,

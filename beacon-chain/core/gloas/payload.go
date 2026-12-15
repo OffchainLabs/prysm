@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -135,8 +136,12 @@ func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envel
 		return errors.Errorf("envelope builder index does not match committed bid builder index: envelope=%d, bid=%d", envelope.BuilderIndex(), latestBid.BuilderIndex())
 	}
 
+	if (envelope.Version() >= version.Heze) != (slots.ToForkVersion(envelope.Slot()) >= version.Heze) {
+		return errors.New("execution requests do not match the fork of the envelope slot")
+	}
+
 	// Verify execution_requests_root matches the bid commitment.
-	executionRequestsRoot, err := envelope.ExecutionRequests().HashTreeRoot()
+	executionRequestsRoot, err := envelope.ExecutionRequestsRoot()
 	if err != nil {
 		return errors.Wrap(err, "could not compute execution requests root")
 	}

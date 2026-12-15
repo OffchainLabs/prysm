@@ -6,6 +6,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -16,6 +17,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -73,6 +75,7 @@ var (
 	ErrTooManyWithdrawals             = errors.New("too many withdrawals in payload")
 	ErrTooManyTransactions            = errors.New("too many transactions in payload")
 	ErrEnvelopeExecutionBlockHash     = errors.New("computed execution block hash does not match payload")
+	ErrEnvelopeRequestsFork           = errors.New("execution requests do not match the fork of the envelope slot")
 )
 
 var _ ExecutionPayloadEnvelopeVerifier = &EnvelopeVerifier{}
@@ -182,7 +185,7 @@ func (v *EnvelopeVerifier) VerifyExecutionRequestsRoot(bid interfaces.ROExecutio
 	if err != nil {
 		return errors.Wrap(err, "failed to get envelope")
 	}
-	requestsRoot, err := env.ExecutionRequests().HashTreeRoot()
+	requestsRoot, err := env.ExecutionRequestsRoot()
 	if err != nil {
 		return errors.Wrap(err, "could not compute execution requests root")
 	}
@@ -199,6 +202,13 @@ func (v *EnvelopeVerifier) VerifyExecutionRequestsLimits() (err error) {
 	env, err := v.e.Envelope()
 	if err != nil {
 		return errors.Wrap(err, "failed to get envelope")
+	}
+	// The SSZ decoder accepts either requests shape, so the shape must be checked against the fork.
+	if (env.Version() >= version.Heze) != (slots.ToForkVersion(env.Slot()) >= version.Heze) {
+		return ErrEnvelopeRequestsFork
+	}
+	if env.Version() >= version.Heze {
+		return heze.ValidateExecutionRequestLengths(env.ExecutionRequestsHeze())
 	}
 	return gloas.ValidateExecutionRequestLengths(env.ExecutionRequests())
 }
@@ -272,7 +282,7 @@ func (v *EnvelopeVerifier) VerifyExecutionBlockHash() (err error) {
 		return errors.Wrap(err, "failed to get execution payload")
 	}
 	root := env.ParentBeaconBlockRoot()
-	if err := blockhash.Verify(payload, &root, env.ExecutionRequests()); err != nil {
+	if err := blockhash.Verify(payload, &root, env.ExecutionRequester()); err != nil {
 		return fmt.Errorf("%w: %w", ErrEnvelopeExecutionBlockHash, err)
 	}
 	return nil
