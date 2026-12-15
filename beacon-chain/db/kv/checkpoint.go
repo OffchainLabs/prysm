@@ -74,9 +74,9 @@ func (s *Store) SaveFinalizedCheckpoint(ctx context.Context, checkpoint *ethpb.C
 	err = s.db.Update(func(tx *bolt.Tx) error {
 		bucket := tx.Bucket(checkpointBucket)
 		if !(hasStateInDB || hasStateSummary) {
-			log.Warnf("Recovering state summary for finalized root: %#x", bytesutil.Trunc(checkpoint.Root))
+			log.WithField("finalizedRoot", bytesutil.FullRoot(checkpoint.Root)).Warning("Recovering state summary")
 			if err := recoverStateSummary(ctx, tx, checkpoint.Root); err != nil {
-				return errors.Wrapf(errMissingStateForCheckpoint, "could not save finalized checkpoint, finalized root: %#x", bytesutil.Trunc(checkpoint.Root))
+				return fmt.Errorf("could not save finalized checkpoint, finalized root: %s: %w", bytesutil.FullRoot(checkpoint.Root), errMissingStateForCheckpoint)
 			}
 		}
 		if err := bucket.Put(finalizedCheckpointKey, enc); err != nil {
@@ -103,7 +103,7 @@ func (s *Store) saveCheckpoint(ctx context.Context, key []byte, checkpoint *ethp
 	err = s.db.Update(func(tx *bolt.Tx) error {
 		bucket := tx.Bucket(checkpointBucket)
 		if !(hasStateInDB || hasStateSummary) {
-			log.WithField("root", fmt.Sprintf("%#x", bytesutil.Trunc(checkpoint.Root))).Warn("Recovering state summary")
+			log.WithField("root", bytesutil.FullRoot(checkpoint.Root)).Warning("Recovering state summary")
 			if err := recoverStateSummary(ctx, tx, checkpoint.Root); err != nil {
 				return errMissingStateForCheckpoint
 			}
@@ -119,11 +119,11 @@ func recoverStateSummary(ctx context.Context, tx *bolt.Tx, root []byte) error {
 	blkBucket := tx.Bucket(blocksBucket)
 	blkEnc := blkBucket.Get(root)
 	if blkEnc == nil {
-		return fmt.Errorf("nil block, root: %#x", bytesutil.Trunc(root))
+		return fmt.Errorf("nil block, root: %s", bytesutil.FullRoot(root))
 	}
 	blk, err := unmarshalBlock(ctx, blkEnc)
 	if err != nil {
-		return errors.Wrapf(err, "Could not unmarshal block: %#x", bytesutil.Trunc(root))
+		return fmt.Errorf("could not unmarshal block %s: %w", bytesutil.FullRoot(root), err)
 	}
 	summaryEnc, err := encode(ctx, &ethpb.StateSummary{
 		Slot: blk.Block().Slot(),

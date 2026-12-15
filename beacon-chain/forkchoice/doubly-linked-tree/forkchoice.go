@@ -2,6 +2,7 @@ package doublylinkedtree
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -419,7 +420,7 @@ func (f *ForkChoice) SetOptimisticToValid(ctx context.Context, root [fieldparams
 	if fn == nil {
 		fn = f.store.emptyNodeByRoot[root]
 		if fn == nil {
-			return errors.Wrapf(ErrNilNode, "could not set node to valid, no node found for root: %#x", bytesutil.Trunc(root[:]))
+			return fmt.Errorf("could not set node to valid, no node found for root: %s: %w", bytesutil.FullRoot(root[:]), ErrNilNode)
 		}
 	}
 	return f.store.setNodeAndParentValidated(ctx, fn)
