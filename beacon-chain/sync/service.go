@@ -399,9 +399,12 @@ func (s *Service) Stop() error {
 	for _, p := range s.cfg.p2p.Host().Mux().Protocols() {
 		s.cfg.p2p.Host().RemoveStreamHandler(p)
 	}
-	for _, t := range s.cfg.p2p.PubSub().GetTopics() {
+	topics := s.cfg.p2p.PubSub().GetTopics()
+	for _, t := range topics {
 		s.unSubscribeFromTopic(t)
 	}
+
+	logTopicChanges(unsubscribedAction, topics)
 
 	return nil
 }
