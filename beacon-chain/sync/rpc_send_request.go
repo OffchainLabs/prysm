@@ -590,20 +590,21 @@ func isSidecarSlotRequested(request *ethpb.DataColumnSidecarsByRangeRequest) (Da
 // via https://github.com/ethereum/consensus-specs/blob/master/specs/fulu/p2p-interface.md#datacolumnsidecarsbyrange-v1
 func areSidecarsOrdered() DataColumnResponseValidation {
 	var prevSlot primitives.Slot
-	var prevIdx uint64
+	var minIdx uint64
 
 	return func(sidecar blocks.RODataColumn) error {
 		if sidecar.Slot() < prevSlot {
 			return errors.Wrapf(errSidecarSlotsUnordered, "got=%d, want>=%d", sidecar.Slot(), prevSlot)
 		}
 		if sidecar.Slot() > prevSlot {
-			prevIdx = 0               // reset index tracking for new slot
+			minIdx = 0                // reset index tracking for new slot
 			prevSlot = sidecar.Slot() // move slot tracking to new slot
 		}
-		if sidecar.Index() < prevIdx {
-			return errors.Wrapf(errSidecarIndicesUnordered, "got=%d, want>=%d", sidecar.Index(), prevIdx)
+		if sidecar.Index() < minIdx {
+			return errors.Wrapf(errSidecarIndicesUnordered, "got=%d, want>=%d", sidecar.Index(), minIdx)
 		}
-		prevIdx = sidecar.Index()
+		// The next index in this slot must be higher, so a repeated index is rejected.
+		minIdx = sidecar.Index() + 1
 		return nil
 	}
 }
