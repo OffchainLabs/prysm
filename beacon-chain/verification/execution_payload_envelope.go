@@ -3,6 +3,7 @@ package verification
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -26,12 +27,14 @@ type ExecutionPayloadEnvelopeVerifier interface {
 	VerifyBlockRootValid(func([32]byte) bool) error
 	VerifySlotAboveFinalized(primitives.Epoch) error
 	VerifySlotMatchesBlock(primitives.Slot) error
+	VerifyPayloadMatchesBlock(block interfaces.ReadOnlyBeaconBlock, bid interfaces.ROExecutionPayloadBid, genesisTime time.Time) error
 	VerifyBuilderValid(interfaces.ROExecutionPayloadBid) error
 	VerifyPayloadHash(interfaces.ROExecutionPayloadBid) error
 	VerifyExecutionRequestsRoot(interfaces.ROExecutionPayloadBid) error
 	VerifyExecutionRequestsLimits() error
 	VerifyWithdrawalsLimit() error
 	VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit uint64, parentKnown bool) error
+	VerifyNoEmptyTransactions() error
 	VerifyExecutionBlockHash() error
 	VerifySignature(context.Context, state.ReadOnlyBeaconState) error
 	VerifySignatureWithPubkey(pubkey [fieldparams.BLSPubkeyLength]byte, genesisValidatorsRoot [32]byte) error
@@ -49,12 +52,14 @@ var ExecutionPayloadEnvelopeGossipRequirements = []Requirement{
 	RequireBlockRootValid,
 	RequireEnvelopeSlotAboveFinalized,
 	RequireEnvelopeSlotMatchesBlock,
+	RequirePayloadMatchesBlock,
 	RequireBuilderValid,
 	RequirePayloadHashValid,
 	RequireExecutionRequestsRootValid,
 	RequireExecutionRequestsLimitsValid,
 	RequireWithdrawalsLimitValid,
 	RequireTransactionsLimitValid,
+	RequireNoEmptyTransactions,
 	RequireExecutionBlockHashValid,
 	RequireBuilderSignatureValid,
 }
@@ -67,11 +72,13 @@ var (
 	ErrEnvelopeBlockRootInvalid       = errors.New("block root invalid")
 	ErrEnvelopeSlotBeforeFinalized    = errors.New("envelope slot is before finalized checkpoint")
 	ErrEnvelopeSlotMismatch           = errors.New("envelope slot does not match block slot")
+	ErrEnvelopeBlockMismatch          = errors.New("envelope does not match its block")
 	ErrIncorrectEnvelopeBuilder       = errors.New("builder index does not match committed header")
 	ErrIncorrectEnvelopeBlockHash     = errors.New("block hash does not match committed header")
 	ErrIncorrectExecutionRequestsRoot = errors.New("execution requests root does not match committed bid")
 	ErrTooManyWithdrawals             = errors.New("too many withdrawals in payload")
 	ErrTooManyTransactions            = errors.New("too many transactions in payload")
+	ErrEmptyTransaction               = errors.New("empty transaction in payload")
 	ErrEnvelopeExecutionBlockHash     = errors.New("computed execution block hash does not match payload")
 )
 
@@ -142,6 +149,20 @@ func (v *EnvelopeVerifier) VerifySlotMatchesBlock(blockSlot primitives.Slot) (er
 	}
 	if env.Slot() != blockSlot {
 		return fmt.Errorf("%w: envelope=%d block=%d", ErrEnvelopeSlotMismatch, env.Slot(), blockSlot)
+	}
+	return nil
+}
+
+// VerifyPayloadMatchesBlock checks the payload fields fixed by the block and its bid.
+// process_execution_payload_bid asserts bid.parent_block_hash == state.latest_block_hash, so no state is needed.
+func (v *EnvelopeVerifier) VerifyPayloadMatchesBlock(block interfaces.ReadOnlyBeaconBlock, bid interfaces.ROExecutionPayloadBid, genesisTime time.Time) (err error) {
+	defer v.record(RequirePayloadMatchesBlock, &err)
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	if err := gloas.ValidatePayloadMatchesBlock(env, block.ParentRoot(), bid, bid.ParentBlockHash(), genesisTime, block.Slot()); err != nil {
+		return fmt.Errorf("%w: %w", ErrEnvelopeBlockMismatch, err)
 	}
 	return nil
 }
@@ -253,6 +274,32 @@ func (v *EnvelopeVerifier) VerifyTransactionsLimit(bid interfaces.ROExecutionPay
 	limit := maxGasLimit / params.BeaconConfig().MinTransactionGas
 	if count > limit {
 		return fmt.Errorf("%w: %d > %d", ErrTooManyTransactions, count, limit)
+	}
+	return nil
+}
+
+// VerifyNoEmptyTransactions checks that the payload contains no empty transaction.
+func (v *EnvelopeVerifier) VerifyNoEmptyTransactions() (err error) {
+	defer v.record(RequireNoEmptyTransactions, &err)
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	if env.IsBlinded() {
+		return nil
+	}
+	payload, err := env.Execution()
+	if err != nil {
+		return errors.Wrap(err, "failed to get execution payload")
+	}
+	txs, err := payload.Transactions()
+	if err != nil {
+		return errors.Wrap(err, "failed to get transactions")
+	}
+	for i, tx := range txs {
+		if len(tx) == 0 {
+			return fmt.Errorf("%w: index %d", ErrEmptyTransaction, i)
+		}
 	}
 	return nil
 }
