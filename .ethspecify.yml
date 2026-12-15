@@ -576,7 +576,6 @@ exceptions:
     - get_pending_balance_to_withdraw#gloas
     - get_sync_message_due_ms#gloas
     - get_ptc#gloas
-    - get_builder_bid_limit#gloas
     - get_ptc_assignment#gloas
     - get_weight#gloas
     - has_compounding_withdrawal_credential#gloas
