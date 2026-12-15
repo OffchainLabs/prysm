@@ -112,20 +112,20 @@ func (s *Service) saveHead(ctx context.Context, newHeadRoot [32]byte, headBlock 
 		dep := max(uint64(headSlot-forkSlot), uint64(newHeadSlot-forkSlot))
 		oldWeight, err := s.cfg.ForkChoiceStore.Weight(oldHeadRoot)
 		if err != nil {
-			log.WithField("root", fmt.Sprintf("%#x", oldHeadRoot)).Warn("Could not determine node weight")
+			log.WithField("root", bytesutil.ShortRoot(oldHeadRoot[:])).Warning("Could not determine node weight")
 		}
 		newWeight, err := s.cfg.ForkChoiceStore.Weight(newHeadRoot)
 		if err != nil {
-			log.WithField("root", fmt.Sprintf("%#x", newHeadRoot)).Warn("Could not determine node weight")
+			log.WithField("root", bytesutil.ShortRoot(newHeadRoot[:])).Warning("Could not determine node weight")
 		}
 		log.WithFields(logrus.Fields{
 			"newSlot":            fmt.Sprintf("%d", newHeadSlot),
-			"newRoot":            fmt.Sprintf("%#x", newHeadRoot),
+			"newRoot":            bytesutil.ShortRoot(newHeadRoot[:]),
 			"newWeight":          newWeight,
 			"oldSlot":            fmt.Sprintf("%d", headSlot),
-			"oldRoot":            fmt.Sprintf("%#x", oldHeadRoot),
+			"oldRoot":            bytesutil.ShortRoot(oldHeadRoot[:]),
 			"oldWeight":          oldWeight,
-			"commonAncestorRoot": fmt.Sprintf("%#x", commonRoot),
+			"commonAncestorRoot": bytesutil.ShortRoot(commonRoot[:]),
 			"distance":           dis,
 			"depth":              dep,
 		}).Info("Chain reorg occurred")

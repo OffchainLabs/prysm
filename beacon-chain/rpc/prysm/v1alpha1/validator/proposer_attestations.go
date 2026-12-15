@@ -3,7 +3,6 @@ package validator
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"sort"
 
 	"github.com/OffchainLabs/go-bitfield"
@@ -13,6 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/attestation"
@@ -641,8 +641,8 @@ func attestationFields(att ethpb.Att) logrus.Fields {
 	return logrus.Fields{
 		"slot":            att.GetData().Slot,
 		"index":           att.GetData().CommitteeIndex,
-		"targetRoot":      fmt.Sprintf("%x", att.GetData().Target.Root),
+		"targetRoot":      bytesutil.ShortRoot(att.GetData().Target.Root),
 		"targetEpoch":     att.GetData().Target.Epoch,
-		"beaconBlockRoot": fmt.Sprintf("%x", att.GetData().BeaconBlockRoot),
+		"beaconBlockRoot": bytesutil.ShortRoot(att.GetData().BeaconBlockRoot),
 	}
 }

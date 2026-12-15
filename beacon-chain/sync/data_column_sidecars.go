@@ -22,6 +22,7 @@ import (
 	leakybucket "github.com/OffchainLabs/prysm/v7/container/leaky-bucket"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	goPeer "github.com/libp2p/go-libp2p/core/peer"
 	"github.com/pkg/errors"
@@ -321,7 +322,7 @@ func requestDirectSidecarsFromPeers(
 	})
 
 	if initialMissingRootCount == 1 {
-		log = log.WithField("root", fmt.Sprintf("%#x", lastRoot))
+		log = log.WithField("root", bytesutil.ShortRoot(lastRoot[:]))
 	}
 
 	log.Debug("Requested direct data column sidecars from peers")

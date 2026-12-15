@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
@@ -126,7 +127,7 @@ func (s *Service) processDataColumnSidecarsFromReconstruction(ctx context.Contex
 			}
 
 			fields := logrus.Fields{
-				"root":     fmt.Sprintf("%#x", root),
+				"root":     bytesutil.ShortRoot(root[:]),
 				"slot":     slot,
 				"count":    len(unseenIndices),
 				"indices":  slice.SortedPrettySliceFromMap(unseenIndices),
