@@ -44,6 +44,37 @@ func TestHost(t *testing.T) {
 	})
 }
 
+func TestEndpointHandlers(t *testing.T) {
+	t.Run("single endpoint returns the handler itself", func(t *testing.T) {
+		mh := multi(t, "http://first:3500")
+		handlers := EndpointHandlers(mh)
+		require.Equal(t, 1, len(handlers))
+		require.Equal(t, Handler(mh), handlers[0])
+	})
+
+	t.Run("multiple endpoints split in configuration order", func(t *testing.T) {
+		mh := multi(t, "http://first:3500", "http://second:3500")
+		handlers := EndpointHandlers(mh)
+		require.Equal(t, 2, len(handlers))
+		require.Equal(t, "http://first:3500", handlers[0].Host())
+		require.Equal(t, "http://second:3500", handlers[1].Host())
+	})
+
+	t.Run("each handler queries only its own endpoint", func(t *testing.T) {
+		var firstHits, secondHits int32
+		first := jsonServer(t, 0, http.StatusOK, &firstHits)
+		second := jsonServer(t, 0, http.StatusOK, &secondHits)
+
+		handlers := EndpointHandlers(multi(t, first.URL, second.URL))
+		require.Equal(t, 2, len(handlers))
+		code, err := handlers[1].GetStatusCode(t.Context(), "/x")
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code)
+		assert.Equal(t, int32(0), atomic.LoadInt32(&firstHits))
+		assert.Equal(t, int32(1), atomic.LoadInt32(&secondHits))
+	})
+}
+
 func TestMultiHandlerGet(t *testing.T) {
 	t.Run("primary serves without fanout", func(t *testing.T) {
 		var primaryHits, secondaryHits int32
