@@ -18,6 +18,8 @@ const (
 	NodeSyncing
 	// NodeOptimistic means the beacon node is synced, but its execution client is not.
 	NodeOptimistic
+	// NodeNotReady means the beacon node is not ready, but it did not tell whether it is syncing or optimistic.
+	NodeNotReady
 	// NodeUnavailable means the beacon node could not be reached, or gave an unexpected answer.
 	NodeUnavailable
 )
@@ -30,6 +32,8 @@ func (s NodeStatus) String() string {
 		return "syncing"
 	case NodeOptimistic:
 		return "optimistic"
+	case NodeNotReady:
+		return "not ready"
 	case NodeUnavailable:
 		return "unavailable"
 	default:

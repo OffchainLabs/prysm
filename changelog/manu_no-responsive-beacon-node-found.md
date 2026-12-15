@@ -1,6 +1,6 @@
 ### Changed
 
-- Validator client: when no beacon node is ready, log why (unreachable, syncing, or optimistic because the execution client is not synced) instead of always logging "No responsive beacon node found". With several REST endpoints, each endpoint is checked and logged on its own.
+- Validator client: when no beacon node is ready, log why (unreachable, syncing, optimistic because the execution client is not synced, or not ready) instead of always logging "No responsive beacon node found". With several REST endpoints, each endpoint is checked and logged on its own.
 
 ### Fixed
 

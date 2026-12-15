@@ -174,17 +174,27 @@ func endpointStatus(ctx context.Context, h rest.Handler) fallback.NodeStatus {
 }
 
 // syncingStatus tells whether a node that is not ready is syncing or optimistic.
+// It returns NodeNotReady if the node does not tell.
 func syncingStatus(ctx context.Context, h rest.Handler) fallback.NodeStatus {
 	resp := structs.SyncStatusResponse{}
-	if err := h.Get(ctx, "/eth/v1/node/syncing", &resp); err != nil || resp.Data == nil {
+	if err := h.Get(ctx, "/eth/v1/node/syncing", &resp); err != nil {
+		log.WithError(err).WithField("url", api.RedactEndpoint(h.Host())).Debug("Failed to get sync status of node")
+		return fallback.NodeNotReady
+	}
+
+	if resp.Data == nil {
+		return fallback.NodeNotReady
+	}
+
+	if resp.Data.IsSyncing {
 		return fallback.NodeSyncing
 	}
 
-	if !resp.Data.IsSyncing && resp.Data.IsOptimistic {
+	if resp.Data.IsOptimistic {
 		return fallback.NodeOptimistic
 	}
 
-	return fallback.NodeSyncing
+	return fallback.NodeNotReady
 }
 
 func NewNodeClientWithFallback(provider rest.RestConnectionProvider, fallbackClient iface.NodeClient) iface.NodeClient {

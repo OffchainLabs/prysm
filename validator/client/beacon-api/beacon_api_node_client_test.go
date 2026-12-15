@@ -338,11 +338,17 @@ func TestReadyStatus(t *testing.T) {
 			expectedStatus: fallback.NodeOptimistic,
 		},
 		{
-			name:           "syncing for 206 Partial Content when sync status fails",
+			name:           "not ready for 206 Partial Content when sync status fails",
 			statusCode:     http.StatusPartialContent,
 			syncing:        &structs.SyncStatusResponseData{},
 			syncingErr:     errors.New("request failed"),
-			expectedStatus: fallback.NodeSyncing,
+			expectedStatus: fallback.NodeNotReady,
+		},
+		{
+			name:           "not ready for 206 Partial Content when neither syncing nor optimistic",
+			statusCode:     http.StatusPartialContent,
+			syncing:        &structs.SyncStatusResponseData{},
+			expectedStatus: fallback.NodeNotReady,
 		},
 		{
 			name:           "unavailable for 503 Service Unavailable",

@@ -129,6 +129,11 @@ func TestLogNotReady(t *testing.T) {
 			wanted:   "Beacon node is optimistic",
 		},
 		{
+			name:     "all not ready",
+			statuses: []HostStatus{{Host: "http://host1:3500", Status: NodeNotReady}},
+			wanted:   "http://host1:3500=not ready",
+		},
+		{
 			name:     "mixed",
 			statuses: []HostStatus{{Host: "http://host1:3500", Status: NodeOptimistic}, {Host: "http://host2:3500", Status: NodeUnavailable}},
 			wanted:   "No ready beacon node found",
