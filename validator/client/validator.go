@@ -1075,11 +1075,6 @@ func (v *validator) activeKeysFromCache(slot primitives.Slot) [][fieldparams.BLS
 	for k, s := range v.statusCache() {
 		if isActiveForDuties(s.status, currEpoch) {
 			filteredKeys = append(filteredKeys, k)
-		} else {
-			log.WithFields(logrus.Fields{
-				"pubkey": hexutil.Encode(s.publicKey),
-				"status": s.status.Status.String(),
-			}).Debugf("Skipping non-active status key.")
 		}
 	}
 	return filteredKeys
