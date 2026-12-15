@@ -409,13 +409,15 @@ func (c *beaconApiValidatorClient) Host() string {
 	return c.handler.Host()
 }
 
+// EnsureReady returns true if any configured beacon node is ready.
+// Otherwise, it logs the status of every beacon node and returns false.
 func (c *beaconApiValidatorClient) EnsureReady(ctx context.Context) bool {
-	status := c.nodeClient.ReadyStatus(ctx)
-	if status == fallback.NodeReady {
+	statuses := c.nodeClient.healthStatuses(ctx)
+	if len(statuses) > 0 && statuses[0].Status == fallback.NodeReady {
 		return true
 	}
 
-	fallback.LogNotReady([]fallback.HostStatus{{Host: c.Host(), Status: status}})
+	fallback.LogNotReady(statuses)
 	return false
 }
 
