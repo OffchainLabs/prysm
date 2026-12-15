@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/async"
@@ -30,17 +31,18 @@ import (
 )
 
 const (
-	version                  = 0x01
-	versionOffset            = 0                           // bytes
-	versionSize              = 1                           // bytes
-	sidecarByteLenOffset     = versionOffset + versionSize // (Offset of the encoded size of the SSZ encoded data column sidecar)
-	sidecarByteLenSize       = 4                           // bytes (Size of the encoded size of the SSZ encoded data column sidecar)
-	mandatoryNumberOfColumns = 128                         // 2**7
-	indicesOffset            = sidecarByteLenOffset + sidecarByteLenSize
-	nonZeroOffset            = mandatoryNumberOfColumns
-	headerSize               = versionSize + sidecarByteLenSize + mandatoryNumberOfColumns
-	dataColumnsFileExtension = "sszs"
-	prunePeriod              = 1 * time.Minute
+	version                   = 0x01
+	versionOffset             = 0                           // bytes
+	versionSize               = 1                           // bytes
+	sidecarByteLenOffset      = versionOffset + versionSize // (Offset of the encoded size of the SSZ encoded data column sidecar)
+	sidecarByteLenSize        = 4                           // bytes (Size of the encoded size of the SSZ encoded data column sidecar)
+	mandatoryNumberOfColumns  = 128                         // 2**7
+	indicesOffset             = sidecarByteLenOffset + sidecarByteLenSize
+	nonZeroOffset             = mandatoryNumberOfColumns
+	headerSize                = versionSize + sidecarByteLenSize + mandatoryNumberOfColumns
+	dataColumnsFileExtension  = "sszs"
+	prunePeriod               = 1 * time.Minute
+	warmCacheEpochConcurrency = 16 // Maximum number of epoch directories walked at the same time.
 )
 
 var (
@@ -222,7 +224,11 @@ func (dcs *DataColumnStorage) WarmCache() {
 // walkFilesystem populates the cache by reading the metadata of every data column file, then prunes.
 // It returns false if some directories could not be listed or some files could not be processed.
 func (dcs *DataColumnStorage) walkFilesystem() bool {
-	complete := true
+	var (
+		eg         errgroup.Group
+		incomplete atomic.Bool
+	)
+	eg.SetLimit(warmCacheEpochConcurrency)
 
 	// List all period directories
 	periodFileInfos, err := afero.ReadDir(dcs.fs, ".")
@@ -243,7 +249,7 @@ func (dcs *DataColumnStorage) walkFilesystem() bool {
 		epochFileInfos, err := afero.ReadDir(dcs.fs, periodPath)
 		if err != nil {
 			log.WithError(err).WithField("period", periodPath).Error("Error reading period directory during warm cache")
-			complete = false
+			incomplete.Store(true)
 			continue
 		}
 
@@ -255,30 +261,33 @@ func (dcs *DataColumnStorage) walkFilesystem() bool {
 
 			epochPath := path.Join(periodPath, epochFileInfo.Name())
 
-			// List all .sszs files in this epoch
-			files, err := listEpochFiles(dcs.fs, epochPath)
-			if err != nil {
-				log.WithError(err).WithField("epoch", epochPath).Error("Error listing epoch files during warm cache")
-				complete = false
-				continue
-			}
+			eg.Go(func() error {
+				// List all .sszs files in this epoch
+				files, err := listEpochFiles(dcs.fs, epochPath)
+				if err != nil {
+					log.WithError(err).WithField("epoch", epochPath).Error("Error listing epoch files during warm cache")
+					incomplete.Store(true)
+					return nil
+				}
 
-			if len(files) == 0 {
-				continue
-			}
+				for _, filePath := range files {
+					if err := dcs.processFile(filePath); err != nil {
+						log.WithError(err).WithField("file", filePath).Error("Error processing file during warm cache")
+						incomplete.Store(true)
+					}
+				}
 
-			// Process all files in this epoch in parallel
-			if err := dcs.processEpochFiles(files); err != nil {
-				log.WithError(err).WithField("epoch", epochPath).Error("Error processing epoch files during warm cache")
-				complete = false
-			}
+				return nil
+			})
 		}
 	}
+
+	_ = eg.Wait()
 
 	// Prune the cache and the filesystem
 	dcs.prune()
 
-	return complete
+	return !incomplete.Load()
 }
 
 // Close writes the cache snapshot if enabled, so the next startup does not need to walk the whole data column filesystem.
@@ -342,28 +351,6 @@ func listEpochFiles(fs afero.Fs, epochPath string) ([]string, error) {
 	}
 
 	return files, nil
-}
-
-// processEpochFiles processes all .sszs files in an epoch directory in parallel.
-func (dcs *DataColumnStorage) processEpochFiles(files []string) error {
-	var eg errgroup.Group
-
-	for _, filePath := range files {
-		eg.Go(func() error {
-			if err := dcs.processFile(filePath); err != nil {
-				log.WithError(err).WithField("file", filePath).Error("Error processing file during warm cache")
-				return fmt.Errorf("process file %s: %w", filePath, err)
-			}
-
-			return nil
-		})
-	}
-
-	if err := eg.Wait(); err != nil {
-		return fmt.Errorf("wait for epoch files processing: %w", err)
-	}
-
-	return nil
 }
 
 // processFile processes a single .sszs file.
