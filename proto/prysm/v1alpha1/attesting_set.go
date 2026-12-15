@@ -47,9 +47,6 @@ func (st *BeaconStatePQGenesis) ToBeaconStatePQ() *BeaconStatePQ {
 		BlockRoots:                    st.BlockRoots,
 		StateRoots:                    st.StateRoots,
 		HistoricalRoots:               st.HistoricalRoots,
-		Eth1Data:                      st.Eth1Data,
-		Eth1DataVotes:                 st.Eth1DataVotes,
-		Eth1DepositIndex:              st.Eth1DepositIndex,
 		Validators:                    st.Validators,
 		Balances:                      st.Balances,
 		RandaoMixes:                   st.RandaoMixes,
@@ -65,7 +62,6 @@ func (st *BeaconStatePQGenesis) ToBeaconStatePQ() *BeaconStatePQ {
 		NextWithdrawalIndex:           st.NextWithdrawalIndex,
 		NextWithdrawalValidatorIndex:  st.NextWithdrawalValidatorIndex,
 		HistoricalSummaries:           st.HistoricalSummaries,
-		DepositRequestsStartIndex:     st.DepositRequestsStartIndex,
 		DepositBalanceToConsume:       st.DepositBalanceToConsume,
 		ExitBalanceToConsume:          st.ExitBalanceToConsume,
 		EarliestExitEpoch:             st.EarliestExitEpoch,
@@ -85,7 +81,6 @@ func (st *BeaconStatePQGenesis) ToBeaconStatePQ() *BeaconStatePQ {
 		PtcWindow:                     st.PtcWindow,
 		ValidatorPreregistrations:     st.ValidatorPreregistrations,
 		BuilderPreregistrations:       st.BuilderPreregistrations,
-		AggregationCommitteeWindow:    st.AggregationCommitteeWindow,
 		AttestingSets:                 []*AttestingSet{{}, {}, {}},
 	}
 }

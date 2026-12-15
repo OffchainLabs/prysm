@@ -5,12 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
-	"time"
 
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/validator/client/beacon-api/mock"
 	"github.com/OffchainLabs/prysm/v7/validator/pqkeys"
@@ -19,13 +17,12 @@ import (
 )
 
 func TestPQStateValidatorsProvider_StateValidators(t *testing.T) {
-	source := &testVRFStateSource{roots: make(chan [32]byte, 10)}
-	registry, blsKey := testPQRegistry(t, source)
+	registry, blsKey := testPQRegistry(t)
 
 	xmssKey, ok := registry.XMSSPubkey(blsKey)
 	require.Equal(t, true, ok)
 
-	vrfRoot := [32]byte{0x01}
+	vrfRoot := [fieldparams.VRFNodeLength]byte{0x01}
 	blsHex, xmssHex, vrfRootHex := hexutil.Encode(blsKey[:]), hexutil.Encode(xmssKey[:]), hexutil.Encode(vrfRoot[:])
 	otherXMSSHex := hexutil.Encode(make([]byte, fieldparams.XMSSPubkeyLength))
 
@@ -52,33 +49,6 @@ func TestPQStateValidatorsProvider_StateValidators(t *testing.T) {
 		// Another validator, asked by index: its XMSS public key.
 		require.Equal(t, "7", resp.Data[1].Index)
 		require.Equal(t, otherXMSSHex, resp.Data[1].Validator.Pubkey)
-	})
-
-	t.Run("hands the VRF root to the registry", func(t *testing.T) {
-		handler := mock.NewMockHandler(gomock.NewController(t))
-		otherRoot := [32]byte{0x02}
-		expectPost(t, handler, "/eth/v1/beacon/states/head/validators", []string{xmssHex}, []*structs.ValidatorContainerPQ{
-			testValidatorPQ("3", xmssHex, hexutil.Encode(otherRoot[:])),
-		})
-
-		provider := pqStateValidatorsProvider{handler: handler, keys: registry}
-		resp, err := provider.StateValidators(t.Context(), []string{blsHex}, nil, nil)
-		require.NoError(t, err)
-		require.Equal(t, 1, len(resp.Data))
-
-		// The registry looks the root up in the VRF state, in the background. It may first look up the roots of the
-		// other subtests.
-		timeout := time.After(10 * time.Second)
-		for {
-			select {
-			case root := <-source.roots:
-				if root == otherRoot {
-					return
-				}
-			case <-timeout:
-				t.Fatal("the registry did not look the VRF root up")
-			}
-		}
 	})
 
 	t.Run("invalid VRF root", func(t *testing.T) {
@@ -124,16 +94,16 @@ func TestPQStateValidatorsProvider_StateValidators(t *testing.T) {
 	})
 }
 
-// testPQRegistry returns a registry holding the keys of one validator, reading the VRF state from `source`,
-// with the BLS public key of the validator.
-func testPQRegistry(t *testing.T, source pqkeys.VRFStateSource) (*pqkeys.Registry, [fieldparams.BLSPubkeyLength]byte) {
-	secretKey, err := bls.RandKey()
-	require.NoError(t, err)
+func testPQRegistry(t *testing.T) (*pqkeys.Registry, [fieldparams.BLSPubkeyLength]byte) {
+	registry := pqkeys.NewRegistry(pqkeys.Config{
+		Seed:       make([]byte, 32),
+		ChainID:    1,
+		XMSSLeaves: pqkeys.Range{Last: 1},
+		VRFSlots:   pqkeys.Range{Last: 1},
+	})
+	require.NoError(t, registry.Load(t.Context()))
 
-	registry := pqkeys.NewRegistry(t.Context(), source)
-	require.NoError(t, registry.Load(t.Context(), []bls.SecretKey{secretKey}))
-
-	return registry, [fieldparams.BLSPubkeyLength]byte(secretKey.PublicKey().Marshal())
+	return registry, registry.Pubkeys()[0]
 }
 
 // expectPost expects one state validators request to `endpoint` for `ids`, answered with `validators`.
@@ -166,17 +136,4 @@ func testValidatorPQ(index, pubkey, vrfRoot string) *structs.ValidatorContainerP
 			WithdrawableEpoch:          "18446744073709551615",
 		},
 	}
-}
-
-// testVRFStateSource is an empty VRF state, which sends the VRF roots it is asked for to `roots`.
-type testVRFStateSource struct {
-	roots chan [32]byte
-}
-
-func (s *testVRFStateSource) Records(_ context.Context, roots map[[32]byte]bool) (map[[32]byte]pqkeys.VRFRecord, error) {
-	for root := range roots {
-		s.roots <- root
-	}
-
-	return nil, nil
 }

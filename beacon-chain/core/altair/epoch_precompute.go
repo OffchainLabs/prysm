@@ -298,7 +298,7 @@ func AttestationsDelta(beaconState state.BeaconState, bal *precompute.Balance, v
 	inactivityDenominator := bias * inactivityPenaltyQuotient
 
 	for i := range vals {
-		attDeltas[i], err = attestationDelta(bal, &vals[i], baseRewardMultiplier, inactivityDenominator, leak)
+		attDeltas[i], err = attestationDelta(bal, &vals[i], baseRewardMultiplier, inactivityDenominator, leak, beaconState.Version())
 		if err != nil {
 			return nil, err
 		}
@@ -311,7 +311,7 @@ func attestationDelta(
 	bal *precompute.Balance,
 	val *precompute.Validator,
 	baseRewardMultiplier, inactivityDenominator uint64,
-	inactivityLeak bool) (AttDelta, error) {
+	inactivityLeak bool, fork int) (AttDelta, error) {
 	eligible := val.IsActivePrevEpoch || (val.IsSlashed && !val.IsWithdrawableCurrentEpoch)
 	// Per spec `ActiveCurrentEpoch` can't be 0 to process attestation delta.
 	if !eligible || bal.ActiveCurrentEpoch == 0 {
@@ -323,11 +323,13 @@ func attestationDelta(
 	effectiveBalance := val.CurrentEpochEffectiveBalance
 	baseReward := (effectiveBalance / increment) * baseRewardMultiplier
 	activeIncrement := bal.ActiveCurrentEpoch / increment
+	// Participation in the previous epoch is weighed against that epoch's attesting set at PQ.
+	if fork == version.PQ {
+		activeIncrement = bal.ActivePrevEpoch / increment
+	}
 
 	weightDenominator := cfg.WeightDenominator
-	srcWeight := cfg.TimelySourceWeight
-	tgtWeight := cfg.TimelyTargetWeight
-	headWeight := cfg.TimelyHeadWeight
+	srcWeight, tgtWeight, headWeight := helpers.FlagWeights(fork)
 	attDelta := AttDelta{}
 	// Process source reward / penalty
 	if val.IsPrevEpochSourceAttester && !val.IsSlashed {

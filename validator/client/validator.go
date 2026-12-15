@@ -69,6 +69,7 @@ var (
 
 type validator struct {
 	distributed                  bool
+	pqInitSigningProtection      bool
 	enableAPI                    bool
 	disableDutiesPolling         bool
 	emitAccountMetrics           bool
@@ -106,10 +107,6 @@ type validator struct {
 	duties                       *dutyStore
 	healthMonitor                *healthMonitor
 	nextFetchInFlight            atomic.Bool
-	pqPreparing                  atomic.Bool   // Set while the XMSS bottom trees of the next epochs are built.
-	pqPreparedEpoch              atomic.Uint64 // The XMSS bottom trees are built up to this epoch.
-	pqPrepareLock                sync.Mutex    // Protects pqKeyGeneration, and pqPreparedEpoch against a key added during a build.
-	pqKeyGeneration              uint64        // Counts the XMSS keys added, to tell a build that missed one.
 	doppelGanger                 doppelGangerTracker
 	domainDataCache              *ristretto.Cache[string, proto.Message]
 	slotFeed                     *event.Feed
@@ -197,6 +194,11 @@ func (v *validator) WaitForKeymanagerInitialization(ctx context.Context) error {
 	defer span.End()
 
 	switch {
+	case v.pqKeys != nil:
+		if err := v.pqKeys.Load(ctx); err != nil {
+			return fmt.Errorf("load post-quantum keys: %w", err)
+		}
+		v.km = pqKeymanager{keys: v.pqKeys}
 	// When Web3Signer is configured, initialize the keymanager separately.
 	case v.web3SignerConfig != nil:
 		gvr, err := v.db.GenesisValidatorsRoot(ctx)

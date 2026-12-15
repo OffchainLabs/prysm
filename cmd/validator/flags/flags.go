@@ -435,17 +435,35 @@ var (
 		Usage: "Enables stateless block production from Gloas onward: the validator requests the block and execution payload envelope together and republishes the envelope itself. Works over both the gRPC and REST validator clients. Forced on when several beacon nodes are configured, since only the node that built a block can reveal its payload.",
 		Value: false,
 	}
-	// VRFStateURLFlag is the location of the VRF state of the PQ fork, from which the validator client builds the
-	// VRF trees of its validators.
-	VRFStateURLFlag = &cli.StringFlag{
-		Name:  "vrf-state-url",
-		Usage: "PQ fork only. Location of the VRF state the genesis tool publishes: an HTTP(S) URL, a file URI or a path. Without it, the validators cannot propose.",
+	PQMnemonicFileFlag = &cli.StringFlag{
+		Name:  "pq-mnemonic-file",
+		Usage: "PQ fork only. File holding the mnemonic the leanXMSS and VRF keys of the validators are derived from (ERC-8517).",
 	}
-	// XMSSCacheURLFlag is the location of the published XMSS tree cache of the devnet-0 keys, from which the validator
-	// client loads the trees of the XMSS keys of its validators instead of building them.
-	XMSSCacheURLFlag = &cli.StringFlag{
-		Name:  "xmss-cache-url",
-		Usage: "PQ fork only. Location of the pregenerated XMSS signing trees of the devnet-0 keys: an HTTP(S) URL, a file URI or a path.",
+	PQAccountsFlag = &cli.StringFlag{
+		Name:  "pq-accounts",
+		Usage: "PQ fork only. Accounts of the mnemonic to validate with, as first:last, both included.",
+	}
+	XMSSKeysDirFlag = &cli.StringFlag{
+		Name:  "xmss-keys-dir",
+		Usage: "PQ fork only. Directory of the ERC-8519 keystores of the validators, each named 0x<XMSS public key>.json. Used in place of --pq-mnemonic-file, requires --xmss-secrets-dir.",
+	}
+	XMSSSecretsDirFlag = &cli.StringFlag{
+		Name:  "xmss-secrets-dir",
+		Usage: "PQ fork only. Directory of the passwords of the keystores of --xmss-keys-dir, each named 0x<XMSS public key>.txt.",
+	}
+	XMSSLeavesFlag = &cli.StringFlag{
+		Name:  "xmss-leaves",
+		Usage: "PQ fork only. Leaves the leanXMSS keys of the network are built over, as first:last or full. Must match the genesis tool.",
+		Value: "full",
+	}
+	VRFSlotsFlag = &cli.StringFlag{
+		Name:  "vrf-slots",
+		Usage: "PQ fork only. Slots the VRF keys of the network are built over, as first:last or full. Must match the genesis tool.",
+		Value: "full",
+	}
+	InitSigningProtectionFlag = &cli.BoolFlag{
+		Name:  "init-signing-protection",
+		Usage: "PQ fork only. Create an empty signing protection record for a validator without one, in place of refusing to start. Only for new keys, a key that signed before may sign twice at one XMSS leaf.",
 	}
 	// DisableDutiesPolling disables the polling of duties on dependent root changes.
 	DisableDutiesPolling = &cli.BoolFlag{

@@ -7,6 +7,7 @@ import (
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/crypto/hash"
 	"github.com/OffchainLabs/prysm/v7/encoding/ssz"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 )
@@ -19,13 +20,13 @@ type CompactValidator struct {
 	PublicKey                  [fieldparams.BLSPubkeyLength]byte // 48 bytes
 	WithdrawalCredentials      [32]byte                          // 32 bytes
 	EffectiveBalance           uint64                            // 8 bytes
-	Slashed                    bool                              // 1 byte
+	ActivationEligibilityEpoch primitives.Epoch                  // 8 bytes
+	ActivationEpoch            primitives.Epoch                  // 8 bytes
+	ExitEpoch                  primitives.Epoch                  // 8 bytes
+	WithdrawableEpoch          primitives.Epoch                  // 8 bytes
+	VrfRoot                    [fieldparams.VRFNodeLength]byte
+	Slashed                    bool // 1 byte
 	PQ                         bool
-	ActivationEligibilityEpoch primitives.Epoch // 8 bytes
-	ActivationEpoch            primitives.Epoch // 8 bytes
-	ExitEpoch                  primitives.Epoch // 8 bytes
-	WithdrawableEpoch          primitives.Epoch // 8 bytes
-	VrfRoot                    [32]byte
 }
 
 // CompactValidatorsFromProto converts a slice of protobuf Validators to CompactValidators.
@@ -140,7 +141,7 @@ func (cv *CompactValidator) fieldRoots() ([][32]byte, error) {
 
 	if cv.PQ {
 		return [][32]byte{
-			[32]byte(cv.PublicKey[XMSSPubkeyPrefixLength:]), cv.VrfRoot, withdrawCreds, effectiveBalanceBuf, slashBuf,
+			bytes40Root(cv.PublicKey[XMSSPubkeyPrefixLength:]), bytes40Root(cv.VrfRoot[:]), withdrawCreds, effectiveBalanceBuf, slashBuf,
 			activationEligibilityBuf, activationBuf, exitBuf, withdrawalBuf,
 		}, nil
 	}
@@ -151,9 +152,15 @@ func (cv *CompactValidator) fieldRoots() ([][32]byte, error) {
 	}, nil
 }
 
-const XMSSPubkeyPrefixLength = fieldparams.BLSPubkeyLength - 32
+const XMSSPubkeyPrefixLength = fieldparams.BLSPubkeyLength - fieldparams.XMSSPubkeyLength
 
-// Spec: compute_deposit_pubkey. A PQ key is held as 16 zero bytes followed by the XMSS public key so 48-byte lookups keep working.
+func bytes40Root(b []byte) [32]byte {
+	var chunks [64]byte
+	copy(chunks[:], b)
+	return hash.Hash(chunks[:])
+}
+
+// Spec: compute_deposit_pubkey. A PQ key is held as 8 zero bytes followed by the XMSS public key so 48-byte lookups keep working.
 func PadXMSSPubkey(pubkey []byte) [fieldparams.BLSPubkeyLength]byte {
 	var padded [fieldparams.BLSPubkeyLength]byte
 	copy(padded[XMSSPubkeyPrefixLength:], pubkey)
@@ -166,7 +173,8 @@ func CompactValidatorsFromProtoPQ(validators []*ethpb.ValidatorPQ) []CompactVali
 		if v == nil {
 			continue
 		}
-		var withdrawalCredentials, vrfRoot [32]byte
+		var withdrawalCredentials [32]byte
+		var vrfRoot [fieldparams.VRFNodeLength]byte
 		copy(withdrawalCredentials[:], v.WithdrawalCredentials)
 		copy(vrfRoot[:], v.VrfRoot)
 		compactValidators[i] = CompactValidator{

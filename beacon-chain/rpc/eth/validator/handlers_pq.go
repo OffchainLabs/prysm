@@ -25,13 +25,13 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const vrfProofBytes = fieldparams.VRFProofLength * fieldparams.RootLength
+const vrfProofBytes = fieldparams.VRFProofLength * fieldparams.VRFNodeLength
 
 func isPQEpoch(epoch primitives.Epoch) bool {
 	return epoch >= params.BeaconConfig().PQForkEpoch
 }
 
-// The registry stores XMSS keys with a zero prefix, the API shows the 32 byte key.
+// The registry stores XMSS keys with a zero prefix, the API shows the 40 byte key.
 func dutyPubkey(epoch primitives.Epoch, pubkey []byte) string {
 	if isPQEpoch(epoch) && len(pubkey) == fieldparams.BLSPubkeyLength {
 		return hexutil.Encode(pubkey[stateutil.XMSSPubkeyPrefixLength:])

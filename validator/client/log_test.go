@@ -45,7 +45,7 @@ func TestLogSubmittedAtts(t *testing.T) {
 	t.Run("PQ attestations", func(t *testing.T) {
 		logHook := logTest.NewGlobal()
 		v := validator{
-			pqKeys:                    pqkeys.NewRegistry(t.Context(), nil),
+			pqKeys:                    pqkeys.NewRegistry(pqkeys.Config{}),
 			submittedAtts:             make(map[submittedAttKey]*submittedAtt),
 			attestedSlotsByKeyByEpoch: make(map[primitives.Epoch]map[[field_params.BLSPubkeyLength]byte]primitives.Slot),
 		}

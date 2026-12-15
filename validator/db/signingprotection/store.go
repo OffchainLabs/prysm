@@ -34,28 +34,26 @@ import (
 
 const (
 	DatabaseDirName          = "validator-client-data" // Name of the validator client data directory.
-	PubkeyLength             = 32                      // Length of an XMSS public key, in bytes.
-	ReservedLeafCount        = uint64(1 << 15)         // Leaves for messages without a leaf of their own, such as voluntary exits and preregistrations (`XMSS_RESERVED_LEAVES`).
+	PubkeyLength             = 40                      // Length of an XMSS public key, in bytes.
 	signingProtectionDirName = "signing-protection"
 	fileExtension            = ".yaml"
 )
 
-// ErrSigningRefused is returned when signing a message would reuse a leaf or would be slashable.
+// ErrSigningRefused is returned when signing a message would be slashable, or when the key has no leaf left.
 var ErrSigningRefused = errors.New("signing refused by local signing protection")
 
 type (
 	// ValidatorSigningProtection holds the watermarks of an XMSS public key.
 	ValidatorSigningProtection struct {
-		// LastSignedReservedLeaf is the last allocated reserved leaf. Leaf 0 is always considered
-		// as used, since it is the leaf of the key's preregistration.
-		LastSignedReservedLeaf uint64 `yaml:"lastSignedReservedLeaf"`
+		// Leaf 0 always counts as used, it signs the proof of possession of the key's registration.
+		LastSignedLeaf uint64 `yaml:"lastSignedLeaf"`
 
 		// LastSignedAttestationSourceEpoch and LastSignedAttestationTargetEpoch protect against
-		// surround votes (EIP-3076 minimal), and the target epoch protects the attestation leaves.
+		// surround votes (EIP-3076 minimal).
 		LastSignedAttestationSourceEpoch *uint64 `yaml:"lastSignedAttestationSourceEpoch,omitempty"`
 		LastSignedAttestationTargetEpoch *uint64 `yaml:"lastSignedAttestationTargetEpoch,omitempty"`
 
-		// One watermark per slot-based leaf offset.
+		// One watermark per slot-based message type.
 		LastSignedBlockSlot                    *uint64 `yaml:"lastSignedBlockSlot,omitempty"`
 		LastSignedAggregateAndProofSlot        *uint64 `yaml:"lastSignedAggregateAndProofSlot,omitempty"`
 		LastSignedPayloadAttestationSlot       *uint64 `yaml:"lastSignedPayloadAttestationSlot,omitempty"`
@@ -125,6 +123,22 @@ func (s *Store) PublicKeys() ([][PubkeyLength]byte, error) {
 	}
 
 	return pubkeys, nil
+}
+
+func (s *Store) HasRecord(pubkey [PubkeyLength]byte) (bool, error) {
+	return file.Exists(s.filePath(pubkey), file.Regular)
+}
+
+// Initialize writes an empty record for `pubkey` unless it has one.
+func (s *Store) Initialize(pubkey [PubkeyLength]byte) error {
+	mu := s.lock(pubkey)
+	defer mu.Unlock()
+
+	exists, err := s.HasRecord(pubkey)
+	if err != nil || exists {
+		return err
+	}
+	return s.save(pubkey, &ValidatorSigningProtection{})
 }
 
 // SigningProtection returns the watermarks of `pubkey`.

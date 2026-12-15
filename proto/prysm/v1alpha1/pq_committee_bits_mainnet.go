@@ -4,6 +4,6 @@ package eth
 
 import "github.com/OffchainLabs/go-bitfield"
 
-func NewCommitteeBitsPQ() bitfield.Bitvector16 {
-	return bitfield.NewBitvector16()
+func NewCommitteeBitsPQ() bitfield.Bitvector64 {
+	return bitfield.NewBitvector64()
 }

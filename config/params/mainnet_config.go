@@ -230,7 +230,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	BeaconStateElectraFieldCount:   37,
 	BeaconStateFuluFieldCount:      38,
 	BeaconStateGloasFieldCount:     46,
-	BeaconStatePQFieldCount:        49,
+	BeaconStatePQFieldCount:        44,
 	BeaconStateHezeFieldCount:      46,
 
 	// Slasher related values.
@@ -258,7 +258,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	FuluForkEpoch:        mainnetFuluForkEpoch,
 	GloasForkVersion:     []byte{7, 0, 0, 0},
 	GloasForkEpoch:       mainnetGloasForkEpoch,
-	PQForkVersion:        []byte{0xe0, 0, 0, 0},
+	PQForkVersion:        []byte{0xef, 0, 0, 0},
 	PQForkEpoch:          math.MaxUint64,
 	HezeForkVersion:      []byte{8, 0, 0, 0},
 	HezeForkEpoch:        mainnetHezeForkEpoch,
@@ -381,20 +381,21 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	BuilderPaymentThresholdNumerator:              6,
 	BuilderPaymentThresholdDenominator:            10,
 	MaxRequestPayloads:                            128,
-	MaxCommitteesPerSlotPQ:                        16,
 	MinAttestationInclusionDelayPQ:                1,
 	MaxStarkProofSize:                             1 << 20,
-	MaxAttestationsPQ:                             8,
+	MaxAttestationsPQ:                             16,
 	MaxValidatorPreregistrationRequestsPerPayload: 64,
 	MaxBuilderPreregistrationRequestsPerPayload:   4,
 	MaxVoluntaryExitRequestsPerPayload:            16,
 	PreregistrationsLimit:                         1 << 19,
-	PreregistrationExpirySlots:                    1 << 18,
+	PreregistrationExpiryEpochs:                   8192,
 	UnregisteredValidatorWithdrawabilityDelay:     1 << 14,
 	AttestationSubnetCountPQ:                      1,
-	MaxAttestationSignatures:                      1024,
+	MaxAttestationSignaturesPerBlock:              1024,
+	MaxAttesterSlashingSignaturesPerBlock:         128,
+	MaxOrbitAttestationSignaturesPerBlock:         256,
+	MaxAttesterSlashingsPQ:                        64,
 	CoreSize:                                      6144,
-	MaxEffectiveBalancePQ:                         8192_000_000_000,
 	OrbitSize:                                     2048,
 	MaxAttesterSlashingSizePQ:                     2621720,
 	MaxSignedExecutionPayloadBidSizePQ:            199240,
@@ -481,6 +482,6 @@ func FillTestVersions(c *BeaconChainConfig, b byte) {
 	c.ElectraForkVersion[0] = 5
 	c.FuluForkVersion[0] = 6
 	c.GloasForkVersion[0] = 7
-	c.PQForkVersion[0] = 0xe0
+	c.PQForkVersion[0] = 0xef
 	c.HezeForkVersion[0] = 8
 }

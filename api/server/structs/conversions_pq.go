@@ -22,9 +22,9 @@ import (
 // VRFProofFromConsensus encodes a VRF proof, stored as the concatenation of its nodes, as the list of its hex encoded
 // nodes.
 func VRFProofFromConsensus(proof []byte) []string {
-	nodes := make([]string, 0, len(proof)/fieldparams.RootLength)
-	for start := 0; start+fieldparams.RootLength <= len(proof); start += fieldparams.RootLength {
-		nodes = append(nodes, hexutil.Encode(proof[start:start+fieldparams.RootLength]))
+	nodes := make([]string, 0, len(proof)/fieldparams.VRFNodeLength)
+	for start := 0; start+fieldparams.VRFNodeLength <= len(proof); start += fieldparams.VRFNodeLength {
+		nodes = append(nodes, hexutil.Encode(proof[start:start+fieldparams.VRFNodeLength]))
 	}
 
 	return nodes
@@ -37,9 +37,9 @@ func VRFProofToConsensus(nodes []string) ([]byte, error) {
 		return nil, fmt.Errorf("VRF proof of %d nodes, expected %d nodes", len(nodes), fieldparams.VRFProofLength)
 	}
 
-	proof := make([]byte, 0, fieldparams.VRFProofLength*fieldparams.RootLength)
+	proof := make([]byte, 0, fieldparams.VRFProofLength*fieldparams.VRFNodeLength)
 	for i, node := range nodes {
-		decoded, err := bytesutil.DecodeHexWithLength(node, fieldparams.RootLength)
+		decoded, err := bytesutil.DecodeHexWithLength(node, fieldparams.VRFNodeLength)
 		if err != nil {
 			return nil, server.NewDecodeError(err, fmt.Sprintf("[%d]", i))
 		}
@@ -78,7 +78,7 @@ func (v *ValidatorPQ) ToConsensus() (*eth.ValidatorPQ, error) {
 		return nil, server.NewDecodeError(err, "Pubkey")
 	}
 
-	vrfRoot, err := bytesutil.DecodeHexWithLength(v.VrfRoot, fieldparams.RootLength)
+	vrfRoot, err := bytesutil.DecodeHexWithLength(v.VrfRoot, fieldparams.VRFNodeLength)
 	if err != nil {
 		return nil, server.NewDecodeError(err, "VrfRoot")
 	}
@@ -182,8 +182,27 @@ func AttPQFromConsensus(a *eth.AttestationPQ) *AttestationPQ {
 		AggregationBits: hexutil.Encode(a.AggregationBits),
 		Data:            AttDataFromConsensus(a.Data),
 		CommitteeBits:   hexutil.Encode(a.CommitteeBits),
-		Signature:       hexutil.Encode(a.Signature),
+		Signature:       encodeHexSlice(a.Signatures),
 	}
+}
+
+func encodeHexSlice(src [][]byte) []string {
+	out := make([]string, len(src))
+	for i, b := range src {
+		out[i] = hexutil.Encode(b)
+	}
+	return out
+}
+
+func xmssSignaturesToConsensus(src []string) ([][]byte, error) {
+	out := make([][]byte, len(src))
+	for i, sig := range src {
+		var err error
+		if out[i], err = bytesutil.DecodeHexWithLength(sig, fieldparams.XMSSSignatureLength); err != nil {
+			return nil, server.NewDecodeError(err, fmt.Sprintf("[%d]", i))
+		}
+	}
+	return out, nil
 }
 
 func (a *AttestationPQ) ToConsensus() (*eth.AttestationPQ, error) {
@@ -210,7 +229,7 @@ func (a *AttestationPQ) ToConsensus() (*eth.AttestationPQ, error) {
 		return nil, server.NewDecodeError(err, "CommitteeBits")
 	}
 
-	signature, err := hexutil.Decode(a.Signature)
+	signatures, err := xmssSignaturesToConsensus(a.Signature)
 	if err != nil {
 		return nil, server.NewDecodeError(err, "Signature")
 	}
@@ -219,7 +238,7 @@ func (a *AttestationPQ) ToConsensus() (*eth.AttestationPQ, error) {
 		AggregationBits: aggregationBits,
 		Data:            data,
 		CommitteeBits:   committeeBits,
-		Signature:       signature,
+		Signatures:      signatures,
 	}, nil
 }
 
@@ -257,7 +276,7 @@ func IndexedAttPQFromConsensus(a *eth.IndexedAttestationPQ) *IndexedAttestationP
 	return &IndexedAttestationPQ{
 		AttestingIndices: indices,
 		Data:             AttDataFromConsensus(a.Data),
-		Signature:        hexutil.Encode(a.Signature),
+		Signature:        encodeHexSlice(a.Signatures),
 	}
 }
 
@@ -283,7 +302,7 @@ func (a *IndexedAttestationPQ) ToConsensus() (*eth.IndexedAttestationPQ, error) 
 		return nil, server.NewDecodeError(err, "Data")
 	}
 
-	signature, err := hexutil.Decode(a.Signature)
+	signatures, err := xmssSignaturesToConsensus(a.Signature)
 	if err != nil {
 		return nil, server.NewDecodeError(err, "Signature")
 	}
@@ -291,7 +310,7 @@ func (a *IndexedAttestationPQ) ToConsensus() (*eth.IndexedAttestationPQ, error) 
 	return &eth.IndexedAttestationPQ{
 		AttestingIndices: indices,
 		Data:             data,
-		Signature:        signature,
+		Signatures:       signatures,
 	}, nil
 }
 
@@ -506,12 +525,32 @@ func ExecutionRequestsPQFromConsensus(r *enginev1.ExecutionRequestsPQ) *Executio
 		voluntaryExits[i] = &VoluntaryExitRequest{Pubkey: hexutil.Encode(request.Pubkey)}
 	}
 
+	validatorPQRegistrations := make([]*ValidatorPQRegistrationRequest, len(r.ValidatorPqRegistrations))
+	for i, request := range r.ValidatorPqRegistrations {
+		validatorPQRegistrations[i] = &ValidatorPQRegistrationRequest{
+			SourceAddress:   hexutil.Encode(request.SourceAddress),
+			ValidatorPubkey: hexutil.Encode(request.ValidatorPubkey),
+			PqData:          hexutil.Encode(request.PqData),
+		}
+	}
+
+	builderPQRegistrations := make([]*BuilderPQRegistrationRequest, len(r.BuilderPqRegistrations))
+	for i, request := range r.BuilderPqRegistrations {
+		builderPQRegistrations[i] = &BuilderPQRegistrationRequest{
+			SourceAddress: hexutil.Encode(request.SourceAddress),
+			BuilderPubkey: hexutil.Encode(request.BuilderPubkey),
+			PqData:        hexutil.Encode(request.PqData),
+		}
+	}
+
 	return &ExecutionRequestsPQ{
 		Deposits:                  DepositRequestsFromConsensus(r.Deposits),
 		Withdrawals:               WithdrawalRequestsFromConsensus(r.Withdrawals),
 		Consolidations:            ConsolidationRequestsFromConsensus(r.Consolidations),
 		BuilderDeposits:           BuilderDepositRequestsFromConsensus(r.BuilderDeposits),
 		BuilderExits:              BuilderExitRequestsFromConsensus(r.BuilderExits),
+		ValidatorPQRegistrations:  validatorPQRegistrations,
+		BuilderPQRegistrations:    builderPQRegistrations,
 		ValidatorPreregistrations: validatorPreregistrations,
 		BuilderPreregistrations:   builderPreregistrations,
 		VoluntaryExits:            voluntaryExits,
@@ -533,7 +572,7 @@ func (r *ValidatorPreregistrationRequest) ToConsensus() (*enginev1.ValidatorPrer
 		return nil, server.NewDecodeError(err, "WithdrawalCredentials")
 	}
 
-	vrfRoot, err := bytesutil.DecodeHexWithLength(r.VrfRoot, fieldparams.RootLength)
+	vrfRoot, err := bytesutil.DecodeHexWithLength(r.VrfRoot, fieldparams.VRFNodeLength)
 	if err != nil {
 		return nil, server.NewDecodeError(err, "VrfRoot")
 	}
@@ -577,6 +616,62 @@ func (r *VoluntaryExitRequest) ToConsensus() (*enginev1.VoluntaryExitRequest, er
 	}
 
 	return &enginev1.VoluntaryExitRequest{Pubkey: pubkey}, nil
+}
+
+const maxPQRegistrationRequestsPerPayload = 1024
+
+func (r *ValidatorPQRegistrationRequest) ToConsensus() (*enginev1.ValidatorPQRegistrationRequest, error) {
+	if r == nil {
+		return nil, errNilValue
+	}
+
+	sourceAddress, err := bytesutil.DecodeHexWithLength(r.SourceAddress, fieldparams.FeeRecipientLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "SourceAddress")
+	}
+
+	validatorPubkey, err := bytesutil.DecodeHexWithLength(r.ValidatorPubkey, fieldparams.BLSPubkeyLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "ValidatorPubkey")
+	}
+
+	pqData, err := bytesutil.DecodeHexWithLength(r.PqData, fieldparams.XMSSPubkeyLength+fieldparams.VRFNodeLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "PqData")
+	}
+
+	return &enginev1.ValidatorPQRegistrationRequest{
+		SourceAddress:   sourceAddress,
+		ValidatorPubkey: validatorPubkey,
+		PqData:          pqData,
+	}, nil
+}
+
+func (r *BuilderPQRegistrationRequest) ToConsensus() (*enginev1.BuilderPQRegistrationRequest, error) {
+	if r == nil {
+		return nil, errNilValue
+	}
+
+	sourceAddress, err := bytesutil.DecodeHexWithLength(r.SourceAddress, fieldparams.FeeRecipientLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "SourceAddress")
+	}
+
+	builderPubkey, err := bytesutil.DecodeHexWithLength(r.BuilderPubkey, fieldparams.BLSPubkeyLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "BuilderPubkey")
+	}
+
+	pqData, err := bytesutil.DecodeHexWithLength(r.PqData, fieldparams.XMSSPubkeyLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "PqData")
+	}
+
+	return &enginev1.BuilderPQRegistrationRequest{
+		SourceAddress: sourceAddress,
+		BuilderPubkey: builderPubkey,
+		PqData:        pqData,
+	}, nil
 }
 
 func (r *ExecutionRequestsPQ) ToConsensus() (*enginev1.ExecutionRequestsPQ, error) {
@@ -631,12 +726,36 @@ func (r *ExecutionRequestsPQ) ToConsensus() (*enginev1.ExecutionRequestsPQ, erro
 		}
 	}
 
+	if err := slice.VerifyMaxLength(r.ValidatorPQRegistrations, maxPQRegistrationRequestsPerPayload); err != nil {
+		return nil, server.NewDecodeError(err, "ValidatorPQRegistrations")
+	}
+
+	validatorPQRegistrations := make([]*enginev1.ValidatorPQRegistrationRequest, len(r.ValidatorPQRegistrations))
+	for i, request := range r.ValidatorPQRegistrations {
+		if validatorPQRegistrations[i], err = request.ToConsensus(); err != nil {
+			return nil, server.NewDecodeError(err, fmt.Sprintf("ValidatorPQRegistrations[%d]", i))
+		}
+	}
+
+	if err := slice.VerifyMaxLength(r.BuilderPQRegistrations, maxPQRegistrationRequestsPerPayload); err != nil {
+		return nil, server.NewDecodeError(err, "BuilderPQRegistrations")
+	}
+
+	builderPQRegistrations := make([]*enginev1.BuilderPQRegistrationRequest, len(r.BuilderPQRegistrations))
+	for i, request := range r.BuilderPQRegistrations {
+		if builderPQRegistrations[i], err = request.ToConsensus(); err != nil {
+			return nil, server.NewDecodeError(err, fmt.Sprintf("BuilderPQRegistrations[%d]", i))
+		}
+	}
+
 	return &enginev1.ExecutionRequestsPQ{
 		Deposits:                  gloas.Deposits,
 		Withdrawals:               gloas.Withdrawals,
 		Consolidations:            gloas.Consolidations,
 		BuilderDeposits:           gloas.BuilderDeposits,
 		BuilderExits:              gloas.BuilderExits,
+		ValidatorPqRegistrations:  validatorPQRegistrations,
+		BuilderPqRegistrations:    builderPQRegistrations,
 		ValidatorPreregistrations: validatorPreregistrations,
 		BuilderPreregistrations:   builderPreregistrations,
 		VoluntaryExits:            voluntaryExits,
@@ -815,12 +934,10 @@ func BeaconBlockPQFromConsensus(b *eth.BeaconBlockPQ) *BeaconBlockPQ {
 		StateRoot:     hexutil.Encode(b.StateRoot),
 		Body: &BeaconBlockBodyPQ{
 			RandaoReveal:              VRFProofFromConsensus(body.RandaoReveal),
-			Eth1Data:                  Eth1DataFromConsensus(body.Eth1Data),
 			Graffiti:                  hexutil.Encode(body.Graffiti),
 			ProposerSlashings:         proposerSlashings,
 			AttesterSlashings:         attesterSlashings,
 			Attestations:              AttsPQFromConsensus(body.Attestations),
-			Deposits:                  DepositsFromConsensus(body.Deposits),
 			SignedExecutionPayloadBid: signedBid,
 			ParentExecutionRequests:   parentExecutionRequests,
 		},
@@ -878,10 +995,6 @@ func (b *BeaconBlockBodyPQ) ToConsensus() (*eth.BeaconBlockBodyPQ, error) {
 		return nil, errNilValue
 	}
 
-	if b.Eth1Data == nil {
-		return nil, server.NewDecodeError(errNilValue, "Eth1Data")
-	}
-
 	if b.SignedExecutionPayloadBid == nil {
 		return nil, server.NewDecodeError(errNilValue, "SignedExecutionPayloadBid")
 	}
@@ -889,21 +1002,6 @@ func (b *BeaconBlockBodyPQ) ToConsensus() (*eth.BeaconBlockBodyPQ, error) {
 	randaoReveal, err := VRFProofToConsensus(b.RandaoReveal)
 	if err != nil {
 		return nil, server.NewDecodeError(err, "RandaoReveal")
-	}
-
-	depositRoot, err := bytesutil.DecodeHexWithLength(b.Eth1Data.DepositRoot, fieldparams.RootLength)
-	if err != nil {
-		return nil, server.NewDecodeError(err, "Eth1Data.DepositRoot")
-	}
-
-	depositCount, err := strconv.ParseUint(b.Eth1Data.DepositCount, 10, 64)
-	if err != nil {
-		return nil, server.NewDecodeError(err, "Eth1Data.DepositCount")
-	}
-
-	blockHash, err := bytesutil.DecodeHexWithLength(b.Eth1Data.BlockHash, fieldparams.RootLength)
-	if err != nil {
-		return nil, server.NewDecodeError(err, "Eth1Data.BlockHash")
 	}
 
 	graffiti, err := bytesutil.DecodeHexWithLength(b.Graffiti, fieldparams.RootLength)
@@ -938,11 +1036,6 @@ func (b *BeaconBlockBodyPQ) ToConsensus() (*eth.BeaconBlockBodyPQ, error) {
 		return nil, server.NewDecodeError(err, "Attestations")
 	}
 
-	deposits, err := DepositsToConsensus(b.Deposits)
-	if err != nil {
-		return nil, server.NewDecodeError(err, "Deposits")
-	}
-
 	signedBid, err := b.SignedExecutionPayloadBid.ToConsensusPQ()
 	if err != nil {
 		return nil, server.NewDecodeError(err, "SignedExecutionPayloadBid")
@@ -956,17 +1049,11 @@ func (b *BeaconBlockBodyPQ) ToConsensus() (*eth.BeaconBlockBodyPQ, error) {
 	}
 
 	return &eth.BeaconBlockBodyPQ{
-		RandaoReveal: randaoReveal,
-		Eth1Data: &eth.Eth1Data{
-			DepositRoot:  depositRoot,
-			DepositCount: depositCount,
-			BlockHash:    blockHash,
-		},
+		RandaoReveal:              randaoReveal,
 		Graffiti:                  graffiti,
 		ProposerSlashings:         proposerSlashings,
 		AttesterSlashings:         attesterSlashings,
 		Attestations:              attestations,
-		Deposits:                  deposits,
 		SignedExecutionPayloadBid: signedBid,
 		ParentExecutionRequests:   parentExecutionRequests,
 	}, nil
@@ -1049,14 +1136,14 @@ func decodeXMSSSignature(s string) ([]byte, error) {
 	return bytesutil.DecodeHexWithLength(s, fieldparams.XMSSSignatureLength)
 }
 
-// decodeCommitteeBitsPQ decodes hex encoded PQ committee bits, a `Bitvector[MAX_COMMITTEES_PER_SLOT_PQ]`.
+// decodeCommitteeBitsPQ decodes hex encoded PQ committee bits, a `Bitvector[MAX_COMMITTEES_PER_SLOT]`.
 func decodeCommitteeBitsPQ(s string) ([]byte, error) {
 	bits, err := hexutil.Decode(s)
 	if err != nil {
 		return nil, err
 	}
 
-	if expected := (params.BeaconConfig().MaxCommitteesPerSlotPQ + 7) / 8; uint64(len(bits)) != expected {
+	if expected := (params.BeaconConfig().MaxCommitteesPerSlot + 7) / 8; uint64(len(bits)) != expected {
 		return nil, fmt.Errorf("committee bits of %d bytes, expected %d bytes", len(bits), expected)
 	}
 

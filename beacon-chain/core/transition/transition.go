@@ -535,6 +535,10 @@ func VerifyOperationLengths(_ context.Context, state state.BeaconState, b interf
 		}
 	}
 
+	if state.Version() == version.PQ {
+		return state, nil
+	}
+
 	eth1Data := state.Eth1Data()
 	if eth1Data == nil {
 		return nil, errors.New("nil eth1data in state")

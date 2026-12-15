@@ -6,16 +6,15 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 )
 
-// SlotMessage is a message type signed at a leaf derived from its slot.
-// The values follow the `LEAF_OFFSET_*` constants.
+// SlotMessage is a message type signed at most once per slot.
 type SlotMessage uint64
 
 const (
-	Block                    SlotMessage = 0 // LEAF_OFFSET_BEACON_PROPOSER
-	AggregateAndProof        SlotMessage = 1 // LEAF_OFFSET_AGGREGATE_AND_PROOF
-	PayloadAttestation       SlotMessage = 2 // LEAF_OFFSET_PTC_ATTESTER
-	ProposerPreferences      SlotMessage = 3 // LEAF_OFFSET_PROPOSER_PREFERENCES
-	ExecutionPayloadEnvelope SlotMessage = 4 // LEAF_OFFSET_EXECUTION_PAYLOAD_ENVELOPE
+	Block                    SlotMessage = 0
+	AggregateAndProof        SlotMessage = 1
+	PayloadAttestation       SlotMessage = 2
+	ProposerPreferences      SlotMessage = 3
+	ExecutionPayloadEnvelope SlotMessage = 4
 )
 
 // String returns the name of the message type.
@@ -95,22 +94,20 @@ func (s *Store) CheckAndSaveSlotMessage(pubkey [PubkeyLength]byte, message SlotM
 	return nil
 }
 
-// NextReservedLeaf allocates and records the next unused reserved leaf of `pubkey`, and returns it.
-// Leaf 0 is never returned, since it is the leaf of the key's preregistration.
-func (s *Store) NextReservedLeaf(pubkey [PubkeyLength]byte) (uint64, error) {
-	leaf := uint64(0)
+// Spec: get_next_xmss_leaf_index
+func (s *Store) NextLeaf(pubkey [PubkeyLength]byte, first, last uint32) (uint32, error) {
+	leaf := uint32(0)
 
 	err := s.update(pubkey, func(protection *ValidatorSigningProtection) error {
-		next := protection.LastSignedReservedLeaf + 1
-		if next >= ReservedLeafCount {
-			return fmt.Errorf("%w: all %d reserved leaves are used", ErrSigningRefused, ReservedLeafCount)
+		next := max(protection.LastSignedLeaf+1, uint64(first))
+		if next > uint64(last) {
+			return fmt.Errorf("%w: all leaves up to %d are used, the key must be rotated", ErrSigningRefused, last)
 		}
 
-		protection.LastSignedReservedLeaf = next
-		leaf = next
+		protection.LastSignedLeaf = next
+		leaf = uint32(next) // #nosec G115 -- At most last.
 		return nil
 	})
-
 	if err != nil {
 		return 0, fmt.Errorf("update: %w", err)
 	}
@@ -128,7 +125,7 @@ func (s *Store) Merge(pubkey [PubkeyLength]byte, other *ValidatorSigningProtecti
 	}
 
 	err := s.update(pubkey, func(protection *ValidatorSigningProtection) error {
-		protection.LastSignedReservedLeaf = max(protection.LastSignedReservedLeaf, other.LastSignedReservedLeaf)
+		protection.LastSignedLeaf = max(protection.LastSignedLeaf, other.LastSignedLeaf)
 		protection.LastSignedAttestationSourceEpoch = maxPtr(protection.LastSignedAttestationSourceEpoch, other.LastSignedAttestationSourceEpoch)
 		protection.LastSignedAttestationTargetEpoch = maxPtr(protection.LastSignedAttestationTargetEpoch, other.LastSignedAttestationTargetEpoch)
 		protection.LastSignedBlockSlot = maxPtr(protection.LastSignedBlockSlot, other.LastSignedBlockSlot)

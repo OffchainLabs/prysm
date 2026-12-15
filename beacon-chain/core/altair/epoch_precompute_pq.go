@@ -43,7 +43,7 @@ func setAttestingSetActivity(st state.ReadOnlyBeaconState, vals []precompute.Val
 	return nil
 }
 
-// Spec: scale_orbit_deltas
+// Spec: get_flag_index_deltas, the orbit scaling at its end
 func scaleOrbitDelta(bal *precompute.Balance, d *AttDelta) {
 	d.HeadReward = d.HeadReward * bal.OrbitCandidateCount / bal.OrbitSize
 	d.SourceReward = d.SourceReward * bal.OrbitCandidateCount / bal.OrbitSize

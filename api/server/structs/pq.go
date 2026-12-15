@@ -44,14 +44,14 @@ type GetValidatorResponsePQ struct {
 type AttestationPQ struct {
 	AggregationBits string           `json:"aggregation_bits"`
 	Data            *AttestationData `json:"data"`
-	Signature       string           `json:"signature"`
+	Signature       []string         `json:"signature"`
 	CommitteeBits   string           `json:"committee_bits"`
 }
 
 type IndexedAttestationPQ struct {
 	AttestingIndices []string         `json:"attesting_indices"`
 	Data             *AttestationData `json:"data"`
-	Signature        string           `json:"signature"`
+	Signature        []string         `json:"signature"`
 }
 
 type AttesterSlashingPQ struct {
@@ -74,12 +74,26 @@ type VoluntaryExitRequest struct {
 	Pubkey string `json:"pubkey"`
 }
 
+type ValidatorPQRegistrationRequest struct {
+	SourceAddress   string `json:"source_address"`
+	ValidatorPubkey string `json:"validator_pubkey"`
+	PqData          string `json:"pq_data"`
+}
+
+type BuilderPQRegistrationRequest struct {
+	SourceAddress string `json:"source_address"`
+	BuilderPubkey string `json:"builder_pubkey"`
+	PqData        string `json:"pq_data"`
+}
+
 type ExecutionRequestsPQ struct {
 	Deposits                  []*DepositRequest                  `json:"deposits"`
 	Withdrawals               []*WithdrawalRequest               `json:"withdrawals"`
 	Consolidations            []*ConsolidationRequest            `json:"consolidations"`
 	BuilderDeposits           []*BuilderDepositRequest           `json:"builder_deposits"`
 	BuilderExits              []*BuilderExitRequest              `json:"builder_exits"`
+	ValidatorPQRegistrations  []*ValidatorPQRegistrationRequest  `json:"validator_pq_registrations"`
+	BuilderPQRegistrations    []*BuilderPQRegistrationRequest    `json:"builder_pq_registrations"`
 	ValidatorPreregistrations []*ValidatorPreregistrationRequest `json:"validator_preregistrations"`
 	BuilderPreregistrations   []*BuilderPreregistrationRequest   `json:"builder_preregistrations"`
 	VoluntaryExits            []*VoluntaryExitRequest            `json:"voluntary_exits"`
@@ -100,12 +114,10 @@ type SignedExecutionPayloadEnvelopePQ struct {
 
 type BeaconBlockBodyPQ struct {
 	RandaoReveal              []string                   `json:"randao_reveal"`
-	Eth1Data                  *Eth1Data                  `json:"eth1_data"`
 	Graffiti                  string                     `json:"graffiti"`
 	ProposerSlashings         []*ProposerSlashing        `json:"proposer_slashings"`
 	AttesterSlashings         []*AttesterSlashingPQ      `json:"attester_slashings"`
 	Attestations              []*AttestationPQ           `json:"attestations"`
-	Deposits                  []*Deposit                 `json:"deposits"`
 	SignedExecutionPayloadBid *SignedExecutionPayloadBid `json:"signed_execution_payload_bid"`
 	ParentExecutionRequests   *ExecutionRequestsPQ       `json:"parent_execution_requests"`
 }

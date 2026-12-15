@@ -54,12 +54,10 @@ func initBlockBodyFromProtoPQ(pb *eth.BeaconBlockBodyPQ) (*BeaconBlockBody, erro
 	return &BeaconBlockBody{
 		version:                     version.PQ,
 		vrfProof:                    pb.RandaoReveal,
-		eth1Data:                    pb.Eth1Data,
 		graffiti:                    bytesutil.ToBytes32(pb.Graffiti),
 		proposerSlashingsPQ:         pb.ProposerSlashings,
 		attesterSlashingsPQ:         pb.AttesterSlashings,
 		attestationsPQ:              pb.Attestations,
-		deposits:                    pb.Deposits,
 		signedExecutionPayloadBidPQ: pb.SignedExecutionPayloadBid,
 		parentExecutionRequestsPQ:   per,
 	}, nil

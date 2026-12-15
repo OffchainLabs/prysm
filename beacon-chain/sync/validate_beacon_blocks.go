@@ -12,6 +12,7 @@ import (
 	blockfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/block"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -81,6 +82,11 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 
 	if blk.Version() >= version.Gloas && len(blk.Block().Body().Deposits()) != 0 {
 		return pubsub.ValidationReject, errors.New("block must not contain deposits")
+	}
+	if blk.Version() == version.PQ {
+		if err := pq.CheckBlockAttestations(blk.Block().Body().Attestations(), blk.Block().Body().AttesterSlashings()); err != nil {
+			return pubsub.ValidationReject, err
+		}
 	}
 
 	// Broadcast the block on a feed to notify other services in the beacon node

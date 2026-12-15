@@ -300,12 +300,9 @@ type BeaconStatePQ struct {
 	Slot                          primitives.Slot
 	Fork                          *Fork
 	LatestBlockHeader             *BeaconBlockHeader
-	BlockRoots                    [][]byte `ssz-size:"64,32"`
-	StateRoots                    [][]byte `ssz-size:"64,32"`
-	HistoricalRoots               [][]byte `ssz-max:"16777216" ssz-size:"?,32"`
-	Eth1Data                      *Eth1Data
-	Eth1DataVotes                 []*Eth1Data `ssz-max:"32"`
-	Eth1DepositIndex              uint64
+	BlockRoots                    [][]byte            `ssz-size:"64,32"`
+	StateRoots                    [][]byte            `ssz-size:"64,32"`
+	HistoricalRoots               [][]byte            `ssz-max:"16777216" ssz-size:"?,32"`
 	Validators                    []*ValidatorPQ      `ssz-max:"1099511627776"`
 	Balances                      []uint64            `ssz-max:"1099511627776"`
 	RandaoMixes                   [][]byte            `ssz-size:"64,32"`
@@ -321,7 +318,6 @@ type BeaconStatePQ struct {
 	NextWithdrawalIndex           uint64
 	NextWithdrawalValidatorIndex  primitives.ValidatorIndex
 	HistoricalSummaries           []*HistoricalSummary `ssz-max:"16777216"`
-	DepositRequestsStartIndex     uint64
 	DepositBalanceToConsume       primitives.Gwei
 	ExitBalanceToConsume          primitives.Gwei
 	EarliestExitEpoch             primitives.Epoch
@@ -341,7 +337,6 @@ type BeaconStatePQ struct {
 	PtcWindow                     []*PTCs                     `ssz-size:"24"`
 	ValidatorPreregistrations     []*ValidatorPreregistration `ssz-max:"1099511627776"`
 	BuilderPreregistrations       []*BuilderPreregistration   `ssz-max:"1099511627776"`
-	AggregationCommitteeWindow    []*AggregationCommittees    `ssz-size:"24"`
 	AttestingSets                 []*AttestingSet             `ssz-size:"3"`
 	CoreEntryBalance              primitives.Gwei
 }
@@ -353,12 +348,9 @@ type BeaconStatePQGenesis struct {
 	Slot                          primitives.Slot
 	Fork                          *Fork
 	LatestBlockHeader             *BeaconBlockHeader
-	BlockRoots                    [][]byte `ssz-size:"64,32"`
-	StateRoots                    [][]byte `ssz-size:"64,32"`
-	HistoricalRoots               [][]byte `ssz-max:"16777216" ssz-size:"?,32"`
-	Eth1Data                      *Eth1Data
-	Eth1DataVotes                 []*Eth1Data `ssz-max:"32"`
-	Eth1DepositIndex              uint64
+	BlockRoots                    [][]byte            `ssz-size:"64,32"`
+	StateRoots                    [][]byte            `ssz-size:"64,32"`
+	HistoricalRoots               [][]byte            `ssz-max:"16777216" ssz-size:"?,32"`
 	Validators                    []*ValidatorPQ      `ssz-max:"1099511627776"`
 	Balances                      []uint64            `ssz-max:"1099511627776"`
 	RandaoMixes                   [][]byte            `ssz-size:"64,32"`
@@ -374,7 +366,6 @@ type BeaconStatePQGenesis struct {
 	NextWithdrawalIndex           uint64
 	NextWithdrawalValidatorIndex  primitives.ValidatorIndex
 	HistoricalSummaries           []*HistoricalSummary `ssz-max:"16777216"`
-	DepositRequestsStartIndex     uint64
 	DepositBalanceToConsume       primitives.Gwei
 	ExitBalanceToConsume          primitives.Gwei
 	EarliestExitEpoch             primitives.Epoch

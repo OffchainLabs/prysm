@@ -834,9 +834,6 @@ func newPQ(st *ethpb.BeaconStatePQ) (state.BeaconState, error) {
 		fork:                          st.Fork,
 		latestBlockHeader:             st.LatestBlockHeader,
 		historicalRoots:               hRoots,
-		eth1Data:                      st.Eth1Data,
-		eth1DataVotes:                 st.Eth1DataVotes,
-		eth1DepositIndex:              st.Eth1DepositIndex,
 		slashings:                     st.Slashings,
 		previousEpochParticipation:    st.PreviousEpochParticipation,
 		currentEpochParticipation:     st.CurrentEpochParticipation,
@@ -847,7 +844,6 @@ func newPQ(st *ethpb.BeaconStatePQ) (state.BeaconState, error) {
 		nextWithdrawalIndex:           st.NextWithdrawalIndex,
 		nextWithdrawalValidatorIndex:  st.NextWithdrawalValidatorIndex,
 		historicalSummaries:           st.HistoricalSummaries,
-		depositRequestsStartIndex:     st.DepositRequestsStartIndex,
 		depositBalanceToConsume:       st.DepositBalanceToConsume,
 		exitBalanceToConsume:          st.ExitBalanceToConsume,
 		earliestExitEpoch:             st.EarliestExitEpoch,
@@ -868,7 +864,6 @@ func newPQ(st *ethpb.BeaconStatePQ) (state.BeaconState, error) {
 		ptcWindow:                     st.PtcWindow,
 		validatorPreregistrations:     st.ValidatorPreregistrations,
 		builderPreregistrations:       st.BuilderPreregistrations,
-		aggregationCommitteeWindow:    st.AggregationCommitteeWindow,
 		attestingSets:                 st.AttestingSets,
 		coreEntryBalance:              st.CoreEntryBalance,
 		dirtyFields:                   make(map[types.FieldIndex]bool, fieldCount),
@@ -918,7 +913,6 @@ func newPQ(st *ethpb.BeaconStatePQ) (state.BeaconState, error) {
 	b.sharedFieldReferences[types.PTCWindow] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.ValidatorPreregistrations] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.BuilderPreregistrations] = stateutil.NewRef(1)
-	b.sharedFieldReferences[types.AggregationCommitteeWindow] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.AttestingSets] = stateutil.NewRef(1)
 
 	state.Count.Inc()
@@ -1087,19 +1081,18 @@ func (b *BeaconState) Copy() state.BeaconState {
 		coreEntryBalance:              b.coreEntryBalance,
 
 		// Large arrays, infrequently changed, constant size.
-		blockRootsMultiValue:       b.blockRootsMultiValue,
-		stateRootsMultiValue:       b.stateRootsMultiValue,
-		randaoMixesMultiValue:      b.randaoMixesMultiValue,
-		previousEpochAttestations:  b.previousEpochAttestations,
-		currentEpochAttestations:   b.currentEpochAttestations,
-		eth1DataVotes:              b.eth1DataVotes,
-		slashings:                  b.slashings,
-		proposerLookahead:          b.proposerLookahead,
-		ptcWindow:                  b.ptcWindow,
-		validatorPreregistrations:  b.validatorPreregistrations,
-		builderPreregistrations:    b.builderPreregistrations,
-		aggregationCommitteeWindow: b.aggregationCommitteeWindow,
-		attestingSets:              b.attestingSets,
+		blockRootsMultiValue:      b.blockRootsMultiValue,
+		stateRootsMultiValue:      b.stateRootsMultiValue,
+		randaoMixesMultiValue:     b.randaoMixesMultiValue,
+		previousEpochAttestations: b.previousEpochAttestations,
+		currentEpochAttestations:  b.currentEpochAttestations,
+		eth1DataVotes:             b.eth1DataVotes,
+		slashings:                 b.slashings,
+		proposerLookahead:         b.proposerLookahead,
+		ptcWindow:                 b.ptcWindow,
+		validatorPreregistrations: b.validatorPreregistrations,
+		builderPreregistrations:   b.builderPreregistrations,
+		attestingSets:             b.attestingSets,
 
 		// Large arrays, increases over time.
 		balancesMultiValue:         b.balancesMultiValue,
@@ -1673,8 +1666,6 @@ func (b *BeaconState) rootSelector(ctx context.Context, field types.FieldIndex) 
 		return ssz.SliceRootProgressive(b.validatorPreregistrations)
 	case types.BuilderPreregistrations:
 		return ssz.SliceRootProgressive(b.builderPreregistrations)
-	case types.AggregationCommitteeWindow:
-		return stateutil.AggregationCommitteeWindowRoot(b.aggregationCommitteeWindow)
 	case types.AttestingSets:
 		return stateutil.AttestingSetsRoot(b.attestingSets)
 	case types.CoreEntryBalance:

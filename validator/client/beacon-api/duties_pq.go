@@ -108,7 +108,7 @@ func (p pqDutiesProvider) blsPubkey(xmssPubkey string) (string, error) {
 		return "", fmt.Errorf("decode XMSS public key %s: %w", xmssPubkey, err)
 	}
 
-	blsKey, ok := p.keys.BLSPubkey([fieldparams.XMSSPubkeyLength]byte(xmssKey))
+	blsKey, ok := p.keys.Pubkey([fieldparams.XMSSPubkeyLength]byte(xmssKey))
 	if !ok {
 		return xmssPubkey, nil
 	}

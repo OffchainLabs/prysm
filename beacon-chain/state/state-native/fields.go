@@ -155,10 +155,15 @@ func init() {
 			types.CoreEntryBalance,
 		}),
 		[]types.FieldIndex{
+			types.Eth1Data,
+			types.Eth1DataVotes,
+			types.Eth1DepositIndex,
 			types.CurrentSyncCommittee,
 			types.NextSyncCommittee,
+			types.DepositRequestsStartIndex,
 			types.ValidatorPQRegistrations,
 			types.BuilderPQRegistrations,
+			types.AggregationCommitteeWindow,
 		},
 		params.BeaconConfig().BeaconStatePQFieldCount,
 	)

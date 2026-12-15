@@ -17,8 +17,7 @@ import (
 // with the given block root
 type BalancesByRooter func(context.Context, [32]byte) ([]uint64, error)
 
-// The PQ voter set depends on the clock, so this handler takes the justified and current epochs.
-type VoterBalancesByRooter func(ctx context.Context, root [32]byte, justified, current primitives.Epoch) (balances []uint64, committeeWeight uint64, err error)
+type VoterBalancesByRooter func(ctx context.Context, root [32]byte, justified primitives.Epoch) (balances []uint64, committeeWeight uint64, err error)
 
 // ForkChoicer represents the full fork choice interface composed of all the sub-interfaces.
 type ForkChoicer interface {

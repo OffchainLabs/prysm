@@ -11,7 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const xmssSignatureLength = 2404
+const xmssSignatureLength = field_params.XMSSSignatureLength
 
 type signedExecutionPayloadEnvelopePQ struct {
 	s *ethpb.SignedExecutionPayloadEnvelopePQ

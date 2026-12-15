@@ -285,7 +285,12 @@ func BeaconProposerIndexAtSlot(ctx context.Context, state state.ReadOnlyBeaconSt
 	seedWithSlot := append(seed[:], bytesutil.Bytes8(uint64(slot))...)
 	seedWithSlotHash := hash.Hash(seedWithSlot)
 
-	indices, err := ActiveValidatorIndices(ctx, state, e)
+	// Proposers at PQ are drawn from every attesting candidate, not only the attesting set.
+	activeIndices := ActiveValidatorIndices
+	if state.Version() == version.PQ {
+		activeIndices = ActiveNonSlashedValidatorIndices
+	}
+	indices, err := activeIndices(ctx, state, e)
 	if err != nil {
 		return 0, errors.Wrap(err, "could not get active indices")
 	}

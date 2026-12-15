@@ -19,8 +19,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
-	"github.com/OffchainLabs/prysm/v7/validator/xmsssigner"
 	leanpq "leanvm.org/go"
 )
 
@@ -35,7 +33,8 @@ func TestSubmitProposerPreferencesPQ(t *testing.T) {
 	proposalSlot := primitives.Slot(32)
 	dependentRoot := bytesutil.ToBytes32(bytes.Repeat([]byte{0xcc}, 32))
 
-	key, err := leanpq.XmssSecretKeyFromSeed([32]byte{0x01})
+	const leafIndex = 1
+	key, err := leanpq.XmssSecretKeyFromSeedPruned([32]byte{0x01}, leafIndex, leafIndex)
 	require.NoError(t, err)
 	defer key.Close()
 	pubkey, err := key.PublicKey()
@@ -45,7 +44,7 @@ func TestSubmitProposerPreferencesPQ(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, st.SetGenesisValidatorsRoot(bytes.Repeat([]byte{0x42}, 32)))
 	require.NoError(t, st.SetValidators([]*ethpbalpha.Validator{{
-		PublicKey:             append(make([]byte, 16), pubkey[:]...),
+		PublicKey:             append(make([]byte, 12), pubkey[:]...),
 		WithdrawalCredentials: make([]byte, 32),
 	}}))
 
@@ -66,9 +65,9 @@ func TestSubmitProposerPreferencesPQ(t *testing.T) {
 	require.NoError(t, err)
 	signingRoot, err := signing.ComputeSigningRootForRoot(root, domain)
 	require.NoError(t, err)
-	leafIndex, err := xmsssigner.SlotLeafIndex(proposalSlot, signingprotection.ProposerPreferences)
-	require.NoError(t, err)
-	signature, err := key.Sign(signingRoot, leafIndex)
+	var padded [40]byte
+	copy(padded[:], signingRoot[:])
+	signature, err := key.Sign(padded, leafIndex)
 	require.NoError(t, err)
 
 	// submit posts signed as SSZ to the PQ handler and returns the response code and the preferences cache.

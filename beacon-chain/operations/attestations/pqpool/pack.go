@@ -100,13 +100,14 @@ func Pack(ctx context.Context, st state.ReadOnlyBeaconState, singles []*ethpb.Si
 		return slices.Compare(a.data.BeaconBlockRoot, b.data.BeaconBlockRoot)
 	})
 
-	budget := cfg.MaxAttestationSignatures
+	budget := cfg.MaxAttestationSignaturesPerBlock
+	orbitBudget := cfg.MaxOrbitAttestationSignaturesPerBlock
 	var atts []ethpb.Att
 	for _, g := range ordered {
 		if uint64(len(atts)) >= cfg.MaxAttestationsPQ || budget == 0 {
 			break
 		}
-		att, err := g.attestation(ctx, st, budget)
+		att, orbitVotes, err := g.attestation(ctx, st, budget, orbitBudget)
 		if err != nil {
 			return nil, err
 		}
@@ -118,6 +119,7 @@ func Pack(ctx context.Context, st state.ReadOnlyBeaconState, singles []*ethpb.Si
 			continue
 		}
 		budget -= att.AggregationBits.Count()
+		orbitBudget -= orbitVotes
 		atts = append(atts, att)
 	}
 
@@ -125,7 +127,8 @@ func Pack(ctx context.Context, st state.ReadOnlyBeaconState, singles []*ethpb.Si
 	log.WithFields(logrus.Fields{
 		"slot":         slot,
 		"attestations": len(atts),
-		"signatures":   cfg.MaxAttestationSignatures - budget,
+		"signatures":   cfg.MaxAttestationSignaturesPerBlock - budget,
+		"orbit":        cfg.MaxOrbitAttestationSignaturesPerBlock - orbitBudget,
 		"pooled":       len(singles),
 	}).Info("Packed PQ attestations")
 	return atts, nil
@@ -144,7 +147,13 @@ func (g *group) sets(index primitives.ValidatorIndex) bool {
 }
 
 // Takes at most budget votes in committee and position order, so a backlog still fills the block.
-func (g *group) attestation(ctx context.Context, st state.ReadOnlyBeaconState, budget uint64) (*ethpb.AttestationPQ, error) {
+// Spec: compute_attestation_groups_for_block caps orbit votes so the rest of a backlog is left to the core.
+func (g *group) attestation(ctx context.Context, st state.ReadOnlyBeaconState, budget, orbitBudget uint64) (*ethpb.AttestationPQ, uint64, error) {
+	set, err := st.AttestingSet(g.data.Target.Epoch)
+	if err != nil {
+		return nil, 0, err
+	}
+	orbitVotes := uint64(0)
 	committeeIndices := make([]primitives.CommitteeIndex, 0, len(g.signatures))
 	for ci := range g.signatures {
 		committeeIndices = append(committeeIndices, ci)
@@ -153,9 +162,9 @@ func (g *group) attestation(ctx context.Context, st state.ReadOnlyBeaconState, b
 
 	activeCount, err := helpers.ActiveValidatorCount(ctx, st, g.data.Target.Epoch)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	committeeCount := helpers.SlotCommitteeCountAtEpoch(activeCount, g.data.Target.Epoch)
+	committeeCount := helpers.SlotCommitteeCount(activeCount)
 
 	committeeBits := ethpb.NewCommitteeBitsPQ()
 	var positions []uint64
@@ -179,6 +188,12 @@ func (g *group) attestation(ctx context.Context, st state.ReadOnlyBeaconState, b
 			if !ok {
 				continue
 			}
+			if _, inOrbit := slices.BinarySearch(set.Orbit, index); inOrbit {
+				if orbitVotes == orbitBudget {
+					continue
+				}
+				orbitVotes++
+			}
 			positions = append(positions, total+uint64(i))
 			voters = append(voters, index)
 			signatures[index] = sig
@@ -190,7 +205,7 @@ func (g *group) attestation(ctx context.Context, st state.ReadOnlyBeaconState, b
 		}
 	}
 	if len(positions) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	bits := bitfield.NewBitlist(total)
 	for _, p := range positions {
@@ -198,9 +213,9 @@ func (g *group) attestation(ctx context.Context, st state.ReadOnlyBeaconState, b
 	}
 	// Spec: signatures follow validator index order.
 	slices.Sort(voters)
-	var signature []byte
-	for _, index := range voters {
-		signature = append(signature, signatures[index]...)
+	sigs := make([][]byte, len(voters))
+	for i, index := range voters {
+		sigs[i] = signatures[index]
 	}
-	return &ethpb.AttestationPQ{AggregationBits: bits, Data: g.data, CommitteeBits: committeeBits, Signature: signature}, nil
+	return &ethpb.AttestationPQ{AggregationBits: bits, Data: g.data, CommitteeBits: committeeBits, Signatures: sigs}, orbitVotes, nil
 }

@@ -9,9 +9,9 @@ import (
 )
 
 func TestVerifyXMSS(t *testing.T) {
-	const leafIndex = uint32(70_000)
+	const leafIndex = uint32(700)
 
-	key, err := leanpq.XmssSecretKeyFromSeed([32]byte{0x01})
+	key, err := leanpq.XmssSecretKeyFromSeedPruned([32]byte{0x01}, 0, 1023)
 	require.NoError(t, err)
 	defer key.Close()
 
@@ -19,7 +19,9 @@ func TestVerifyXMSS(t *testing.T) {
 	require.NoError(t, err)
 
 	message := [32]byte{0x02}
-	signature, err := key.Sign(message, leafIndex)
+	var padded [40]byte
+	copy(padded[:], message[:])
+	signature, err := key.Sign(padded, leafIndex)
 	require.NoError(t, err)
 
 	t.Run("valid", func(t *testing.T) {
@@ -27,8 +29,8 @@ func TestVerifyXMSS(t *testing.T) {
 	})
 
 	t.Run("state pubkey of 48 bytes", func(t *testing.T) {
-		padded := append(make([]byte, 16), pubkey[:]...)
-		require.NoError(t, VerifyXMSS(padded, message, signature[:]))
+		statePubkey := append(make([]byte, 8), pubkey[:]...)
+		require.NoError(t, VerifyXMSS(statePubkey, message, signature[:]))
 	})
 
 	t.Run("signature claiming another leaf", func(t *testing.T) {

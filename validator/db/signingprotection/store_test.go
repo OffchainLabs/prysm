@@ -1,6 +1,7 @@
 package signingprotection
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -168,7 +169,7 @@ func TestSigningProtection(t *testing.T) {
 
 		require.ErrorContains(t, "empty file", store.CheckAndSaveSlotMessage(pubkey, Block, 1))
 		require.ErrorContains(t, "empty file", store.CheckAndSaveAttestation(pubkey, 0, 1))
-		_, err = store.NextReservedLeaf(pubkey)
+		_, err = store.NextLeaf(pubkey, 0, math.MaxUint32)
 		require.ErrorContains(t, "empty file", err)
 	})
 
@@ -178,14 +179,14 @@ func TestSigningProtection(t *testing.T) {
 		require.NoError(t, store.CheckAndSaveAttestation(pubkey, 3, 4))
 		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, Block, 10))
 		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, ProposerPreferences, 40))
-		_, err = store.NextReservedLeaf(pubkey)
+		_, err = store.NextLeaf(pubkey, 0, math.MaxUint32)
 		require.NoError(t, err)
 
 		data, err := os.ReadFile(store.filePath(pubkey))
 		require.NoError(t, err)
 
 		expected := "genesisValidatorsRoot: " + hexutil.Encode(genesisValidatorsRoot[:]) + "\n" +
-			"lastSignedReservedLeaf: 1\n" +
+			"lastSignedLeaf: 1\n" +
 			"lastSignedAttestationSourceEpoch: 3\n" +
 			"lastSignedAttestationTargetEpoch: 4\n" +
 			"lastSignedBlockSlot: 10\n" +
@@ -259,12 +260,12 @@ func TestUpdate(t *testing.T) {
 		pubkey := pubkeyFromByte(1)
 
 		const goroutines = 32
-		leaves := make(chan uint64, goroutines)
+		leaves := make(chan uint32, goroutines)
 
 		var wg sync.WaitGroup
 		for range goroutines {
 			wg.Go(func() {
-				leaf, err := store.NextReservedLeaf(pubkey)
+				leaf, err := store.NextLeaf(pubkey, 0, math.MaxUint32)
 				if err != nil {
 					t.Error(err)
 					return
@@ -275,7 +276,7 @@ func TestUpdate(t *testing.T) {
 		wg.Wait()
 		close(leaves)
 
-		seen := make(map[uint64]bool, goroutines)
+		seen := make(map[uint32]bool, goroutines)
 		for leaf := range leaves {
 			require.Equal(t, false, seen[leaf])
 			seen[leaf] = true

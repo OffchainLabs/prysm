@@ -1,251 +1,132 @@
-// Package pqkeys derives the post-quantum keys of a leanXMSS validator from its BLS secret key.
-//
-// The spec does not say how the keys are derived. Here, they are derived as the ethPandaOps genesis tool
-// (https://github.com/ethpandaops/eth-beacon-genesis/tree/pq) and Lighthouse derive them, from the validator's
-// BLS secret key `sk`. A validator client holding the usual BLS keystore then gets back the keys of the genesis state:
-//   - the XMSS private key is the leanVM key of seed `sha256("leanxmss-seed" || sk)`, from `leanpq.XmssSecretKeyFromSeed`,
-//   - the VRF tree is the full tree of package vrftree. Its leaves below 2^20 are derived from `sk`, and the branch
-//     joining them to the VRF root comes from the VRF state the genesis tool publishes.
+// Package pqkeys derives the leanXMSS and VRF keys of the validators of a validator client from a mnemonic or from
+// ERC-8519 keystores, as ERC-8517 and the ethPandaOps genesis tool do.
 package pqkeys
 
 import (
-	"context"
-	"crypto/sha256"
-	"errors"
 	"fmt"
-	"sync"
-	"time"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
-	"github.com/OffchainLabs/prysm/v7/crypto/bls"
-	"github.com/sirupsen/logrus"
 	leanpq "leanvm.org/go"
 )
 
-// xmssSeedDomain separates the XMSS seed from the other secrets derived from the BLS secret key.
-var xmssSeedDomain = []byte("leanxmss-seed")
+type (
+	Pubkey     = [fieldparams.BLSPubkeyLength]byte
+	xmssPubkey = [fieldparams.XMSSPubkeyLength]byte
+	vrfRoot    = [fieldparams.VRFNodeLength]byte
+)
 
-// Keys are the post-quantum keys of a validator, except its VRF tree.
-// The VRF tree needs the VRF root of the validator in the state: the registry builds it once the root is known.
 type Keys struct {
-	XMSS *leanpq.XmssSecretKey // Signs the messages of the validator.
-
-	cache *xmssDiskCache // Tree cache of XMSS on disk. Nil if there is none.
+	Name    string // "account N" of the mnemonic, or the keystore name.
+	XMSS    *leanpq.XmssSecretKey
+	VRF     *leanpq.VrfKey
+	VRFRoot vrfRoot
 }
 
-// PersistXMSS writes the trees of the XMSS key to its tree cache on disk, if it has one and they changed since they
-// were last written or read, so that a restart loads them instead of building them.
-func (k *Keys) PersistXMSS() error {
-	if k.cache == nil {
-		return nil
-	}
-
-	if err := k.cache.write(k.XMSS); err != nil {
-		return fmt.Errorf("write the XMSS tree cache %s: %w", k.cache.path, err)
-	}
-
-	return nil
+// ClientPubkey is the 48 byte deposit form of an XMSS public key, the zero XMSS_DEPOSIT_PREFIX then the key.
+func ClientPubkey(xmss xmssPubkey) Pubkey {
+	var pubkey Pubkey
+	copy(pubkey[fieldparams.BLSPubkeyLength-fieldparams.XMSSPubkeyLength:], xmss[:])
+	return pubkey
 }
 
-// Derive derives the post-quantum keys of the validator whose BLS secret key is `secretKey`.
-// It takes a few CPU seconds, spread over all CPUs: it builds the top tree of the XMSS key.
-func Derive(ctx context.Context, secretKey bls.SecretKey) (*Keys, error) {
-	if secretKey == nil {
-		return nil, errors.New("nil secret key")
-	}
-
-	// Building the XMSS key cannot be cancelled. Do not start it if the context is already done.
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	xmssKey, err := leanpq.XmssSecretKeyFromSeed(xmssSeed(secretKey.Marshal()))
-	if err != nil {
-		return nil, fmt.Errorf("build the XMSS key: %w", err)
-	}
-
-	return &Keys{XMSS: xmssKey}, nil
+// source is one validator of the mnemonic or one keystore.
+type source struct {
+	name      string
+	cacheName string
+	seed      func() ([32]byte, error)
+	pubkey    *xmssPubkey // Public key the keystore names, nil for the mnemonic.
 }
 
-// DeriveAll derives the post-quantum keys of the validators whose BLS secret keys are `secretKeys`,
-// indexed by BLS public key. It derives the keys one validator after the other: Derive already uses all CPUs.
-// It uses no tree cache: see XMSSLoader.DeriveAll.
-func DeriveAll(ctx context.Context, secretKeys []bls.SecretKey) (map[[fieldparams.BLSPubkeyLength]byte]*Keys, error) {
-	keysByPubkey := make(map[[fieldparams.BLSPubkeyLength]byte]*Keys, len(secretKeys))
-	start := time.Now()
-
-	for i, secretKey := range secretKeys {
-		if secretKey == nil {
-			for _, derived := range keysByPubkey {
-				derived.XMSS.Close()
-			}
-
-			return nil, fmt.Errorf("nil secret key at index %d", i)
-		}
-
-		pubkey := [fieldparams.BLSPubkeyLength]byte(secretKey.PublicKey().Marshal())
-		if _, ok := keysByPubkey[pubkey]; ok {
-			continue
-		}
-
-		keys, err := Derive(ctx, secretKey)
-		if err != nil {
-			for _, derived := range keysByPubkey {
-				derived.XMSS.Close()
-			}
-
-			return nil, fmt.Errorf("derive keys of %#x: %w", pubkey, err)
-		}
-
-		keysByPubkey[pubkey] = keys
-
-		log.WithFields(logrus.Fields{
-			"derived": len(keysByPubkey),
-			"total":   len(secretKeys),
-			"elapsed": time.Since(start),
-		}).Debug("Derived post-quantum keys")
+func (c Config) sources() ([]source, error) {
+	if c.KeysDir != "" {
+		return keystoreSources(c.KeysDir, c.SecretsDir, c.ChainID)
 	}
 
-	return keysByPubkey, nil
-}
-
-// xmssSeed returns the seed of the XMSS key of the validator whose serialized BLS secret key is `secretKey`.
-func xmssSeed(secretKey []byte) [32]byte {
-	input := make([]byte, 0, len(xmssSeedDomain)+len(secretKey))
-	input = append(input, xmssSeedDomain...)
-	input = append(input, secretKey...)
-
-	return sha256.Sum256(input)
-}
-
-// DeriveAll derives the post-quantum keys of the validators whose BLS secret keys are `secretKeys`, indexed by BLS
-// public key, as the package-level DeriveAll does, but loads the trees of the XMSS keys from the tree caches when
-// they have valid ones: well under a millisecond per key, instead of a few CPU seconds.
-//
-// It reads the tree caches on disk, then the published tree cache for the keys not on disk, each for
-// `xmssCacheFetchWorkers` keys at once. It then builds the keys without valid trees one after the other: building a
-// key already uses all CPUs.
-func (l *XMSSLoader) DeriveAll(ctx context.Context, secretKeys []bls.SecretKey) (map[[fieldparams.BLSPubkeyLength]byte]*Keys, error) {
-	type pending struct {
-		pubkey blsPubkey
-		seed   [32]byte
-		disk   *xmssDiskCache
-		key    *leanpq.XmssSecretKey
-		from   string // Where the trees were read from. Empty if the key is to build.
-	}
-
-	// closePending releases the XMSS keys of `all` already loaded or built, when DeriveAll fails.
-	closePending := func(all []*pending) {
-		for _, p := range all {
-			p.key.Close()
-		}
-	}
-
-	all := make([]*pending, 0, len(secretKeys))
-	seen := make(map[blsPubkey]bool, len(secretKeys))
-	for i, secretKey := range secretKeys {
-		if secretKey == nil {
-			return nil, fmt.Errorf("nil secret key at index %d", i)
-		}
-
-		pubkey := blsPubkey(secretKey.PublicKey().Marshal())
-		if seen[pubkey] {
-			continue
-		}
-
-		seen[pubkey] = true
-		seed := xmssSeed(secretKey.Marshal())
-		all = append(all, &pending{pubkey: pubkey, seed: seed, disk: l.newDiskCache(pubkey, seed)})
-	}
-
-	start := time.Now()
-
-	// First the tree caches on disk.
-	forEachParallel(all, func(p *pending) {
-		if p.key = l.loadFromDisk(p.pubkey, p.seed, p.disk); p.key != nil {
-			p.from = "disk"
-		}
-	})
-
-	// Then the published tree cache, for the keys not on disk.
-	missing := make([]*pending, 0, len(all))
-	for _, p := range all {
-		if p.key == nil {
-			missing = append(missing, p)
-		}
-	}
-
-	l.sourceDown.Store(false)
-	if len(missing) > 0 && l.usesPublished() {
-		if published, err := l.publishedKeys(ctx); err != nil {
-			log.WithError(err).Warn("Could not use the published XMSS tree cache, building the keys")
-		} else {
-			forEachParallel(missing, func(p *pending) {
-				if p.key = l.loadPublished(ctx, p.pubkey, p.seed, published); p.key != nil {
-					p.from = "published"
-				}
-			})
-		}
-	}
-
-	counts := make(map[string]int)
-	keysByPubkey := make(map[blsPubkey]*Keys, len(all))
-	for _, p := range all {
-		if p.key == nil {
-			// Building the XMSS key cannot be cancelled. Do not start it if the context is already done.
-			if err := ctx.Err(); err != nil {
-				closePending(all)
-				return nil, fmt.Errorf("build the XMSS key of %#x: %w", p.pubkey, err)
-			}
-
-			key, err := leanpq.XmssSecretKeyFromSeed(p.seed)
-			if err != nil {
-				closePending(all)
-				return nil, fmt.Errorf("build the XMSS key of %#x: %w", p.pubkey, err)
-			}
-
-			p.key, p.from = key, "seed"
-		}
-
-		counts[p.from]++
-		keysByPubkey[p.pubkey] = &Keys{XMSS: p.key, cache: p.disk}
-
-		log.WithFields(logrus.Fields{
-			"pubkey":  fmt.Sprintf("%#x", p.pubkey),
-			"from":    p.from,
-			"derived": len(keysByPubkey),
-			"total":   len(all),
-			"elapsed": time.Since(start),
-		}).Debug("Derived post-quantum keys")
-	}
-
-	log.WithFields(logrus.Fields{
-		"fromDiskCache":      counts["disk"],
-		"fromPublishedCache": counts["published"],
-		"builtFromSeed":      counts["seed"],
-		"elapsed":            time.Since(start),
-	}).Info("Loaded the XMSS keys")
-
-	return keysByPubkey, nil
-}
-
-// forEachParallel calls `f` on each item of `items`, on `xmssCacheFetchWorkers` items at once, and returns when all
-// calls are done.
-func forEachParallel[T any](items []T, f func(T)) {
-	jobs := make(chan T)
-	var wg sync.WaitGroup
-	for range min(xmssCacheFetchWorkers, len(items)) {
-		wg.Go(func() {
-			for item := range jobs {
-				f(item)
-			}
+	sources := make([]source, 0, uint64(c.Accounts.Last-c.Accounts.First)+1)
+	for account := uint64(c.Accounts.First); account <= uint64(c.Accounts.Last); account++ {
+		sources = append(sources, source{
+			name:      fmt.Sprintf("account %d", account),
+			cacheName: fmt.Sprintf("%d-%d", c.ChainID, account),
+			seed:      func() ([32]byte, error) { return accountSeed(c.Seed, c.ChainID, account) },
 		})
 	}
+	return sources, nil
+}
 
-	for _, item := range items {
-		jobs <- item
+func (c Config) derive(src source) (*Keys, error) {
+	keys, err := c.build(src)
+	if err != nil {
+		return nil, err
+	}
+	keys.Name = src.name
+	if src.pubkey == nil {
+		return keys, nil
 	}
 
-	close(jobs)
-	wg.Wait()
+	pubkey, err := keys.XMSS.PublicKey()
+	if err == nil && pubkey != *src.pubkey {
+		err = fmt.Errorf("the key over leaves %s has public key %#x, not the one of the keystore, check --xmss-leaves", c.XMSSLeaves, pubkey)
+	}
+	if err != nil {
+		keys.XMSS.Close()
+		keys.VRF.Close()
+		return nil, err
+	}
+	return keys, nil
+}
+
+func (c Config) build(src source) (*Keys, error) {
+	seed, err := src.seed()
+	if err != nil {
+		return nil, fmt.Errorf("account seed: %w", err)
+	}
+	xmssSeed, err := expandSeed(seed, xmssSeedInfo)
+	if err != nil {
+		return nil, fmt.Errorf("XMSS seed: %w", err)
+	}
+	vrfSeed, err := expandSeed(seed, vrfSeedInfo)
+	if err != nil {
+		return nil, fmt.Errorf("VRF seed: %w", err)
+	}
+
+	cache := c.cache(seed, src.cacheName)
+	if keys := cache.read(xmssSeed, vrfSeed, c.XMSSLeaves, c.VRFSlots); keys != nil {
+		return keys, nil
+	}
+
+	xmss, err := buildXMSS(xmssSeed, c.XMSSLeaves)
+	if err != nil {
+		return nil, fmt.Errorf("build the XMSS key over leaves %s: %w", c.XMSSLeaves, err)
+	}
+	vrf, err := buildVRF(vrfSeed, c.VRFSlots)
+	if err != nil {
+		xmss.Close()
+		return nil, fmt.Errorf("build the VRF key over slots %s: %w", c.VRFSlots, err)
+	}
+	root, err := vrf.Root()
+	if err != nil {
+		xmss.Close()
+		vrf.Close()
+		return nil, fmt.Errorf("VRF root: %w", err)
+	}
+
+	keys := &Keys{XMSS: xmss, VRF: vrf, VRFRoot: root}
+	if err := cache.write(keys, c.XMSSLeaves, c.VRFSlots); err != nil {
+		log.WithError(err).WithField("validator", src.name).Warn("Could not cache the post-quantum keys, the next start builds them again")
+	}
+	return keys, nil
+}
+
+func buildXMSS(seed [32]byte, leaves Range) (*leanpq.XmssSecretKey, error) {
+	if leaves == FullRange {
+		return leanpq.XmssSecretKeyFromSeed(seed)
+	}
+	return leanpq.XmssSecretKeyFromSeedPruned(seed, leaves.First, leaves.Last)
+}
+
+func buildVRF(seed [32]byte, slots Range) (*leanpq.VrfKey, error) {
+	if slots == FullRange {
+		return leanpq.VrfKeyFromSeed(seed)
+	}
+	return leanpq.VrfKeyFromSeedPruned(seed, slots.First, slots.Last)
 }

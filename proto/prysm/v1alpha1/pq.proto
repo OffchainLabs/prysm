@@ -15,10 +15,10 @@ option go_package = "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1;eth";
 
 message ValidatorPQ {
   bytes public_key = 1 [
-    (ethereum.eth.ext.ssz_size) = "32",
+    (ethereum.eth.ext.ssz_size) = "40",
     (ethereum.eth.ext.spec_name) = "pubkey"
   ];
-  bytes vrf_root = 2 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes vrf_root = 2 [ (ethereum.eth.ext.ssz_size) = "40" ];
   bytes withdrawal_credentials = 3 [ (ethereum.eth.ext.ssz_size) = "32" ];
   uint64 effective_balance = 4;
   bool slashed = 5;
@@ -41,7 +41,7 @@ message ValidatorPQ {
 }
 
 message BuilderPQ {
-  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
   bytes version = 2 [ (ethereum.eth.ext.ssz_size) = "1" ];
   bytes execution_address = 3 [ (ethereum.eth.ext.ssz_size) = "20" ];
   uint64 balance = 4 [
@@ -59,21 +59,21 @@ message BuilderPQ {
 }
 
 message ValidatorPreregistration {
-  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
   bytes withdrawal_credentials = 2 [ (ethereum.eth.ext.ssz_size) = "32" ];
-  bytes vrf_root = 3 [ (ethereum.eth.ext.ssz_size) = "32" ];
-  uint64 expiry_slot = 4 [
+  bytes vrf_root = 3 [ (ethereum.eth.ext.ssz_size) = "40" ];
+  uint64 expiry_epoch = 4 [
     (ethereum.eth.ext.cast_type) =
-        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Slot"
+        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Epoch"
   ];
 }
 
 message BuilderPreregistration {
-  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
   bytes withdrawal_credentials = 2 [ (ethereum.eth.ext.ssz_size) = "32" ];
-  uint64 expiry_slot = 3 [
+  uint64 expiry_epoch = 3 [
     (ethereum.eth.ext.cast_type) =
-        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Slot"
+        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Epoch"
   ];
 }
 
@@ -83,8 +83,11 @@ message AttestationPQ {
     (ethereum.eth.ext.cast_type) = "github.com/OffchainLabs/go-bitfield.Bitlist"
   ];
   AttestationData data = 2;
-  bytes signature = 3
-      [ (ethereum.eth.ext.ssz_max) = "attestation_signature_pq.size" ];
+  repeated bytes signatures = 3 [
+    (ethereum.eth.ext.ssz_size) = "?,2264",
+    (ethereum.eth.ext.ssz_max) = "max_attesting_indices_pq.size",
+    (ethereum.eth.ext.spec_name) = "signature"
+  ];
   bytes committee_bits = 4 [
     (ethereum.eth.ext.ssz_size) = "committee_bits_pq.size",
     (ethereum.eth.ext.cast_type) = "committee_bits_pq.type"
@@ -99,15 +102,18 @@ message SingleAttestationPQ {
                                   "github.com/OffchainLabs/prysm/v7/"
                                   "consensus-types/primitives.ValidatorIndex" ];
   AttestationData data = 3;
-  bytes signature = 4 [ (ethereum.eth.ext.ssz_size) = "2404" ];
+  bytes signature = 4 [ (ethereum.eth.ext.ssz_size) = "2264" ];
 }
 
 message IndexedAttestationPQ {
   repeated uint64 attesting_indices = 1
       [ (ethereum.eth.ext.ssz_max) = "max_attesting_indices_pq.size" ];
   AttestationData data = 2;
-  bytes signature = 3
-      [ (ethereum.eth.ext.ssz_max) = "attestation_signature_pq.size" ];
+  repeated bytes signatures = 3 [
+    (ethereum.eth.ext.ssz_size) = "?,2264",
+    (ethereum.eth.ext.ssz_max) = "max_attesting_indices_pq.size",
+    (ethereum.eth.ext.spec_name) = "signature"
+  ];
 }
 
 message AttesterSlashingPQ {
@@ -121,12 +127,12 @@ message PayloadAttestationMessagePQ {
             "github.com/OffchainLabs/prysm/v7/consensus-types/"
             "primitives.ValidatorIndex" ];
   PayloadAttestationData data = 2;
-  bytes signature = 3 [ (ethereum.eth.ext.ssz_size) = "2404" ];
+  bytes signature = 3 [ (ethereum.eth.ext.ssz_size) = "2264" ];
 }
 
 message SignedBeaconBlockHeaderPQ {
   BeaconBlockHeader header = 1;
-  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2404" ];
+  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2264" ];
 }
 
 message ProposerSlashingPQ {
@@ -136,7 +142,7 @@ message ProposerSlashingPQ {
 
 message SignedExecutionPayloadBidPQ {
   ExecutionPayloadBid message = 1;
-  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2404" ];
+  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2264" ];
 }
 
 message ExecutionPayloadEnvelopePQ {
@@ -151,7 +157,7 @@ message ExecutionPayloadEnvelopePQ {
 
 message SignedExecutionPayloadEnvelopePQ {
   ExecutionPayloadEnvelopePQ message = 1;
-  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2404" ];
+  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2264" ];
 }
 
 message BlindedExecutionPayloadEnvelopePQ {
@@ -171,25 +177,23 @@ message BlindedExecutionPayloadEnvelopePQ {
 
 message SignedBlindedExecutionPayloadEnvelopePQ {
   BlindedExecutionPayloadEnvelopePQ message = 1;
-  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2404" ];
+  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2264" ];
 }
 
 message SignedProposerPreferencesPQ {
   ProposerPreferences message = 1;
-  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2404" ];
+  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2264" ];
 }
 
 message BeaconBlockBodyPQ {
-  bytes randao_reveal = 1 [ (ethereum.eth.ext.ssz_size) = "1024" ];
-  Eth1Data eth1_data = 2;
+  bytes randao_reveal = 1 [ (ethereum.eth.ext.ssz_size) = "1320" ];
   bytes graffiti = 3 [ (ethereum.eth.ext.ssz_size) = "32" ];
   repeated ProposerSlashingPQ proposer_slashings = 4
       [ (ethereum.eth.ext.ssz_max) = "16" ];
   repeated AttesterSlashingPQ attester_slashings = 5
-      [ (ethereum.eth.ext.ssz_max) = "1" ];
+      [ (ethereum.eth.ext.ssz_max) = "64" ];
   repeated AttestationPQ attestations = 6
-      [ (ethereum.eth.ext.ssz_max) = "8" ];
-  repeated Deposit deposits = 7 [ (ethereum.eth.ext.ssz_max) = "16" ];
+      [ (ethereum.eth.ext.ssz_max) = "16" ];
   SignedExecutionPayloadBidPQ signed_execution_payload_bid = 8;
   ethereum.engine.v1.ExecutionRequestsPQ parent_execution_requests = 9;
 }
@@ -209,5 +213,5 @@ message BeaconBlockPQ {
 
 message SignedBeaconBlockPQ {
   BeaconBlockPQ block = 1;
-  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2404" ];
+  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2264" ];
 }

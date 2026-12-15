@@ -221,14 +221,16 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 	s.spawn(func() {
 		s.subscribe(p2p.BlockSubnetTopicFormat, s.validateBeaconBlockPubSub, s.beaconBlockSubscriber, nse)
 	})
-	if nse.Epoch < params.BeaconConfig().PQForkEpoch {
+	// PQ removes aggregates, voluntary exits, sync committees and BLS to execution changes from gossip.
+	beforePQ := nse.Epoch < params.BeaconConfig().PQForkEpoch
+	if beforePQ {
 		s.spawn(func() {
 			s.subscribe(p2p.AggregateAndProofSubnetTopicFormat, s.validateAggregateAndProof, s.beaconAggregateProofSubscriber, nse)
 		})
+		s.spawn(func() {
+			s.subscribe(p2p.ExitSubnetTopicFormat, s.validateVoluntaryExit, s.voluntaryExitSubscriber, nse)
+		})
 	}
-	s.spawn(func() {
-		s.subscribe(p2p.ExitSubnetTopicFormat, s.validateVoluntaryExit, s.voluntaryExitSubscriber, nse)
-	})
 	s.spawn(func() {
 		s.subscribe(p2p.ProposerSlashingSubnetTopicFormat, s.validateProposerSlashing, s.proposerSlashingSubscriber, nse)
 	})
@@ -248,23 +250,25 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 
 	// New gossip topic in Altair
 	if params.BeaconConfig().AltairForkEpoch <= nse.Epoch {
-		s.spawn(func() {
-			s.subscribe(
-				p2p.SyncContributionAndProofSubnetTopicFormat,
-				s.validateSyncContributionAndProof,
-				s.syncContributionAndProofSubscriber,
-				nse,
-			)
-		})
-		s.spawn(func() {
-			s.subscribeWithParameters(subscribeParameters{
-				topicFormat:      p2p.SyncCommitteeSubnetTopicFormat,
-				validate:         s.validateSyncCommitteeMessage,
-				handle:           s.syncCommitteeMessageSubscriber,
-				getSubnetsToJoin: s.activeSyncSubnetIndices,
-				nse:              nse,
+		if beforePQ {
+			s.spawn(func() {
+				s.subscribe(
+					p2p.SyncContributionAndProofSubnetTopicFormat,
+					s.validateSyncContributionAndProof,
+					s.syncContributionAndProofSubscriber,
+					nse,
+				)
 			})
-		})
+			s.spawn(func() {
+				s.subscribeWithParameters(subscribeParameters{
+					topicFormat:      p2p.SyncCommitteeSubnetTopicFormat,
+					validate:         s.validateSyncCommitteeMessage,
+					handle:           s.syncCommitteeMessageSubscriber,
+					getSubnetsToJoin: s.activeSyncSubnetIndices,
+					nse:              nse,
+				})
+			})
+		}
 
 		if features.Get().EnableLightClient {
 			s.spawn(func() {
@@ -287,7 +291,7 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 	}
 
 	// New gossip topic in Capella
-	if params.BeaconConfig().CapellaForkEpoch <= nse.Epoch {
+	if params.BeaconConfig().CapellaForkEpoch <= nse.Epoch && beforePQ {
 		s.spawn(func() {
 			s.subscribe(
 				p2p.BlsToExecutionChangeSubnetTopicFormat,

@@ -7,7 +7,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 )
 
-// Spec: get_total_active_balance and get_unslashed_participating_balance, over the attesting sets at PQ.
+// Spec: get_total_core_balance and get_core_target_balance, current and previous are the cores of those epochs.
 func UnrealizedCheckpointBalancesPQ(cp, pp []byte, validators ValReader, current, previous []primitives.ValidatorIndex) (uint64, uint64, uint64, error) {
 	targetIdx := params.BeaconConfig().TimelyTargetFlagIndex
 	var active, currentTarget, prevTarget uint64

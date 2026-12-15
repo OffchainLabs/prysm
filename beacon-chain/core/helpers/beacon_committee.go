@@ -57,15 +57,6 @@ func SlotCommitteeCount(activeValidatorCount uint64) uint64 {
 	return slotCommitteeCount(activeValidatorCount, params.BeaconConfig().MaxCommitteesPerSlot)
 }
 
-// Spec: get_committee_count_per_slot, modified in PQ to cap at MAX_COMMITTEES_PER_SLOT_PQ.
-func SlotCommitteeCountAtEpoch(activeValidatorCount uint64, epoch primitives.Epoch) uint64 {
-	cfg := params.BeaconConfig()
-	if epoch >= cfg.PQForkEpoch && epoch < cfg.HezeForkEpoch {
-		return slotCommitteeCount(activeValidatorCount, cfg.MaxCommitteesPerSlotPQ)
-	}
-	return slotCommitteeCount(activeValidatorCount, cfg.MaxCommitteesPerSlot)
-}
-
 func slotCommitteeCount(activeValidatorCount, maxCommitteesPerSlot uint64) uint64 {
 	var committeesPerSlot = activeValidatorCount / uint64(params.BeaconConfig().SlotsPerEpoch) / params.BeaconConfig().TargetCommitteeSize
 
@@ -172,7 +163,7 @@ func BeaconCommittees(ctx context.Context, state state.ReadOnlyBeaconState, slot
 	if err != nil {
 		return nil, errors.Wrap(err, "could not compute active validator count")
 	}
-	committeesPerSlot := SlotCommitteeCountAtEpoch(activeCount, epoch)
+	committeesPerSlot := SlotCommitteeCount(activeCount)
 	seed, err := Seed(state, epoch, params.BeaconConfig().DomainBeaconAttester)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get seed")
@@ -317,7 +308,7 @@ func BeaconCommittee(
 		return committee, nil
 	}
 
-	committeesPerSlot := SlotCommitteeCountAtEpoch(uint64(len(validatorIndices)), slots.ToEpoch(slot))
+	committeesPerSlot := SlotCommitteeCount(uint64(len(validatorIndices)))
 
 	indexOffset, err := math.Add64(uint64(committeeIndex), uint64(slot.ModSlot(params.BeaconConfig().SlotsPerEpoch).Mul(committeesPerSlot)))
 	if err != nil {
@@ -516,7 +507,7 @@ func UpdateCommitteeCache(ctx context.Context, state state.ReadOnlyBeaconState, 
 	if err != nil {
 		return err
 	}
-	count := SlotCommitteeCountAtEpoch(uint64(len(shuffledIndices)), e)
+	count := SlotCommitteeCount(uint64(len(shuffledIndices)))
 	committeeCount := uint64(params.BeaconConfig().SlotsPerEpoch.Mul(count))
 
 	sorted := make([]primitives.ValidatorIndex, len(shuffledIndices))
@@ -601,8 +592,12 @@ func ComputeCommittee(
 // InitializeProposerLookahead computes the list of the proposer indices for the next MIN_SEED_LOOKAHEAD + 1 epochs.
 func InitializeProposerLookahead(ctx context.Context, state state.ReadOnlyBeaconState, epoch primitives.Epoch) ([]primitives.ValidatorIndex, error) {
 	lookAhead := make([]primitives.ValidatorIndex, 0, uint64(params.BeaconConfig().MinSeedLookahead+1)*uint64(params.BeaconConfig().SlotsPerEpoch))
+	activeIndices := ActiveValidatorIndices
+	if state.Version() == version.PQ {
+		activeIndices = ActiveNonSlashedValidatorIndices
+	}
 	for i := range params.BeaconConfig().MinSeedLookahead + 1 {
-		indices, err := ActiveValidatorIndices(ctx, state, epoch+i)
+		indices, err := activeIndices(ctx, state, epoch+i)
 		if err != nil {
 			return nil, errors.Wrap(err, "could not get active indices")
 		}
@@ -695,7 +690,7 @@ func fillCommitteeCacheAsync(cc *cache.CommitteeCache, seed, cacheKey [32]byte, 
 		return
 	}
 
-	count := SlotCommitteeCountAtEpoch(uint64(len(indices)), epoch)
+	count := SlotCommitteeCount(uint64(len(indices)))
 	committeeCount := uint64(params.BeaconConfig().SlotsPerEpoch.Mul(count))
 	// Read the config before spawning the goroutine.
 	rounds := shuffleRoundCount()

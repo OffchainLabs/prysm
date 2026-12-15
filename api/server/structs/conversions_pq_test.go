@@ -260,14 +260,14 @@ func testAttestationDataProto() *eth.AttestationData {
 }
 
 func testAttestationPQProto() *eth.AttestationPQ {
-	committeeBits := make([]byte, (params.BeaconConfig().MaxCommitteesPerSlotPQ+7)/8)
+	committeeBits := make([]byte, (params.BeaconConfig().MaxCommitteesPerSlot+7)/8)
 	committeeBits[0] = 0x01
 
 	return &eth.AttestationPQ{
 		AggregationBits: []byte{0b00001101},
 		Data:            testAttestationDataProto(),
 		CommitteeBits:   committeeBits,
-		Signature:       fillByteSlice(2*fieldparams.XMSSSignatureLength, 0x79),
+		Signatures:      [][]byte{testXMSSSignature(0x79), testXMSSSignature(0x7a)},
 	}
 }
 
@@ -275,7 +275,7 @@ func testIndexedAttestationPQProto() *eth.IndexedAttestationPQ {
 	return &eth.IndexedAttestationPQ{
 		AttestingIndices: []uint64{1, 5},
 		Data:             testAttestationDataProto(),
-		Signature:        []byte{0x0a, 0x0b},
+		Signatures:       [][]byte{testXMSSSignature(0x0a), testXMSSSignature(0x0b)},
 	}
 }
 
@@ -334,12 +334,7 @@ func testBlockPQProto() *eth.BeaconBlockPQ {
 		StateRoot:     fillByteSlice(fieldparams.RootLength, 0x62),
 		Body: &eth.BeaconBlockBodyPQ{
 			RandaoReveal: randaoReveal,
-			Eth1Data: &eth.Eth1Data{
-				DepositRoot:  fillByteSlice(fieldparams.RootLength, 0x63),
-				DepositCount: 7,
-				BlockHash:    fillByteSlice(fieldparams.RootLength, 0x64),
-			},
-			Graffiti: fillByteSlice(fieldparams.RootLength, 0x65),
+			Graffiti:     fillByteSlice(fieldparams.RootLength, 0x65),
 			ProposerSlashings: []*eth.ProposerSlashingPQ{{
 				Header_1: testSignedHeaderPQProto(0x66),
 				Header_2: testSignedHeaderPQProto(0x67),
@@ -349,7 +344,6 @@ func testBlockPQProto() *eth.BeaconBlockPQ {
 				Attestation_2: testIndexedAttestationPQProto(),
 			}},
 			Attestations: []*eth.AttestationPQ{testAttestationPQProto()},
-			Deposits:     []*eth.Deposit{},
 			SignedExecutionPayloadBid: &eth.SignedExecutionPayloadBidPQ{
 				Message: &eth.ExecutionPayloadBid{
 					ParentBlockHash:       fillByteSlice(fieldparams.RootLength, 0x68),

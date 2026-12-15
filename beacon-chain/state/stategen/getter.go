@@ -4,7 +4,6 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -124,7 +123,7 @@ func (s *State) ActiveNonSlashedBalancesByRoot(ctx context.Context, blockRoot [3
 }
 
 // Spec: get_fork_choice_indices
-func (s *State) VoterBalancesByRoot(ctx context.Context, blockRoot [32]byte, justified, current primitives.Epoch) ([]uint64, uint64, error) {
+func (s *State) VoterBalancesByRoot(ctx context.Context, blockRoot [32]byte, justified primitives.Epoch) ([]uint64, uint64, error) {
 	st, err := s.StateByRootNoCopy(ctx, blockRoot)
 	if err != nil {
 		return nil, 0, err
@@ -136,45 +135,27 @@ func (s *State) VoterBalancesByRoot(ctx context.Context, blockRoot [32]byte, jus
 	if err != nil {
 		return nil, 0, err
 	}
-	// The justified block can be from an earlier epoch, and only the checkpoint state holds the next epoch's set.
+	// The justified block can be from an earlier epoch, whose state does not hold the checkpoint epoch's core.
 	if st.Slot() < start {
 		st, err = ReplayProcessSlots(ctx, st.Copy(), start)
 		if err != nil {
 			return nil, 0, err
 		}
 	}
-	epoch := coretime.CurrentEpoch(st)
-	set, err := st.AttestingSet(epoch)
+	set, err := st.AttestingSet(coretime.CurrentEpoch(st))
 	if err != nil {
 		return nil, 0, err
-	}
-	next, err := st.AttestingSet(epoch + 1)
-	if err != nil {
-		return nil, 0, err
-	}
-	nextIndices := slices.Concat(next.Core, next.Orbit)
-	voters := set.Core
-	if epoch+1 >= current {
-		voters = slices.Concat(set.Core, set.Orbit, nextIndices)
 	}
 	balances := make([]uint64, st.NumValidators())
-	for _, idx := range voters {
+	// Spec: calculate_committee_fraction
+	var total uint64
+	for _, idx := range set.Core {
 		val, err := st.ValidatorAtIndexReadOnly(idx)
 		if err != nil {
 			return nil, 0, err
 		}
 		if !val.Slashed() {
 			balances[idx] = val.EffectiveBalance()
-		}
-	}
-	// Spec: calculate_committee_fraction, a share of the next epoch's attesting set.
-	var total uint64
-	for _, idx := range nextIndices {
-		val, err := st.ValidatorAtIndexReadOnly(idx)
-		if err != nil {
-			return nil, 0, err
-		}
-		if !val.Slashed() {
 			total += val.EffectiveBalance()
 		}
 	}

@@ -14,18 +14,30 @@ option java_package = "org.ethereum.engine.v1";
 option php_namespace = "Ethereum\\Engine\\v1";
 
 message ValidatorPreregistrationRequest {
-  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
   bytes withdrawal_credentials = 2 [ (ethereum.eth.ext.ssz_size) = "32" ];
-  bytes vrf_root = 3 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes vrf_root = 3 [ (ethereum.eth.ext.ssz_size) = "40" ];
 }
 
 message BuilderPreregistrationRequest {
-  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
   bytes withdrawal_credentials = 2 [ (ethereum.eth.ext.ssz_size) = "32" ];
 }
 
 message VoluntaryExitRequest {
-  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
+}
+
+message ValidatorPQRegistrationRequest {
+  bytes source_address = 1 [ (ethereum.eth.ext.ssz_size) = "20" ];
+  bytes validator_pubkey = 2 [ (ethereum.eth.ext.ssz_size) = "48" ];
+  bytes pq_data = 3 [ (ethereum.eth.ext.ssz_size) = "80" ];
+}
+
+message BuilderPQRegistrationRequest {
+  bytes source_address = 1 [ (ethereum.eth.ext.ssz_size) = "20" ];
+  bytes builder_pubkey = 2 [ (ethereum.eth.ext.ssz_size) = "48" ];
+  bytes pq_data = 3 [ (ethereum.eth.ext.ssz_size) = "40" ];
 }
 
 message ExecutionRequestsPQ {
@@ -42,10 +54,14 @@ message ExecutionRequestsPQ {
   repeated BuilderExitRequest builder_exits = 5
       [ (ethereum.eth.ext.ssz_max) =
             "max_builder_exit_requests_per_payload.size" ];
-  repeated ValidatorPreregistrationRequest validator_preregistrations = 6
+  repeated ValidatorPQRegistrationRequest validator_pq_registrations = 6
+      [ (ethereum.eth.ext.ssz_max) = "1024" ];
+  repeated BuilderPQRegistrationRequest builder_pq_registrations = 7
+      [ (ethereum.eth.ext.ssz_max) = "1024" ];
+  repeated ValidatorPreregistrationRequest validator_preregistrations = 8
       [ (ethereum.eth.ext.ssz_max) = "64" ];
-  repeated BuilderPreregistrationRequest builder_preregistrations = 7
+  repeated BuilderPreregistrationRequest builder_preregistrations = 9
       [ (ethereum.eth.ext.ssz_max) = "4" ];
-  repeated VoluntaryExitRequest voluntary_exits = 8
+  repeated VoluntaryExitRequest voluntary_exits = 10
       [ (ethereum.eth.ext.ssz_max) = "16" ];
 }

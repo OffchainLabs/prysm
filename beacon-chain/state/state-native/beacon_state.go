@@ -84,7 +84,6 @@ type BeaconState struct {
 	ptcWindow                    []*ethpb.PTCs
 	validatorPreregistrations    []*ethpb.ValidatorPreregistration
 	builderPreregistrations      []*ethpb.BuilderPreregistration
-	aggregationCommitteeWindow   []*ethpb.AggregationCommittees
 	attestingSets                []*ethpb.AttestingSet
 	coreEntryBalance             primitives.Gwei
 

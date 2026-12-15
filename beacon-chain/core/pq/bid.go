@@ -1,8 +1,11 @@
 package pq
 
-import "github.com/pkg/errors"
+import (
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
+	"github.com/pkg/errors"
+)
 
-const XMSSSignatureLength = 2404
+const XMSSSignatureLength = fieldparams.XMSSSignatureLength
 
 // Spec: process_execution_payload_bid, signed_bid.signature == XMSSSignature()
 func VerifySelfBuildBidSignature(sig []byte) error {

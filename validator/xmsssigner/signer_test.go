@@ -2,6 +2,7 @@ package xmsssigner
 
 import (
 	"encoding/binary"
+	"math"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -12,12 +13,13 @@ import (
 // fakeKey is a private key recording the leaves it signs at, without computing real signatures.
 type fakeKey struct {
 	pubkey [signingprotection.PubkeyLength]byte
+	last   uint32
 	leaves []uint32
 }
 
 // newFakeKey returns a fake key whose public key starts with `b`.
 func newFakeKey(_ *testing.T, b byte) *fakeKey {
-	return &fakeKey{pubkey: [signingprotection.PubkeyLength]byte{b}}
+	return &fakeKey{pubkey: [signingprotection.PubkeyLength]byte{b}, last: math.MaxUint32}
 }
 
 // PublicKey returns the public key of the fake key.
@@ -25,8 +27,12 @@ func (k *fakeKey) PublicKey() ([signingprotection.PubkeyLength]byte, error) {
 	return k.pubkey, nil
 }
 
+func (k *fakeKey) LeafIndices() (uint32, uint32, error) {
+	return 0, k.last, nil
+}
+
 // Sign records `leafIndex` and returns an empty signature.
-func (k *fakeKey) Sign(_ [32]byte, leafIndex uint32) (leanpq.XmssSignature, error) {
+func (k *fakeKey) Sign(_ [40]byte, leafIndex uint32) (leanpq.XmssSignature, error) {
 	k.leaves = append(k.leaves, leafIndex)
 	return leanpq.XmssSignature{}, nil
 }
@@ -120,13 +126,13 @@ func TestPublicKeys(t *testing.T) {
 }
 
 func TestSignAttestation(t *testing.T) {
-	t.Run("signs at the leaf of the target epoch", func(t *testing.T) {
+	t.Run("signs at the next leaf", func(t *testing.T) {
 		key := newFakeKey(t, 1)
 		signer, store := newSigner(t, key)
 
 		_, err := signer.SignAttestation(key.pubkeyArray(), 1200, 1201, [32]byte{})
 		require.NoError(t, err)
-		require.DeepEqual(t, []uint32{1<<15 + 1201}, key.leaves)
+		require.DeepEqual(t, []uint32{1}, key.leaves)
 
 		protection, err := store.SigningProtection(key.pubkeyArray())
 		require.NoError(t, err)
@@ -156,31 +162,16 @@ func TestSignAttestation(t *testing.T) {
 		require.NoError(t, err)
 		require.DeepEqual(t, &signingprotection.ValidatorSigningProtection{}, protection)
 	})
-
-	t.Run("target epoch beyond the attestation leaves records nothing", func(t *testing.T) {
-		key := newFakeKey(t, 1)
-		signer, store := newSigner(t, key)
-
-		_, err := signer.SignAttestation(key.pubkeyArray(), 0, 1<<29, [32]byte{})
-		require.ErrorContains(t, "attestation leaf index", err)
-		require.Equal(t, 0, len(key.leaves))
-
-		protection, err := store.SigningProtection(key.pubkeyArray())
-		require.NoError(t, err)
-		require.DeepEqual(t, &signingprotection.ValidatorSigningProtection{}, protection)
-	})
 }
 
 func TestSignSlotMessage(t *testing.T) {
-	const first = 1<<15 + 1<<29 + 1<<30
-
-	t.Run("signs at the leaf of the slot and message type", func(t *testing.T) {
+	t.Run("signs at the next leaf", func(t *testing.T) {
 		key := newFakeKey(t, 1)
 		signer, store := newSigner(t, key)
 
 		_, err := signer.SignSlotMessage(key.pubkeyArray(), signingprotection.AggregateAndProof, 38450, [32]byte{})
 		require.NoError(t, err)
-		require.DeepEqual(t, []uint32{first + 38450*8 + 1}, key.leaves)
+		require.DeepEqual(t, []uint32{1}, key.leaves)
 
 		protection, err := store.SigningProtection(key.pubkeyArray())
 		require.NoError(t, err)
@@ -216,18 +207,18 @@ func TestSignSlotMessage(t *testing.T) {
 		signer, _ := newSigner(t, key)
 
 		_, err := signer.SignSlotMessage(key.pubkeyArray(), signingprotection.SlotMessage(8), 10, [32]byte{})
-		require.ErrorContains(t, "slot leaf index", err)
+		require.ErrorContains(t, "slot watermark", err)
 		require.Equal(t, 0, len(key.leaves))
 	})
 }
 
-func TestSignReserved(t *testing.T) {
-	t.Run("signs at the next reserved leaves", func(t *testing.T) {
+func TestSign(t *testing.T) {
+	t.Run("signs at the next leaves", func(t *testing.T) {
 		key := newFakeKey(t, 1)
 		signer, store := newSigner(t, key)
 
 		for range 3 {
-			_, err := signer.SignReserved(key.pubkeyArray(), [32]byte{})
+			_, err := signer.Sign(key.pubkeyArray(), [32]byte{})
 			require.NoError(t, err)
 		}
 
@@ -235,35 +226,36 @@ func TestSignReserved(t *testing.T) {
 
 		protection, err := store.SigningProtection(key.pubkeyArray())
 		require.NoError(t, err)
-		require.Equal(t, uint64(3), protection.LastSignedReservedLeaf)
+		require.Equal(t, uint64(3), protection.LastSignedLeaf)
 	})
 
 	t.Run("unknown public key allocates nothing", func(t *testing.T) {
 		signer, store := newSigner(t)
 		pubkey := [signingprotection.PubkeyLength]byte{1}
 
-		_, err := signer.SignReserved(pubkey, [32]byte{})
+		_, err := signer.Sign(pubkey, [32]byte{})
 		require.ErrorIs(t, err, ErrUnknownPublicKey)
 
 		protection, err := store.SigningProtection(pubkey)
 		require.NoError(t, err)
-		require.Equal(t, uint64(0), protection.LastSignedReservedLeaf)
+		require.Equal(t, uint64(0), protection.LastSignedLeaf)
 	})
 
-	t.Run("all reserved leaves used", func(t *testing.T) {
+	t.Run("all leaves used", func(t *testing.T) {
 		key := newFakeKey(t, 1)
+		key.last = 3
 		signer, store := newSigner(t, key)
 
-		require.NoError(t, store.Merge(key.pubkeyArray(), &signingprotection.ValidatorSigningProtection{LastSignedReservedLeaf: 1<<15 - 1}))
+		require.NoError(t, store.Merge(key.pubkeyArray(), &signingprotection.ValidatorSigningProtection{LastSignedLeaf: 3}))
 
-		_, err := signer.SignReserved(key.pubkeyArray(), [32]byte{})
+		_, err := signer.Sign(key.pubkeyArray(), [32]byte{})
 		require.ErrorIs(t, err, signingprotection.ErrSigningRefused)
 		require.Equal(t, 0, len(key.leaves))
 	})
 }
 
 func TestRealKey(t *testing.T) {
-	key, err := leanpq.XmssSecretKeyFromSeed([32]byte{0x01})
+	key, err := leanpq.XmssSecretKeyFromSeedPruned([32]byte{0x01}, 1, 1)
 	require.NoError(t, err)
 	defer key.Close()
 
@@ -276,8 +268,6 @@ func TestRealKey(t *testing.T) {
 	signature, err := signer.SignSlotMessage(pubkey, signingprotection.Block, 38450, signingRoot)
 	require.NoError(t, err)
 
-	leafIndex, err := SlotLeafIndex(38450, signingprotection.Block)
-	require.NoError(t, err)
-	require.Equal(t, leafIndex, binary.LittleEndian.Uint32(signature[:4]))
-	require.NoError(t, leanpq.XmssVerify(pubkey, signingRoot, signature))
+	require.Equal(t, uint32(1), binary.LittleEndian.Uint32(signature[:4]))
+	require.NoError(t, leanpq.XmssVerify(pubkey, paddedSigningRoot(signingRoot), signature))
 }

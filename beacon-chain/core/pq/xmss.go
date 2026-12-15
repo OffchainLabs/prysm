@@ -15,25 +15,26 @@ import (
 	leanpq "leanvm.org/go"
 )
 
-const xmssPubkeyLength = 32
-
 var ErrInvalidXMSSSignature = errors.New("invalid XMSS signature")
 
-// The state keeps keys as 48 bytes in memory, 16 zero bytes then the XMSS key.
+// The state keeps keys as 48 bytes in memory, 8 zero bytes then the XMSS key.
 func VerifyXMSS(pubkey []byte, message [32]byte, sig []byte) error {
 	if len(pubkey) == fieldparams.BLSPubkeyLength {
-		pubkey = pubkey[fieldparams.BLSPubkeyLength-xmssPubkeyLength:]
+		pubkey = pubkey[fieldparams.BLSPubkeyLength-fieldparams.XMSSPubkeyLength:]
 	}
 
-	if len(pubkey) != xmssPubkeyLength {
-		return fmt.Errorf("%w: public key of %d bytes, want %d", ErrInvalidXMSSSignature, len(pubkey), xmssPubkeyLength)
+	if len(pubkey) != fieldparams.XMSSPubkeyLength {
+		return fmt.Errorf("%w: public key of %d bytes, want %d", ErrInvalidXMSSSignature, len(pubkey), fieldparams.XMSSPubkeyLength)
 	}
 
 	if len(sig) != len(leanpq.XmssSignature{}) {
 		return fmt.Errorf("%w: signature of %d bytes, want %d", ErrInvalidXMSSSignature, len(sig), len(leanpq.XmssSignature{}))
 	}
 
-	if err := leanpq.XmssVerify([32]byte(pubkey), message, leanpq.XmssSignature(sig)); err != nil {
+	// Spec: compute_signing_root, leanXMSS signs the root padded with eight zero bytes.
+	var padded [40]byte
+	copy(padded[:], message[:])
+	if err := leanpq.XmssVerify([fieldparams.XMSSPubkeyLength]byte(pubkey), padded, leanpq.XmssSignature(sig)); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidXMSSSignature, err)
 	}
 

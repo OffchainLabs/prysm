@@ -1,7 +1,10 @@
 package eth
 
 import (
+	"slices"
+
 	"github.com/OffchainLabs/go-bitfield"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
@@ -47,7 +50,7 @@ func (p *ValidatorPreregistration) Copy() *ValidatorPreregistration {
 		Pubkey:                bytesutil.SafeCopyBytes(p.Pubkey),
 		WithdrawalCredentials: bytesutil.SafeCopyBytes(p.WithdrawalCredentials),
 		VrfRoot:               bytesutil.SafeCopyBytes(p.VrfRoot),
-		ExpirySlot:            p.ExpirySlot,
+		ExpiryEpoch:           p.ExpiryEpoch,
 	}
 }
 
@@ -58,7 +61,7 @@ func (p *BuilderPreregistration) Copy() *BuilderPreregistration {
 	return &BuilderPreregistration{
 		Pubkey:                bytesutil.SafeCopyBytes(p.Pubkey),
 		WithdrawalCredentials: bytesutil.SafeCopyBytes(p.WithdrawalCredentials),
-		ExpirySlot:            p.ExpirySlot,
+		ExpiryEpoch:           p.ExpiryEpoch,
 	}
 }
 
@@ -89,7 +92,7 @@ func (a *AttestationPQ) Copy() *AttestationPQ {
 	return &AttestationPQ{
 		AggregationBits: bytesutil.SafeCopyBytes(a.AggregationBits),
 		Data:            a.Data.Copy(),
-		Signature:       bytesutil.SafeCopyBytes(a.Signature),
+		Signatures:      bytesutil.SafeCopy2dBytes(a.Signatures),
 		CommitteeBits:   bytesutil.SafeCopyBytes(a.CommitteeBits),
 	}
 }
@@ -102,8 +105,30 @@ func (a *AttestationPQ) CommitteeBitsVal() bitfield.Bitfield {
 	return a.CommitteeBits
 }
 
+func (a *AttestationPQ) GetSignature() []byte {
+	if a == nil {
+		return nil
+	}
+	return slices.Concat(a.Signatures...)
+}
+
 func (a *AttestationPQ) SetSignature(sig []byte) {
-	a.Signature = sig
+	a.Signatures = splitXMSSSignatures(sig)
+}
+
+func (a *IndexedAttestationPQ) GetSignature() []byte {
+	if a == nil {
+		return nil
+	}
+	return slices.Concat(a.Signatures...)
+}
+
+func splitXMSSSignatures(sig []byte) [][]byte {
+	sigs := make([][]byte, 0, len(sig)/fieldparams.XMSSSignatureLength)
+	for c := range slices.Chunk(sig, fieldparams.XMSSSignatureLength) {
+		sigs = append(sigs, c)
+	}
+	return sigs
 }
 
 func (a *AttestationPQ) GetCommitteeIndex() primitives.CommitteeIndex {
@@ -188,7 +213,7 @@ func (a *IndexedAttestationPQ) Copy() *IndexedAttestationPQ {
 	return &IndexedAttestationPQ{
 		AttestingIndices: indices,
 		Data:             a.Data.Copy(),
-		Signature:        bytesutil.SafeCopyBytes(a.Signature),
+		Signatures:       bytesutil.SafeCopy2dBytes(a.Signatures),
 	}
 }
 
@@ -265,9 +290,25 @@ func CopyExecutionRequestsPQ(e *enginev1.ExecutionRequestsPQ) *enginev1.Executio
 		Consolidations:            gloas.Consolidations,
 		BuilderDeposits:           gloas.BuilderDeposits,
 		BuilderExits:              gloas.BuilderExits,
+		ValidatorPqRegistrations:  make([]*enginev1.ValidatorPQRegistrationRequest, len(e.ValidatorPqRegistrations)),
+		BuilderPqRegistrations:    make([]*enginev1.BuilderPQRegistrationRequest, len(e.BuilderPqRegistrations)),
 		ValidatorPreregistrations: make([]*enginev1.ValidatorPreregistrationRequest, len(e.ValidatorPreregistrations)),
 		BuilderPreregistrations:   make([]*enginev1.BuilderPreregistrationRequest, len(e.BuilderPreregistrations)),
 		VoluntaryExits:            make([]*enginev1.VoluntaryExitRequest, len(e.VoluntaryExits)),
+	}
+	for i, r := range e.ValidatorPqRegistrations {
+		out.ValidatorPqRegistrations[i] = &enginev1.ValidatorPQRegistrationRequest{
+			SourceAddress:   bytesutil.SafeCopyBytes(r.SourceAddress),
+			ValidatorPubkey: bytesutil.SafeCopyBytes(r.ValidatorPubkey),
+			PqData:          bytesutil.SafeCopyBytes(r.PqData),
+		}
+	}
+	for i, r := range e.BuilderPqRegistrations {
+		out.BuilderPqRegistrations[i] = &enginev1.BuilderPQRegistrationRequest{
+			SourceAddress: bytesutil.SafeCopyBytes(r.SourceAddress),
+			BuilderPubkey: bytesutil.SafeCopyBytes(r.BuilderPubkey),
+			PqData:        bytesutil.SafeCopyBytes(r.PqData),
+		}
 	}
 	for i, r := range e.ValidatorPreregistrations {
 		out.ValidatorPreregistrations[i] = &enginev1.ValidatorPreregistrationRequest{
@@ -317,12 +358,10 @@ func copyBeaconBlockBodyPQ(body *BeaconBlockBodyPQ) *BeaconBlockBodyPQ {
 	}
 	return &BeaconBlockBodyPQ{
 		RandaoReveal:              bytesutil.SafeCopyBytes(body.RandaoReveal),
-		Eth1Data:                  body.Eth1Data.Copy(),
 		Graffiti:                  bytesutil.SafeCopyBytes(body.Graffiti),
 		ProposerSlashings:         CopySlice(body.ProposerSlashings),
 		AttesterSlashings:         CopySlice(body.AttesterSlashings),
 		Attestations:              CopySlice(body.Attestations),
-		Deposits:                  CopySlice(body.Deposits),
 		SignedExecutionPayloadBid: body.SignedExecutionPayloadBid.Copy(),
 		ParentExecutionRequests:   CopyExecutionRequestsPQ(body.ParentExecutionRequests),
 	}

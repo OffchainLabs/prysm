@@ -42,12 +42,5 @@ func (f *ForkChoice) NewSlot(ctx context.Context, slot primitives.Slot) error {
 	if err := f.updateUnrealizedCheckpoints(ctx); err != nil {
 		return errors.Wrap(err, "could not update unrealized checkpoints")
 	}
-	if err := f.store.prune(ctx); err != nil {
-		return err
-	}
-	// The voter set moves with the clock even when the justified checkpoint does not.
-	if f.countsVotersOnly() {
-		return f.updateVoterBalances(ctx, f.store.justifiedCheckpoint.Root)
-	}
-	return nil
+	return f.store.prune(ctx)
 }

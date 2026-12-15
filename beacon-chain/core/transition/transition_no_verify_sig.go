@@ -392,6 +392,11 @@ func ProcessOperationsNoVerifyAttsSigs(
 		if err != nil {
 			return nil, fmt.Errorf("gloas operations: %w", err)
 		}
+		if blockVersion == version.PQ {
+			if err := pq.CheckOrbitAttestationSignatures(ctx, state, beaconBlock.Body().Attestations()); err != nil {
+				return nil, errors.Wrap(err, "could not check orbit attestation signatures")
+			}
+		}
 
 		return state, nil
 	}
@@ -535,10 +540,12 @@ func ProcessBlockForStateRoot(
 		}
 	}
 
-	state, err = b.ProcessEth1DataInBlock(ctx, state, signed.Block().Body().Eth1Data())
-	if err != nil {
-		tracing.AnnotateError(span, err)
-		return nil, errors.Wrap(ErrProcessEth1DataFailed, err.Error())
+	if blk.Version() != version.PQ {
+		state, err = b.ProcessEth1DataInBlock(ctx, state, signed.Block().Body().Eth1Data())
+		if err != nil {
+			tracing.AnnotateError(span, err)
+			return nil, errors.Wrap(ErrProcessEth1DataFailed, err.Error())
+		}
 	}
 
 	state, err = ProcessOperationsNoVerifyAttsSigs(ctx, state, signed.Block(), parentSlot)

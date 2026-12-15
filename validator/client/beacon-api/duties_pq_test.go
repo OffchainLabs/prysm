@@ -41,7 +41,7 @@ func (p testDutiesProvider) Committees(context.Context, primitives.Epoch) ([]*st
 }
 
 func TestPQDutiesProvider(t *testing.T) {
-	registry, blsKey := testPQRegistry(t, nil)
+	registry, blsKey := testPQRegistry(t)
 	xmssKey, ok := registry.XMSSPubkey(blsKey)
 	require.Equal(t, true, ok)
 

@@ -3,27 +3,32 @@ package electra
 import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
 
 // Spec: compute_deposit_vrf_root
-func depositVRFRootPQ(deposit *ethpb.PendingDeposit) [32]byte {
+func depositVRFRootPQ(deposit *ethpb.PendingDeposit) [fieldparams.VRFNodeLength]byte {
 	if helpers.IsLegacyPubkey(deposit.PublicKey) {
 		return helpers.LegacyVRFRoot(deposit.PublicKey)
 	}
-	return bytesutil.ToBytes32(deposit.Signature)
+	var root [fieldparams.VRFNodeLength]byte
+	copy(root[:], deposit.Signature)
+	return root
 }
 
 // Spec: apply_pending_deposit
 func applyPendingDepositPQ(st state.BeaconState, deposit *ethpb.PendingDeposit) error {
-	pubkey := helpers.DepositPubkeyPQ(deposit.PublicKey)
+	pubkey := helpers.ValidatorDepositPubkeyPQ(deposit.PublicKey, deposit.WithdrawalCredentials)
 	if index, ok := st.ValidatorIndexByPubkey(pubkey); ok {
 		return helpers.IncreaseBalance(st, index, deposit.Amount)
+	}
+	if len(deposit.WithdrawalCredentials) > 0 && deposit.WithdrawalCredentials[0] == params.BeaconConfig().BLSWithdrawalPrefixByte {
+		return nil
 	}
 	val, err := GetValidatorFromDeposit(pubkey[:], deposit.WithdrawalCredentials, deposit.Amount)
 	if err != nil {
@@ -77,7 +82,7 @@ func processPendingDepositsPQ(st state.BeaconState, activeBalance primitives.Gwe
 			break
 		}
 		var isExited, isWithdrawn bool
-		if index, found := st.ValidatorIndexByPubkey(helpers.DepositPubkeyPQ(deposit.PublicKey)); found {
+		if index, found := st.ValidatorIndexByPubkey(helpers.ValidatorDepositPubkeyPQ(deposit.PublicKey, deposit.WithdrawalCredentials)); found {
 			val, err := st.ValidatorAtIndexReadOnly(index)
 			if err != nil {
 				return errors.Wrap(err, "could not get validator")
@@ -86,7 +91,7 @@ func processPendingDepositsPQ(st state.BeaconState, activeBalance primitives.Gwe
 			isWithdrawn = val.WithdrawableEpoch() < nextEpoch
 		}
 		switch {
-		case isWithdrawn || helpers.IsLegacyPubkey(deposit.PublicKey):
+		case isWithdrawn:
 			if err := applyPendingDepositPQ(st, deposit); err != nil {
 				return errors.Wrap(err, "could not apply pending deposit")
 			}

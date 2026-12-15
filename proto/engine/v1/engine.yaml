@@ -38,17 +38,20 @@ types:
       BuilderDeposits: {type: "ProgressiveList"}
       BuilderExits: {type: "ProgressiveList"}
   - name: "ExecutionRequestsPQ"
-    progressive:
-      inactive_indices: [5, 6]
+    progressive: {}
     fields:
       Deposits: {type: "ProgressiveList"}
       Withdrawals: {type: "ProgressiveList"}
       Consolidations: {type: "ProgressiveList"}
       BuilderDeposits: {type: "ProgressiveList"}
       BuilderExits: {type: "ProgressiveList"}
+      ValidatorPqRegistrations: {type: "ProgressiveList"}
+      BuilderPqRegistrations: {type: "ProgressiveList"}
       ValidatorPreregistrations: {type: "ProgressiveList"}
       BuilderPreregistrations: {type: "ProgressiveList"}
       VoluntaryExits: {type: "ProgressiveList"}
+  - name: "ValidatorPQRegistrationRequest"
+  - name: "BuilderPQRegistrationRequest"
   - name: "ValidatorPreregistrationRequest"
   - name: "BuilderPreregistrationRequest"
   - name: "VoluntaryExitRequest"

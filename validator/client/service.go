@@ -56,8 +56,7 @@ type ValidatorService struct {
 	distributed             bool
 	disableDutiesPolling    bool
 	stateless               bool
-	vrfStateURL             string
-	xmssCacheURL            string
+	pqKeys                  pqKeysConfig
 	closeClientFunc         func() // validator client stop function is used here
 }
 
@@ -88,8 +87,13 @@ type Config struct {
 	Distributed             bool
 	DisableDutiesPolling    bool
 	Stateless               bool
-	VRFStateURL             string // Location of the VRF state of the PQ fork: an HTTP(S) URL, a file URI or a path.
-	XMSSCacheURL            string // Location of the published XMSS tree cache of the PQ fork: an HTTP(S) URL, a file URI or a path.
+	InitSigningProtection   bool
+	PQMnemonicFile          string
+	PQAccounts              string
+	XMSSKeysDir             string
+	XMSSSecretsDir          string
+	XMSSLeaves              string
+	VRFSlots                string
 	CloseClientFunc         func()
 }
 
@@ -114,8 +118,7 @@ func NewValidatorService(ctx context.Context, cfg *Config) (*ValidatorService, e
 		distributed:             cfg.Distributed,
 		disableDutiesPolling:    cfg.DisableDutiesPolling,
 		stateless:               cfg.Stateless,
-		vrfStateURL:             cfg.VRFStateURL,
-		xmssCacheURL:            cfg.XMSSCacheURL,
+		pqKeys:                  pqKeysConfig{mnemonicFile: cfg.PQMnemonicFile, accounts: cfg.PQAccounts, keysDir: cfg.XMSSKeysDir, secretsDir: cfg.XMSSSecretsDir, initSigningProtection: cfg.InitSigningProtection, xmssLeaves: cfg.XMSSLeaves, vrfSlots: cfg.VRFSlots},
 		closeClientFunc:         cfg.CloseClientFunc,
 		maxHealthChecks:         cfg.MaxHealthChecks,
 		dutyAwareShutdown:       newDutyAwareShutdownTracker(),
@@ -193,7 +196,7 @@ func (v *ValidatorService) Start() {
 	}
 
 	chainClient := NewChainClient(v.conn)
-	pqKeys, err := newPQKeys(v.ctx, v.vrfStateURL, v.xmssCacheURL, v.db.DatabasePath(), chainClient)
+	pqKeys, err := newPQKeys(v.pqKeys, v.db.DatabasePath())
 	if err != nil {
 		log.WithError(err).Error("Could not start the validator client")
 		return
@@ -227,6 +230,7 @@ func (v *ValidatorService) Start() {
 		db:                           v.db,
 		km:                           nil,
 		pqKeys:                       pqKeys,
+		pqInitSigningProtection:      v.pqKeys.initSigningProtection,
 		web3SignerConfig:             v.web3SignerConfig,
 		proposerSettings:             v.proposerSettings,
 		signedValidatorRegistrations: make(map[[fieldparams.BLSPubkeyLength]byte]*ethpb.SignedValidatorRegistrationV1),

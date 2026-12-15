@@ -92,7 +92,6 @@ func VerifyAttestationNoVerifySignature(
 	maxCommittees := params.BeaconConfig().MaxCommitteesPerSlot
 	if beaconState.Version() == version.PQ {
 		minInclusionDelay = params.BeaconConfig().MinAttestationInclusionDelayPQ
-		maxCommittees = params.BeaconConfig().MaxCommitteesPerSlotPQ
 	}
 	if s+minInclusionDelay > beaconState.Slot() {
 		return fmt.Errorf(
@@ -118,7 +117,7 @@ func VerifyAttestationNoVerifySignature(
 	if err != nil {
 		return err
 	}
-	committeeCount := helpers.SlotCommitteeCountAtEpoch(activeValidatorCount, att.GetData().Target.Epoch)
+	committeeCount := helpers.SlotCommitteeCount(activeValidatorCount)
 
 	var indexedAtt ethpb.IndexedAtt
 
@@ -267,7 +266,7 @@ func VerifyIndexedAttestation(ctx context.Context, beaconState state.ReadOnlyBea
 	defer span.End()
 
 	if pqAtt, ok := indexedAtt.(*ethpb.IndexedAttestationPQ); ok {
-		if err := attestation.IsValidAttestationIndices(ctx, indexedAtt, params.BeaconConfig().MaxValidatorsPerCommittee, params.BeaconConfig().MaxCommitteesPerSlotPQ); err != nil {
+		if err := attestation.IsValidAttestationIndices(ctx, indexedAtt, params.BeaconConfig().MaxValidatorsPerCommittee, params.BeaconConfig().MaxCommitteesPerSlot); err != nil {
 			return err
 		}
 		return pq.VerifyIndexedAttestationSignature(beaconState, pqAtt)

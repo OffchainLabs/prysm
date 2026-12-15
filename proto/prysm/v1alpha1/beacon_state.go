@@ -284,8 +284,6 @@ func (st *BeaconStatePQ) Copy() *BeaconStatePQ {
 	cp.BlockRoots = bytesutil.SafeCopy2dBytes(st.BlockRoots)
 	cp.StateRoots = bytesutil.SafeCopy2dBytes(st.StateRoots)
 	cp.HistoricalRoots = bytesutil.SafeCopy2dBytes(st.HistoricalRoots)
-	cp.Eth1Data = st.Eth1Data.Copy()
-	cp.Eth1DataVotes = CopySlice(st.Eth1DataVotes)
 	cp.Validators = CopySlice(st.Validators)
 	cp.Balances = slices.Clone(st.Balances)
 	cp.RandaoMixes = bytesutil.SafeCopy2dBytes(st.RandaoMixes)
@@ -312,7 +310,6 @@ func (st *BeaconStatePQ) Copy() *BeaconStatePQ {
 	cp.PtcWindow = CopyPTCWindow(st.PtcWindow)
 	cp.ValidatorPreregistrations = CopySlice(st.ValidatorPreregistrations)
 	cp.BuilderPreregistrations = CopySlice(st.BuilderPreregistrations)
-	cp.AggregationCommitteeWindow = CopyAggregationCommitteeWindow(st.AggregationCommitteeWindow)
 	cp.AttestingSets = CopyAttestingSets(st.AttestingSets)
 	return &cp
 }

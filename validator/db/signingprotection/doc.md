@@ -3,38 +3,26 @@
 This package is the signing protection database of the leanXMSS validator client.
 It replaces the EIP-3076 slashing protection database after the PQ fork.
 
-It refuses to sign two kinds of messages:
+It does two things:
 
-- **A message at an already used leaf.** leanXMSS is stateful: signing two
-  different messages at the same leaf exposes the leaf and lets anyone forge
-  signatures at it. This also prevents two slashing offenses: double proposals
-  (two different blocks for the same slot, signed at the same leaf) and double
-  votes (two different attestations for the same target epoch, signed at the
-  same leaf).
-- **A surround vote.** An attestation that surrounds, or is surrounded by, a
-  previously signed attestation is slashable. The two attestations have
-  different target epochs, so they are signed at different leaves, and leaf
-  protection alone does not prevent it.
+- **It hands out each leaf once.** leanXMSS is stateful: signing two different
+  messages at the same leaf exposes the leaf and lets anyone forge signatures
+  at it. Every signature takes the next unused leaf of its key, recorded here
+  before the signature exists.
+- **It refuses slashable messages.** A second block for a slot, a second
+  attestation for a target epoch, and a surround vote would each be signed at
+  a new leaf, so the leaf counter alone does not prevent them.
 
 ## Leaves
 
-The PQ specification assigns a leaf to every message a validator signs:
+The PQ specification lets the validator client pick the leaf of each message
+(`get_next_xmss_leaf_index`). This database keeps one counter per key. Leaf 0
+is never handed out: it signs the proof of possession of the key's
+registration. A key pruned to the leaves `first:last` starts at `first`, or at
+1 if `first` is 0, and refuses to sign once `last` is used.
 
-| Leaf                                | Message                                 | Order                      |
-| ----------------------------------- | --------------------------------------- | -------------------------- |
-| `0`                                 | `ValidatorPreregistration`              | fixed by convention        |
-| `[1, 2^15)`                         | `VoluntaryExit`                         | allocated by this database |
-| `2^15 + target_epoch`               | `AttestationData`                       | target epoch               |
-| `2^15 + 2^29 + 2^30 + slot * 8 + 0` | `BeaconBlock`                           | slot                       |
-| `2^15 + 2^29 + 2^30 + slot * 8 + 1` | `AggregateAndProof`                     | slot                       |
-| `2^15 + 2^29 + 2^30 + slot * 8 + 2` | `PayloadAttestationData`                | slot                       |
-| `2^15 + 2^29 + 2^30 + slot * 8 + 3` | `ProposerPreferences`                   | proposal slot              |
-| `2^15 + 2^29 + 2^30 + slot * 8 + 4` | `ExecutionPayloadEnvelope` (self-build) | slot of its beacon block   |
-
-Offsets `0` to `4` are the spec's `LEAF_OFFSET_BEACON_PROPOSER`,
-`LEAF_OFFSET_AGGREGATE_AND_PROOF`, `LEAF_OFFSET_PTC_ATTESTER`,
-`LEAF_OFFSET_PROPOSER_PREFERENCES` and `LEAF_OFFSET_EXECUTION_PAYLOAD_ENVELOPE`.
-Offsets `5` to `7` are unused.
+The counter must move with the key. A key imported without its signing
+protection file starts again at its first leaf and reuses leaves.
 
 ## File format
 
@@ -46,20 +34,20 @@ Each XMSS public key has its own YAML file:
 
 ```yaml
 genesisValidatorsRoot: 0x4b363db94e286120d76eb905340fdd4e54bfe9f06bf33ff6cf5ad27f511bfe95 # chain of the file
-lastSignedReservedLeaf: 1 # reserved leaves
+lastSignedLeaf: 5120 # last leaf handed out
 lastSignedAttestationSourceEpoch: 1200 # surround protection
-lastSignedAttestationTargetEpoch: 1201 # surround protection + attestation leaves
-lastSignedBlockSlot: 38450 # LEAF_OFFSET_BEACON_PROPOSER
-lastSignedAggregateAndProofSlot: 38449 # LEAF_OFFSET_AGGREGATE_AND_PROOF
-lastSignedPayloadAttestationSlot: 38449 # LEAF_OFFSET_PTC_ATTESTER
-lastSignedProposerPreferencesSlot: 38470 # LEAF_OFFSET_PROPOSER_PREFERENCES
-lastSignedExecutionPayloadEnvelopeSlot: 38450 # LEAF_OFFSET_EXECUTION_PAYLOAD_ENVELOPE
+lastSignedAttestationTargetEpoch: 1201 # surround protection, double votes
+lastSignedBlockSlot: 38450
+lastSignedAggregateAndProofSlot: 38449
+lastSignedPayloadAttestationSlot: 38449
+lastSignedProposerPreferencesSlot: 38470
+lastSignedExecutionPayloadEnvelopeSlot: 38450
 ```
 
 `genesisValidatorsRoot` is required. The store is created for one chain, and
 refuses to read or write a file of another chain. Any other missing field means
 nothing was signed in that class yet. A key without a file has signed nothing,
-except reserved leaf 0.
+except at leaf 0.
 
 ## Rules
 
@@ -67,31 +55,17 @@ except reserved leaf 0.
 | ------------------------- | -------------------------------------------------------------------- | -------------- |
 | `CheckAndSaveAttestation` | source > target, source < recorded source, target <= recorded target | source, target |
 | `CheckAndSaveSlotMessage` | slot <= recorded slot of the same message type                       | slot           |
-| `NextReservedLeaf`        | all `2^15 - 1` usable reserved leaves are used                       | allocated leaf |
+| `NextLeaf`                | every leaf of the key is used                                        | allocated leaf |
 
 All refusals wrap `ErrSigningRefused` and leave the file unchanged.
 
 The attestation rule is the EIP-3076 minimal rule. The strictly increasing
-target epoch both prevents double votes and protects the attestation leaves;
-the non-decreasing source epoch prevents surround votes.
+target epoch prevents double votes, the non-decreasing source epoch prevents
+surround votes.
 
 Each slot-based message type has its own watermark. A shared one would not
 work: proposer preferences are signed ahead of time for a slot of the next
 epoch, and would then block the blocks and aggregates of the current epoch.
-
-### Reserved leaves
-
-Messages without a leaf of their own, such as voluntary exits, are signed at a
-reserved leaf. `NextReservedLeaf` allocates the next one, records it, and
-returns it; the caller must sign at exactly that leaf.
-
-Leaf 0 is never allocated: by convention, it is the leaf of the key's
-preregistration, which is signed before the validator exists, usually by
-another tool. Renewing an expired preregistration resubmits the same signed
-request, so it does not use a new leaf. This way, a key imported without its
-signing protection file can never reuse its preregistration leaf.
-
-Pre-signed voluntary exits each use a reserved leaf as well.
 
 ## Usage
 
@@ -102,7 +76,11 @@ check fails:
 if err := store.CheckAndSaveSlotMessage(pubkey, signingprotection.Block, slot); err != nil {
 	return err // Do not sign.
 }
-signature := key.Sign(leafIndex, signingRoot)
+leafIndex, err := store.NextLeaf(pubkey, firstLeaf, lastLeaf)
+if err != nil {
+	return err // Do not sign.
+}
+signature := key.Sign(signingRoot, leafIndex)
 ```
 
 Recording before signing means a crash between the two loses a duty, but never
@@ -112,8 +90,8 @@ that would be refused.
 ## Safety properties
 
 - **Atomic check and record.** Each public key has a mutex held across the
-  read, the check and the write, so two concurrent calls for the same leaf
-  cannot both succeed.
+  read, the check and the write, so two concurrent calls for the same key
+  cannot both succeed or get the same leaf.
 - **Durable writes.** A file is written to a temporary file, synced, renamed
   over the previous one, and its directory is synced. A crash leaves either the
   previous or the new content, never a partial one.

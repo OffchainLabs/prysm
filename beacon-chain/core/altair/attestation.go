@@ -205,6 +205,7 @@ func EpochParticipation(beaconState state.ReadOnlyBeaconState, indices []uint64,
 	sourceFlagIndex := cfg.TimelySourceFlagIndex
 	targetFlagIndex := cfg.TimelyTargetFlagIndex
 	headFlagIndex := cfg.TimelyHeadFlagIndex
+	sourceWeight, targetWeight, headWeight := helpers.FlagWeights(beaconState.Version())
 	proposerRewardNumerator := uint64(0)
 	for _, index := range indices {
 		if index >= uint64(len(epochParticipation)) {
@@ -224,7 +225,7 @@ func EpochParticipation(beaconState state.ReadOnlyBeaconState, indices []uint64,
 			if err != nil {
 				return 0, nil, err
 			}
-			proposerRewardNumerator += br * cfg.TimelySourceWeight
+			proposerRewardNumerator += br * sourceWeight
 		}
 		has, err = HasValidatorFlag(epochParticipation[index], targetFlagIndex)
 		if err != nil {
@@ -235,7 +236,7 @@ func EpochParticipation(beaconState state.ReadOnlyBeaconState, indices []uint64,
 			if err != nil {
 				return 0, nil, err
 			}
-			proposerRewardNumerator += br * cfg.TimelyTargetWeight
+			proposerRewardNumerator += br * targetWeight
 		}
 		has, err = HasValidatorFlag(epochParticipation[index], headFlagIndex)
 		if err != nil {
@@ -246,7 +247,7 @@ func EpochParticipation(beaconState state.ReadOnlyBeaconState, indices []uint64,
 			if err != nil {
 				return 0, nil, err
 			}
-			proposerRewardNumerator += br * cfg.TimelyHeadWeight
+			proposerRewardNumerator += br * headWeight
 		}
 	}
 

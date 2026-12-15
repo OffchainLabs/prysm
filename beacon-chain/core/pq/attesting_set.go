@@ -2,6 +2,8 @@ package pq
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/binary"
 	"slices"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -14,9 +16,10 @@ import (
 )
 
 type candidate struct {
-	index   primitives.ValidatorIndex
-	balance uint64
-	exiting bool
+	index    primitives.ValidatorIndex
+	balance  uint64
+	tiebreak uint64
+	exiting  bool
 }
 
 // Spec: get_attesting_candidates
@@ -47,105 +50,118 @@ func AttestingCandidates(st state.ReadOnlyBeaconState, epoch primitives.Epoch) (
 	return indices, nil
 }
 
-// Spec: get_core_entrants
-func sortEntrants(entrants []candidate) {
-	slices.SortFunc(entrants, func(a, b candidate) int {
-		return cmp.Or(cmp.Compare(b.balance, a.balance), cmp.Compare(a.index, b.index))
+// Spec: get_core_rank
+func rankCandidates(seed [32]byte, cs []candidate) {
+	var buf [40]byte
+	copy(buf[:32], seed[:])
+	for i := range cs {
+		binary.LittleEndian.PutUint64(buf[32:], uint64(cs[i].index))
+		h := sha256.Sum256(buf[:])
+		cs[i].tiebreak = binary.LittleEndian.Uint64(h[:8])
+	}
+	slices.SortFunc(cs, func(a, b candidate) int {
+		return cmp.Or(cmp.Compare(b.balance, a.balance), cmp.Compare(a.tiebreak, b.tiebreak), cmp.Compare(a.index, b.index))
 	})
 }
 
-// Spec: update_core
+// Candidates below the balance of the last core seat cannot rank in the top, so they are dropped before hashing.
+func topCandidates(seed [32]byte, cs []candidate) []candidate {
+	size := params.BeaconConfig().CoreSize
+	if uint64(len(cs)) > size {
+		balances := make([]uint64, len(cs))
+		for i, c := range cs {
+			balances[i] = c.balance
+		}
+		slices.Sort(balances)
+		cutoff := balances[uint64(len(balances))-size]
+		cs = slices.DeleteFunc(cs, func(c candidate) bool { return c.balance < cutoff })
+	}
+	rankCandidates(seed, cs)
+	return cs[:min(uint64(len(cs)), size)]
+}
+
+// Spec: compute_core_indices_and_update_churn
 func updateCore(st state.BeaconState, epoch primitives.Epoch, candidates []candidate) ([]primitives.ValidatorIndex, error) {
 	previous, err := st.AttestingSet(epoch - 1)
 	if err != nil {
 		return nil, err
 	}
-	byIndex := make(map[primitives.ValidatorIndex]candidate, len(previous.Core))
-	inPrevious := make(map[primitives.ValidatorIndex]struct{}, len(previous.Core))
-	for _, idx := range previous.Core {
-		inPrevious[idx] = struct{}{}
-	}
-	for _, c := range candidates {
-		if _, ok := inPrevious[c.index]; ok {
-			byIndex[c.index] = c
-		}
-	}
-	var departed uint64
+	// Slashed core validators stay until their exit epoch, so this reads activity and not the candidates.
+	inCore := make(map[primitives.ValidatorIndex]struct{}, len(previous.Core))
 	core := make([]candidate, 0, len(previous.Core))
 	for _, idx := range previous.Core {
-		if c, ok := byIndex[idx]; ok {
-			core = append(core, c)
-			continue
-		}
 		val, err := st.ValidatorAtIndexReadOnly(idx)
 		if err != nil {
 			return nil, err
 		}
-		departed += val.EffectiveBalance()
+		if !helpers.IsActiveValidatorUsingTrie(val, epoch) {
+			continue
+		}
+		inCore[idx] = struct{}{}
+		core = append(core, candidate{index: idx, balance: val.EffectiveBalance()})
+	}
+	if len(core) > 0 && helpers.IsInInactivityLeak(time.PrevEpoch(st), st.FinalizedCheckpointEpoch()) {
+		return coreIndices(core), nil
 	}
 
 	carry, err := st.CoreEntryBalance()
 	if err != nil {
 		return nil, err
 	}
-	cfg := params.BeaconConfig()
-	if helpers.IsInInactivityLeak(time.PrevEpoch(st), st.FinalizedCheckpointEpoch()) {
-		banked := min(uint64(carry)+departed, cfg.MaxEffectiveBalancePQ)
-		if err := st.SetCoreEntryBalance(primitives.Gwei(banked)); err != nil {
-			return nil, err
-		}
-		return coreIndices(core), nil
-	}
-
-	// Lowest balance first, highest index first on a tie, the order the spec removes them in.
-	slices.SortFunc(core, func(a, b candidate) int {
-		return cmp.Or(cmp.Compare(a.balance, b.balance), cmp.Compare(b.index, a.index))
-	})
-	full := uint64(len(core)) >= cfg.CoreSize
-	entrants := make([]candidate, 0)
-	for _, c := range candidates {
-		if _, ok := byIndex[c.index]; ok || c.exiting {
-			continue
-		}
-		// Only a balance above the lowest core validator can enter a full core.
-		if full && (len(core) == 0 || c.balance <= core[0].balance) {
-			continue
-		}
-		entrants = append(entrants, c)
-	}
-	sortEntrants(entrants)
-
 	set, err := st.AttestingSet(time.CurrentEpoch(st))
 	if err != nil {
 		return nil, err
 	}
 	// Effective balances changed earlier in this epoch processing, so the cached total is stale.
 	total := helpers.TotalBalance(st, slices.Concat(set.Core, set.Orbit))
-	churn := uint64(helpers.ConsolidationChurnLimitForVersion(st.Version(), primitives.Gwei(total))) / 2
-	budget := uint64(carry) + churn + departed
-	size, lowest := uint64(len(core)), 0
-	entered := make([]candidate, 0)
-	newCarry := uint64(0)
-	for _, e := range entrants {
-		if size >= cfg.CoreSize && (lowest >= len(core) || e.balance <= core[lowest].balance) {
-			break
-		}
-		if e.balance > budget {
-			newCarry = budget
-			break
-		}
-		if size >= cfg.CoreSize {
-			lowest++
-		} else {
-			size++
-		}
-		entered = append(entered, e)
-		budget -= e.balance
-	}
-	if err := st.SetCoreEntryBalance(primitives.Gwei(newCarry)); err != nil {
+	// Spec: get_core_entry_churn_limit
+	budget := uint64(carry) + uint64(helpers.ExitChurnLimitForVersion(st.Version(), primitives.Gwei(total)))
+
+	cfg := params.BeaconConfig()
+	seed, err := helpers.Seed(st, epoch, cfg.DomainOrbit)
+	if err != nil {
 		return nil, err
 	}
-	return coreIndices(append(core[lowest:], entered...)), nil
+	eligible := slices.Clone(core)
+	for _, c := range candidates {
+		if _, ok := inCore[c.index]; !ok && !c.exiting {
+			eligible = append(eligible, c)
+		}
+	}
+	target := topCandidates(seed, eligible)
+	rankCandidates(seed, core)
+
+	admitted := make([]candidate, 0, len(target))
+	waiting := false
+	for _, c := range target {
+		if _, ok := inCore[c.index]; ok {
+			continue
+		}
+		// A displaced core validator moves the quorum twice as much as an entrant, so it costs double.
+		cost := c.balance
+		displaces := uint64(len(core)+len(admitted)) >= cfg.CoreSize
+		if displaces {
+			cost += 2 * core[len(core)-1].balance
+		}
+		if cost > budget {
+			waiting = true
+			break
+		}
+		if displaces {
+			core = core[:len(core)-1]
+		}
+		admitted = append(admitted, c)
+		budget -= cost
+	}
+	if !waiting {
+		budget = 0
+	}
+	if err := st.SetCoreEntryBalance(primitives.Gwei(budget)); err != nil {
+		return nil, err
+	}
+	core = append(core, admitted...)
+	rankCandidates(seed, core)
+	return coreIndices(core), nil
 }
 
 func coreIndices(core []candidate) []primitives.ValidatorIndex {
@@ -153,11 +169,10 @@ func coreIndices(core []candidate) []primitives.ValidatorIndex {
 	for i, c := range core {
 		indices[i] = c.index
 	}
-	slices.Sort(indices)
 	return indices
 }
 
-// Spec: compute_attesting_set
+// Spec: compute_orbit_indices
 func computeAttestingSet(st state.ReadOnlyBeaconState, epoch primitives.Epoch, core []primitives.ValidatorIndex, candidates []candidate) (*ethpb.AttestingSet, error) {
 	inCore := make(map[primitives.ValidatorIndex]struct{}, len(core))
 	for _, idx := range core {
@@ -209,7 +224,7 @@ func ProcessAttestingSetUpdate(st state.BeaconState) error {
 	return st.SetAttestingSet(set)
 }
 
-// Spec: compute_upgrade_attesting_set, run at genesis because this chain starts at PQ.
+// Spec: initialize_attesting_sets, run at genesis because this chain starts at PQ.
 func SetGenesisAttestingSets(st state.BeaconState) error {
 	if st.Version() != version.PQ {
 		return nil
@@ -218,20 +233,22 @@ func SetGenesisAttestingSets(st state.BeaconState) error {
 	if set, err := st.AttestingSet(current); err == nil && len(set.Core) > 0 {
 		return nil
 	}
+	candidates, err := attestingCandidates(st, current)
+	if err != nil {
+		return err
+	}
+	seed, err := helpers.Seed(st, current, params.BeaconConfig().DomainOrbit)
+	if err != nil {
+		return err
+	}
+	core := coreIndices(topCandidates(seed, slices.DeleteFunc(slices.Clone(candidates), func(c candidate) bool { return c.exiting })))
 	for _, epoch := range []primitives.Epoch{current, current + 1} {
-		candidates, err := attestingCandidates(st, epoch)
-		if err != nil {
-			return err
-		}
-		entrants := make([]candidate, 0, len(candidates))
-		for _, c := range candidates {
-			if !c.exiting {
-				entrants = append(entrants, c)
+		if epoch != current {
+			if candidates, err = attestingCandidates(st, epoch); err != nil {
+				return err
 			}
 		}
-		sortEntrants(entrants)
-		entrants = entrants[:min(uint64(len(entrants)), params.BeaconConfig().CoreSize)]
-		set, err := computeAttestingSet(st, epoch, coreIndices(entrants), candidates)
+		set, err := computeAttestingSet(st, epoch, core, candidates)
 		if err != nil {
 			return err
 		}

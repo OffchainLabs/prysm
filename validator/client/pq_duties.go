@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -201,20 +202,21 @@ func (v *validator) proposeBlockPQ(ctx context.Context, slot primitives.Slot, pu
 		return fmt.Errorf("duty: %w", err)
 	}
 
-	tree, ok := v.pqKeys.VRF(pubKey)
+	keys, ok := v.pqKeys.Keys(pubKey)
 	if !ok {
-		return fmt.Errorf("no VRF tree: the VRF state of the validator is not loaded, check --%s", flags.VRFStateURLFlag.Name)
+		return fmt.Errorf("no post-quantum keys for %#x", pubKey)
 	}
 
-	nodes, err := tree.Proof(slot)
+	if uint64(slot) > math.MaxUint32 {
+		return fmt.Errorf("slot %d is beyond the last VRF slot", slot)
+	}
+
+	proof, err := keys.VRF.Proof(uint32(slot)) // #nosec G115 -- Checked above.
 	if err != nil {
-		return fmt.Errorf("VRF proof: %w", err)
+		return fmt.Errorf("VRF proof, check --%s: %w", flags.VRFSlotsFlag.Name, err)
 	}
 
-	randaoReveal := make([]byte, 0, len(nodes)*fieldparams.RootLength)
-	for _, node := range nodes {
-		randaoReveal = append(randaoReveal, node[:]...)
-	}
+	randaoReveal := proof[:]
 
 	graffiti, err := v.Graffiti(ctx, pubKey)
 	if err != nil {

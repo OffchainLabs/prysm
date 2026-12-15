@@ -161,9 +161,11 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 	if err := electra.ProcessSlashings(ctx, state); err != nil {
 		return err
 	}
-	state, err = electra.ProcessEth1DataReset(state)
-	if err != nil {
-		return err
+	if state.Version() != version.PQ {
+		state, err = electra.ProcessEth1DataReset(state)
+		if err != nil {
+			return err
+		}
 	}
 	if err = electra.ProcessPendingDeposits(ctx, state, primitives.Gwei(bp.ActiveCurrentEpoch)); err != nil {
 		return err
@@ -207,5 +209,11 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 			return errors.Wrap(err, "could not update attesting set")
 		}
 	}
-	return gloas.ProcessPTCWindow(ctx, state)
+	if err := gloas.ProcessPTCWindow(ctx, state); err != nil {
+		return err
+	}
+	if state.Version() == version.PQ {
+		return errors.Wrap(gloas.ProcessPreregistrationExpiry(state), "could not process preregistration expiry")
+	}
+	return nil
 }

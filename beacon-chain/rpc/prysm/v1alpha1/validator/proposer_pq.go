@@ -3,10 +3,10 @@ package validator
 import (
 	"context"
 
+	coregloas "github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/pqpool"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
-	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -16,17 +16,17 @@ import (
 
 // Self-build only, builder bids are not ported.
 func (vs *Server) buildBlockPQ(ctx context.Context, sBlk interfaces.SignedBeaconBlock, head state.BeaconState, parentFull bool) (*ethpb.GenericBeaconBlock, error) {
-	eth1Data, err := vs.eth1DataMajorityVote(ctx, head)
-	if err != nil {
-		eth1Data = &ethpb.Eth1Data{DepositRoot: params.BeaconConfig().ZeroHash[:], BlockHash: params.BeaconConfig().ZeroHash[:]}
-		log.WithError(err).Error("Could not get eth1data")
-	}
-	sBlk.SetEth1Data(eth1Data)
 	parentRequests, err := vs.parentExecutionRequestsPQ(ctx, sBlk.Block().ParentRoot(), parentFull)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get parent execution requests: %v", err)
 	}
 	sBlk.SetParentExecutionRequestsPQ(parentRequests)
+	// Withdrawals for the payload are computed on the state after the parent's requests.
+	if parentFull {
+		if err := coregloas.ApplyParentExecutionPayloadPQ(ctx, head, parentRequests); err != nil {
+			return nil, status.Errorf(codes.Internal, "Could not apply parent execution payload: %v", err)
+		}
+	}
 	atts, err := pqpool.Pack(ctx, head, vs.PQAttPool.All())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not pack attestations: %v", err)

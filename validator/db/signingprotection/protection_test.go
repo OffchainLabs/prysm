@@ -1,6 +1,7 @@
 package signingprotection
 
 import (
+	"math"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -193,15 +194,15 @@ func TestCheckAndSaveSlotMessage(t *testing.T) {
 	})
 }
 
-func TestNextReservedLeaf(t *testing.T) {
+func TestNextLeaf(t *testing.T) {
 	pubkey := pubkeyFromByte(1)
 
 	t.Run("never returns the preregistration leaf", func(t *testing.T) {
 		store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
 		require.NoError(t, err)
 
-		for expected := uint64(1); expected <= 3; expected++ {
-			leaf, err := store.NextReservedLeaf(pubkey)
+		for expected := uint32(1); expected <= 3; expected++ {
+			leaf, err := store.NextLeaf(pubkey, 0, math.MaxUint32)
 			require.NoError(t, err)
 			require.Equal(t, expected, leaf)
 		}
@@ -213,33 +214,43 @@ func TestNextReservedLeaf(t *testing.T) {
 		store, err := NewStore(parent, genesisValidatorsRoot)
 		require.NoError(t, err)
 
-		leaf, err := store.NextReservedLeaf(pubkey)
+		leaf, err := store.NextLeaf(pubkey, 0, math.MaxUint32)
 		require.NoError(t, err)
-		require.Equal(t, uint64(1), leaf)
+		require.Equal(t, uint32(1), leaf)
 
 		reopened, err := NewStore(parent, genesisValidatorsRoot)
 		require.NoError(t, err)
 
-		leaf, err = reopened.NextReservedLeaf(pubkey)
+		leaf, err = reopened.NextLeaf(pubkey, 0, math.MaxUint32)
 		require.NoError(t, err)
-		require.Equal(t, uint64(2), leaf)
+		require.Equal(t, uint32(2), leaf)
+	})
+
+	t.Run("starts at the first leaf of a pruned key", func(t *testing.T) {
+		store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
+		require.NoError(t, err)
+
+		leaf, err := store.NextLeaf(pubkey, 100, 200)
+		require.NoError(t, err)
+		require.Equal(t, uint32(100), leaf)
 	})
 
 	t.Run("exhausted", func(t *testing.T) {
 		store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
 		require.NoError(t, err)
-		require.NoError(t, store.Merge(pubkey, &ValidatorSigningProtection{LastSignedReservedLeaf: ReservedLeafCount - 2}))
 
-		leaf, err := store.NextReservedLeaf(pubkey)
-		require.NoError(t, err)
-		require.Equal(t, ReservedLeafCount-1, leaf)
+		for expected := uint32(1); expected <= 2; expected++ {
+			leaf, err := store.NextLeaf(pubkey, 0, 2)
+			require.NoError(t, err)
+			require.Equal(t, expected, leaf)
+		}
 
-		_, err = store.NextReservedLeaf(pubkey)
+		_, err = store.NextLeaf(pubkey, 0, 2)
 		require.ErrorIs(t, err, ErrSigningRefused)
 
 		protection, err := store.SigningProtection(pubkey)
 		require.NoError(t, err)
-		require.Equal(t, ReservedLeafCount-1, protection.LastSignedReservedLeaf)
+		require.Equal(t, uint64(2), protection.LastSignedLeaf)
 	})
 }
 
@@ -261,7 +272,7 @@ func TestMerge(t *testing.T) {
 		require.NoError(t, err)
 
 		require.NoError(t, store.Merge(pubkey, &ValidatorSigningProtection{
-			LastSignedReservedLeaf:            5,
+			LastSignedLeaf:                    5,
 			LastSignedAttestationSourceEpoch:  new(uint64(10)),
 			LastSignedAttestationTargetEpoch:  new(uint64(11)),
 			LastSignedBlockSlot:               new(uint64(100)),
@@ -269,7 +280,7 @@ func TestMerge(t *testing.T) {
 		}))
 
 		require.NoError(t, store.Merge(pubkey, &ValidatorSigningProtection{
-			LastSignedReservedLeaf:                 3,
+			LastSignedLeaf:                         3,
 			LastSignedAttestationSourceEpoch:       new(uint64(12)),
 			LastSignedAttestationTargetEpoch:       new(uint64(9)),
 			LastSignedBlockSlot:                    new(uint64(200)),
@@ -282,7 +293,7 @@ func TestMerge(t *testing.T) {
 		require.NoError(t, err)
 
 		expected := &ValidatorSigningProtection{
-			LastSignedReservedLeaf:                 5,
+			LastSignedLeaf:                         5,
 			LastSignedAttestationSourceEpoch:       new(uint64(12)),
 			LastSignedAttestationTargetEpoch:       new(uint64(11)),
 			LastSignedBlockSlot:                    new(uint64(200)),

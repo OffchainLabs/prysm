@@ -1,10 +1,10 @@
 package: "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 types:
   - name: "AttestationPQ"
-    progressive:
-      inactive_indices: [2]
+    progressive: {}
     fields:
       AggregationBits: {type: "ProgressiveBitlist"}
+      Signatures:      {type: "ProgressiveList"}
   - name: "AttestingSet"
     fields:
       Core:  {type: "ProgressiveList"}
@@ -12,16 +12,15 @@ types:
   - name: "AttesterSlashingPQ"
   - name: "BeaconBlockBodyPQ"
     progressive:
-      inactive_indices: [7, 8, 9, 11]
+      inactive_indices: [1, 6, 7, 8, 9, 11]
     fields:
       ProposerSlashings: {type: "ProgressiveList"}
       AttesterSlashings: {type: "ProgressiveList"}
       Attestations:      {type: "ProgressiveList"}
-      Deposits:          {type: "ProgressiveList"}
   - name: "BeaconBlockPQ"
   - name: "BeaconStatePQ"
     progressive:
-      inactive_indices: [22, 23, 46, 47]
+      inactive_indices: [8, 9, 10, 22, 23, 28, 46, 47, 50]
     fields:
       Validators:                 {type: "ProgressiveList"}
       Balances:                   {type: "ProgressiveList"}
@@ -38,7 +37,7 @@ types:
       BuilderPreregistrations:    {type: "ProgressiveList"}
   - name: "BeaconStatePQGenesis"
     progressive:
-      inactive_indices: [22, 23, 46, 47]
+      inactive_indices: [8, 9, 10, 22, 23, 28, 46, 47]
     fields:
       Validators:                 {type: "ProgressiveList"}
       Balances:                   {type: "ProgressiveList"}
@@ -62,6 +61,7 @@ types:
     progressive: {}
     fields:
       AttestingIndices: {type: "ProgressiveList"}
+      Signatures:       {type: "ProgressiveList"}
   - name: "PayloadAttestationMessagePQ"
   - name: "ProposerSlashingPQ"
   - name: "SignedBeaconBlockHeaderPQ"

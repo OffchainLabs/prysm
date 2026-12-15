@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/hash"
@@ -12,8 +13,9 @@ import (
 )
 
 const (
-	vrfTreeDepth   = 31
-	vrfProofLength = 32 * (vrfTreeDepth + 1)
+	vrfNodeLength  = fieldparams.VRFNodeLength
+	vrfTreeDepth   = fieldparams.VRFProofLength - 1
+	vrfProofLength = vrfNodeLength * fieldparams.VRFProofLength
 )
 
 var vrfLeafDomain = []byte("VRF_LEAF")
@@ -30,18 +32,18 @@ func VerifyVRFProof(st state.ReadOnlyBeaconState, proposer primitives.ValidatorI
 		return err
 	}
 	index := uint64(slot)
-	node := computeVRFLeaf(proof[:32], index)
-	var buf [64]byte
+	node := computeVRFLeaf(proof[:vrfNodeLength], index)
+	var buf [2 * vrfNodeLength]byte
 	for i := 1; i <= vrfTreeDepth; i++ {
-		sibling := proof[32*i : 32*(i+1)]
+		sibling := proof[vrfNodeLength*i : vrfNodeLength*(i+1)]
 		if index&1 == 1 {
-			copy(buf[:32], sibling)
-			copy(buf[32:], node[:])
+			copy(buf[:vrfNodeLength], sibling)
+			copy(buf[vrfNodeLength:], node[:])
 		} else {
-			copy(buf[:32], node[:])
-			copy(buf[32:], sibling)
+			copy(buf[:vrfNodeLength], node[:])
+			copy(buf[vrfNodeLength:], sibling)
 		}
-		node = hash.Keccak256(buf[:])
+		node = hash.Shake256(buf[:])
 		index >>= 1
 	}
 	if node != root {
@@ -61,17 +63,17 @@ func MixInVRFProof(st state.BeaconState, proof []byte) error {
 		return err
 	}
 	domain := params.BeaconConfig().DomainRandao
-	buf := make([]byte, 0, 68)
+	buf := make([]byte, 0, len(prev)+vrfNodeLength+len(domain))
 	buf = append(buf, prev...)
-	buf = append(buf, proof[:32]...)
+	buf = append(buf, proof[:vrfNodeLength]...)
 	buf = append(buf, domain[:]...)
 	return st.UpdateRandaoMixesAtIndex(index, hash.Hash(buf))
 }
 
 // Spec: compute_vrf_leaf
-func computeVRFLeaf(secret []byte, index uint64) [32]byte {
-	buf := make([]byte, 0, len(vrfLeafDomain)+40)
+func computeVRFLeaf(secret []byte, index uint64) [vrfNodeLength]byte {
+	buf := make([]byte, 0, len(vrfLeafDomain)+len(secret)+8)
 	buf = append(buf, vrfLeafDomain...)
 	buf = append(buf, secret...)
-	return hash.Keccak256(binary.LittleEndian.AppendUint64(buf, index))
+	return hash.Shake256(binary.LittleEndian.AppendUint64(buf, index))
 }

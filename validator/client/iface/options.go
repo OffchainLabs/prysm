@@ -19,7 +19,7 @@ func WithStateless(enabled bool) Option {
 }
 
 // WithPQKeys makes the client talk to a beacon node of the PQ fork: it identifies the validators to the beacon node by
-// the XMSS public keys of `keys`, while the validator client keeps identifying them by BLS public key.
+// the XMSS public keys of `keys`, while the validator client names them by their 48 byte form.
 func WithPQKeys(keys *pqkeys.Registry) Option {
 	return func(c *ClientConfig) { c.PQKeys = keys }
 }

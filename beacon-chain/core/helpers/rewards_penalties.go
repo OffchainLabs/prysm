@@ -212,3 +212,14 @@ func IsInInactivityLeak(prevEpoch, finalizedEpoch primitives.Epoch) bool {
 func FinalityDelay(prevEpoch, finalizedEpoch primitives.Epoch) primitives.Epoch {
 	return prevEpoch - finalizedEpoch
 }
+
+// Spec: PARTICIPATION_FLAG_WEIGHTS, the sync committee weight moves to the source and head flags at PQ.
+func FlagWeights(fork int) (source, target, head uint64) {
+	cfg := params.BeaconConfig()
+	source, target, head = cfg.TimelySourceWeight, cfg.TimelyTargetWeight, cfg.TimelyHeadWeight
+	if fork == version.PQ {
+		source += cfg.SyncRewardWeight / 2
+		head += cfg.SyncRewardWeight / 2
+	}
+	return source, target, head
+}

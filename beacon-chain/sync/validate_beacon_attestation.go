@@ -303,7 +303,7 @@ func (s *Service) validateCommitteeIndexAndCount(
 	if err != nil {
 		return 0, 0, pubsub.ValidationIgnore, err
 	}
-	count := helpers.SlotCommitteeCountAtEpoch(valCount, slots.ToEpoch(a.GetData().Slot))
+	count := helpers.SlotCommitteeCount(valCount)
 	var ci primitives.CommitteeIndex
 	if a.Version() >= version.Electra && !a.IsSingle() {
 		bitCount := a.CommitteeBitsVal().Count()

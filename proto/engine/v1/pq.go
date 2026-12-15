@@ -7,17 +7,21 @@ import (
 	"github.com/pkg/errors"
 )
 
-// Spec: types 0x05 and 0x06 are not used.
 const (
+	ValidatorPQRegistrationRequestType  = 5
+	BuilderPQRegistrationRequestType    = 6
 	ValidatorPreregistrationRequestType = 7
 	BuilderPreregistrationRequestType   = 8
 	VoluntaryExitRequestType            = 9
 )
 
 const (
-	validatorPreregistrationRequestSize = 96
-	builderPreregistrationRequestSize   = 64
-	voluntaryExitRequestSize            = 32
+	maxPQRegistrationRequestsPerPayload = 1024
+	validatorPQRegistrationRequestSize  = 148
+	builderPQRegistrationRequestSize    = 108
+	validatorPreregistrationRequestSize = 112
+	builderPreregistrationRequestSize   = 72
+	voluntaryExitRequestSize            = 40
 )
 
 func (e *ExecutionRequestsPQ) FlattenRequests() ([]hexutil.Bytes, error) {
@@ -41,6 +45,14 @@ func EncodeExecutionRequestsPQ(requests *ExecutionRequestsPQ) ([]hexutil.Bytes, 
 		return nil, errors.New("invalid execution requests")
 	}
 	out, err := EncodeExecutionRequestsGloas(requests.Gloas())
+	if err != nil {
+		return nil, err
+	}
+	out, err = appendRequests(out, ValidatorPQRegistrationRequestType, requests.ValidatorPqRegistrations)
+	if err != nil {
+		return nil, err
+	}
+	out, err = appendRequests(out, BuilderPQRegistrationRequestType, requests.BuilderPqRegistrations)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +82,7 @@ func appendRequests[T sszMarshaler](out []hexutil.Bytes, requestType byte, items
 func DecodeExecutionRequestsPQ(raw [][]byte, limits ExecutionRequestLimits) (*ExecutionRequestsPQ, error) {
 	split := len(raw)
 	for i, r := range raw {
-		if len(r) > 0 && r[0] >= ValidatorPreregistrationRequestType {
+		if len(r) > 0 && r[0] >= ValidatorPQRegistrationRequestType {
 			split = i
 			break
 		}
@@ -97,6 +109,10 @@ func DecodeExecutionRequestsPQ(raw [][]byte, limits ExecutionRequestLimits) (*Ex
 		}
 		prev = requestType
 		switch requestType {
+		case ValidatorPQRegistrationRequestType:
+			requests.ValidatorPqRegistrations, err = unmarshalRequests(data, validatorPQRegistrationRequestSize, maxPQRegistrationRequestsPerPayload, func() *ValidatorPQRegistrationRequest { return &ValidatorPQRegistrationRequest{} })
+		case BuilderPQRegistrationRequestType:
+			requests.BuilderPqRegistrations, err = unmarshalRequests(data, builderPQRegistrationRequestSize, maxPQRegistrationRequestsPerPayload, func() *BuilderPQRegistrationRequest { return &BuilderPQRegistrationRequest{} })
 		case ValidatorPreregistrationRequestType:
 			requests.ValidatorPreregistrations, err = unmarshalRequests(data, validatorPreregistrationRequestSize, limits.ValidatorPreregistrations, func() *ValidatorPreregistrationRequest { return &ValidatorPreregistrationRequest{} })
 		case BuilderPreregistrationRequestType:

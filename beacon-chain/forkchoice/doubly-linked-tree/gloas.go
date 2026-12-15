@@ -262,7 +262,7 @@ func (s *Store) shouldExtendPayload(fn *PayloadNode) bool {
 		return false
 	}
 	n := fn.node
-	if ptcVotedEarlyAndAvailable(n) {
+	if ptcVotedEarlyAndAvailable(n) && (slots.ToEpoch(n.slot) < params.BeaconConfig().PQForkEpoch || hasPayloadVoteMargin(n)) {
 		return true
 	}
 	if s.proposerBoostRoot == [32]byte{} {
@@ -282,6 +282,18 @@ func ptcVotedEarlyAndAvailable(n *Node) bool {
 	return n != nil &&
 		n.payloadAvailabilityVote.Count() > fieldparams.PTCSize/2 &&
 		n.payloadDataAvailabilityVote.Count() > fieldparams.PTCSize/2
+}
+
+// Spec: has_payload_vote_margin, for both the timeliness and the data availability votes.
+func hasPayloadVoteMargin(n *Node) bool {
+	attesters := n.payloadAttesters.Count()
+	margin := fieldparams.PTCSize * params.BeaconConfig().ProposerScoreBoost / 100
+	for _, yes := range []uint64{n.payloadAvailabilityVote.Count(), n.payloadDataAvailabilityVote.Count()} {
+		if 2*min(attesters, yes) <= attesters+margin {
+			return false
+		}
+	}
+	return true
 }
 
 func ptcVotedLate(n *Node) bool {
