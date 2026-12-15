@@ -49,6 +49,7 @@ type Flags struct {
 	EnableFastConfirmation              bool // EnableFastConfirmation enables the fast confirmation rule (FCR) for rapid block confirmation.
 	DisableDutiesV2                     bool // DisableDutiesV2 sets validator client to use the get Duties endpoint
 	EnableWeb                           bool // EnableWeb enables the webui on the validator client
+	EnableDataColumnCacheSnapshot       bool // EnableDataColumnCacheSnapshot persists the data column filesystem cache across graceful restarts.
 	EnableStateDiff                     bool // EnableStateDiff enables the experimental state diff feature for the beacon node.
 	EnableArchive                       bool // EnableArchive backfills blocks to the archive origin and regenerates all historical states into the state-diff tree.
 	ReorgLatePayloads                   bool // ReorgLatePayloads enables reorging late payloads in the beacon node.
@@ -282,6 +283,10 @@ func ConfigureBeaconChain(ctx *cli.Context) error {
 	if ctx.IsSet(enableFastConfirmation.Name) {
 		logEnabled(enableFastConfirmation)
 		cfg.EnableFastConfirmation = true
+	}
+	if ctx.IsSet(enableDataColumnCacheSnapshot.Name) {
+		logEnabled(enableDataColumnCacheSnapshot)
+		cfg.EnableDataColumnCacheSnapshot = true
 	}
 	if ctx.IsSet(forceHeadFlag.Name) {
 		logEnabled(forceHeadFlag)
