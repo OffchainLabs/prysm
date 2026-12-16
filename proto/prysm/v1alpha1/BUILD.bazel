@@ -19,7 +19,6 @@ proto_library(
         "debug.proto",
         "eip_7251.proto",
         "finalized_block_root_container.proto",
-        "health.proto",
         "node.proto",
         "p2p_messages.proto",
         "p2p_messages_gloas.proto",
