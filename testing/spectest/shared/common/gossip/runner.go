@@ -173,6 +173,7 @@ var results = map[pubsub.ValidationResult]string{
 func Run(t *testing.T, config string, fork int) {
 	require.NoError(t, utils.SetConfig(t, config))
 	params.SetGenesisFork(t, params.BeaconConfig(), fork)
+	base := params.BeaconConfig().Copy()
 	handlers, _ := utils.TestFolders(t, config, version.String(fork), "networking")
 	for _, h := range handlers {
 		if !strings.HasPrefix(h.Name(), "gossip_") {
@@ -182,7 +183,7 @@ func Run(t *testing.T, config string, fork int) {
 			cases, casesPath := utils.TestFolders(t, config, version.String(fork), "networking/"+h.Name()+"/pyspec_tests")
 			for _, c := range cases {
 				t.Run(c.Name(), func(t *testing.T) {
-					runCase(t, fork, casesPath+"/"+c.Name())
+					runCase(t, base, fork, casesPath+"/"+c.Name())
 				})
 			}
 		})
@@ -200,7 +201,7 @@ type harness struct {
 	imported  [][32]byte
 }
 
-func runCase(t *testing.T, fork int, dir string) {
+func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string) {
 	if reason, ok := skipCases[path.Base(dir)]; ok {
 		t.Skip(reason)
 	}
@@ -222,7 +223,7 @@ func runCase(t *testing.T, fork int, dir string) {
 	st, err := detect.UnmarshalState(decode(t, dir, "state"))
 	require.NoError(t, err)
 	gvr := [32]byte(st.GenesisValidatorsRoot())
-	cfg := params.BeaconConfig().Copy()
+	cfg := base.Copy()
 	caseDir, err := bazel.Runfile(dir)
 	require.NoError(t, err)
 
