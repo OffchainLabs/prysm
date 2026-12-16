@@ -393,7 +393,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	AttestationSubnetCountPQ:                      1,
 	MaxAttestationSignaturesPerBlock:              1024,
 	MaxAttesterSlashingSignaturesPerBlock:         128,
-	MaxOrbitAttestationSignaturesPerBlock:         256,
+	MaxOrbitAttestationSignaturesPerBlock:         128,
 	MaxAttesterSlashingsPQ:                        64,
 	CoreSize:                                      7168,
 	OrbitSize:                                     1024,

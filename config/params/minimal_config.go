@@ -115,6 +115,7 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.PreregistrationsLimit = 64
 	minimalConfig.PreregistrationExpiryEpochs = 8
 	minimalConfig.MaxAttesterSlashingSizePQ = 2228504
+	minimalConfig.MaxOrbitAttestationSignaturesPerBlock = 16
 	minimalConfig.HezeForkVersion = []byte{8, 0, 0, 1}
 	minimalConfig.HezeForkEpoch = minimalConfig.FarFutureEpoch
 
