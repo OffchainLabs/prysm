@@ -328,7 +328,11 @@ func (v *EnvelopeVerifier) VerifyExecutionBlockHash() (err error) {
 		return errors.Wrap(err, "failed to get execution payload")
 	}
 	root := env.ParentBeaconBlockRoot()
-	if err := blockhash.Verify(payload, &root, env.ExecutionRequests()); err != nil {
+	var requests enginev1.ExecutionRequester = env.ExecutionRequests()
+	if r := env.ExecutionRequestsPQ(); r != nil {
+		requests = r
+	}
+	if err := blockhash.Verify(payload, &root, requests); err != nil {
 		return fmt.Errorf("%w: %w", ErrEnvelopeExecutionBlockHash, err)
 	}
 	return nil
