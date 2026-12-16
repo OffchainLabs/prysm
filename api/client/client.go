@@ -101,16 +101,24 @@ func (c *Client) Get(ctx context.Context, path string, opts ...ReqOption) ([]byt
 	if r.StatusCode != http.StatusOK {
 		return nil, Non200Err(r)
 	}
-	readLimit := c.maxBodySize
+	return ReadResponseBody(r.Body, c.maxBodySize)
+}
+
+// ReadResponseBody reads up to maxSize bytes and rejects larger responses.
+func ReadResponseBody(body io.Reader, maxSize int64) ([]byte, error) {
+	if maxSize < 0 {
+		return nil, errors.New("max body size must not be negative")
+	}
+	readLimit := maxSize
 	if readLimit < math.MaxInt64 {
 		readLimit++
 	}
-	b, err := io.ReadAll(io.LimitReader(r.Body, readLimit))
+	b, err := io.ReadAll(io.LimitReader(body, readLimit))
 	if err != nil {
 		return nil, errors.Wrap(err, "error reading http response body")
 	}
-	if int64(len(b)) > c.maxBodySize {
-		return nil, errors.Wrapf(ErrResponseBodyTooLarge, "limit %d bytes", c.maxBodySize)
+	if int64(len(b)) > maxSize {
+		return nil, errors.Wrapf(ErrResponseBodyTooLarge, "limit %d bytes", maxSize)
 	}
 	return b, nil
 }
