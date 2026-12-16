@@ -10,11 +10,14 @@ import (
 
 	"github.com/OffchainLabs/go-bitfield"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/iface"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice"
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -33,6 +36,9 @@ type Builder struct {
 	execMock *engineMock
 	vwait    *verification.InitializerWaiter
 	fc       forkchoice.ForkChoicer
+	sg       *stategen.State
+	db       iface.HeadAccessDatabase
+	ppc      *cache.ProposerPreferencesCache
 	fcr      bool
 }
 
@@ -49,11 +55,16 @@ func NewFCRBuilder(t testing.TB, initialState state.BeaconState, initialBlock in
 }
 
 func NewBuilder(t testing.TB, initialState state.BeaconState, initialBlock interfaces.ReadOnlySignedBeaconBlock) *Builder {
+	return NewBuilderWithContext(t.Context(), t, initialState, initialBlock)
+}
+
+// NewBuilderWithContext creates a Builder whose chain service runs with ctx and opts.
+func NewBuilderWithContext(ctx context.Context, t testing.TB, initialState state.BeaconState, initialBlock interfaces.ReadOnlySignedBeaconBlock, opts ...blockchain.Option) *Builder {
 	execMock := &engineMock{
 		powBlocks: make(map[[32]byte]*ethpb.PowBlock),
 	}
 	cw := startup.NewClockSynchronizer()
-	service, sg, fc := startChainService(t, initialState, initialBlock, execMock, cw)
+	service, sg, fc, beaconDB, ppc := startChainService(ctx, t, initialState, initialBlock, execMock, cw, opts...)
 	// blob spectests use a weird Fork in the genesis beacon state that has different previous and current versions.
 	// This trips up the lite fork lookup code in the blob verifier that figures out the fork
 	// based on the slot of the block. So just for spectests we override that behavior and get the fork from the state
@@ -67,8 +78,26 @@ func NewBuilder(t testing.TB, initialState state.BeaconState, initialBlock inter
 		execMock: execMock,
 		vwait:    bvw,
 		fc:       fc,
+		sg:       sg,
+		db:       beaconDB,
+		ppc:      ppc,
 	}
 }
+
+// Service returns the chain service.
+func (bb *Builder) Service() *blockchain.Service { return bb.service }
+
+// ForkChoicer returns the fork choice store.
+func (bb *Builder) ForkChoicer() forkchoice.ForkChoicer { return bb.fc }
+
+// StateGen returns the state generator.
+func (bb *Builder) StateGen() *stategen.State { return bb.sg }
+
+// DB returns the beacon database.
+func (bb *Builder) DB() iface.HeadAccessDatabase { return bb.db }
+
+// ProposerPreferencesCache returns the proposer preferences cache of the chain service.
+func (bb *Builder) ProposerPreferencesCache() *cache.ProposerPreferencesCache { return bb.ppc }
 
 func hasFCRFields(c *Check) bool {
 	return c.ConfirmedRoot != nil || c.PreviousSlotHead != nil || c.CurrentSlotHead != nil ||
@@ -126,6 +155,11 @@ func (bb *Builder) SetPayloadStatus(resp *MockEngineResp) error {
 		return errors.New("unknown payload status")
 	}
 	return nil
+}
+
+// SetEngineStatus sets the error the engine returns for new payloads and fork choice updates.
+func (bb *Builder) SetEngineStatus(err error) {
+	bb.execMock.payloadStatus = err
 }
 
 // block returns the block root.

@@ -16,7 +16,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/ssz/detect"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 )
@@ -44,7 +43,7 @@ func NewAPIInitializer(beaconNodeHost string) (*APIInitializer, error) {
 func (dl *APIInitializer) Initialize(ctx context.Context, d db.Database) error {
 	origin, err := d.OriginCheckpointBlockRoot(ctx)
 	if err == nil && origin != params.BeaconConfig().ZeroHash {
-		log.WithField("root", fmt.Sprintf("%#x", origin)).Info("Origin checkpoint found in the database, ignoring checkpoint sync flags")
+		log.WithField("root", bytesutil.ShortRoot(origin[:])).Info("Origin checkpoint found in the database, ignoring checkpoint sync flags")
 		return nil
 	}
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
@@ -149,8 +148,8 @@ func DownloadFinalizedData(ctx context.Context, client *beacon.Client) (*OriginD
 	log.
 		WithField("blockSlot", b.Block().Slot()).
 		WithField("stateSlot", s.Slot()).
-		WithField("stateRoot", hexutil.Encode(sr[:])).
-		WithField("blockRoot", hexutil.Encode(br[:])).
+		WithField("stateRoot", bytesutil.ShortRoot(sr[:])).
+		WithField("blockRoot", bytesutil.ShortRoot(br[:])).
 		Info("Downloaded checkpoint sync state and block.")
 	if s.Version() >= version.Gloas {
 		if full, err := s.LatestBlockHashMatchesBidBlockHash(); err == nil && full {

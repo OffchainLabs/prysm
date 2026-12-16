@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/OffchainLabs/prysm/v7/api"
+	"github.com/OffchainLabs/prysm/v7/api/fallback"
 	"github.com/OffchainLabs/prysm/v7/api/rest"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -106,17 +107,94 @@ func (c *beaconApiNodeClient) Peers(ctx context.Context, in *empty.Empty) (*ethp
 	return nil, errors.New("beaconApiNodeClient.Peers is not implemented. To use a fallback client, pass a fallback client as the last argument of NewBeaconApiNodeClientWithFallback.")
 }
 
-// IsReady returns true only if the node is fully synced (200 OK).
-// A 206 Partial Content response indicates the node is syncing and not ready.
-func (c *beaconApiNodeClient) IsReady(ctx context.Context) bool {
-	statusCode, err := c.handler.GetStatusCode(ctx, "/eth/v1/node/health")
-	if err != nil {
-		log.WithError(err).WithField("url", api.RedactEndpointList(c.handler.Host())).Error("failed to get health of node")
-		return false
+// ReadyStatus reports whether a beacon node can serve validator duties.
+// It returns NodeReady if any configured endpoint is ready, else the status of the first endpoint.
+func (c *beaconApiNodeClient) ReadyStatus(ctx context.Context) fallback.NodeStatus {
+	statuses := c.healthStatuses(ctx)
+	if len(statuses) == 0 {
+		return fallback.NodeUnavailable
 	}
-	// Only 200 OK means the node is fully synced and ready.
-	// 206 Partial Content means syncing, 503 means unavailable.
-	return statusCode == http.StatusOK
+
+	return statuses[0].Status
+}
+
+// healthStatuses checks every configured endpoint concurrently.
+// A ready endpoint ends the check early and is returned alone.
+// Otherwise, every endpoint's status is returned in configuration order.
+func (c *beaconApiNodeClient) healthStatuses(ctx context.Context) []fallback.HostStatus {
+	handlers := rest.EndpointHandlers(c.handler)
+	if len(handlers) == 1 {
+		return []fallback.HostStatus{{Host: handlers[0].Host(), Status: endpointStatus(ctx, handlers[0])}}
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	statuses := make([]fallback.HostStatus, len(handlers))
+	done := make(chan int, len(handlers))
+	for i, h := range handlers {
+		go func() {
+			statuses[i] = fallback.HostStatus{Host: h.Host(), Status: endpointStatus(ctx, h)}
+			done <- i
+		}()
+	}
+
+	for range handlers {
+		select {
+		case i := <-done:
+			if statuses[i].Status == fallback.NodeReady {
+				return []fallback.HostStatus{statuses[i]}
+			}
+		case <-ctx.Done():
+			return nil
+		}
+	}
+
+	return statuses
+}
+
+// endpointStatus reports whether the beacon node behind a single endpoint can serve validator duties.
+// Only 200 OK means the node is synced and not optimistic. 206 Partial Content
+// means syncing or optimistic, which /eth/v1/node/syncing tells apart.
+func endpointStatus(ctx context.Context, h rest.Handler) fallback.NodeStatus {
+	statusCode, err := h.GetStatusCode(ctx, "/eth/v1/node/health")
+	if err != nil {
+		log.WithError(err).WithField("url", api.RedactEndpoint(h.Host())).Debug("Failed to get health of node")
+		return fallback.NodeUnavailable
+	}
+
+	switch statusCode {
+	case http.StatusOK:
+		return fallback.NodeReady
+	case http.StatusPartialContent:
+		return syncingStatus(ctx, h)
+	default:
+		return fallback.NodeUnavailable
+	}
+}
+
+// syncingStatus tells whether a node that is not ready is syncing or optimistic.
+// It returns NodeNotReady if the node does not tell.
+func syncingStatus(ctx context.Context, h rest.Handler) fallback.NodeStatus {
+	resp := structs.SyncStatusResponse{}
+	if err := h.Get(ctx, "/eth/v1/node/syncing", &resp); err != nil {
+		log.WithError(err).WithField("url", api.RedactEndpoint(h.Host())).Debug("Failed to get sync status of node")
+		return fallback.NodeNotReady
+	}
+
+	if resp.Data == nil {
+		return fallback.NodeNotReady
+	}
+
+	if resp.Data.IsSyncing {
+		return fallback.NodeSyncing
+	}
+
+	if resp.Data.IsOptimistic {
+		return fallback.NodeOptimistic
+	}
+
+	return fallback.NodeNotReady
 }
 
 func NewNodeClientWithFallback(provider rest.RestConnectionProvider, fallbackClient iface.NodeClient) iface.NodeClient {

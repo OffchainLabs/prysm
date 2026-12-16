@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	consensus_blocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -19,6 +20,7 @@ import (
 )
 
 // clampCheckpointRoot maps a checkpoint at or below the tree root onto the tree root.
+// A genesis store carries the zero-root checkpoints of the genesis state, so they map onto the tree root.
 func (s *Store) clampCheckpointRoot(epoch primitives.Epoch, root [32]byte) [32]byte {
 	if s.treeRootNode == nil {
 		return root
@@ -225,7 +227,7 @@ func (s *Store) insert(ctx context.Context,
 		if err := s.updateBestDescendantConsensusNode(ctx, s.treeRootNode, jEpoch, fEpoch, slots.ToEpoch(currentSlot)); err != nil {
 			log.WithError(err).WithFields(logrus.Fields{
 				"slot": slot,
-				"root": root,
+				"root": bytesutil.ShortRoot(root[:]),
 			}).Error("Could not update best descendant")
 		}
 	}

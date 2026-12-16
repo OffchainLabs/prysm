@@ -106,7 +106,7 @@ func (v *validator) SubmitSyncCommitteeMessage(ctx context.Context, slot primiti
 		"slot":               msg.Slot,
 		"slotStartTime":      slotTime,
 		"timeSinceSlotStart": time.Since(slotTime),
-		"blockRoot":          fmt.Sprintf("%#x", bytesutil.Trunc(msg.BlockRoot)),
+		"blockRoot":          bytesutil.ShortRoot(msg.BlockRoot),
 		"validatorIndex":     msg.ValidatorIndex,
 	}).Debug("Submitted new sync message")
 	v.saveSubmittedSyncMessage(msg)
@@ -220,7 +220,7 @@ func (v *validator) SubmitSignedContributionAndProof(ctx context.Context, slot p
 			"slot":               contributionAndProof.Contribution.Slot,
 			"slotStartTime":      slotTime,
 			"timeSinceSlotStart": time.Since(slotTime),
-			"blockRoot":          fmt.Sprintf("%#x", bytesutil.Trunc(contributionAndProof.Contribution.BlockRoot)),
+			"blockRoot":          bytesutil.ShortRoot(contributionAndProof.Contribution.BlockRoot),
 			"subcommitteeIndex":  contributionAndProof.Contribution.SubcommitteeIndex,
 			"aggregatorIndex":    contributionAndProof.AggregatorIndex,
 			"bitsCount":          contributionAndProof.Contribution.AggregationBits.Count(),
