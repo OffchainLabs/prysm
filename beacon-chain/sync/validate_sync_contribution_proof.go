@@ -70,6 +70,7 @@ func (s *Service) validateSyncContributionAndProof(ctx context.Context, pid peer
 		rejectEmptyContribution(m),
 		s.ignoreSeenSyncContribution(m),
 		rejectInvalidAggregator(m),
+		s.rejectUnknownValidatorIndex(m.Message.AggregatorIndex),
 		s.rejectInvalidIndexInSubCommittee(m),
 		s.rejectInvalidSelectionProof(m),
 		s.rejectInvalidContributionSignature(m),
@@ -176,10 +177,6 @@ func (s *Service) rejectInvalidIndexInSubCommittee(m *ethpb.SignedContributionAn
 		// The aggregator's validator index is in the declared subcommittee of the current sync committee.
 		committeeIndices, err := s.cfg.chain.HeadSyncCommitteeIndices(ctx, m.Message.AggregatorIndex, m.Message.Contribution.Slot)
 		if err != nil {
-			tracing.AnnotateError(span, err)
-			return pubsub.ValidationIgnore, err
-		}
-		if len(committeeIndices) == 0 {
 			tracing.AnnotateError(span, err)
 			return pubsub.ValidationIgnore, err
 		}
