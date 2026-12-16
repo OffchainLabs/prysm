@@ -3,15 +3,20 @@ package verification
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
+	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -22,12 +27,17 @@ type ExecutionPayloadEnvelopeVerifier interface {
 	VerifyBlockRootValid(func([32]byte) bool) error
 	VerifySlotAboveFinalized(primitives.Epoch) error
 	VerifySlotMatchesBlock(primitives.Slot) error
+	VerifyPayloadMatchesBlock(block interfaces.ReadOnlyBeaconBlock, bid interfaces.ROExecutionPayloadBid, genesisTime time.Time) error
 	VerifyBuilderValid(interfaces.ROExecutionPayloadBid) error
 	VerifyPayloadHash(interfaces.ROExecutionPayloadBid) error
 	VerifyExecutionRequestsRoot(interfaces.ROExecutionPayloadBid) error
 	VerifyExecutionRequestsLimits() error
 	VerifyWithdrawalsLimit() error
+	VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit uint64, parentKnown bool) error
+	VerifyNoEmptyTransactions() error
+	VerifyExecutionBlockHash() error
 	VerifySignature(context.Context, state.ReadOnlyBeaconState) error
+	VerifySignatureWithPubkey(pubkey [fieldparams.BLSPubkeyLength]byte, genesisValidatorsRoot [32]byte) error
 	SatisfyRequirement(Requirement)
 }
 
@@ -42,11 +52,15 @@ var ExecutionPayloadEnvelopeGossipRequirements = []Requirement{
 	RequireBlockRootValid,
 	RequireEnvelopeSlotAboveFinalized,
 	RequireEnvelopeSlotMatchesBlock,
+	RequirePayloadMatchesBlock,
 	RequireBuilderValid,
 	RequirePayloadHashValid,
 	RequireExecutionRequestsRootValid,
 	RequireExecutionRequestsLimitsValid,
 	RequireWithdrawalsLimitValid,
+	RequireTransactionsLimitValid,
+	RequireNoEmptyTransactions,
+	RequireExecutionBlockHashValid,
 	RequireBuilderSignatureValid,
 }
 
@@ -58,10 +72,14 @@ var (
 	ErrEnvelopeBlockRootInvalid       = errors.New("block root invalid")
 	ErrEnvelopeSlotBeforeFinalized    = errors.New("envelope slot is before finalized checkpoint")
 	ErrEnvelopeSlotMismatch           = errors.New("envelope slot does not match block slot")
+	ErrEnvelopeBlockMismatch          = errors.New("envelope does not match its block")
 	ErrIncorrectEnvelopeBuilder       = errors.New("builder index does not match committed header")
 	ErrIncorrectEnvelopeBlockHash     = errors.New("block hash does not match committed header")
 	ErrIncorrectExecutionRequestsRoot = errors.New("execution requests root does not match committed bid")
 	ErrTooManyWithdrawals             = errors.New("too many withdrawals in payload")
+	ErrTooManyTransactions            = errors.New("too many transactions in payload")
+	ErrEmptyTransaction               = errors.New("empty transaction in payload")
+	ErrEnvelopeExecutionBlockHash     = errors.New("computed execution block hash does not match payload")
 )
 
 var _ ExecutionPayloadEnvelopeVerifier = &EnvelopeVerifier{}
@@ -131,6 +149,20 @@ func (v *EnvelopeVerifier) VerifySlotMatchesBlock(blockSlot primitives.Slot) (er
 	}
 	if env.Slot() != blockSlot {
 		return fmt.Errorf("%w: envelope=%d block=%d", ErrEnvelopeSlotMismatch, env.Slot(), blockSlot)
+	}
+	return nil
+}
+
+// VerifyPayloadMatchesBlock checks the payload fields fixed by the block and its bid.
+// process_execution_payload_bid asserts bid.parent_block_hash == state.latest_block_hash, so no state is needed.
+func (v *EnvelopeVerifier) VerifyPayloadMatchesBlock(block interfaces.ReadOnlyBeaconBlock, bid interfaces.ROExecutionPayloadBid, genesisTime time.Time) (err error) {
+	defer v.record(RequirePayloadMatchesBlock, &err)
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	if err := gloas.ValidatePayloadMatchesBlock(env, block.ParentRoot(), bid, bid.ParentBlockHash(), genesisTime, block.Slot()); err != nil {
+		return fmt.Errorf("%w: %w", ErrEnvelopeBlockMismatch, err)
 	}
 	return nil
 }
@@ -217,6 +249,82 @@ func (v *EnvelopeVerifier) VerifyWithdrawalsLimit() (err error) {
 	return nil
 }
 
+func (v *EnvelopeVerifier) VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit uint64, parentKnown bool) (err error) {
+	defer v.record(RequireTransactionsLimitValid, &err)
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	if env.IsBlinded() {
+		return nil
+	}
+	payload, err := env.Execution()
+	if err != nil {
+		return errors.Wrap(err, "failed to get execution payload")
+	}
+	p, ok := payload.Proto().(*enginev1.ExecutionPayloadGloas)
+	if !ok {
+		return errors.New("unexpected execution payload type")
+	}
+	count := uint64(p.Transactions.Len())
+	maxGasLimit := bid.GasLimit()
+	if parentKnown {
+		maxGasLimit = parentGasLimit + max(parentGasLimit/1024, 1) - 1
+	}
+	limit := maxGasLimit / params.BeaconConfig().MinTransactionGas
+	if count > limit {
+		return fmt.Errorf("%w: %d > %d", ErrTooManyTransactions, count, limit)
+	}
+	return nil
+}
+
+// VerifyNoEmptyTransactions checks that the payload contains no empty transaction.
+func (v *EnvelopeVerifier) VerifyNoEmptyTransactions() (err error) {
+	defer v.record(RequireNoEmptyTransactions, &err)
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	if env.IsBlinded() {
+		return nil
+	}
+	payload, err := env.Execution()
+	if err != nil {
+		return errors.Wrap(err, "failed to get execution payload")
+	}
+	txs, err := payload.Transactions()
+	if err != nil {
+		return errors.Wrap(err, "failed to get transactions")
+	}
+	for i, tx := range txs {
+		if len(tx) == 0 {
+			return fmt.Errorf("%w: index %d", ErrEmptyTransaction, i)
+		}
+	}
+	return nil
+}
+
+// VerifyExecutionBlockHash checks that the payload block hash matches the one computed from the payload contents.
+func (v *EnvelopeVerifier) VerifyExecutionBlockHash() (err error) {
+	defer v.record(RequireExecutionBlockHashValid, &err)
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	if env.IsBlinded() {
+		return nil
+	}
+	payload, err := env.Execution()
+	if err != nil {
+		return errors.Wrap(err, "failed to get execution payload")
+	}
+	root := env.ParentBeaconBlockRoot()
+	if err := blockhash.Verify(payload, &root, env.ExecutionRequests()); err != nil {
+		return fmt.Errorf("%w: %w", ErrEnvelopeExecutionBlockHash, err)
+	}
+	return nil
+}
+
 // VerifySignature verifies the signature of the execution payload envelope.
 func (v *EnvelopeVerifier) VerifySignature(ctx context.Context, st state.ReadOnlyBeaconState) (err error) {
 	defer v.record(RequireBuilderSignatureValid, &err)
@@ -227,6 +335,27 @@ func (v *EnvelopeVerifier) VerifySignature(ctx context.Context, st state.ReadOnl
 		if envErr != nil {
 			return errors.Wrap(err, "failed to get envelope for signature validation")
 		}
+		return errors.Wrapf(err, "signature validation failed: root=%#x slot=%d builder=%d", env.BeaconBlockRoot(), env.Slot(), env.BuilderIndex())
+	}
+	return nil
+}
+
+// VerifySignatureWithPubkey verifies the envelope signature against the given pubkey, with the
+// domain computed from the fork schedule at the envelope's epoch.
+func (v *EnvelopeVerifier) VerifySignatureWithPubkey(pubkey [fieldparams.BLSPubkeyLength]byte, genesisValidatorsRoot [32]byte) (err error) {
+	defer v.record(RequireBuilderSignatureValid, &err)
+
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	epoch := slots.ToEpoch(env.Slot())
+	fork, err := params.Fork(epoch)
+	if err != nil {
+		return errors.Wrap(err, "failed to get fork")
+	}
+	err = verifyPayloadEnvelopeSignature(v.e, pubkey[:], fork, epoch, genesisValidatorsRoot[:])
+	if err != nil {
 		return errors.Wrapf(err, "signature validation failed: root=%#x slot=%d builder=%d", env.BeaconBlockRoot(), env.Slot(), env.BuilderIndex())
 	}
 	return nil
@@ -271,6 +400,15 @@ func validatePayloadEnvelopeSignature(ctx context.Context, st state.ReadOnlyBeac
 		}
 		pubkey = builderPubkey[:]
 	}
+	epoch := slots.ToEpoch(env.Slot())
+	fork, err := params.Fork(epoch)
+	if err != nil {
+		return errors.Wrap(err, "failed to get fork")
+	}
+	return verifyPayloadEnvelopeSignature(e, pubkey, fork, epoch, st.GenesisValidatorsRoot())
+}
+
+func verifyPayloadEnvelopeSignature(e interfaces.ROSignedExecutionPayloadEnvelope, pubkey []byte, fork *ethpb.Fork, epoch primitives.Epoch, genesisValidatorsRoot []byte) error {
 	pub, err := bls.PublicKeyFromBytes(pubkey)
 	if err != nil {
 		return errors.Wrap(err, "invalid public key")
@@ -280,8 +418,7 @@ func validatePayloadEnvelopeSignature(ctx context.Context, st state.ReadOnlyBeac
 	if err != nil {
 		return errors.Wrap(err, "invalid signature format")
 	}
-	currentEpoch := slots.ToEpoch(st.Slot())
-	domain, err := signing.Domain(st.Fork(), currentEpoch, params.BeaconConfig().DomainBeaconBuilder, st.GenesisValidatorsRoot())
+	domain, err := signing.Domain(fork, epoch, params.BeaconConfig().DomainBeaconBuilder, genesisValidatorsRoot)
 	if err != nil {
 		return errors.Wrap(err, "failed to compute signing domain")
 	}

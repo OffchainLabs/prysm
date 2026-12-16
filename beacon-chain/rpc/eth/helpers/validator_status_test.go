@@ -19,6 +19,7 @@ func Test_ValidatorStatus(t *testing.T) {
 
 	type args struct {
 		validator *ethpb.Validator
+		balance   uint64
 		epoch     primitives.Epoch
 	}
 	tests := []struct {
@@ -117,10 +118,11 @@ func Test_ValidatorStatus(t *testing.T) {
 					ActivationEpoch:   3,
 					ExitEpoch:         30,
 					WithdrawableEpoch: 40,
-					EffectiveBalance:  params.BeaconConfig().MaxEffectiveBalance,
+					EffectiveBalance:  0,
 					Slashed:           false,
 				},
-				epoch: primitives.Epoch(45),
+				balance: params.BeaconConfig().EffectiveBalanceIncrement / 2,
+				epoch:   primitives.Epoch(45),
 			},
 			want: validator.Withdrawal,
 		},
@@ -131,7 +133,7 @@ func Test_ValidatorStatus(t *testing.T) {
 					ActivationEpoch:   3,
 					ExitEpoch:         30,
 					WithdrawableEpoch: 40,
-					EffectiveBalance:  0,
+					EffectiveBalance:  params.BeaconConfig().MaxEffectiveBalance,
 					Slashed:           false,
 				},
 				epoch: primitives.Epoch(45),
@@ -143,7 +145,7 @@ func Test_ValidatorStatus(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			readOnlyVal, err := state_native.NewValidator(migration.V1ValidatorToV1Alpha1(tt.args.validator))
 			require.NoError(t, err)
-			got, err := ValidatorStatus(readOnlyVal, tt.args.epoch)
+			got, err := ValidatorStatus(readOnlyVal, tt.args.balance, tt.args.epoch)
 			require.NoError(t, err)
 			if got != tt.want {
 				t.Errorf("validatorStatus() got = %v, want %v", got, tt.want)
@@ -157,6 +159,7 @@ func Test_ValidatorSubStatus(t *testing.T) {
 
 	type args struct {
 		validator *ethpb.Validator
+		balance   uint64
 		epoch     primitives.Epoch
 	}
 	tests := []struct {
@@ -255,10 +258,11 @@ func Test_ValidatorSubStatus(t *testing.T) {
 					ActivationEpoch:   3,
 					ExitEpoch:         30,
 					WithdrawableEpoch: 40,
-					EffectiveBalance:  params.BeaconConfig().MaxEffectiveBalance,
+					EffectiveBalance:  0,
 					Slashed:           false,
 				},
-				epoch: primitives.Epoch(45),
+				balance: params.BeaconConfig().EffectiveBalanceIncrement / 2,
+				epoch:   primitives.Epoch(45),
 			},
 			want: validator.WithdrawalPossible,
 		},
@@ -269,7 +273,7 @@ func Test_ValidatorSubStatus(t *testing.T) {
 					ActivationEpoch:   3,
 					ExitEpoch:         30,
 					WithdrawableEpoch: 40,
-					EffectiveBalance:  0,
+					EffectiveBalance:  params.BeaconConfig().MaxEffectiveBalance,
 					Slashed:           false,
 				},
 				epoch: primitives.Epoch(45),
@@ -281,7 +285,7 @@ func Test_ValidatorSubStatus(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			readOnlyVal, err := state_native.NewValidator(migration.V1ValidatorToV1Alpha1(tt.args.validator))
 			require.NoError(t, err)
-			got, err := ValidatorSubStatus(readOnlyVal, tt.args.epoch)
+			got, err := ValidatorSubStatus(readOnlyVal, tt.args.balance, tt.args.epoch)
 			require.NoError(t, err)
 			if got != tt.want {
 				t.Errorf("validatorSubStatus() got = %v, want %v", got, tt.want)

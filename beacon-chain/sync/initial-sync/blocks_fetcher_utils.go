@@ -10,6 +10,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	p2ppb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -86,7 +87,7 @@ func (f *blocksFetcher) nonSkippedSlotAfter(ctx context.Context, slot primitives
 	}
 
 	// Transform peer list to avoid eclipsing (filter, shuffle, trim).
-	peers = f.filterPeers(ctx, peers, peersPercentagePerRequest)
+	peers = f.filterPeers(ctx, peers, slot+1, peersPercentagePerRequest)
 	return f.nonSkippedSlotAfterWithPeersTarget(ctx, slot, peers, targetEpoch)
 }
 
@@ -95,6 +96,9 @@ func (f *blocksFetcher) nonSkippedSlotAfter(ctx context.Context, slot primitives
 func (f *blocksFetcher) nonSkippedSlotAfterWithPeersTarget(
 	ctx context.Context, slot primitives.Slot, peers []peer.ID, targetEpoch primitives.Epoch,
 ) (primitives.Slot, error) {
+	// Only keep peers able to serve the blocks right after `slot`.
+	peers = f.peersServingFrom(peers, slot+1)
+
 	// Exit early if no peers are ready.
 	if len(peers) == 0 {
 		return 0, errNoPeersAvailable
@@ -310,7 +314,7 @@ func (f *blocksFetcher) findForkWithPeer(ctx context.Context, pid peer.ID, slot 
 		log.WithFields(logrus.Fields{
 			"peer": pid,
 			"slot": block.Block().Slot(),
-			"root": fmt.Sprintf("%#x", parentRoot),
+			"root": bytesutil.ShortRoot(parentRoot[:]),
 		}).Debug("Block with unknown parent root has been found")
 		bwb, err := sortedBlockWithVerifiedBlobSlice(blocks[i-1:])
 		if err != nil {
@@ -345,6 +349,9 @@ func (f *blocksFetcher) findAncestor(ctx context.Context, pid peer.ID, b interfa
 		}
 		if len(blocks) == 0 {
 			break
+		}
+		if blocks[0].Block().Slot() >= outBlocks[len(outBlocks)-1].Block().Slot() {
+			return nil, fmt.Errorf("parent block slot %d is not lower than child slot %d", blocks[0].Block().Slot(), outBlocks[len(outBlocks)-1].Block().Slot())
 		}
 		outBlocks = append(outBlocks, blocks[0])
 	}
@@ -381,7 +388,8 @@ func (f *blocksFetcher) bestNonFinalizedSlot() primitives.Slot {
 		}
 	}
 
-	return targetSlot
+	// Peers may claim a head past the current slot, where no block exists yet to sync to.
+	return min(targetSlot, f.clock.CurrentSlot())
 }
 
 // calculateHeadAndTargetEpochs return node's current head epoch, along with the best known target

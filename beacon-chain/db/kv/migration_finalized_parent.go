@@ -7,6 +7,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/pkg/errors"
 	bolt "go.etcd.io/bbolt"
@@ -52,7 +53,7 @@ func migrateFinalizedParent(ctx context.Context, db *bolt.DB) error {
 				continue
 			}
 			slotsWithoutBug = 0
-			log.WithField("root", fmt.Sprintf("%#x", k)).Debug("found index entry with incorrect parent root")
+			log.WithField("root", bytesutil.ShortRoot(k)).Debug("found index entry with incorrect parent root")
 
 			// Look up full block to get the correct parent root.
 			encBlk := bb.Get(k)
@@ -73,8 +74,8 @@ func migrateFinalizedParent(ctx context.Context, db *bolt.DB) error {
 			if err := bkt.Put(k, idxEnc); err != nil {
 				return errors.Wrapf(err, "failed to update finalized index entry for root=%#x", k)
 			}
-			log.WithField("root", fmt.Sprintf("%#x", k)).
-				WithField("parentRoot", fmt.Sprintf("%#x", idxEntry.ParentRoot)).
+			log.WithField("root", bytesutil.ShortRoot(k)).
+				WithField("parentRoot", bytesutil.ShortRoot(idxEntry.ParentRoot)).
 				Debug("updated corrupt index entry with correct parent")
 		}
 		// Mark migration complete.

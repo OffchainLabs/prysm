@@ -163,6 +163,50 @@ func TestProcessPendingPayloadEnvelope_DoesNotBroadcastOnReceiveError(t *testing
 	require.Equal(t, false, s.hasSeenPayloadEnvelope(root, builderIdx))
 }
 
+func TestProcessPendingPayloadEnvelope_SkipsImportedPayload(t *testing.T) {
+	ctx := context.Background()
+	db := dbtest.SetupDB(t)
+	chainService := &mock.ChainService{
+		Genesis:             time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
+		FinalizedCheckPoint: &ethpb.Checkpoint{},
+		DB:                  db,
+	}
+	broadcaster := p2ptesting.NewTestP2P(t)
+	s := &Service{
+		pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope),
+		seenPayloadEnvelopeCache: lruwrpr.New(10),
+		badBlockCache:            lruwrpr.New(10),
+		cfg: &config{
+			chain:    chainService,
+			beaconDB: db,
+			stateGen: stategen.New(db, doublylinkedtree.New()),
+			clock:    startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot),
+			p2p:      broadcaster,
+		},
+	}
+
+	bid := util.GenerateTestSignedExecutionPayloadBid(1)
+	sb := util.NewBeaconBlockGloas()
+	sb.Block.Slot = 1
+	sb.Block.Body.SignedExecutionPayloadBid = bid
+	signedBlock, err := blocks.NewSignedBeaconBlock(sb)
+	require.NoError(t, err)
+	root, err := signedBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	// The payload for root is already imported.
+	chainService.ForkchoiceRoots = map[[32]byte]bool{root: true}
+
+	builderIdx := primitives.BuilderIndex(bid.Message.BuilderIndex)
+	blockHash := bytesutil.ToBytes32(bid.Message.BlockHash)
+	env := testSignedExecutionPayloadEnvelope(t, 1, builderIdx, root, blockHash)
+	s.pendingPayloadEnvelopes[root] = map[uint64]*ethpb.SignedExecutionPayloadEnvelope{uint64(builderIdx): env}
+
+	s.processPendingPayloadEnvelope(ctx, root)
+	require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
+	require.Equal(t, false, chainService.ReceivePayloadEnvelopeCtxHadDeadline)
+	require.Equal(t, false, broadcaster.BroadcastCalled.Load())
+}
+
 func TestProcessPendingPayloadEnvelopes_Sweep(t *testing.T) {
 	ctx := context.Background()
 	db := dbtest.SetupDB(t)
@@ -330,7 +374,7 @@ func TestQueuePendingPayloadEnvelope_SelfBuildIgnoredOutsideLookahead(t *testing
 	// Signature verification would fail, but self-build outside the lookahead
 	// should skip it and return Ignore without queuing.
 	v := &mockExecutionPayloadEnvelopeVerifier{errSignature: errors.New("bad signature")}
-	result, err := s.queuePendingPayloadEnvelope(ctx, v, env, signedEnv)
+	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, signedEnv)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 	require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
@@ -350,14 +394,14 @@ func TestQueuePendingPayloadEnvelope_SelfBuildInLookaheadVerifiesSignature(t *te
 
 	// Self-build in the same epoch (lookahead) verifies the signature but ignores failures.
 	v := &mockExecutionPayloadEnvelopeVerifier{errSignature: errors.New("bad signature")}
-	result, err := s.queuePendingPayloadEnvelope(ctx, v, env, signedEnv)
+	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, signedEnv)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 	require.Equal(t, 1, s.selfBuildSigFailures)
 
 	// After maxSelfBuildSigFailures, skip the signature check entirely and queue the envelope.
 	s.selfBuildSigFailures = maxSelfBuildSigFailures
-	result, err = s.queuePendingPayloadEnvelope(ctx, v, env, signedEnv)
+	result, err = s.queuePendingPayloadEnvelope(ctx, "", v, env, signedEnv)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 	require.Equal(t, maxSelfBuildSigFailures, s.selfBuildSigFailures)
@@ -381,7 +425,7 @@ func TestQueuePendingPayloadEnvelope_SelfBuildSigFailuresResetPerSlot(t *testing
 	s.selfBuildSlot = currentSlot - 1
 
 	v := &mockExecutionPayloadEnvelopeVerifier{errSignature: errors.New("bad signature")}
-	result, err := s.queuePendingPayloadEnvelope(ctx, v, env, signedEnv)
+	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, signedEnv)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 	require.Equal(t, 1, s.selfBuildSigFailures)
@@ -405,7 +449,7 @@ func queueSelfBuildEnvelope(t *testing.T, ctx context.Context, s *Service, v *mo
 	require.NoError(t, err)
 	env, err := e.Envelope()
 	require.NoError(t, err)
-	result, err := s.queuePendingPayloadEnvelope(ctx, v, env, signedEnv)
+	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, signedEnv)
 	require.NoError(t, err)
 	return result
 }
@@ -485,7 +529,7 @@ func TestQueuePendingPayloadEnvelope_IgnoreBadSignature(t *testing.T) {
 	require.NoError(t, err)
 
 	v := &mockExecutionPayloadEnvelopeVerifier{errSignature: errors.New("bad signature")}
-	result, err := s.queuePendingPayloadEnvelope(ctx, v, env, signedEnv)
+	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, signedEnv)
 	require.NotNil(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 	require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
@@ -503,7 +547,7 @@ func TestQueuePendingPayloadEnvelope_QueuesNewRoot(t *testing.T) {
 	require.NoError(t, err)
 
 	v := &mockExecutionPayloadEnvelopeVerifier{}
-	result, err := s.queuePendingPayloadEnvelope(ctx, v, env, signedEnv)
+	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, signedEnv)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 	require.Equal(t, 1, len(s.pendingPayloadEnvelopes))
@@ -526,7 +570,7 @@ func TestQueuePendingPayloadEnvelope_DoesNotOverwrite(t *testing.T) {
 	require.NoError(t, err)
 
 	v := &mockExecutionPayloadEnvelopeVerifier{}
-	result, err := s.queuePendingPayloadEnvelope(ctx, v, env, second)
+	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, second)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 	require.Equal(t, 1, len(s.pendingPayloadEnvelopes[root]))
@@ -549,7 +593,7 @@ func TestQueuePendingPayloadEnvelope_PrunesMalformedExistingEnvelope(t *testing.
 	require.NoError(t, err)
 
 	v := &mockExecutionPayloadEnvelopeVerifier{}
-	result, err := s.queuePendingPayloadEnvelope(ctx, v, env, next)
+	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, next)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 	require.Equal(t, 1, len(s.pendingPayloadEnvelopes[root]))
@@ -579,7 +623,7 @@ func TestQueuePendingPayloadEnvelope_RootCountBound(t *testing.T) {
 	require.NoError(t, err)
 
 	v := &mockExecutionPayloadEnvelopeVerifier{}
-	result, err := s.queuePendingPayloadEnvelope(ctx, v, env, signedEnv)
+	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, signedEnv)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 	_, ok := s.pendingPayloadEnvelopes[newRoot]
@@ -609,7 +653,7 @@ func TestQueuePendingPayloadEnvelope_SelfBuildBypassesRootBound(t *testing.T) {
 	require.NoError(t, err)
 
 	v := &mockExecutionPayloadEnvelopeVerifier{}
-	result, err := s.queuePendingPayloadEnvelope(ctx, v, env, signedEnv)
+	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, signedEnv)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 	_, ok := s.pendingPayloadEnvelopes[newRoot]
@@ -629,7 +673,7 @@ func TestQueuePendingPayloadEnvelope_PerRootBuilderBound(t *testing.T) {
 		wrapped, err := e.Envelope()
 		require.NoError(t, err)
 		v := &mockExecutionPayloadEnvelopeVerifier{}
-		result, err := s.queuePendingPayloadEnvelope(ctx, v, wrapped, env)
+		result, err := s.queuePendingPayloadEnvelope(ctx, "", v, wrapped, env)
 		require.NoError(t, err)
 		require.Equal(t, pubsub.ValidationIgnore, result)
 	}
@@ -643,7 +687,7 @@ func TestQueuePendingPayloadEnvelope_PerRootBuilderBound(t *testing.T) {
 	require.NoError(t, err)
 
 	v := &mockExecutionPayloadEnvelopeVerifier{}
-	result, err := s.queuePendingPayloadEnvelope(ctx, v, env, third)
+	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, third)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 	require.Equal(t, int(maxPendingBuildersPerRoot), len(s.pendingPayloadEnvelopes[root]))
@@ -663,7 +707,7 @@ func TestQueuePendingPayloadEnvelope_SelfBuildBypassesPerRootBound(t *testing.T)
 		wrapped, err := e.Envelope()
 		require.NoError(t, err)
 		v := &mockExecutionPayloadEnvelopeVerifier{}
-		_, _ = s.queuePendingPayloadEnvelope(ctx, v, wrapped, env)
+		_, _ = s.queuePendingPayloadEnvelope(ctx, "", v, wrapped, env)
 	}
 
 	// Self-build should be accepted as the 3rd builder.
@@ -674,7 +718,7 @@ func TestQueuePendingPayloadEnvelope_SelfBuildBypassesPerRootBound(t *testing.T)
 	require.NoError(t, err)
 
 	v := &mockExecutionPayloadEnvelopeVerifier{}
-	result, err := s.queuePendingPayloadEnvelope(ctx, v, env, selfEnv)
+	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, selfEnv)
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)
 	require.Equal(t, int(maxPendingBuildersPerRoot)+1, len(s.pendingPayloadEnvelopes[root]))

@@ -2,6 +2,8 @@ package confirmation
 
 import (
 	"context"
+	"math/rand/v2"
+	"slices"
 	"testing"
 
 	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
@@ -36,17 +38,17 @@ func addTestSupport(sm *SupportMap, slot primitives.Slot, root [32]byte, balance
 	if err != nil {
 		panic(err)
 	}
-	var table *epochSlotTable
-	for _, t := range sm.tables {
-		if t.start == epochStart {
-			table = t
-			break
-		}
+	spe := primitives.Slot(params.BeaconConfig().SlotsPerEpoch)
+	if len(sm.tables) == 0 {
+		sm.tables = []*epochSlotTable{{start: epochStart}}
 	}
-	if table == nil {
-		table = &epochSlotTable{start: epochStart}
-		sm.tables = append(sm.tables, table)
+	for sm.tables[0].start > epochStart {
+		sm.tables = slices.Insert(sm.tables, 0, &epochSlotTable{start: sm.tables[0].start - spe})
 	}
+	for last := sm.tables[len(sm.tables)-1]; last.start < epochStart; last = sm.tables[len(sm.tables)-1] {
+		sm.tables = append(sm.tables, &epochSlotTable{start: last.start + spe})
+	}
+	table := sm.tables[(epochStart-sm.tables[0].start)/spe]
 	for int(idx) >= len(table.slotOffset) {
 		table.slotOffset = append(table.slotOffset, noAssignment)
 	}
@@ -55,6 +57,7 @@ func addTestSupport(sm *SupportMap, slot primitives.Slot, root [32]byte, balance
 
 // rebuildTotalSupportFromSlotRoot rebuilds totalSupport from the registered votes by walking the ancestor chain.
 func rebuildTotalSupportFromSlotRoot(sm *SupportMap, fc ForkchoiceReader) {
+	sm.weights = newCommitteeWeights(sm.balances, sm.slashedBalances, sm.tables)
 	sm.totalSupport = make(map[[32]byte]uint64)
 	globalVotes := make(map[[32]byte]uint64)
 	for i, vote := range sm.votes {
@@ -168,24 +171,24 @@ func TestSupportMap_Build(t *testing.T) {
 
 	// --- BlockSupportBetweenSlots (direct votes) ---
 	// Slot 1: validator 0 (100) votes root1, validator 1 (200) votes root2
-	require.Equal(t, uint64(100), sm.BlockSupportBetweenSlots(root1, 1, 1))
-	require.Equal(t, uint64(200), sm.BlockSupportBetweenSlots(root2, 1, 1))
+	require.Equal(t, uint64(100), sm.NodeSupportBetweenSlots(root1, 0, false, 1, 1))
+	require.Equal(t, uint64(200), sm.NodeSupportBetweenSlots(root2, 0, false, 1, 1))
 
 	// Slot 2: validator 2 (300) votes root3, validator 3 (400) votes root1
-	require.Equal(t, uint64(400), sm.BlockSupportBetweenSlots(root1, 2, 2))
-	require.Equal(t, uint64(300), sm.BlockSupportBetweenSlots(root3, 2, 2))
+	require.Equal(t, uint64(400), sm.NodeSupportBetweenSlots(root1, 0, false, 2, 2))
+	require.Equal(t, uint64(300), sm.NodeSupportBetweenSlots(root3, 0, false, 2, 2))
 
 	// Slot 3: validator 4 (500) votes root3
-	require.Equal(t, uint64(500), sm.BlockSupportBetweenSlots(root3, 3, 3))
+	require.Equal(t, uint64(500), sm.NodeSupportBetweenSlots(root3, 0, false, 3, 3))
 
 	// Range: slots 1-2 for root1 = 100 + 400 = 500
-	require.Equal(t, uint64(500), sm.BlockSupportBetweenSlots(root1, 1, 2))
+	require.Equal(t, uint64(500), sm.NodeSupportBetweenSlots(root1, 0, false, 1, 2))
 
 	// Range: slots 2-3 for root3 = 300 + 500 = 800
-	require.Equal(t, uint64(800), sm.BlockSupportBetweenSlots(root3, 2, 3))
+	require.Equal(t, uint64(800), sm.NodeSupportBetweenSlots(root3, 0, false, 2, 3))
 
 	// No support for root0 in any slot
-	require.Equal(t, uint64(0), sm.BlockSupportBetweenSlots(root0, 1, 3))
+	require.Equal(t, uint64(0), sm.NodeSupportBetweenSlots(root0, 0, false, 1, 3))
 
 	// --- AttestationScore (ancestor-based LMD) ---
 	// Votes: root1 gets 100+400=500, root2 gets 200, root3 gets 300+500=800
@@ -234,7 +237,7 @@ func TestSupportMap_Equivocation(t *testing.T) {
 	sm.Accumulate(fc)
 
 	// Validator 1 (200) is equivocating: excluded from support
-	require.Equal(t, uint64(400), sm.BlockSupportBetweenSlots(root1, 1, 1)) // 100 + 300
+	require.Equal(t, uint64(400), sm.NodeSupportBetweenSlots(root1, 0, false, 1, 1)) // 100 + 300
 	require.Equal(t, uint64(400), sm.AttestationScore(root1))
 
 	// ... but counted by the equivocation score in its assigned slot only.
@@ -252,7 +255,7 @@ func TestSupportMap_Equivocation(t *testing.T) {
 // TestSupportMap_EmptySlots tests that querying slots with no committees returns 0.
 func TestSupportMap_EmptySlots(t *testing.T) {
 	sm := NewSupportMap()
-	require.Equal(t, uint64(0), sm.BlockSupportBetweenSlots([32]byte{1}, 5, 10))
+	require.Equal(t, uint64(0), sm.NodeSupportBetweenSlots([32]byte{1}, 0, false, 5, 10))
 	require.Equal(t, uint64(0), sm.AttestationScore([32]byte{1}))
 	require.Equal(t, uint64(0), sm.EquivocationScore(5, 10))
 }
@@ -296,4 +299,144 @@ func TestRebuildTables_SeedKeyed(t *testing.T) {
 	require.Equal(t, true, e2 != fcr.tables[1])
 	require.Equal(t, 2*spe, fcr.tables[1].start)
 	require.Equal(t, true, e3 == fcr.tables[2])
+}
+
+func TestCommitteeWeigher(t *testing.T) {
+	spe := primitives.Slot(params.BeaconConfig().SlotsPerEpoch)
+	inc := params.BeaconConfig().EffectiveBalanceIncrement
+	bal := 32 * inc
+	total := uint64(1_000) * inc
+
+	// Validator 0 attests in slot 1, validator 1 in slots 2 and spe+1, validator 2 (slashed) in slot spe+1,
+	// validator 3 is inactive in the balance source and attests in slot 1.
+	ca := &testCommitteeAccessor{committees: map[primitives.Slot][]primitives.ValidatorIndex{
+		1:       {0, 3},
+		2:       {1},
+		spe + 1: {1, 2},
+	}}
+	tables := buildTestTables(t, ca, []primitives.Epoch{0, 1}, 4)
+	weigh := newCommitteeWeights([]uint64{bal, 2 * bal, 0, 0}, map[primitives.ValidatorIndex]uint64{2: 3 * bal}, tables).weigher(total)
+
+	t.Run("start after end", func(t *testing.T) {
+		require.Equal(t, uint64(0), weigh(5, 3))
+	})
+	t.Run("full epoch returns total active balance", func(t *testing.T) {
+		require.Equal(t, total, weigh(0, spe-1))
+		require.Equal(t, total, weigh(1, 2*spe))
+	})
+	t.Run("inactive validator is skipped", func(t *testing.T) {
+		require.Equal(t, bal, weigh(1, 1))
+	})
+	t.Run("slashed validator counts", func(t *testing.T) {
+		require.Equal(t, 5*bal, weigh(spe+1, spe+1))
+	})
+	t.Run("validator in two epochs counts once", func(t *testing.T) {
+		require.Equal(t, 6*bal, weigh(1, spe+1))
+	})
+	t.Run("empty range returns one increment", func(t *testing.T) {
+		require.Equal(t, inc, weigh(3, 4))
+	})
+}
+
+// scanCommitteeWeight transcribes compute_committee_weight_between_slots, the reference for committeeWeights.
+func scanCommitteeWeight(
+	balances []uint64,
+	slashedBalances map[primitives.ValidatorIndex]uint64,
+	totalActiveBalance uint64,
+	tables []*epochSlotTable,
+	startSlot, endSlot primitives.Slot,
+) uint64 {
+	if startSlot > endSlot {
+		return 0
+	}
+	if IsFullValidatorSetCovered(startSlot, endSlot) {
+		return totalActiveBalance
+	}
+	inRange := func(v primitives.ValidatorIndex) bool {
+		for _, t := range tables {
+			if sl, ok := t.assignedSlot(v); ok && sl >= startSlot && sl <= endSlot {
+				return true
+			}
+		}
+		return false
+	}
+	total := uint64(0)
+	for i, bal := range balances {
+		if bal != 0 && inRange(primitives.ValidatorIndex(i)) {
+			total += bal
+		}
+	}
+	for idx, bal := range slashedBalances {
+		if inRange(idx) {
+			total += bal
+		}
+	}
+	return max(total, params.BeaconConfig().EffectiveBalanceIncrement)
+}
+
+func TestCommitteeWeigher_MatchesScan(t *testing.T) {
+	spe := uint64(params.BeaconConfig().SlotsPerEpoch)
+	rng := rand.New(rand.NewPCG(1, 2))
+	for round := range 50 {
+		n := 1 + rng.IntN(300)
+		balances := make([]uint64, n)
+		slashed := make(map[primitives.ValidatorIndex]uint64)
+		total := uint64(0)
+		for i := range balances {
+			bal := (1 + rng.Uint64N(32)) * eth
+			switch rng.IntN(10) {
+			case 0: // inactive
+				continue
+			case 1:
+				slashed[primitives.ValidatorIndex(i)] = bal
+			default:
+				balances[i] = bal
+			}
+			total += bal
+		}
+		// Tables may be shorter than the registry.
+		var tables []*epochSlotTable
+		for e := range 1 + rng.Uint64N(3) {
+			offs := make([]uint8, rng.IntN(n+1))
+			for i := range offs {
+				offs[i] = uint8(rng.Uint64N(spe))
+				if rng.IntN(8) == 0 {
+					offs[i] = noAssignment
+				}
+			}
+			tables = append(tables, &epochSlotTable{start: primitives.Slot((e + 1) * spe), slotOffset: offs})
+		}
+		weigh := newCommitteeWeights(balances, slashed, tables).weigher(total)
+		for range 100 {
+			start := primitives.Slot(rng.Uint64N(5 * spe))
+			end := start + primitives.Slot(rng.Uint64N(2*spe))
+			if start > 0 && rng.IntN(10) == 0 {
+				end = start - 1
+			}
+			want := scanCommitteeWeight(balances, slashed, total, tables, start, end)
+			require.Equal(t, want, weigh(start, end), "round %d range [%d, %d]", round, start, end)
+		}
+	}
+}
+
+func TestSupportMap_NodeSupportBetweenSlotsGloas(t *testing.T) {
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	params.SetActiveTestCleanup(t, cfg)
+
+	root := [32]byte{1}
+	sm := NewSupportMap()
+	// Validator 0 votes in the block's slot (pending), 1 votes full, 2 votes empty.
+	addTestSupport(sm, 1, root, 100)
+	addTestSupport(sm, 2, root, 200)
+	addTestSupport(sm, 3, root, 400)
+	sm.votes[0].Slot = 1
+	sm.votes[1].PayloadStatus = true
+
+	t.Run("full", func(t *testing.T) {
+		require.Equal(t, uint64(300), sm.NodeSupportBetweenSlots(root, 1, true, 1, 3))
+	})
+	t.Run("empty", func(t *testing.T) {
+		require.Equal(t, uint64(500), sm.NodeSupportBetweenSlots(root, 1, false, 1, 3))
+	})
 }

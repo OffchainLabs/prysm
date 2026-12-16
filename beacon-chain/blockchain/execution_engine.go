@@ -90,8 +90,8 @@ func (s *Service) notifyForkchoiceUpdate(ctx context.Context, arg *fcuConfig) (*
 			forkchoiceUpdatedOptimisticNodeCount.Inc()
 			log.WithFields(logrus.Fields{
 				"headSlot":                  headBlk.Slot(),
-				"headPayloadBlockHash":      fmt.Sprintf("%#x", bytesutil.Trunc(headPayload.BlockHash())),
-				"finalizedPayloadBlockHash": fmt.Sprintf("%#x", bytesutil.Trunc(finalizedHash[:])),
+				"headPayloadBlockHash":      bytesutil.ShortRoot(headPayload.BlockHash()),
+				"finalizedPayloadBlockHash": bytesutil.ShortRoot(finalizedHash[:]),
 			}).Info("Called fork choice updated with optimistic block")
 			return payloadID, nil
 		case errors.Is(err, execution.ErrInvalidPayloadStatus):
@@ -119,9 +119,9 @@ func (s *Service) notifyForkchoiceUpdate(ctx context.Context, arg *fcuConfig) (*
 			if err != nil {
 				log.WithFields(logrus.Fields{
 					"slot":                 headBlk.Slot(),
-					"blockRoot":            fmt.Sprintf("%#x", bytesutil.Trunc(headRoot[:])),
+					"blockRoot":            bytesutil.ShortRoot(headRoot[:]),
 					"invalidChildrenCount": len(invalidRoots),
-				}).Warn("Pruned invalid blocks, could not update head root")
+				}).Warning("Pruned invalid blocks, could not update head root")
 				return nil, invalidBlock{error: ErrInvalidPayload, root: arg.headRoot, invalidAncestorRoots: invalidRoots}
 			}
 			b, err := s.getBlock(ctx, r)
@@ -150,10 +150,10 @@ func (s *Service) notifyForkchoiceUpdate(ctx context.Context, arg *fcuConfig) (*
 
 			log.WithFields(logrus.Fields{
 				"slot":                 headBlk.Slot(),
-				"blockRoot":            fmt.Sprintf("%#x", bytesutil.Trunc(headRoot[:])),
+				"blockRoot":            bytesutil.ShortRoot(headRoot[:]),
 				"invalidChildrenCount": len(invalidRoots),
-				"newHeadRoot":          fmt.Sprintf("%#x", bytesutil.Trunc(r[:])),
-			}).Warn("Pruned invalid blocks")
+				"newHeadRoot":          bytesutil.ShortRoot(r[:]),
+			}).Warning("Pruned invalid blocks")
 			return pid, invalidBlock{error: ErrInvalidPayload, root: arg.headRoot, invalidAncestorRoots: invalidRoots}
 		default:
 			log.WithError(err).Error(ErrUndefinedExecutionEngineError)
@@ -172,16 +172,16 @@ func (s *Service) notifyForkchoiceUpdate(ctx context.Context, arg *fcuConfig) (*
 		var pId [8]byte
 		copy(pId[:], payloadID[:])
 		log.WithFields(logrus.Fields{
-			"blockRoot": fmt.Sprintf("%#x", bytesutil.Trunc(arg.headRoot[:])),
+			"blockRoot": bytesutil.ShortRoot(arg.headRoot[:]),
 			"headSlot":  headBlk.Slot(),
 			"nextSlot":  nextSlot,
 			"payloadID": fmt.Sprintf("%#x", bytesutil.Trunc(payloadID[:])),
 		}).Info("Forkchoice updated with payload attributes for proposal")
 		s.cfg.PayloadIDCache.Set(nextSlot, arg.headRoot, true, pId)
-		go s.firePayloadAttributesEvent(s.cfg.StateNotifier.StateFeed(), arg.headBlock, arg.headRoot, nextSlot, arg.attributes, nil)
+		go s.firePayloadAttributesEvent(s.cfg.StateNotifier.StateFeed(), arg.headBlock, arg.headRoot, nextSlot, arg.attributes, nil, fcs)
 	} else if hasAttr && payloadID == nil && !features.Get().PrepareAllPayloads {
 		log.WithFields(logrus.Fields{
-			"blockHash": fmt.Sprintf("%#x", headPayload.BlockHash()),
+			"blockHash": bytesutil.ShortRoot(headPayload.BlockHash()),
 			"slot":      headBlk.Slot(),
 			"nextSlot":  nextSlot,
 		}).Error("Received nil payload ID on VALID engine response")
@@ -189,15 +189,24 @@ func (s *Service) notifyForkchoiceUpdate(ctx context.Context, arg *fcuConfig) (*
 	return payloadID, nil
 }
 
-func (s *Service) firePayloadAttributesEvent(f event.SubscriberSender, block interfaces.ReadOnlySignedBeaconBlock, root [32]byte, nextSlot primitives.Slot, attr payloadattribute.Attributer, parentBlockHash []byte) {
+func (s *Service) firePayloadAttributesEvent(f event.SubscriberSender, block interfaces.ReadOnlySignedBeaconBlock, root [32]byte, nextSlot primitives.Slot, attr payloadattribute.Attributer, parentBlockHash []byte, fcs *enginev1.ForkchoiceState) {
 	// If we're syncing a block in the past and init-sync is still running, we shouldn't fire this event.
 	if !s.cfg.SyncChecker.Synced() {
 		return
 	}
-	// Carry the attribute and parent block hash already sent to the engine so the SSE value matches it exactly; the handler fills the remaining scalar fields lazily.
+	// Carry the hashes sent to the engine so the SSE value matches the payload ID.
+	// The getters tolerate a nil fcs; the SSE handler fills empty hashes from forkchoice.
 	f.Send(&feed.Event{
 		Type: statefeed.PayloadAttributes,
-		Data: payloadattribute.EventData{HeadBlock: block, HeadRoot: root, ProposalSlot: nextSlot, Attributer: attr, ParentBlockHash: parentBlockHash},
+		Data: payloadattribute.EventData{
+			HeadBlock:          block,
+			HeadRoot:           root,
+			ProposalSlot:       nextSlot,
+			Attributer:         attr,
+			ParentBlockHash:    parentBlockHash,
+			SafeBlockHash:      fcs.GetSafeBlockHash(),
+			FinalizedBlockHash: fcs.GetFinalizedBlockHash(),
+		},
 	})
 }
 
@@ -262,9 +271,9 @@ func (s *Service) notifyNewPayload(ctx context.Context, stVersion int, header in
 	}
 	logFields := logrus.Fields{
 		"slot":             blk.Block().Slot(),
-		"parentRoot":       fmt.Sprintf("%#x", parentRoot),
-		"root":             fmt.Sprintf("%#x", blk.Root()),
-		"payloadBlockHash": fmt.Sprintf("%#x", bytesutil.Trunc(payload.BlockHash())),
+		"parentRoot":       bytesutil.ShortRoot(blk.Block().ParentRoot()),
+		"root":             bytesutil.ShortRoot(blk.Root()),
+		"payloadBlockHash": bytesutil.ShortRoot(payload.BlockHash()),
 	}
 	if errors.Is(err, execution.ErrAcceptedSyncingPayloadStatus) {
 		newPayloadOptimisticNodeCount.Inc()
@@ -293,9 +302,9 @@ func (s *Service) pruneInvalidBlock(ctx context.Context, root, parentRoot, paren
 		return err
 	}
 	log.WithFields(logrus.Fields{
-		"blockRoot":            fmt.Sprintf("%#x", root),
+		"blockRoot":            bytesutil.ShortRoot(root[:]),
 		"invalidChildrenCount": len(invalidRoots),
-	}).Warn("Pruned invalid blocks")
+	}).Warning("Pruned invalid blocks")
 	return invalidBlock{
 		invalidAncestorRoots: invalidRoots,
 		error:                ErrInvalidPayload,
@@ -476,7 +485,7 @@ func (s *Service) removeInvalidBlockAndState(ctx context.Context, blkRoots [][32
 			log.WithError(err).Debug("Could not remove blob from blob storage")
 		}
 		if err := s.dataColumnStorage.Remove(root); err != nil {
-			log.WithError(err).Errorf("Could not remove data columns from data column storage for root %#x", root)
+			log.WithError(err).WithField("root", bytesutil.ShortRoot(root)).Error("Could not remove data columns from data column storage")
 		}
 	}
 	return nil

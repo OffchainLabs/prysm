@@ -17,7 +17,7 @@ import (
 
 // UpgradeToGloas updates inputs a generic state to return the version Gloas state.
 //
-//	<spec fn="upgrade_to_gloas" fork="gloas" hash="6c7b259e">
+//	<spec fn="upgrade_to_gloas" fork="gloas" hash="2d8eef56">
 //	def upgrade_to_gloas(pre: fulu.BeaconState) -> BeaconState:
 //	    epoch = fulu.get_current_epoch(pre)
 //
@@ -110,6 +110,11 @@ import (
 //	    )
 //
 //	    # [New in Gloas:EIP7732]
+//	    # Unset the fork slot's payload availability, which `process_slot` would
+//	    # have done at the previous slot had it been processed with Gloas rules
+//	    post.execution_payload_availability[post.slot % SLOTS_PER_HISTORICAL_ROOT] = Boolean(False)
+//
+//	    # [New in Gloas:EIP7732]
 //	    post.ptc_window = initialize_ptc_window(post)
 //
 //	    # [New in Gloas:EIP7732]
@@ -137,7 +142,7 @@ func UpgradeToGloas(ctx context.Context, beaconState state.BeaconState) (state.B
 
 // initializePTCWindow builds the initial PTC window for the Gloas fork upgrade.
 //
-//	<spec fn="initialize_ptc_window" fork="gloas" hash="88530cbd">
+//	<spec fn="initialize_ptc_window" fork="gloas" hash="a02bea8d">
 //	def initialize_ptc_window(
 //	    state: BeaconState,
 //	) -> PayloadTimelinessCommitteeWindow:
@@ -155,7 +160,7 @@ func UpgradeToGloas(ctx context.Context, beaconState state.BeaconState) (state.B
 //	    for e in range(1 + MIN_SEED_LOOKAHEAD):
 //	        epoch = current_epoch + e
 //	        start_slot = compute_start_slot_at_epoch(epoch)
-//	        ptcs += [compute_ptc(state, start_slot + i) for i in range(SLOTS_PER_EPOCH)]
+//	        ptcs += [compute_ptc(state, start_slot + index) for index in range(SLOTS_PER_EPOCH)]
 //
 //	    return PayloadTimelinessCommitteeWindow(data=empty_previous_epoch + ptcs)
 //	</spec>
@@ -272,6 +277,9 @@ func upgradeToGloas(beaconState state.BeaconState) (state.BeaconState, error) {
 		executionPayloadAvailability[i] = 0xff
 	}
 
+	forkSlotIdx := uint64(beaconState.Slot() % params.BeaconConfig().SlotsPerHistoricalRoot)
+	executionPayloadAvailability[forkSlotIdx/8] &^= 1 << (forkSlotIdx % 8)
+
 	builderPendingPayments := make([]*ethpb.BuilderPendingPayment, int(params.BeaconConfig().SlotsPerEpoch*2))
 	for i := range builderPendingPayments {
 		builderPendingPayments[i] = &ethpb.BuilderPendingPayment{
@@ -349,5 +357,5 @@ func upgradeToGloas(beaconState state.BeaconState) (state.BeaconState, error) {
 		LatestBlockHash:               payloadHeader.BlockHash(),
 		PayloadExpectedWithdrawals:    []*enginev1.Withdrawal{},
 	}
-	return state_native.InitializeFromProtoUnsafeGloas(s)
+	return state_native.NewUnsafe(s)
 }

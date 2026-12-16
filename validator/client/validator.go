@@ -112,6 +112,7 @@ type validator struct {
 	eventsChannel                chan *eventClient.Event
 	payloadAvailability          *payloadAvailability
 	head                         *headTracker
+	dutyAwareShutdown            *dutyAwareShutdownTracker
 	pubkeyToStatus               map[[fieldparams.BLSPubkeyLength]byte]*validatorStatus
 	pubkeyToStatusLock           sync.RWMutex // guards pubkeyToStatus; all readers go through statusCache
 	signedValidatorRegistrations map[[fieldparams.BLSPubkeyLength]byte]*ethpb.SignedValidatorRegistrationV1
@@ -1074,11 +1075,6 @@ func (v *validator) activeKeysFromCache(slot primitives.Slot) [][fieldparams.BLS
 	for k, s := range v.statusCache() {
 		if isActiveForDuties(s.status, currEpoch) {
 			filteredKeys = append(filteredKeys, k)
-		} else {
-			log.WithFields(logrus.Fields{
-				"pubkey": hexutil.Encode(s.publicKey),
-				"status": s.status.Status.String(),
-			}).Debugf("Skipping non-active status key.")
 		}
 	}
 	return filteredKeys

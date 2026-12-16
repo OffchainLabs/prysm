@@ -2,7 +2,6 @@ package initialsync
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"sort"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -212,7 +212,7 @@ func (s *Service) processFetchedDataRegSync(ctx context.Context, data *blocksQue
 
 		if err := s.processBlock(ctx, s.genesisTime, b, s.cfg.Chain.ReceiveBlock, avs); err != nil {
 			if errors.Is(err, errParentDoesNotExist) {
-				logBlobs.WithField("missingParent", fmt.Sprintf("%#x", b.Block.Block().ParentRoot())).
+				logBlobs.WithField("missingParent", bytesutil.ShortRoot(b.Block.Block().ParentRoot())).
 					WithFields(syncFields(b.Block)).Debug("Could not process batch blocks due to missing parent")
 			} else {
 				logBlobs.WithError(err).WithFields(syncFields(b.Block)).Warn("Block processing failure")
@@ -251,7 +251,7 @@ func (s *Service) processFetchedDataRegSync(ctx context.Context, data *blocksQue
 	}
 
 	if len(envelopes) > 0 {
-		full, err := blocks.BlockBuiltOnEnvelope(envelopes[0], blocksWithDataColumns[0].Block)
+		full, err := blocks.BlockBuiltOnParentEnvelope(envelopes[0], blocksWithDataColumns[0].Block)
 		if err != nil {
 			return 0, errors.Wrap(err, "could not check if block builds on envelope")
 		}
@@ -266,7 +266,7 @@ func (s *Service) processFetchedDataRegSync(ctx context.Context, data *blocksQue
 					return 0, err
 				}
 			} else {
-				log.WithField("beaconBlockRoot", fmt.Sprintf("%#x", env.BeaconBlockRoot())).Debug("Ignoring payload envelope already processed")
+				log.WithField("beaconBlockRoot", bytesutil.ShortRoot(env.BeaconBlockRoot())).Debug("Ignoring payload envelope already processed")
 			}
 		}
 	}
@@ -278,7 +278,7 @@ func (s *Service) processFetchedDataRegSync(ctx context.Context, data *blocksQue
 			switch {
 			case errors.Is(err, errParentDoesNotExist):
 				logDataColumns.
-					WithField("missingParent", fmt.Sprintf("%#x", b.Block.Block().ParentRoot())).
+					WithField("missingParent", bytesutil.ShortRoot(b.Block.Block().ParentRoot())).
 					Debug("Could not process batch blocks due to missing parent")
 				return uint64(i), err
 			default:
@@ -299,7 +299,7 @@ func (s *Service) processFetchedDataRegSync(ctx context.Context, data *blocksQue
 
 func syncFields(b blocks.ROBlock) logrus.Fields {
 	return logrus.Fields{
-		"root":     fmt.Sprintf("%#x", b.Root()),
+		"root":     bytesutil.ShortRoot(b.Root()),
 		"lastSlot": b.Block().Slot(),
 	}
 }
@@ -338,7 +338,7 @@ func (s *Service) logSyncStatus(genesis time.Time, blk interfaces.ReadOnlyBeacon
 			"blocksPerSecond": fmt.Sprintf("%.1f", rate),
 		}).Infof(
 			"Processing block %s %d/%d - estimated time remaining %s",
-			fmt.Sprintf("0x%s...", hex.EncodeToString(blkRoot[:])[:8]),
+			bytesutil.ShortRoot(blkRoot[:]),
 			blk.Slot(), slots.CurrentSlot(genesis), timeRemaining,
 		)
 	}
@@ -358,7 +358,7 @@ func (s *Service) logBatchSyncStatus(firstBlk blocks.ROBlock, nBlocks int) {
 		"peers":                           len(s.cfg.P2P.Peers().Connected()),
 		"blocksPerSecond":                 fmt.Sprintf("%.1f", rate),
 		"batchSize":                       nBlocks,
-		"startingFrom":                    fmt.Sprintf("0x%s...", hex.EncodeToString(firstRoot[:])[:8]),
+		"startingFrom":                    bytesutil.ShortRoot(firstRoot[:]),
 		"latestProcessedSlot/currentSlot": fmt.Sprintf("%d/%d", firstBlk.Block().Slot(), slots.CurrentSlot(genesis)),
 		"estimatedTimeRemaining":          timeRemaining,
 	}).Info("Processing blocks")

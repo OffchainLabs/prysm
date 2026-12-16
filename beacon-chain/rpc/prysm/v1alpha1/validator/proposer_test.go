@@ -5,6 +5,7 @@ package validator
 import (
 	"context"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 
@@ -1579,7 +1580,7 @@ func TestProposer_PendingDeposits_OutsideEth1FollowWindow(t *testing.T) {
 		},
 	}
 
-	beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+	beaconState, err := state_native.New(&ethpb.BeaconState{
 		Eth1Data: &ethpb.Eth1Data{
 			BlockHash:   bytesutil.PadTo([]byte("0x0"), 32),
 			DepositRoot: make([]byte, 32),
@@ -1710,7 +1711,7 @@ func TestProposer_PendingDeposits_FollowsCorrectEth1Block(t *testing.T) {
 		votes = append(votes, vote)
 	}
 
-	beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+	beaconState, err := state_native.New(&ethpb.BeaconState{
 		Eth1Data: &ethpb.Eth1Data{
 			BlockHash:    []byte("0x0"),
 			DepositRoot:  make([]byte, 32),
@@ -1927,7 +1928,7 @@ func TestProposer_PendingDeposits_CantReturnMoreThanMax(t *testing.T) {
 		},
 	}
 
-	beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+	beaconState, err := state_native.New(&ethpb.BeaconState{
 		Eth1Data: &ethpb.Eth1Data{
 			BlockHash:    bytesutil.PadTo([]byte("0x0"), 32),
 			DepositRoot:  make([]byte, 32),
@@ -2024,7 +2025,7 @@ func TestProposer_PendingDeposits_CantReturnMoreThanDepositCount(t *testing.T) {
 		},
 	}
 
-	beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+	beaconState, err := state_native.New(&ethpb.BeaconState{
 		Eth1Data: &ethpb.Eth1Data{
 			BlockHash:    bytesutil.PadTo([]byte("0x0"), 32),
 			DepositRoot:  make([]byte, 32),
@@ -2121,7 +2122,7 @@ func TestProposer_DepositTrie_UtilizesCachedFinalizedDeposits(t *testing.T) {
 		},
 	}
 
-	beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+	beaconState, err := state_native.New(&ethpb.BeaconState{
 		Eth1Data: &ethpb.Eth1Data{
 			BlockHash:    bytesutil.PadTo([]byte("0x0"), 32),
 			DepositRoot:  make([]byte, 32),
@@ -2236,7 +2237,7 @@ func TestProposer_DepositTrie_RebuildTrie(t *testing.T) {
 		},
 	}
 
-	beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+	beaconState, err := state_native.New(&ethpb.BeaconState{
 		Eth1Data: &ethpb.Eth1Data{
 			BlockHash:    bytesutil.PadTo([]byte("0x0"), 32),
 			DepositRoot:  make([]byte, 32),
@@ -2451,7 +2452,7 @@ func TestProposer_Eth1Data_MajorityVote_SpansGenesis(t *testing.T) {
 		HeadFetcher:      &mock.ChainService{ETH1Data: &ethpb.Eth1Data{BlockHash: headBlockHash, DepositCount: 0}},
 	}
 
-	beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+	beaconState, err := state_native.New(&ethpb.BeaconState{
 		Slot: slot,
 		Eth1DataVotes: []*ethpb.Eth1Data{
 			{BlockHash: []byte("earliest"), DepositCount: 1},
@@ -2503,7 +2504,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			err:   errors.New("provided time is later than the current eth1 head"),
 		}
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{Slot: slot})
+		beaconState, err := state_native.New(&ethpb.BeaconState{Slot: slot})
 		require.NoError(t, err)
 
 		ps := &Server{
@@ -2527,7 +2528,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			InsertBlock(52, earliestValidTime+2, []byte("second")).
 			InsertBlock(100, latestValidTime, []byte("latest"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{
 				{BlockHash: []byte("first"), DepositCount: 1},
@@ -2562,7 +2563,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			InsertBlock(52, earliestValidTime+2, []byte("second")).
 			InsertBlock(100, latestValidTime, []byte("latest"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{
 				{BlockHash: []byte("earliest"), DepositCount: 1},
@@ -2597,7 +2598,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			InsertBlock(51, earliestValidTime+1, []byte("first")).
 			InsertBlock(100, latestValidTime, []byte("latest"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{
 				{BlockHash: []byte("first"), DepositCount: 1},
@@ -2633,7 +2634,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			InsertBlock(51, earliestValidTime+1, []byte("first")).
 			InsertBlock(100, latestValidTime, []byte("latest"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{
 				{BlockHash: []byte("before_range"), DepositCount: 1},
@@ -2669,7 +2670,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			InsertBlock(100, latestValidTime, []byte("latest")).
 			InsertBlock(101, latestValidTime+1, []byte("after_range"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{
 				{BlockHash: []byte("first"), DepositCount: 1},
@@ -2705,7 +2706,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			InsertBlock(52, earliestValidTime+2, []byte("second")).
 			InsertBlock(100, latestValidTime, []byte("latest"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{
 				{BlockHash: []byte("unknown"), DepositCount: 1},
@@ -2738,7 +2739,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			InsertBlock(49, earliestValidTime-1, []byte("before_range")).
 			InsertBlock(101, latestValidTime+1, []byte("after_range"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 		})
 		require.NoError(t, err)
@@ -2769,7 +2770,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			InsertBlock(52, earliestValidTime+2, []byte("second")).
 			InsertBlock(101, latestValidTime+1, []byte("after_range"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{
 				{BlockHash: []byte("before_range"), DepositCount: 1},
@@ -2802,7 +2803,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			InsertBlock(50, earliestValidTime, []byte("earliest")).
 			InsertBlock(100, latestValidTime, []byte("latest"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot:          slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{}})
 		require.NoError(t, err)
@@ -2831,7 +2832,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			InsertBlock(50, earliestValidTime, []byte("earliest")).
 			InsertBlock(100, latestValidTime, []byte("latest"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 		})
 		require.NoError(t, err)
@@ -2864,7 +2865,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			InsertBlock(52, earliestValidTime+2, []byte("second")).
 			InsertBlock(100, latestValidTime, []byte("latest"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{
 				{BlockHash: []byte("first"), DepositCount: 1},
@@ -2899,7 +2900,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			InsertBlock(52, earliestValidTime+2, []byte("second")).
 			InsertBlock(100, latestValidTime, []byte("latest"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{
 				{BlockHash: []byte("no_new_deposits"), DepositCount: 0},
@@ -2931,7 +2932,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 		t.Skip()
 		p := mockExecution.New().InsertBlock(50, earliestValidTime, []byte("earliest"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{
 				{BlockHash: []byte("earliest"), DepositCount: 1},
@@ -2964,7 +2965,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 			// because of earliest block increment in the algorithm.
 			InsertBlock(50, earliestValidTime+1, []byte("first"))
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{
 				{BlockHash: []byte("before_range"), DepositCount: 1},
@@ -3003,7 +3004,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 		depositCache, err := depositsnapshot.New()
 		require.NoError(t, err)
 
-		beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+		beaconState, err := state_native.New(&ethpb.BeaconState{
 			Slot: slot,
 			Eth1DataVotes: []*ethpb.Eth1Data{
 				{BlockHash: []byte("earliest"), DepositCount: 1},
@@ -3038,7 +3039,7 @@ func TestProposer_Eth1Data_MajorityVote(t *testing.T) {
 		depositCache, err := depositsnapshot.New()
 		require.NoError(t, err)
 
-		beaconState, err := state_native.InitializeFromProtoElectra(&ethpb.BeaconStateElectra{
+		beaconState, err := state_native.New(&ethpb.BeaconStateElectra{
 			Slot:     slot,
 			Eth1Data: &ethpb.Eth1Data{BlockHash: []byte("legacy"), DepositCount: 1},
 		})
@@ -3145,13 +3146,57 @@ func TestProposer_FilterAttestation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			currentSlot := st.Slot()
 			proposerServer := &Server{
 				AttPool:     attestations.NewPool(),
 				HeadFetcher: &mock.ChainService{State: st, Root: genesisRoot[:]},
+				TimeFetcher: &mock.ChainService{Slot: &currentSlot},
 			}
 			atts := tt.inputAtts()
 			received := proposerServer.validateAndDeleteAttsInPool(t.Context(), st, atts)
 			assert.DeepEqual(t, tt.expectedAtts(atts), received)
+		})
+	}
+}
+
+func TestProposer_ValidateAndDeleteAttsInPool_KeepsLiveAttestations(t *testing.T) {
+	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+	newAtt := func(slot primitives.Slot, bits bitfield.Bitlist) ethpb.Att {
+		return util.HydrateAttestation(&ethpb.Attestation{
+			Data:            &ethpb.AttestationData{Slot: slot, Target: &ethpb.Checkpoint{Epoch: slots.ToEpoch(slot)}},
+			AggregationBits: bits,
+		})
+	}
+	tests := []struct {
+		name        string
+		stateSlot   primitives.Slot
+		currentSlot primitives.Slot
+		attSlot     primitives.Slot
+		kept        bool
+	}{
+		{name: "too recent for the state", stateSlot: 5, currentSlot: 5, attSlot: 5, kept: true},
+		{name: "too recent for a state behind the clock", stateSlot: 5, currentSlot: 6, attSlot: 6, kept: true},
+		{name: "state is ahead of the clock", stateSlot: 5 + 2*slotsPerEpoch, currentSlot: 5, attSlot: 4, kept: true},
+		{name: "expired", stateSlot: 5 + 2*slotsPerEpoch, currentSlot: 5 + 2*slotsPerEpoch, attSlot: 4, kept: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st, _ := util.DeterministicGenesisState(t, 64)
+			require.NoError(t, st.SetSlot(tt.stateSlot))
+			pool := attestations.NewPool()
+			require.NoError(t, pool.SaveUnaggregatedAttestation(newAtt(tt.attSlot, bitfield.Bitlist{0b00010001})))
+			require.NoError(t, pool.SaveAggregatedAttestation(newAtt(tt.attSlot, bitfield.Bitlist{0b00010110})))
+			proposerServer := &Server{AttPool: pool, TimeFetcher: &mock.ChainService{Slot: &tt.currentSlot}}
+
+			// None of the attestations is valid for the state, so none is returned for inclusion.
+			assert.Equal(t, 0, len(proposerServer.validateAndDeleteAttsInPool(t.Context(), st, pool.UnaggregatedAttestations())))
+			assert.Equal(t, 0, len(proposerServer.validateAndDeleteAttsInPool(t.Context(), st, pool.AggregatedAttestations())))
+			want := 0
+			if tt.kept {
+				want = 1
+			}
+			assert.Equal(t, want, pool.UnaggregatedAttestationCount())
+			assert.Equal(t, want, pool.AggregatedAttestationCount())
 		})
 	}
 }
@@ -3168,7 +3213,7 @@ func TestProposer_Deposits_ReturnsEmptyList_IfLatestEth1DataEqGenesisEth1Block(t
 		GenesisEth1Block: height,
 	}
 
-	beaconState, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{
+	beaconState, err := state_native.New(&ethpb.BeaconState{
 		Eth1Data: &ethpb.Eth1Data{
 			BlockHash:   bytesutil.PadTo([]byte("0x0"), 32),
 			DepositRoot: make([]byte, 32),
@@ -3958,5 +4003,83 @@ func TestServer_ProposeBeaconBlock_PostFuluBlindedBlock(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.NotEmpty(t, res.BlockRoot)
+	})
+}
+
+func TestHandlePostBlockStateError_DropsPayloadAttestations(t *testing.T) {
+	blk := util.NewBeaconBlockGloas()
+	blk.Block.Body.PayloadAttestations = []*ethpb.PayloadAttestation{util.HydratePayloadAttestation(&ethpb.PayloadAttestation{})}
+	wsb, err := blocks.NewSignedBeaconBlock(blk)
+	require.NoError(t, err)
+
+	ctx := context.WithValue(t.Context(), computeStateRootAttemptsKey, maxComputeStateRootAttempts)
+	_, err = (&Server{}).handlePostBlockStateError(ctx, wsb, transition.ErrProcessPayloadAttestationsFailed)
+	require.ErrorContains(t, "attempted max compute state root attempts", err)
+
+	atts, err := wsb.Block().Body().PayloadAttestations()
+	require.NoError(t, err)
+	require.Equal(t, 0, len(atts))
+}
+
+func TestServer_setPreGloasConsensusFields_DoesNotMutateHead(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.ShardCommitteePeriod = 0 // allow voluntary exits at genesis
+	params.OverrideBeaconConfig(cfg)
+
+	ctx := t.Context()
+	db := dbutil.SetupDB(t)
+	head, privKeys := util.DeterministicGenesisStateGloas(t, 64)
+	slashedIdx, exitingIdx := primitives.ValidatorIndex(0), primitives.ValidatorIndex(1)
+	payment := &ethpb.BuilderPendingPayment{
+		Withdrawal:    &ethpb.BuilderPendingWithdrawal{FeeRecipient: make([]byte, 20), Amount: 5},
+		ProposerIndex: slashedIdx,
+	}
+	require.NoError(t, head.SetBuilderPendingPayment(1, payment))
+	balancesBefore := head.Balances()
+	slashingsBefore := head.Slashings()
+
+	server := getProposerServer(ctx, db, head, make([]byte, 32))
+	slashing, err := util.GenerateProposerSlashingForValidator(head, privKeys[slashedIdx], slashedIdx)
+	require.NoError(t, err)
+	require.NoError(t, server.SlashingsPool.InsertProposerSlashing(ctx, head, slashing))
+	// EIP-7044: exits are signed with the Capella fork version.
+	exitDomain, err := signing.ComputeDomain(params.BeaconConfig().DomainVoluntaryExit, params.BeaconConfig().CapellaForkVersion, head.GenesisValidatorsRoot())
+	require.NoError(t, err)
+	for _, idx := range []primitives.ValidatorIndex{slashedIdx, exitingIdx} {
+		exit := &ethpb.VoluntaryExit{ValidatorIndex: idx}
+		root, err := signing.ComputeSigningRoot(exit, exitDomain)
+		require.NoError(t, err)
+		server.ExitPool.InsertVoluntaryExit(&ethpb.SignedVoluntaryExit{Exit: exit, Signature: privKeys[idx].Sign(root[:]).Marshal()})
+	}
+
+	sBlk, err := blocks.NewSignedBeaconBlock(util.NewBeaconBlockGloas())
+	require.NoError(t, err)
+	server.setPreGloasConsensusFields(ctx, sBlk, head)
+
+	t.Run("slashing packed", func(t *testing.T) {
+		require.Equal(t, 1, len(sBlk.Block().Body().ProposerSlashings()))
+	})
+	t.Run("exit selection sees packed slashing", func(t *testing.T) {
+		exits := sBlk.Block().Body().VoluntaryExits()
+		require.Equal(t, 1, len(exits))
+		require.Equal(t, exitingIdx, exits[0].Exit.ValidatorIndex)
+	})
+	t.Run("head validator not slashed", func(t *testing.T) {
+		v, err := head.ValidatorAtIndexReadOnly(slashedIdx)
+		require.NoError(t, err)
+		require.Equal(t, false, v.Slashed())
+		require.Equal(t, params.BeaconConfig().FarFutureEpoch, v.ExitEpoch())
+	})
+	t.Run("head balances kept", func(t *testing.T) {
+		require.Equal(t, true, slices.Equal(balancesBefore, head.Balances()))
+	})
+	t.Run("head slashings kept", func(t *testing.T) {
+		require.Equal(t, true, slices.Equal(slashingsBefore, head.Slashings()))
+	})
+	t.Run("head builder payment kept", func(t *testing.T) {
+		got, err := head.BuilderPendingPayment(1)
+		require.NoError(t, err)
+		require.Equal(t, primitives.Gwei(5), got.Withdrawal.Amount)
 	})
 }

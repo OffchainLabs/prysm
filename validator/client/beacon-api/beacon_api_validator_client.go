@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/api/client/event"
+	"github.com/OffchainLabs/prysm/v7/api/fallback"
 	"github.com/OffchainLabs/prysm/v7/api/rest"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
@@ -408,8 +409,16 @@ func (c *beaconApiValidatorClient) Host() string {
 	return c.handler.Host()
 }
 
+// EnsureReady returns true if any configured beacon node is ready.
+// Otherwise, it logs the status of every beacon node and returns false.
 func (c *beaconApiValidatorClient) EnsureReady(ctx context.Context) bool {
-	return c.nodeClient.IsReady(ctx)
+	statuses := c.nodeClient.healthStatuses(ctx)
+	if len(statuses) > 0 && statuses[0].Status == fallback.NodeReady {
+		return true
+	}
+
+	fallback.LogNotReady(statuses)
+	return false
 }
 
 // ConnectionGeneration always returns 0: the active-active REST client queries

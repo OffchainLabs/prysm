@@ -7,5 +7,6 @@ go_library(
     importpath = "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing",
     visibility = [
         "//beacon-chain:__subpackages__",
+        "//testing/spectest:__subpackages__",
     ],
 )

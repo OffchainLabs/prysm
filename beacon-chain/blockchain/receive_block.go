@@ -3,7 +3,6 @@ package blockchain
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/electra"
@@ -28,6 +27,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -80,14 +80,14 @@ func (s *Service) ReceiveBlock(ctx context.Context, block interfaces.ReadOnlySig
 	}
 	// Return early if the block has been synced
 	if s.InForkchoice(blockRoot) {
-		log.WithField("blockRoot", fmt.Sprintf("%#x", blockRoot)).Debug("Ignoring already synced block")
+		log.WithField("blockRoot", bytesutil.ShortRoot(blockRoot[:])).Debug("Ignoring already synced block")
 		return nil
 	}
 
 	receivedTime := time.Now()
 	err := s.blockBeingSynced.set(blockRoot)
 	if errors.Is(err, errBlockBeingSynced) {
-		log.WithField("blockRoot", fmt.Sprintf("%#x", blockRoot)).Debug("Ignoring block currently being synced")
+		log.WithField("blockRoot", bytesutil.ShortRoot(blockRoot[:])).Debug("Ignoring block currently being synced")
 		return nil
 	}
 	defer s.blockBeingSynced.unset(blockRoot)
@@ -193,6 +193,9 @@ func (s *Service) updateCheckpoints(
 	}
 	// Send finalized events and finalized deposits in the background
 	if newFinalized {
+		if err := s.wsVerifier.VerifyWeakSubjectivity(ctx, s.cfg.ForkChoiceStore.FinalizedCheckpoint().Epoch); err != nil {
+			log.WithError(err).Fatal("Could not verify weak subjectivity checkpoint")
+		}
 		// hook to process all post state finalization tasks
 		s.executePostFinalizationTasks(ctx, postState)
 	}
@@ -362,7 +365,7 @@ func (s *Service) executePostFinalizationTasks(ctx context.Context, finalizedSta
 			if err != nil {
 				log.WithError(err).Error("Could not save light client bootstrap by block root")
 			} else {
-				log.Debugf("Saved light client bootstrap for finalized root %#x", finalized.Root)
+				log.WithField("finalizedRoot", bytesutil.ShortRoot(finalized.Root)).Debug("Saved light client bootstrap")
 			}
 		}()
 
@@ -372,7 +375,7 @@ func (s *Service) executePostFinalizationTasks(ctx context.Context, finalizedSta
 			if err != nil {
 				log.WithError(err).Error("Could not migrate light client store to cold storage")
 			} else {
-				log.Debugf("Migrated light client store to cold storage for finalized root %#x", finalized.Root)
+				log.WithField("finalizedRoot", bytesutil.ShortRoot(finalized.Root)).Debug("Migrated light client store to cold storage")
 			}
 		}()
 	}
@@ -401,7 +404,10 @@ func (s *Service) ReceiveBlockBatch(ctx context.Context, blocks []blocks.ROBlock
 	optimistic, err := s.cfg.ForkChoiceStore.IsOptimistic(lastBR)
 	if err != nil {
 		lastSlot := blocks[len(blocks)-1].Block().Slot()
-		log.WithError(err).Errorf("Could not check if block is optimistic, Root: %#x, Slot: %d", lastBR, lastSlot)
+		log.WithError(err).WithFields(logrus.Fields{
+			"root": bytesutil.ShortRoot(lastBR),
+			"slot": lastSlot,
+		}).Error("Could not check if block is optimistic")
 		optimistic = true
 	}
 
@@ -625,11 +631,11 @@ func (s *Service) sendNewFinalizedEvent(ctx context.Context, postState state.Bea
 
 	blk, err := s.cfg.BeaconDB.Block(ctx, bytesutil.ToBytes32(postState.FinalizedCheckpoint().Root))
 	if err != nil {
-		log.WithError(err).Error("Could not retrieve block for finalized checkpoint root. Finalized event will not be emitted")
+		log.WithError(err).Debug("Could not retrieve block for finalized checkpoint root. Finalized event will not be emitted")
 		return
 	}
 	if blk == nil || blk.IsNil() || blk.Block() == nil || blk.Block().IsNil() {
-		log.WithError(err).Error("Block retrieved for finalized checkpoint root is nil. Finalized event will not be emitted")
+		log.Debug("Block retrieved for finalized checkpoint root is nil. Finalized event will not be emitted")
 		return
 	}
 	stateRoot := blk.Block().StateRoot()

@@ -12,6 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -21,8 +22,9 @@ import (
 )
 
 const (
-	defaultSignatureCacheSize      = 256
-	defaultInclusionProofCacheSize = 2
+	defaultSignatureCacheSize        = 256
+	defaultInclusionProofCacheSize   = 2
+	defaultExpectedProposerCacheSize = 64
 )
 
 // validatorAtIndexer defines the method needed to retrieve a validator by its index.
@@ -57,8 +59,8 @@ func (d signatureData) concat() string {
 
 func (d signatureData) logFields() logrus.Fields {
 	return logrus.Fields{
-		"root":       fmt.Sprintf("%#x", d.Root),
-		"parentRoot": fmt.Sprintf("%#x", d.Parent),
+		"root":       bytesutil.ShortRoot(d.Root[:]),
+		"parentRoot": bytesutil.ShortRoot(d.Parent[:]),
 		"signature":  fmt.Sprintf("%#x", d.Signature),
 		"proposer":   d.Proposer,
 		"slot":       d.Slot,
@@ -84,6 +86,12 @@ type inclusionProofCache struct {
 
 func newInclusionProofCache(size int) *inclusionProofCache {
 	return &inclusionProofCache{Cache: lruwrpr.New(size)}
+}
+
+// expectedProposerKey identifies a slot on a given branch, the expected proposer being fully determined by both.
+type expectedProposerKey struct {
+	parentRoot [32]byte
+	slot       primitives.Slot
 }
 
 // VerifySignature verifies the given signature data against the key obtained via validatorAtIndexer.

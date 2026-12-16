@@ -97,38 +97,20 @@ func SendBeaconBlocksByRangeRequest(
 	}
 	var prevSlot primitives.Slot
 	for i := uint64(0); ; i++ {
+		// The response MUST contain no more than `count` blocks, and no more than
+		// MAX_REQUEST_BLOCKS blocks.
+		currentEpoch := slots.ToEpoch(tor.CurrentSlot())
+		maxBlocks := params.MaxRequestBlock(currentEpoch)
+		if i >= req.Count || i >= maxBlocks {
+			break
+		}
 		isFirstChunk := i == 0
 		blk, err := ReadChunkedBlock(stream, tor, p2pProvider, isFirstChunk)
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, err
-		}
-		// The response MUST contain no more than `count` blocks, and no more than
-		// MAX_REQUEST_BLOCKS blocks.
-		currentEpoch := slots.ToEpoch(tor.CurrentSlot())
-		maxBlocks := params.MaxRequestBlock(currentEpoch)
-		if i >= req.Count {
-			log.WithFields(logrus.Fields{
-				"blockIndex":     i,
-				"requestedCount": req.Count,
-				"blockSlot":      blk.Block().Slot(),
-				"peer":           pid,
-				"reason":         "exceeded requested count",
-			}).Debug("Peer returned invalid data: too many blocks")
-			return nil, ErrInvalidFetchedData
-		}
-		if i >= maxBlocks {
-			log.WithFields(logrus.Fields{
-				"blockIndex":   i,
-				"maxBlocks":    maxBlocks,
-				"currentEpoch": currentEpoch,
-				"blockSlot":    blk.Block().Slot(),
-				"peer":         pid,
-				"reason":       "exceeded MAX_REQUEST_BLOCKS",
-			}).Debug("Peer returned invalid data: exceeded protocol limit")
-			return nil, ErrInvalidFetchedData
+			return nil, errors.Wrapf(err, "read block chunk %d", i)
 		}
 		// Returned blocks MUST be in the slot range [start_slot, start_slot + count * step).
 		endSlot := req.StartSlot.Add(req.Count * req.Step)
@@ -539,9 +521,13 @@ func SendDataColumnSidecarsByRangeRequest(
 		isSidecarSizeValid(),
 	}, vfs...)
 
-	// Read the data column sidecars from the stream.
-	roDataColumns := make([]blocks.RODataColumn, 0, totalCount)
-	for range totalCount {
+	return readDataColumnSidecars(p, stream, pid, totalCount, vfs...)
+}
+
+// readDataColumnSidecars reads at most count sidecars from the stream, then expects EOF.
+func readDataColumnSidecars(p DataColumnSidecarsParams, stream network.Stream, pid peer.ID, count uint64, vfs ...DataColumnResponseValidation) ([]blocks.RODataColumn, error) {
+	roDataColumns := make([]blocks.RODataColumn, 0, count)
+	for range count {
 		// Avoid reading extra chunks if the context is done.
 		if err := p.Ctx.Err(); err != nil {
 			return nil, err
@@ -576,7 +562,7 @@ func SendDataColumnSidecarsByRangeRequest(
 			downscorePeer(p.P2P, pid, "tooManyResponseDataColumnSidecars")
 		}
 
-		return nil, errors.Wrapf(errMaxResponseDataColumnSidecarsExceeded, "requestedCount=%d", totalCount)
+		return nil, errors.Wrapf(errMaxResponseDataColumnSidecarsExceeded, "requestedCount=%d", count)
 	}
 
 	return roDataColumns, nil
@@ -608,20 +594,21 @@ func isSidecarSlotRequested(request *ethpb.DataColumnSidecarsByRangeRequest) (Da
 // via https://github.com/ethereum/consensus-specs/blob/master/specs/fulu/p2p-interface.md#datacolumnsidecarsbyrange-v1
 func areSidecarsOrdered() DataColumnResponseValidation {
 	var prevSlot primitives.Slot
-	var prevIdx uint64
+	var minIdx uint64
 
 	return func(sidecar blocks.RODataColumn) error {
 		if sidecar.Slot() < prevSlot {
 			return errors.Wrapf(errSidecarSlotsUnordered, "got=%d, want>=%d", sidecar.Slot(), prevSlot)
 		}
 		if sidecar.Slot() > prevSlot {
-			prevIdx = 0               // reset index tracking for new slot
+			minIdx = 0                // reset index tracking for new slot
 			prevSlot = sidecar.Slot() // move slot tracking to new slot
 		}
-		if sidecar.Index() < prevIdx {
-			return errors.Wrapf(errSidecarIndicesUnordered, "got=%d, want>=%d", sidecar.Index(), prevIdx)
+		if sidecar.Index() < minIdx {
+			return errors.Wrapf(errSidecarIndicesUnordered, "got=%d, want>=%d", sidecar.Index(), minIdx)
 		}
-		prevIdx = sidecar.Index()
+		// The next index in this slot must be higher, so a repeated index is rejected.
+		minIdx = sidecar.Index() + 1
 		return nil
 	}
 }
@@ -703,44 +690,7 @@ func SendDataColumnSidecarsByRootRequest(p DataColumnSidecarsParams, peer goPeer
 	}
 	defer closeStream(stream, log)
 
-	// Read the data column sidecars from the stream.
-	roDataColumns := make([]blocks.RODataColumn, 0, count)
-
-	// Read the data column sidecars from the stream.
-	for range count {
-		roDataColumn, err := readChunkedDataColumnSidecar(stream, p.P2P, p.CtxMap, isSidecarIndexRootRequested(identifiers), isSidecarSizeValid())
-		if errors.Is(err, io.EOF) {
-			if p.DownscorePeerOnRPCFault && len(roDataColumns) == 0 {
-				downscorePeer(p.P2P, peer, "noReturnedSidecar")
-			}
-
-			return roDataColumns, nil
-		}
-		if err != nil {
-			if p.DownscorePeerOnRPCFault {
-				downscorePeer(p.P2P, peer, "readChunkedDataColumnSidecarError")
-			}
-
-			return nil, errors.Wrap(err, "read chunked data column sidecar")
-		}
-
-		if roDataColumn == nil {
-			return nil, errors.Wrap(err, "nil data column sidecar, should never happen")
-		}
-
-		roDataColumns = append(roDataColumns, *roDataColumn)
-	}
-
-	// All requested sidecars were delivered by the peer. Expecting EOF.
-	if _, err := readChunkedDataColumnSidecar(stream, p.P2P, p.CtxMap); !errors.Is(err, io.EOF) {
-		if p.DownscorePeerOnRPCFault {
-			downscorePeer(p.P2P, peer, "tooManyResponseDataColumnSidecars")
-		}
-
-		return nil, errors.Wrapf(errMaxResponseDataColumnSidecarsExceeded, "requestedCount=%d", count)
-	}
-
-	return roDataColumns, nil
+	return readDataColumnSidecars(p, stream, peer, count, isSidecarIndexRootRequested(identifiers), isSidecarSizeValid())
 }
 
 func isSidecarIndexRootRequested(request p2ptypes.DataColumnsByRootIdentifiers) DataColumnResponseValidation {
@@ -829,6 +779,13 @@ func readChunkedDataColumnSidecar(
 	}
 	if err != nil {
 		return nil, errors.Wrap(err, "new read only data column")
+	}
+
+	if slotVersion := slots.ToForkVersion(roDataColumn.Slot()); slotVersion != msgVersion {
+		return nil, errors.Errorf(
+			"context bytes version %s does not match sidecar slot %d fork %s",
+			version.String(msgVersion), roDataColumn.Slot(), version.String(slotVersion),
+		)
 	}
 
 	// Run validation functions.
@@ -1019,9 +976,8 @@ func validateExecutionPayloadEnvelopeByRangeResponse(
 	}
 
 	envSlot := primitives.Slot(env.Message.Payload.SlotNumber)
-	endSlot := req.StartSlot.Add(req.Count)
-	if envSlot < req.StartSlot || envSlot >= endSlot {
-		return 0, nil, errors.Wrapf(ErrInvalidFetchedData, "envelope slot %d outside requested range [%d, %d)", envSlot, req.StartSlot, endSlot)
+	if envSlot < req.StartSlot || uint64(envSlot-req.StartSlot) >= req.Count {
+		return 0, nil, errors.Wrapf(ErrInvalidFetchedData, "envelope slot %d outside requested range (start %d, count %d)", envSlot, req.StartSlot, req.Count)
 	}
 	if hasPrevious && envSlot <= prevSlot {
 		return 0, nil, errors.Wrapf(ErrInvalidFetchedData, "envelope slot %d not greater than previous slot %d", envSlot, prevSlot)

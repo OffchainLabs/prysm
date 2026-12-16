@@ -62,7 +62,7 @@ func buildPayloadFixture(t *testing.T, mutate func(payload *enginev1.ExecutionPa
 		ExtraData:     []byte{},
 		BaseFeePerGas: bytes.Repeat([]byte{0x05}, 32),
 		BlockHash:     blockHash,
-		Transactions:  [][]byte{},
+		Transactions:  &enginev1.ProgressiveTransactionList{},
 		Withdrawals:   withdrawals,
 		BlobGasUsed:   0,
 		ExcessBlobGas: 0,
@@ -163,7 +163,7 @@ func buildPayloadFixture(t *testing.T, mutate func(payload *enginev1.ExecutionPa
 		genesisTime = payload.Timestamp - slotSeconds
 	}
 
-	stProto := &ethpb.BeaconStateGloas{
+	container := &ethpb.BeaconStateGloas{
 		Slot:                  slot,
 		GenesisTime:           genesisTime,
 		GenesisValidatorsRoot: genesisRoot,
@@ -188,7 +188,7 @@ func buildPayloadFixture(t *testing.T, mutate func(payload *enginev1.ExecutionPa
 		Builders:                     builders,
 	}
 
-	st, err := state_native.InitializeFromProtoGloas(stProto)
+	st, err := state_native.New(container)
 	require.NoError(t, err)
 
 	epoch := slots.ToEpoch(slot)
@@ -255,21 +255,21 @@ func TestVerifyExecutionPayloadEnvelope_AdvancedCheckpointState(t *testing.T) {
 			fixture := buildPayloadFixture(t, test.mutate)
 			require.NoError(t, fixture.state.SetSlot(params.BeaconConfig().SlotsPerEpoch))
 			require.NoError(t, fixture.state.SetGenesisTime(time.Unix(int64(100-5*params.BeaconConfig().SecondsPerSlot), 0)))
-			before := fixture.state.Copy().ToProto()
+			before := fixture.state.Copy().ToContainer()
 			err := VerifyExecutionPayloadEnvelope(t.Context(), fixture.state, fixture.signed)
 			if test.wantErr != "" {
 				require.ErrorContains(t, test.wantErr, err)
 			} else {
 				require.NoError(t, err)
 			}
-			require.DeepEqual(t, before, fixture.state.ToProto())
+			require.DeepEqual(t, before, fixture.state.ToContainer())
 			_, err = VerifyExecutionPayloadEnvelopeWithDeferredSig(t.Context(), fixture.state, fixture.signed)
 			if test.wantErr != "" {
 				require.ErrorContains(t, test.wantErr, err)
 			} else {
 				require.NoError(t, err)
 			}
-			require.DeepEqual(t, before, fixture.state.ToProto())
+			require.DeepEqual(t, before, fixture.state.ToContainer())
 		})
 	}
 }
@@ -282,11 +282,11 @@ func TestVerifyExecutionPayloadEnvelopeSignature(t *testing.T) {
 		require.NoError(t, err)
 		proposerPk := proposerSk.PublicKey().Marshal()
 
-		stPb, ok := fixture.state.ToProtoUnsafe().(*ethpb.BeaconStateGloas)
+		container, ok := fixture.state.ToContainerUnsafe().(*ethpb.BeaconStateGloas)
 		require.Equal(t, true, ok)
-		stPb = proto.Clone(stPb).(*ethpb.BeaconStateGloas)
-		stPb.Validators[0].PublicKey = proposerPk
-		st, err := state_native.InitializeFromProtoUnsafeGloas(stPb)
+		container = container.Copy()
+		container.Validators[0].PublicKey = proposerPk
+		st, err := state_native.NewUnsafe(container)
 		require.NoError(t, err)
 
 		msg := proto.Clone(fixture.signedProto.Message).(*ethpb.ExecutionPayloadEnvelope)
@@ -322,11 +322,11 @@ func TestVerifyExecutionPayloadEnvelopeSignature(t *testing.T) {
 			require.NoError(t, err)
 			proposerPk := proposerSk.PublicKey().Marshal()
 
-			stPb, ok := fixture.state.ToProtoUnsafe().(*ethpb.BeaconStateGloas)
+			container, ok := fixture.state.ToContainerUnsafe().(*ethpb.BeaconStateGloas)
 			require.Equal(t, true, ok)
-			stPb = proto.Clone(stPb).(*ethpb.BeaconStateGloas)
-			stPb.Validators[0].PublicKey = proposerPk
-			st, err := state_native.InitializeFromProtoUnsafeGloas(stPb)
+			container = container.Copy()
+			container.Validators[0].PublicKey = proposerPk
+			st, err := state_native.NewUnsafe(container)
 			require.NoError(t, err)
 
 			msg := proto.Clone(fixture.signedProto.Message).(*ethpb.ExecutionPayloadEnvelope)
@@ -355,4 +355,81 @@ func TestVerifyExecutionPayloadEnvelopeSignature(t *testing.T) {
 			require.ErrorContains(t, "invalid signature format", err)
 		})
 	})
+}
+
+func TestValidatePayloadMatchesBlock(t *testing.T) {
+	genesis := time.Unix(1000, 0)
+	blockSlot := primitives.Slot(3)
+	parentRoot := [32]byte{0x11}
+	latestBlockHash := [32]byte{0x22}
+	prevRandao := [32]byte{0x33}
+	gasLimit := uint64(30_000_000)
+	timestamp := uint64(genesis.Unix()) + uint64(blockSlot)*params.BeaconConfig().SecondsPerSlot
+
+	for _, test := range []struct {
+		name    string
+		mutate  func(*ethpb.ExecutionPayloadEnvelope)
+		wantErr string
+	}{
+		{name: "match"},
+		{name: "parent beacon block root", mutate: func(e *ethpb.ExecutionPayloadEnvelope) {
+			e.ParentBeaconBlockRoot = bytes.Repeat([]byte{0x99}, 32)
+		}, wantErr: "envelope parent beacon block root does not match block parent root"},
+		{name: "prev randao", mutate: func(e *ethpb.ExecutionPayloadEnvelope) {
+			e.Payload.PrevRandao = bytes.Repeat([]byte{0x99}, 32)
+		}, wantErr: "payload prev randao does not match committed bid prev randao"},
+		{name: "gas limit", mutate: func(e *ethpb.ExecutionPayloadEnvelope) {
+			e.Payload.GasLimit++
+		}, wantErr: "committed bid gas limit does not match payload gas limit"},
+		{name: "parent hash", mutate: func(e *ethpb.ExecutionPayloadEnvelope) {
+			e.Payload.ParentHash = bytes.Repeat([]byte{0x99}, 32)
+		}, wantErr: "payload parent hash does not match latest block hash"},
+		{name: "timestamp", mutate: func(e *ethpb.ExecutionPayloadEnvelope) {
+			e.Payload.Timestamp++
+		}, wantErr: "payload timestamp does not match expected timestamp"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			e := &ethpb.ExecutionPayloadEnvelope{
+				Payload: &enginev1.ExecutionPayloadGloas{
+					ParentHash:    latestBlockHash[:],
+					FeeRecipient:  make([]byte, 20),
+					StateRoot:     make([]byte, 32),
+					ReceiptsRoot:  make([]byte, 32),
+					LogsBloom:     make([]byte, 256),
+					PrevRandao:    prevRandao[:],
+					GasLimit:      gasLimit,
+					Timestamp:     timestamp,
+					BaseFeePerGas: make([]byte, 32),
+					BlockHash:     make([]byte, 32),
+					Transactions:  &enginev1.ProgressiveTransactionList{},
+					SlotNumber:    blockSlot,
+				},
+				ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
+				BeaconBlockRoot:       make([]byte, 32),
+				ParentBeaconBlockRoot: parentRoot[:],
+			}
+			if test.mutate != nil {
+				test.mutate(e)
+			}
+			envelope, err := blocks.WrappedROExecutionPayloadEnvelope(e)
+			require.NoError(t, err)
+			bid, err := blocks.WrappedROExecutionPayloadBid(&ethpb.ExecutionPayloadBid{
+				ParentBlockHash:       make([]byte, 32),
+				ParentBlockRoot:       make([]byte, 32),
+				BlockHash:             make([]byte, 32),
+				PrevRandao:            prevRandao[:],
+				FeeRecipient:          make([]byte, 20),
+				GasLimit:              gasLimit,
+				ExecutionRequestsRoot: make([]byte, 32),
+			})
+			require.NoError(t, err)
+
+			err = ValidatePayloadMatchesBlock(envelope, parentRoot, bid, latestBlockHash, genesis, blockSlot)
+			if test.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, test.wantErr, err)
+			}
+		})
+	}
 }

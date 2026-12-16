@@ -14,6 +14,7 @@ go_library(
         "//beacon-chain:__subpackages__",
         "//cmd:__subpackages__",
         "//slasher/rpc:__pkg__",
+        "//testing/spectest:__subpackages__",
         "//testing/util:__pkg__",
         "//validator/client:__pkg__",
     ],

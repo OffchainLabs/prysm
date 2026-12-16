@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,8 +23,8 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/container/slice"
 	"github.com/OffchainLabs/prysm/v7/crypto/hash"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -167,7 +166,7 @@ func (s *Service) internalBroadcastAttestation(ctx context.Context, subnet uint6
 			savedAttestationBroadcasts.Inc()
 			return nil
 		}(); err != nil {
-			log.WithError(err).Error("Failed to find peers")
+			logFindPeersError(err, "Failed to find peers")
 			tracing.AnnotateError(span, err)
 		}
 	}
@@ -223,7 +222,7 @@ func (s *Service) broadcastSyncCommittee(ctx context.Context, subnet uint64, sMs
 			savedSyncCommitteeBroadcasts.Inc()
 			return nil
 		}(); err != nil {
-			log.WithError(err).Error("Failed to find peers")
+			logFindPeersError(err, "Failed to find peers")
 			tracing.AnnotateError(span, err)
 		}
 	}
@@ -288,7 +287,7 @@ func (s *Service) internalBroadcastBlob(ctx context.Context, subnet uint64, blob
 			blobSidecarBroadcasts.Inc()
 			return nil
 		}(); err != nil {
-			log.WithError(err).Error("Failed to find peers")
+			logFindPeersError(err, "Failed to find peers")
 			tracing.AnnotateError(span, err)
 		}
 	}
@@ -314,8 +313,12 @@ func (s *Service) BroadcastLightClientOptimisticUpdate(ctx context.Context, upda
 		tracing.AnnotateError(span, err)
 		return err
 	}
+	syncMessageDueBPS := params.BeaconConfig().SyncMessageDueBPS
+	if slots.ToEpoch(update.SignatureSlot()) >= params.BeaconConfig().GloasForkEpoch {
+		syncMessageDueBPS = params.BeaconConfig().SyncMessageDueBPSGloas
+	}
 	timeSinceSlotStart := time.Since(slotStart)
-	expectedDelay := params.BeaconConfig().SlotComponentDuration(params.BeaconConfig().SyncMessageDueBPS)
+	expectedDelay := params.BeaconConfig().SlotComponentDuration(syncMessageDueBPS)
 	if timeSinceSlotStart < expectedDelay {
 		waitDuration := expectedDelay - timeSinceSlotStart
 		<-time.After(waitDuration)
@@ -554,7 +557,7 @@ func (s *Service) broadcastDataColumnSidecars(ctx context.Context, forkDigest [f
 
 			if err := s.findPeersIfNeeded(ctx, item.wrappedSubIdx, DataColumnSubnetTopicFormat, forkDigest, item.subnet); err != nil {
 				tracing.AnnotateError(span, err)
-				log.WithError(err).Error("Cannot find peers if needed")
+				logFindPeersError(err, "Cannot find peers if needed")
 				return
 			}
 
@@ -595,14 +598,6 @@ func (s *Service) broadcastDataColumnSidecars(ctx context.Context, forkDigest [f
 		return
 	}
 
-	type logInfo struct {
-		durationMin time.Duration
-		durationMax time.Duration
-		indices     []uint64
-	}
-
-	logInfoPerRoot := make(map[[fieldparams.RootLength]byte]*logInfo, 1)
-
 	timings.Range(func(key any, value any) bool {
 		rootAndIndex, ok := key.(rootAndIndex)
 		if !ok {
@@ -618,7 +613,7 @@ func (s *Service) broadcastDataColumnSidecars(ctx context.Context, forkDigest [f
 
 		slot, ok := slotPerRoot[rootAndIndex.root]
 		if !ok {
-			log.WithField("root", fmt.Sprintf("%#x", rootAndIndex.root)).Error("Could not find slot for root")
+			log.WithField("root", bytesutil.ShortRoot(rootAndIndex.root[:])).Error("Could not find slot for root")
 			return true
 		}
 
@@ -628,31 +623,9 @@ func (s *Service) broadcastDataColumnSidecars(ctx context.Context, forkDigest [f
 			return true
 		}
 
-		info, ok := logInfoPerRoot[rootAndIndex.root]
-		if !ok {
-			logInfoPerRoot[rootAndIndex.root] = &logInfo{durationMin: duration, durationMax: duration, indices: []uint64{rootAndIndex.index}}
-			return true
-		}
-
-		info.durationMin = min(info.durationMin, duration)
-		info.durationMax = max(info.durationMax, duration)
-		info.indices = append(info.indices, rootAndIndex.index)
-
+		s.dataColumnBroadcastLog.record(rootAndIndex.root, slot, rootAndIndex.index, duration)
 		return true
 	})
-
-	for root, info := range logInfoPerRoot {
-		slices.Sort(info.indices)
-
-		log.WithFields(logrus.Fields{
-			"root":                  fmt.Sprintf("%#x", root),
-			"slot":                  slotPerRoot[root],
-			"count":                 len(info.indices),
-			"indices":               slice.PrettySlice(info.indices),
-			"timeSinceSlotStartMin": info.durationMin,
-			"timeSinceSlotStartMax": info.durationMax,
-		}).Debug("Broadcasted data column sidecars")
-	}
 }
 
 func columnToTopic(dcIndex uint64, forkDigest [fieldparams.VersionLength]byte) (topic string, wrappedSubIdx uint64, subnet uint64) {
@@ -773,4 +746,13 @@ func lcFinalityToTopic(forkDigest [4]byte) string {
 
 func dataColumnSubnetToTopic(subnet uint64, forkDigest [fieldparams.VersionLength]byte) string {
 	return fmt.Sprintf(DataColumnSubnetTopicFormat, forkDigest, subnet)
+}
+
+func logFindPeersError(err error, msg string) {
+	entry := log.WithError(err)
+	if errors.Is(err, context.DeadlineExceeded) {
+		entry.Debug(msg)
+		return
+	}
+	entry.Error(msg)
 }

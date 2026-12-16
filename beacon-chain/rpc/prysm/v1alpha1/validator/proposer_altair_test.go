@@ -14,6 +14,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
@@ -65,6 +66,48 @@ func TestProposer_GetSyncAggregate_OK(t *testing.T) {
 	aggregate, err = proposerServer.getSyncAggregate(t.Context(), 3, bytesutil.ToBytes32(conts[0].BlockRoot), st)
 	require.NoError(t, err)
 	require.DeepEqual(t, bitfield.NewBitvector32(), aggregate.SyncCommitteeBits)
+}
+
+func TestProposer_GetSyncAggregate_CancellingContributions(t *testing.T) {
+	st, err := util.NewBeaconStateAltair()
+	require.NoError(t, err)
+	proposerServer := &Server{
+		HeadFetcher:       &chainmock.ChainService{State: st},
+		SyncChecker:       &mockSync.Sync{IsSyncing: false},
+		SyncCommitteePool: synccommittee.NewStore(),
+	}
+	sk, err := bls.RandKey()
+	require.NoError(t, err)
+	negKey := util.NegateSecretKey(t, sk)
+	r := params.BeaconConfig().ZeroHash
+	for i, key := range []bls.SecretKey{sk, negKey} {
+		require.NoError(t, proposerServer.SyncCommitteePool.SaveSyncCommitteeContribution(&ethpb.SyncCommitteeContribution{
+			Slot:              1,
+			SubcommitteeIndex: uint64(i),
+			Signature:         key.Sign(r[:]).Marshal(),
+			AggregationBits:   []byte{0b0001},
+			BlockRoot:         r[:],
+		}))
+	}
+
+	aggregate, err := proposerServer.getSyncAggregate(t.Context(), 1, r, st)
+	require.NoError(t, err)
+	require.Equal(t, uint64(0), aggregate.SyncCommitteeBits.Count())
+	require.DeepEqual(t, common.InfiniteSignature[:], aggregate.SyncCommitteeSignature)
+
+	honest, err := bls.RandKey()
+	require.NoError(t, err)
+	require.NoError(t, proposerServer.SyncCommitteePool.SaveSyncCommitteeContribution(&ethpb.SyncCommitteeContribution{
+		Slot:              1,
+		SubcommitteeIndex: 2,
+		Signature:         honest.Sign(r[:]).Marshal(),
+		AggregationBits:   []byte{0b0001},
+		BlockRoot:         r[:],
+	}))
+	aggregate, err = proposerServer.getSyncAggregate(t.Context(), 1, r, st)
+	require.NoError(t, err)
+	require.Equal(t, uint64(3), aggregate.SyncCommitteeBits.Count())
+	require.DeepEqual(t, honest.Sign(r[:]).Marshal(), aggregate.SyncCommitteeSignature)
 }
 
 func TestServer_SetSyncAggregate_EmptyCase(t *testing.T) {
@@ -151,6 +194,38 @@ func TestProposer_GetSyncAggregate_IncludesSyncCommitteeMessages(t *testing.T) {
 	assert.Equal(t, true, sa.SyncCommitteeBits.BitAt(subcommitteeSize+1))
 	assert.Equal(t, true, sa.SyncCommitteeBits.BitAt(subcommitteeSize+2))
 	assert.Equal(t, true, sa.SyncCommitteeBits.BitAt(subcommitteeSize+3))
+}
+
+func TestProposer_GetSyncAggregate_IgnoresContributionsForOtherRoots(t *testing.T) {
+	helpers.ClearCache()
+	st, err := util.NewBeaconStateAltair()
+	require.NoError(t, err)
+	val := &ethpb.Validator{PublicKey: bytesutil.PadTo([]byte{0xf0}, 48)}
+	require.NoError(t, st.SetValidators([]*ethpb.Validator{val}))
+	sc := &ethpb.SyncCommittee{Pubkeys: make([][]byte, params.BeaconConfig().SyncCommitteeSize)}
+	sc.Pubkeys[0] = val.PublicKey
+	require.NoError(t, st.SetCurrentSyncCommittee(sc))
+	proposerServer := &Server{
+		HeadFetcher:       &chainmock.ChainService{State: st},
+		SyncChecker:       &mockSync.Sync{IsSyncing: false},
+		SyncCommitteePool: synccommittee.NewStore(),
+	}
+
+	r := params.BeaconConfig().ZeroHash
+	otherRoot := [32]byte{'a'}
+	require.NoError(t, proposerServer.SyncCommitteePool.SaveSyncCommitteeMessage(&ethpb.SyncCommitteeMessage{
+		Slot: 1, BlockRoot: r[:], ValidatorIndex: 0, Signature: bls.NewAggregateSignature().Marshal(),
+	}))
+	// A contribution for another root covering the same position must not drop the message for r.
+	bits := ethpb.NewSyncCommitteeAggregationBits()
+	bits.SetBitAt(0, true)
+	require.NoError(t, proposerServer.SyncCommitteePool.SaveSyncCommitteeContribution(&ethpb.SyncCommitteeContribution{
+		Slot: 1, SubcommitteeIndex: 0, Signature: bls.NewAggregateSignature().Marshal(), AggregationBits: bits, BlockRoot: otherRoot[:],
+	}))
+
+	sa, err := proposerServer.getSyncAggregate(t.Context(), 1, r, st)
+	require.NoError(t, err)
+	assert.Equal(t, true, sa.SyncCommitteeBits.BitAt(0))
 }
 
 func Test_aggregatedSyncCommitteeMessages_NoIntersectionWithPoolContributions(t *testing.T) {

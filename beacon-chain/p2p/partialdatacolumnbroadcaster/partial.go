@@ -324,6 +324,13 @@ func (p *PartialColumnBroadcaster) onIncomingRPC(from peer.ID, peerStates map[pe
 	// Parse the group ID to detect the fork (Fulu 0x00||root, 33B; Gloas 0x01||SSZ(groupID), 41B).
 	// This validates the version byte, length, and (for Gloas) the SSZ encoding in one place.
 	isGloas, slot, root, err := blocks.ParsePartialColumnGroupID(rpc.GetGroupID())
+	if errors.Is(err, blocks.ErrUnknownPartialColumnGroupIDVersion) {
+		p.logger.WithError(err).WithFields(logrus.Fields{
+			"peer":  from,
+			"topic": rpc.GetTopicID(),
+		}).Debug("Ignoring partial message with unknown group ID version")
+		return nil
+	}
 	if err != nil {
 		p.logger.WithError(err).WithFields(logrus.Fields{
 			"peer":  from,

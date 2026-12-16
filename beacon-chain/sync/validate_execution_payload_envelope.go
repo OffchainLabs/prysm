@@ -7,13 +7,15 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
+	"github.com/OffchainLabs/prysm/v7/config/features"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/crypto/rand"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
@@ -42,6 +44,9 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 		return pubsub.ValidationReject, p2p.ErrInvalidTopic
 	}
 
+	s.validateEnvelopeLock.Lock()
+	defer s.validateEnvelopeLock.Unlock()
+
 	m, err := s.decodePubsubMessage(msg)
 	if err != nil {
 		tracing.AnnotateError(span, err)
@@ -64,14 +69,18 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 		return pubsub.ValidationIgnore, err
 	}
 
+	// [REJECT] block passes validation.
+	if err := v.VerifyBlockRootValid(s.hasBadBlock); err != nil {
+		return pubsub.ValidationReject, err
+	}
 	// [IGNORE] The envelope's block root envelope.block_root has been seen (via gossip or non-gossip sources)
 	// (a client MAY queue payload for processing once the block is retrieved).
 	if err := v.VerifyBlockRootSeen(func(root [32]byte) bool { return s.cfg.chain.HasBlock(ctx, root) }); err != nil {
-		return s.queuePendingPayloadEnvelope(ctx, v, env, signedEnvelope)
+		return s.queuePendingPayloadEnvelope(ctx, pid, v, env, signedEnvelope)
 	}
 	root := env.BeaconBlockRoot()
 	// [IGNORE] The node has not seen another valid SignedExecutionPayloadEnvelope for this block root from this builder.
-	if s.hasSeenPayloadEnvelope(root, env.BuilderIndex()) {
+	if s.hasSeenPayloadEnvelope(root, env.BuilderIndex()) || s.cfg.chain.HasFullNode(root) {
 		return pubsub.ValidationIgnore, nil
 	}
 	finalized := s.cfg.chain.FinalizedCheckpt()
@@ -82,10 +91,6 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	// i.e. validate that envelope.slot >= compute_start_slot_at_epoch(store.finalized_checkpoint.epoch).
 	if err := v.VerifySlotAboveFinalized(finalized.Epoch); err != nil {
 		return pubsub.ValidationIgnore, err
-	}
-	// [REJECT] block passes validation.
-	if err := v.VerifyBlockRootValid(s.hasBadBlock); err != nil {
-		return pubsub.ValidationReject, err
 	}
 
 	// Let block be the block with envelope.beacon_block_root.
@@ -104,17 +109,15 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 
 	// Let bid alias block.body.signed_execution_payload_bid.message
 	// (notice that this can be obtained from the state.latest_execution_payload_bid).
-	signedBid, err := block.Block().Body().SignedExecutionPayloadBid()
+	bid, err := block.Block().Body().ExecutionPayloadBid()
 	if err != nil {
 		return pubsub.ValidationIgnore, err
 	}
-	wrappedBid, err := blocks.WrappedROSignedExecutionPayloadBid(signedBid)
-	if err != nil {
-		return pubsub.ValidationIgnore, err
-	}
-	bid, err := wrappedBid.Bid()
-	if err != nil {
-		return pubsub.ValidationIgnore, err
+	// [REJECT] envelope.parent_beacon_block_root == block.parent_root, payload.prev_randao == bid.prev_randao,
+	// payload.gas_limit == bid.gas_limit, payload.parent_hash == state.latest_block_hash and
+	// payload.timestamp == compute_time_at_slot(state.genesis_time, block.slot).
+	if err := v.VerifyPayloadMatchesBlock(block.Block(), bid, s.cfg.clock.GenesisTime()); err != nil {
+		return pubsub.ValidationReject, err
 	}
 	// [REJECT] envelope.builder_index == bid.builder_index.
 	if err := v.VerifyBuilderValid(bid); err != nil {
@@ -136,17 +139,44 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	if err := v.VerifyWithdrawalsLimit(); err != nil {
 		return pubsub.ValidationReject, err
 	}
+	// [REJECT] The number of transactions is within the limit implied by the parent payload's gas limit.
+	parentGasLimit, err := s.cfg.chain.GasLimit(block.Block().ParentRoot(), bid.ParentBlockHash())
+	if err := v.VerifyTransactionsLimit(bid, parentGasLimit, err == nil); err != nil {
+		return pubsub.ValidationReject, err
+	}
+	// [REJECT] The payload contains no empty transactions.
+	if err := v.VerifyNoEmptyTransactions(); err != nil {
+		return pubsub.ValidationReject, err
+	}
 
-	// For self-build, the state is retrived via how we retrieve for beacon block optimization
-	// For builder index, the state is retrived via head state read only
-	st, err := s.blockVerifyingState(ctx, block)
-	if err != nil {
-		return pubsub.ValidationIgnore, err
+	var pubkey [fieldparams.BLSPubkeyLength]byte
+	if env.BuilderIndex() == params.BeaconConfig().BuilderIndexSelfBuild {
+		pubkey, err = s.cfg.chain.HeadValidatorIndexToPublicKey(ctx, block.Block().ProposerIndex())
+		if err != nil {
+			return pubsub.ValidationIgnore, err
+		}
+	} else {
+		pk, err := s.cfg.chain.BuilderPubkey(root)
+		if err != nil {
+			return pubsub.ValidationIgnore, err
+		}
+		if pk == nil {
+			return pubsub.ValidationIgnore, errors.New("unknown builder pubkey")
+		}
+		pubkey = *pk
+	}
+	if pubkey == [fieldparams.BLSPubkeyLength]byte{} {
+		return pubsub.ValidationIgnore, errors.New("unknown pubkey")
 	}
 
 	// [REJECT] signed_execution_payload_envelope.signature is valid with respect to the builder's public key.
-	if err := v.VerifySignature(ctx, st); err != nil {
+	if err := v.VerifySignatureWithPubkey(pubkey, s.cfg.clock.GenesisValidatorsRoot()); err != nil {
 		return pubsub.ValidationReject, err
+	}
+	if features.Get().DisableGossipBlockHashCheck {
+		v.SatisfyRequirement(verification.RequireExecutionBlockHashValid)
+	} else if err := v.VerifyExecutionBlockHash(); err != nil {
+		return blockHashResult(err), err
 	}
 	s.setSeenPayloadEnvelope(root, env.BuilderIndex())
 	msg.ValidatorData = signedEnvelope
@@ -177,6 +207,7 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 // envelope for processing once the corresponding block arrives.
 func (s *Service) queuePendingPayloadEnvelope(
 	ctx context.Context,
+	pid peer.ID,
 	v verification.ExecutionPayloadEnvelopeVerifier,
 	env interfaces.ROExecutionPayloadEnvelope,
 	signedEnvelope *ethpb.SignedExecutionPayloadEnvelope,
@@ -248,6 +279,11 @@ func (s *Service) queuePendingPayloadEnvelope(
 		log.Debug("Ignoring payload envelope from self-build outside of the Lookahead window")
 		return pubsub.ValidationIgnore, nil
 	}
+	if !features.Get().DisableGossipBlockHashCheck {
+		if err := v.VerifyExecutionBlockHash(); err != nil {
+			return blockHashResult(err), err
+		}
+	}
 	if !rootExists {
 		inner = make(map[uint64]*ethpb.SignedExecutionPayloadEnvelope)
 		s.pendingPayloadEnvelopes[root] = inner
@@ -272,14 +308,10 @@ func (s *Service) queuePendingPayloadEnvelope(
 	inner[builderIdx] = signedEnvelope
 
 	s.pendingQueueLock.RLock()
-	inPendingQueue := s.seenPendingBlocks[root]
+	inPendingQueue := s.hasPendingBlock(root)
 	s.pendingQueueLock.RUnlock()
 	if !rootExists && !inPendingQueue && !s.cfg.chain.InForkchoice(root) && !s.cfg.chain.BlockBeingSynced(root) {
-		go func() {
-			if err := s.sendBatchRootRequest(s.ctx, [][32]byte{root}, rand.NewGenerator()); err != nil {
-				log.WithError(err).Debug("Could not request beacon block for pending payload envelope")
-			}
-		}()
+		go s.requestBlocksAccountable(s.ctx, pid, [][32]byte{root}, nil)
 	}
 	return pubsub.ValidationIgnore, nil
 }
@@ -331,4 +363,11 @@ func (s *Service) setSeenPayloadEnvelope(root [32]byte, builderIdx primitives.Bu
 
 	b := append(bytesutil.Bytes32(uint64(builderIdx)), root[:]...)
 	s.seenPayloadEnvelopeCache.Add(string(b), true)
+}
+
+func blockHashResult(err error) pubsub.ValidationResult {
+	if errors.Is(err, blockhash.ErrMismatch) {
+		return pubsub.ValidationReject
+	}
+	return pubsub.ValidationIgnore
 }

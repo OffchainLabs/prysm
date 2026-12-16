@@ -10,6 +10,7 @@ import (
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
@@ -24,17 +25,9 @@ func (s *Service) validateExecutionPayloadBid(ctx context.Context, blk interface
 	if blk.Version() < version.Gloas {
 		return pubsub.ValidationAccept, nil
 	}
-	signedBid, err := blk.Body().SignedExecutionPayloadBid()
+	bid, err := blk.Body().ExecutionPayloadBid()
 	if err != nil {
 		return pubsub.ValidationIgnore, errors.Wrap(err, "unable to read bid from block")
-	}
-	wrappedBid, err := consensusblocks.WrappedROSignedExecutionPayloadBid(signedBid)
-	if err != nil {
-		return pubsub.ValidationIgnore, errors.Wrap(err, "unable to wrap signed execution payload bid")
-	}
-	bid, err := wrappedBid.Bid()
-	if err != nil {
-		return pubsub.ValidationIgnore, errors.Wrap(err, "unable to read bid from signed execution payload bid")
 	}
 
 	if bid.ParentBlockRoot() != blk.ParentRoot() {
@@ -98,7 +91,7 @@ func (s *Service) requestDataColumnsForEnvelope(root [32]byte) {
 	}
 	blk, err := s.cfg.beaconDB.Block(s.ctx, root)
 	if err != nil {
-		log.WithError(err).WithField("root", fmt.Sprintf("%#x", root)).Error("Could not fetch block for payload envelope data columns")
+		log.WithError(err).WithField("root", bytesutil.ShortRoot(root[:])).Error("Could not fetch block for payload envelope data columns")
 		return
 	}
 	if err := consensusblocks.BeaconBlockIsNil(blk); err != nil {
@@ -111,7 +104,7 @@ func (s *Service) requestDataColumnsForEnvelope(root [32]byte) {
 	}
 	s.processPendingGloasColumns(s.ctx, root, blk)
 	if err := s.fetchAndSaveDataColumnSidecars([]consensusblocks.ROBlock{roBlock}); err != nil {
-		log.WithError(err).WithField("root", fmt.Sprintf("%#x", root)).Debug("Could not fetch data column sidecars for payload envelope")
+		log.WithError(err).WithField("root", bytesutil.ShortRoot(root[:])).Debug("Could not fetch data column sidecars for payload envelope")
 	}
 }
 

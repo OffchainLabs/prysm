@@ -53,19 +53,16 @@ func (s *Service) validateAttesterSlashing(ctx context.Context, pid peer.ID, msg
 		return pubsub.ValidationIgnore, nil
 	}
 
-	headState, err := s.cfg.chain.HeadState(ctx)
+	headState, err := s.cfg.chain.HeadStateReadOnly(ctx)
 	if err != nil {
 		return pubsub.ValidationIgnore, err
-	}
-	if err := blocks.VerifyAttesterSlashing(ctx, headState, slashing); err != nil {
-		return pubsub.ValidationReject, err
 	}
 	isSlashable := false
 	previouslySlashed := false
 	for _, v := range slashedVals {
 		val, err := headState.ValidatorAtIndexReadOnly(primitives.ValidatorIndex(v))
 		if err != nil {
-			return pubsub.ValidationIgnore, err
+			return pubsub.ValidationReject, err
 		}
 		if val.Slashed() {
 			previouslySlashed = true
@@ -81,6 +78,9 @@ func (s *Service) validateAttesterSlashing(ctx context.Context, pid peer.ID, msg
 			return pubsub.ValidationIgnore, errors.Errorf("validators were previously slashed: %v", slashedVals)
 		}
 		return pubsub.ValidationReject, errors.Errorf("none of the validators are slashable: %v", slashedVals)
+	}
+	if err := blocks.VerifyAttesterSlashing(ctx, headState, slashing); err != nil {
+		return pubsub.ValidationReject, err
 	}
 	s.cfg.chain.ReceiveAttesterSlashing(ctx, slashing)
 

@@ -13,9 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/core"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/shared"
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -184,63 +182,4 @@ func (s *Server) GetChainHead(w http.ResponseWriter, r *http.Request) {
 		OptimisticStatus:           ch.OptimisticStatus,
 	}
 	httputil.WriteJson(w, response)
-}
-
-// Warning: no longer supported post Fulu blobs
-func (s *Server) PublishBlobs(w http.ResponseWriter, r *http.Request) {
-	ctx, span := trace.StartSpan(r.Context(), "beacon.PublishBlobs")
-	defer span.End()
-	if shared.IsSyncing(r.Context(), w, s.SyncChecker, s.HeadFetcher, s.TimeFetcher, s.OptimisticModeFetcher) {
-		return
-	}
-
-	var req structs.PublishBlobsRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httputil.HandleError(w, "Could not decode JSON request body", http.StatusBadRequest)
-		return
-	}
-	if req.BlobSidecars == nil {
-		httputil.HandleError(w, "Missing blob sidecars", http.StatusBadRequest)
-		return
-	}
-
-	root, err := bytesutil.DecodeHexWithLength(req.BlockRoot, 32)
-	if err != nil {
-		httputil.HandleError(w, "Could not decode block root: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	for _, blobSidecar := range req.BlobSidecars.Sidecars {
-		sc, err := blobSidecar.ToConsensus()
-		if err != nil {
-			httputil.HandleError(w, "Could not decode blob sidecar: "+err.Error(), http.StatusBadRequest)
-			return
-		}
-		scEpoch := slots.ToEpoch(sc.SignedBlockHeader.Header.Slot)
-		if scEpoch < params.BeaconConfig().DenebForkEpoch {
-			httputil.HandleError(w, "Blob sidecars not supported for pre deneb", http.StatusBadRequest)
-			return
-		}
-		if scEpoch > params.BeaconConfig().FuluForkEpoch {
-			httputil.HandleError(w, "Blob sidecars not supported for post fulu blobs", http.StatusBadRequest)
-			return
-		}
-
-		readOnlySc, err := blocks.NewROBlobWithRoot(sc, bytesutil.ToBytes32(root))
-		if err != nil {
-			httputil.HandleError(w, "Could not create read-only blob: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-
-		verifiedBlob := blocks.NewVerifiedROBlob(readOnlySc)
-		if err := s.BlobReceiver.ReceiveBlob(ctx, verifiedBlob); err != nil {
-			httputil.HandleError(w, "Could not receive blob: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-
-		if err := s.Broadcaster.BroadcastBlob(ctx, sc.Index, sc); err != nil {
-			httputil.HandleError(w, "Failed to broadcast blob: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-	}
 }
