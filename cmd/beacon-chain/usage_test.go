@@ -20,7 +20,6 @@ func TestAllFlagsExistInHelp(t *testing.T) {
 	helpFlags = features.ActiveFlags(helpFlags)
 	appFlags = features.ActiveFlags(appFlags)
 
-	// Aliases are displayed as separate flags in the help.
 	helpNames := flagNames(helpFlags)
 	appNames := flagNames(appFlags)
 

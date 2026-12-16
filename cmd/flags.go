@@ -212,10 +212,9 @@ var (
 	}
 	// MaxGoroutines specifies the maximum amount of goroutines tolerated on average, before a status check fails.
 	MaxGoroutines = &cli.IntFlag{
-		Name:    "healthz-max-goroutines",
-		Aliases: []string{"max-goroutines"},
-		Usage:   "The /healthz endpoint reports the node as unhealthy if the average goroutine count during a 10 slots window exceeds this threshold.",
-		Value:   5000,
+		Name:  "healthz-max-goroutines",
+		Usage: "The /healthz endpoint reports the node as unhealthy if the average goroutine count during a 10 slots window exceeds this threshold.",
+		Value: 5000,
 	}
 	// LogFileName specifies the log output file name.
 	LogFileName = &cli.StringFlag{
