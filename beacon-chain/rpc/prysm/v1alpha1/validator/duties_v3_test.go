@@ -3,6 +3,8 @@
 package validator
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -457,4 +459,83 @@ func TestGetPTCDuties_ForkBoundary(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, dependentRoot, [32]byte(res.DependentRoot))
 	})
+}
+
+var errHeadAdvanced = errors.New("head state advanced")
+
+// noAdvanceHeadFetcher fails HeadRoot, which stateForEpoch only calls when it advances the head state.
+type noAdvanceHeadFetcher struct {
+	*mockChain.ChainService
+}
+
+func (*noAdvanceHeadFetcher) HeadRoot(context.Context) ([]byte, error) {
+	return nil, errHeadAdvanced
+}
+
+func TestDuties_NextEpochUsesCurrentEpochState(t *testing.T) {
+	helpers.ClearCache()
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.AltairForkEpoch = 0
+	cfg.BellatrixForkEpoch = 0
+	cfg.CapellaForkEpoch = 0
+	cfg.DenebForkEpoch = 0
+	cfg.ElectraForkEpoch = 0
+	cfg.FuluForkEpoch = 0
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	bs, _ := util.DeterministicGenesisStateGloas(t, uint64(fieldparams.PTCSize+64))
+	headSlot := primitives.Slot(1)
+	require.NoError(t, bs.SetSlot(headSlot))
+
+	db := dbutil.SetupDB(t)
+	require.NoError(t, db.SaveGenesisBlockRoot(t.Context(), [32]byte{1}))
+
+	chain := &mockChain.ChainService{State: bs, Genesis: time.Now(), Slot: &headSlot}
+	vs := &Server{
+		HeadFetcher:           &noAdvanceHeadFetcher{chain},
+		TimeFetcher:           chain,
+		OptimisticModeFetcher: chain,
+		SyncChecker:           &mockSync.Sync{IsSyncing: false},
+		BeaconDB:              db,
+		CoreService:           &core.Service{},
+	}
+	indices := []primitives.ValidatorIndex{0, 1, 2, 3}
+
+	_, err := vs.GetAttesterDuties(t.Context(), &ethpb.AttesterDutiesRequest{Epoch: 1, ValidatorIndices: indices})
+	require.NoError(t, err)
+	_, err = vs.GetProposerDutiesV2(t.Context(), &ethpb.ProposerDutiesRequest{Epoch: 1})
+	require.NoError(t, err)
+	_, err = vs.GetSyncCommitteeDuties(t.Context(), &ethpb.SyncCommitteeDutiesRequest{Epoch: 1, ValidatorIndices: indices})
+	require.NoError(t, err)
+	_, err = vs.GetPTCDuties(t.Context(), &ethpb.PTCDutiesRequest{Epoch: 1, ValidatorIndices: indices})
+	require.NoError(t, err)
+}
+
+func TestGetPTCDuties_NextEpochAtGloasForkAdvancesState(t *testing.T) {
+	helpers.ClearCache()
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+	spe := params.BeaconConfig().SlotsPerEpoch
+
+	bs, _ := util.DeterministicGenesisStateFulu(t, uint64(fieldparams.PTCSize*2))
+	headSlot := spe - 1
+	require.NoError(t, bs.SetSlot(headSlot))
+
+	genesis := time.Now().Add(-params.EpochsDuration(1, params.BeaconConfig()) + 200*time.Millisecond)
+	chain := &mockChain.ChainService{State: bs, Genesis: genesis, Slot: &headSlot}
+	vs := &Server{
+		HeadFetcher:           &noAdvanceHeadFetcher{chain},
+		TimeFetcher:           chain,
+		OptimisticModeFetcher: chain,
+		SyncChecker:           &mockSync.Sync{IsSyncing: false},
+		CoreService:           &core.Service{},
+	}
+
+	_, err := vs.GetPTCDuties(t.Context(), &ethpb.PTCDutiesRequest{Epoch: 1, ValidatorIndices: []primitives.ValidatorIndex{0}})
+	assert.Equal(t, codes.Internal, status.Code(err))
+	assert.ErrorContains(t, errHeadAdvanced.Error(), err)
 }
