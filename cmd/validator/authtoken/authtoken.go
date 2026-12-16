@@ -18,8 +18,6 @@ var Commands = &cli.Command{
 	Description: `Generate an authentication token for the validator client keymanager APIs`,
 	Flags: cmd.WrapFlags([]cli.Flag{
 		flags.WalletDirFlag,
-		flags.HTTPServerHost,
-		flags.HTTPServerPort,
 		flags.AuthTokenPathFlag,
 		cmd.AcceptTosFlag,
 	}),

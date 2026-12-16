@@ -58,7 +58,6 @@ type Config struct {
 
 // Server defining a HTTP server for the remote signer API and registering clients
 type Server struct {
-	walletInitialized         bool
 	grpcMaxCallRecvMsgSize    int
 	beaconApiTimeout          time.Duration
 	wallet                    *wallet.Wallet
@@ -89,14 +88,6 @@ type Server struct {
 func NewServer(ctx context.Context, cfg *Config) *Server {
 	ctx, cancel := context.WithCancel(ctx)
 
-	// TODO(17165): walletInitialized should be removed anyway.
-	walletInitialized := cfg.Wallet != nil
-	if cfg.ValidatorService != nil && cfg.ValidatorService.RemoteSignerConfig() != nil {
-		// Consider the wallet initialized when remote signer is configured,
-		// as this flag blocks the VC from starting up and serving requests, even though the keymanager is ready.
-		walletInitialized = true
-	}
-
 	server := &Server{
 		ctx:                    ctx,
 		cancel:                 cancel,
@@ -110,7 +101,6 @@ func NewServer(ctx context.Context, cfg *Config) *Server {
 		authTokenPath:          cfg.AuthTokenPath,
 		db:                     cfg.DB,
 		walletDir:              cfg.WalletDir,
-		walletInitialized:      walletInitialized,
 		wallet:                 cfg.Wallet,
 		beaconApiTimeout:       cfg.BeaconApiTimeout,
 		beaconApiEndpoint:      cfg.BeaconApiEndpoint,
@@ -213,18 +203,12 @@ func (s *Server) Status() error {
 }
 
 // keymanagerKind returns the kind of the configured keymanager.
-// Return boolean as well as the kind to indicate whether the wallet is ready or not.
-func (s *Server) keymanagerKind() (keymanager.Kind, bool) {
-	// If remote signer is configured, return Web3Signer kind.
+func (s *Server) keymanagerKind() keymanager.Kind {
 	if s.validatorService != nil && s.validatorService.RemoteSignerConfig() != nil {
-		return keymanager.Web3Signer, true
+		return keymanager.Web3Signer
 	}
-
-	// Prysm wallet is not set. This path is only reachable for Web/RPC path.
-	// Alert caller with false to indicate that the wallet is not initialized.
 	if s.wallet == nil {
-		return 0, false
+		return 0
 	}
-
-	return s.wallet.KeymanagerKind(), true
+	return s.wallet.KeymanagerKind()
 }
