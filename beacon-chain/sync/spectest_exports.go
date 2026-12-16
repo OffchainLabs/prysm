@@ -52,7 +52,12 @@ func (s *Service) SetBadPayload(ctx context.Context, root [32]byte) {
 func (s *Service) QueuePendingBlock(b interfaces.ReadOnlySignedBeaconBlock, root [32]byte) error {
 	s.pendingQueueLock.Lock()
 	defer s.pendingQueueLock.Unlock()
-	return s.insertBlockToPendingQueue(b.Block().Slot(), b, root)
+
+	err := s.insertBlockToPendingQueue(b.Block().Slot(), b, root)
+	if err != nil {
+		return fmt.Errorf("insert block to pending queue: %w", err)
+	}
+	return nil
 }
 
 // ValidateGossip runs the validator of the gossip topic name on msg, then records an accepted message as its subscriber does.
@@ -63,7 +68,7 @@ func (s *Service) ValidateGossip(ctx context.Context, name string, msg *pubsub.M
 	}
 	res, err := validate(ctx, peer.ID("spectest"), msg)
 	if res != pubsub.ValidationAccept {
-		return res, err
+		return res, fmt.Errorf("ignored/rejected validation: %w", err)
 	}
 	if m, ok := msg.ValidatorData.(proto.Message); ok {
 		if err := handle(ctx, m); err != nil {
@@ -122,7 +127,12 @@ func (s *Service) gossipHandlers(name string) (wrappedVal, subHandler, error) {
 			if err != nil {
 				return fmt.Errorf("create RODataColumn: %w", err)
 			}
-			return s.receiveDataColumnSidecar(ctx, blocks.NewVerifiedRODataColumn(ro))
+
+			err = s.receiveDataColumnSidecar(ctx, blocks.NewVerifiedRODataColumn(ro))
+			if err != nil {
+				return fmt.Errorf("receive data column sidecar: %w", err)
+			}
+			return nil
 		}, nil
 	case p2p.GossipPayloadAttestationMessageMessage:
 		return s.validatePayloadAttestation, s.payloadAttestationSubscriber, nil
