@@ -600,8 +600,7 @@ func (s *Service) isProcessedBlock(ctx context.Context, blk blocks.ROBlock) bool
 	return false
 }
 
-// isProcessedPayload checks forkchoice, not the DB: after a restart the DB can hold
-// envelopes for blocks that forkchoice has not imported with their payload.
+// isProcessedPayload reports whether forkchoice has a full node for the envelope's block.
 func (s *Service) isProcessedPayload(e interfaces.ROSignedExecutionPayloadEnvelope) bool {
 	env, err := e.Envelope()
 	if err != nil {
