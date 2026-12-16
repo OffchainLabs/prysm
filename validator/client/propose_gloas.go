@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -73,31 +74,37 @@ func (v *validator) proposeSelfBuildEnvelope(
 		return nil
 	}
 
-	bid, err := blk.Block().Body().SignedExecutionPayloadBid()
+	bid, err := blk.Block().Body().ExecutionPayloadBid()
 	if err != nil {
-		return err
+		return fmt.Errorf("no execution payload bid found in block body, %w", err)
 	}
-	if bid == nil || bid.Message == nil {
-		return errors.New("no execution payload bid found in block body")
-	}
-	if bid.Message.BuilderIndex != params.BeaconConfig().BuilderIndexSelfBuild {
+	if bid.BuilderIndex() != params.BeaconConfig().BuilderIndexSelfBuild {
 		// only used for self build
 		return nil
 	}
 
-	envelope, err := v.validatorClient.GetExecutionPayloadEnvelope(ctx, slot)
+	blockRoot, err := blk.Block().HashTreeRoot()
 	if err != nil {
+		return errors.Wrap(err, "could not compute beacon block root")
+	}
+
+	envelope, err := v.validatorClient.GetExecutionPayloadEnvelope(ctx, slot, blockRoot)
+	if err != nil {
+		validatorSelfBuildEnvelopeSubmissionTotal.WithLabelValues("failed").Inc()
 		return errors.Wrap(err, "failed to get execution payload envelope for self-build")
 	}
 
 	signedEnvelope, err := v.signExecutionPayloadEnvelope(ctx, pubKey, slot, envelope)
 	if err != nil {
+		validatorSelfBuildEnvelopeSubmissionTotal.WithLabelValues("failed").Inc()
 		return errors.Wrap(err, "could not sign execution payload envelope")
 	}
 
 	if _, err := v.validatorClient.PublishExecutionPayloadEnvelope(ctx, signedEnvelope); err != nil {
+		validatorSelfBuildEnvelopeSubmissionTotal.WithLabelValues("failed").Inc()
 		return errors.Wrap(err, "failed to publish execution payload envelope")
 	}
+	validatorSelfBuildEnvelopeSubmissionTotal.WithLabelValues("success").Inc()
 
 	return nil
 }

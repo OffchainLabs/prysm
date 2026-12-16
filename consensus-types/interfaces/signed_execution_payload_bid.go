@@ -6,9 +6,10 @@ import (
 )
 
 type ROSignedExecutionPayloadBid interface {
-	Bid() (ROExecutionPayloadBid, error)
+	Bid() ROExecutionPayloadBid
 	Signature() [field_params.BLSSignatureLength]byte
 	SigningRoot([]byte) ([32]byte, error)
+	HashTreeRoot() ([32]byte, error)
 	IsNil() bool
 }
 
@@ -25,5 +26,6 @@ type ROExecutionPayloadBid interface {
 	BlobKzgCommitments() [][]byte
 	BlobKzgCommitmentCount() uint64
 	FeeRecipient() [20]byte
+	ExecutionRequestsRoot() [32]byte
 	IsNil() bool
 }

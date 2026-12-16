@@ -39,6 +39,18 @@ func TestPayloadAttestationVerifyCurrentSlot(t *testing.T) {
 	require.NoError(t, err)
 	v = ini.NewPayloadAttestationMsgVerifier(pa, GossipPayloadAttestationMessageRequirements)
 	require.ErrorIs(t, v.VerifyCurrentSlot(), ErrIncorrectPayloadAttSlot)
+
+	// The previous slot is still current within MAXIMUM_GOSSIP_CLOCK_DISPARITY of the boundary.
+	disparity := params.BeaconConfig().MaximumGossipClockDisparityDuration()
+	msg = newPayloadAttestationMessage(primitives.Slot(0), 0, bytes.Repeat([]byte{0x11}, 32))
+	pa, err = payloadattestation.NewReadOnly(msg)
+	require.NoError(t, err)
+	v = ini.NewPayloadAttestationMsgVerifier(pa, GossipPayloadAttestationMessageRequirements)
+	require.NoError(t, v.VerifyCurrentSlot())
+
+	now = now.Add(disparity + time.Millisecond)
+	v = ini.NewPayloadAttestationMsgVerifier(pa, GossipPayloadAttestationMessageRequirements)
+	require.ErrorIs(t, v.VerifyCurrentSlot(), ErrIncorrectPayloadAttSlot)
 }
 
 func TestPayloadAttestationVerifyBlockRootSeenAndValid(t *testing.T) {
@@ -58,6 +70,19 @@ func TestPayloadAttestationVerifyBlockRootSeenAndValid(t *testing.T) {
 
 	require.NoError(t, v.VerifyBlockRootValid(func([32]byte) bool { return false }))
 	require.ErrorIs(t, v.VerifyBlockRootValid(func([32]byte) bool { return true }), ErrPayloadAttBlockRootInvalid)
+}
+
+func TestPayloadAttestationVerifyBlockSlotMatches(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	ini := &Initializer{shared: &sharedResources{}}
+
+	msg := newPayloadAttestationMessage(primitives.Slot(5), 0, bytes.Repeat([]byte{0x22}, 32))
+	pa, err := payloadattestation.NewReadOnly(msg)
+	require.NoError(t, err)
+	v := ini.NewPayloadAttestationMsgVerifier(pa, GossipPayloadAttestationMessageRequirements)
+
+	require.NoError(t, v.VerifyBlockSlotMatches(5))
+	require.ErrorIs(t, v.VerifyBlockSlotMatches(4), ErrPayloadAttBlockSlotMismatch)
 }
 
 func TestPayloadAttestationVerifyValidatorInPTC(t *testing.T) {
@@ -143,11 +168,11 @@ func setupPayloadAttTestConfig(t *testing.T) {
 
 func activeValidator(pub []byte) *eth.Validator {
 	return &eth.Validator{
-		PublicKey:                  pub,
-		EffectiveBalance:           params.BeaconConfig().MaxEffectiveBalance,
-		WithdrawalCredentials:      make([]byte, 32),
-		ExitEpoch:                  params.BeaconConfig().FarFutureEpoch,
-		WithdrawableEpoch:          params.BeaconConfig().FarFutureEpoch,
+		PublicKey:             pub,
+		EffectiveBalance:      params.BeaconConfig().MaxEffectiveBalance,
+		WithdrawalCredentials: make([]byte, 32),
+		ExitEpoch:             params.BeaconConfig().FarFutureEpoch,
+		WithdrawableEpoch:     params.BeaconConfig().FarFutureEpoch,
 	}
 }
 

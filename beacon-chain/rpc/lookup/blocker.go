@@ -19,6 +19,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/pkg/errors"
@@ -242,6 +243,7 @@ func (p *BeaconDbBlocker) BlockRoot(ctx context.Context, id []byte) ([fieldparam
 type blobsContext struct {
 	root        [fieldparams.RootLength]byte
 	roBlock     blocks.ROBlock
+	version     int
 	commitments [][]byte
 	indices     []int
 	postFulu    bool
@@ -300,38 +302,42 @@ func (p *BeaconDbBlocker) resolveBlobsContext(ctx context.Context, id string, op
 	// Convert versioned hashes to indices if provided
 	indices := cfg.Indices
 	if len(cfg.VersionedHashes) > 0 {
-		// Build a map of requested versioned hashes for fast lookup and tracking
-		requestedHashes := make(map[string]bool)
+		// Track unique requested hashes. Each matched hash yields one blob,
+		// from the first index that carries its commitment.
+		requestedHashes := make(map[string]bool, len(cfg.VersionedHashes))
 		for _, versionedHash := range cfg.VersionedHashes {
 			requestedHashes[string(versionedHash)] = true
 		}
 
 		// Create indices array and track which hashes we found
-		indices = make([]int, 0, len(cfg.VersionedHashes))
-		foundHashes := make(map[string]bool)
+		indices = make([]int, 0, len(commitments))
+		foundHashes := make(map[string]bool, len(requestedHashes))
 
 		for i, commitment := range commitments {
 			versionedHash := primitives.ConvertKzgCommitmentToVersionedHash(commitment)
 			hashStr := string(versionedHash[:])
-			if requestedHashes[hashStr] {
+			if requestedHashes[hashStr] && !foundHashes[hashStr] {
 				indices = append(indices, i)
 				foundHashes[hashStr] = true
 			}
 		}
 
 		// Check if all requested hashes were found
-		if len(indices) != len(cfg.VersionedHashes) {
-			// Collect missing hashes
-			missingHashes := make([]string, 0, len(cfg.VersionedHashes)-len(indices))
+		if len(foundHashes) != len(requestedHashes) {
+			// Collect missing hashes in request order, reporting each hash once
+			missingHashes := make([]string, 0, len(requestedHashes)-len(foundHashes))
+			reported := make(map[string]bool, len(requestedHashes))
 			for _, requestedHash := range cfg.VersionedHashes {
-				if !foundHashes[string(requestedHash)] {
+				hashStr := string(requestedHash)
+				if !foundHashes[hashStr] && !reported[hashStr] {
 					missingHashes = append(missingHashes, hexutil.Encode(requestedHash))
+					reported[hashStr] = true
 				}
 			}
 
 			// Create detailed error message
-			errMsg := fmt.Sprintf("versioned hash(es) not found in block (requested %d hashes, found %d, missing: %v)",
-				len(cfg.VersionedHashes), len(indices), missingHashes)
+			errMsg := fmt.Sprintf("versioned hash(es) not found in block (requested %d unique hashes, found %d, missing: %v)",
+				len(requestedHashes), len(foundHashes), missingHashes)
 
 			return nil, &core.RpcError{Err: errors.New(errMsg), Reason: core.NotFound}
 		}
@@ -351,6 +357,7 @@ func (p *BeaconDbBlocker) resolveBlobsContext(ctx context.Context, id string, op
 	return &blobsContext{
 		root:        root,
 		roBlock:     roBlockWithRoot,
+		version:     roBlock.Version(),
 		commitments: commitments,
 		indices:     indices,
 		postFulu:    isPostFulu,
@@ -370,6 +377,12 @@ func (p *BeaconDbBlocker) BlobSidecars(ctx context.Context, id string, opts ...o
 	bctx, rpcErr := p.resolveBlobsContext(ctx, id, opts...)
 	if rpcErr != nil {
 		return nil, rpcErr
+	}
+	if bctx.version >= version.Gloas {
+		return nil, &core.RpcError{
+			Err:    errors.New("blob sidecars are not supported from Gloas onwards, use /eth/v1/beacon/blobs/{block_id}"),
+			Reason: core.BadRequest,
+		}
 	}
 
 	// If there are no commitments return 200 w/ empty list

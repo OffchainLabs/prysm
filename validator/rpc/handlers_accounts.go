@@ -25,6 +25,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/validator/keymanager/local"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/pkg/errors"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 // ListAccounts allows retrieval of validating keys and their petnames
@@ -75,13 +76,14 @@ func (s *Server) ListAccounts(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, errors.Errorf("Could not retrieve public keys: %v", err).Error(), http.StatusInternalServerError)
 		return
 	}
+	kind, _ := s.keymanagerKind()
 	accs := make([]*Account, len(keys))
 	for i := range keys {
 		accs[i] = &Account{
 			ValidatingPublicKey: hexutil.Encode(keys[i][:]),
 			AccountName:         petnames.DeterministicName(keys[i][:], "-"),
 		}
-		if s.wallet.KeymanagerKind() == keymanager.Derived {
+		if kind == keymanager.Derived {
 			accs[i].DerivationPath = fmt.Sprintf(derived.ValidatingKeyDerivationPathTemplate, i)
 		}
 	}
@@ -256,9 +258,14 @@ func (s *Server) VoluntaryExit(w http.ResponseWriter, r *http.Request) {
 		}
 		pubKeys[i] = byteskey
 	}
+	genesisResponse, err := s.nodeClient.Genesis(ctx, &emptypb.Empty{})
+	if err != nil {
+		httputil.HandleError(w, errors.Wrap(err, "Could not get genesis").Error(), http.StatusInternalServerError)
+		return
+	}
 	cfg := accounts.PerformExitCfg{
 		ValidatorClient:  s.beaconNodeValidatorClient,
-		NodeClient:       s.nodeClient,
+		GenesisTime:      genesisResponse.GenesisTime,
 		Keymanager:       km,
 		RawPubKeys:       pubKeys,
 		FormattedPubKeys: req.PublicKeys,

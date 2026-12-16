@@ -10,6 +10,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	p2ppb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -22,9 +23,46 @@ import (
 // Blocks are stored in an ascending slot order. The first block is guaranteed to have parent
 // either in DB or initial sync cache.
 type forkData struct {
-	blocksFrom peer.ID
-	blobsFrom  peer.ID
-	bwb        []blocks.BlockWithROSidecars
+	blocksFrom    peer.ID
+	blobsFrom     peer.ID
+	bwb           []blocks.BlockWithROSidecars
+	envelopes     []interfaces.ROSignedExecutionPayloadEnvelope
+	columnsToSave []blocks.VerifiedRODataColumn
+}
+
+func (f *blocksFetcher) forkDataFromBlocks(ctx context.Context, pid peer.ID, bwb []blocks.BlockWithROSidecars) (*forkData, error) {
+	if len(bwb) == 0 {
+		return nil, errors.New("no blocks to build fork data from")
+	}
+	lastSlot := bwb[len(bwb)-1].Block.Block().Slot()
+	start := bwb[0].Block.Block().Slot()
+	parentRoot := bwb[0].Block.Block().ParentRoot()
+	if slot, err := f.chain.RecentBlockSlot(parentRoot); err == nil {
+		start = slot + 1
+	} else if parent, err := f.db.Block(ctx, parentRoot); err == nil && blocks.BeaconBlockIsNil(parent) == nil {
+		start = parent.Block().Slot() + 1
+	}
+	r := &fetchRequestResponse{
+		blocksFrom: pid,
+		bwb:        bwb,
+		start:      start,
+		count:      uint64(lastSlot.FlooredSubSlot(start)) + 1,
+	}
+	f.fetchPayloads(ctx, r, []peer.ID{pid})
+	if r.err != nil {
+		return nil, errors.Wrap(r.err, "fetch payloads")
+	}
+	f.fetchSidecars(ctx, r, []peer.ID{pid})
+	if r.err != nil {
+		return nil, errors.Wrap(r.err, "fetch sidecars")
+	}
+	return &forkData{
+		blocksFrom:    pid,
+		blobsFrom:     r.blobsFrom,
+		bwb:           r.bwb,
+		envelopes:     r.envelopes,
+		columnsToSave: r.columnsToSave,
+	}, nil
 }
 
 // nonSkippedSlotAfter checks slots after the given one in an attempt to find a non-empty future slot.
@@ -49,7 +87,7 @@ func (f *blocksFetcher) nonSkippedSlotAfter(ctx context.Context, slot primitives
 	}
 
 	// Transform peer list to avoid eclipsing (filter, shuffle, trim).
-	peers = f.filterPeers(ctx, peers, peersPercentagePerRequest)
+	peers = f.filterPeers(ctx, peers, slot+1, peersPercentagePerRequest)
 	return f.nonSkippedSlotAfterWithPeersTarget(ctx, slot, peers, targetEpoch)
 }
 
@@ -58,6 +96,9 @@ func (f *blocksFetcher) nonSkippedSlotAfter(ctx context.Context, slot primitives
 func (f *blocksFetcher) nonSkippedSlotAfterWithPeersTarget(
 	ctx context.Context, slot primitives.Slot, peers []peer.ID, targetEpoch primitives.Epoch,
 ) (primitives.Slot, error) {
+	// Only keep peers able to serve the blocks right after `slot`.
+	peers = f.peersServingFrom(peers, slot+1)
+
 	// Exit early if no peers are ready.
 	if len(peers) == 0 {
 		return 0, errNoPeersAvailable
@@ -273,23 +314,16 @@ func (f *blocksFetcher) findForkWithPeer(ctx context.Context, pid peer.ID, slot 
 		log.WithFields(logrus.Fields{
 			"peer": pid,
 			"slot": block.Block().Slot(),
-			"root": fmt.Sprintf("%#x", parentRoot),
+			"root": bytesutil.ShortRoot(parentRoot[:]),
 		}).Debug("Block with unknown parent root has been found")
 		bwb, err := sortedBlockWithVerifiedBlobSlice(blocks[i-1:])
 		if err != nil {
 			return nil, errors.Wrap(err, "invalid blocks received in findForkWithPeer")
 		}
 
-		// We need to fetch the blobs for the given alt-chain if any exist, so that we can try to verify and import
-		// the blocks.
-		bpid, err := f.fetchSidecars(ctx, pid, []peer.ID{pid}, bwb)
-		if err != nil {
-			return nil, errors.Wrap(err, "fetch sidecars")
-		}
-
-		// The caller will use the BlocksWith VerifiedBlobs in bwb as the starting point for
+		// The caller will use the completed fork data as the starting point for
 		// round-robin syncing the alternate chain.
-		return &forkData{blocksFrom: pid, blobsFrom: bpid, bwb: bwb}, nil
+		return f.forkDataFromBlocks(ctx, pid, bwb)
 	}
 	return nil, errNoAlternateBlocks
 }
@@ -305,15 +339,7 @@ func (f *blocksFetcher) findAncestor(ctx context.Context, pid peer.ID, b interfa
 			if err != nil {
 				return nil, errors.Wrap(err, "received invalid blocks in findAncestor")
 			}
-			bpid, err := f.fetchSidecars(ctx, pid, []peer.ID{pid}, bwb)
-			if err != nil {
-				return nil, errors.Wrap(err, "fetch sidecars")
-			}
-			return &forkData{
-				blocksFrom: pid,
-				bwb:        bwb,
-				blobsFrom:  bpid,
-			}, nil
+			return f.forkDataFromBlocks(ctx, pid, bwb)
 		}
 		// Request block's parent.
 		req := &p2pTypes.BeaconBlockByRootsReq{parentRoot}
@@ -323,6 +349,9 @@ func (f *blocksFetcher) findAncestor(ctx context.Context, pid peer.ID, b interfa
 		}
 		if len(blocks) == 0 {
 			break
+		}
+		if blocks[0].Block().Slot() >= outBlocks[len(outBlocks)-1].Block().Slot() {
+			return nil, fmt.Errorf("parent block slot %d is not lower than child slot %d", blocks[0].Block().Slot(), outBlocks[len(outBlocks)-1].Block().Slot())
 		}
 		outBlocks = append(outBlocks, blocks[0])
 	}
@@ -338,8 +367,29 @@ func (f *blocksFetcher) bestFinalizedSlot() primitives.Slot {
 // bestNonFinalizedSlot returns the highest non-finalized slot of enough number of connected peers.
 func (f *blocksFetcher) bestNonFinalizedSlot() primitives.Slot {
 	headEpoch := slots.ToEpoch(f.chain.HeadSlot())
-	targetEpoch, _ := f.p2p.Peers().BestNonFinalized(flags.Get().MinimumSyncPeers*2, headEpoch)
-	return params.BeaconConfig().SlotsPerEpoch.Mul(uint64(targetEpoch))
+	targetEpoch, peers := f.p2p.Peers().BestNonFinalized(flags.Get().MinimumSyncPeers*2, headEpoch)
+	if targetEpoch == 0 {
+		return 0
+	}
+
+	// Preserve slot precision within the quorum-backed target epoch so the queue does
+	// not stop early after converting peer progress to an epoch boundary.
+	targetSlot := params.BeaconConfig().SlotsPerEpoch.Mul(uint64(targetEpoch))
+	for _, pid := range peers {
+		peerChainState, err := f.p2p.Peers().ChainState(pid)
+		if err != nil || peerChainState == nil {
+			continue
+		}
+		if slots.ToEpoch(peerChainState.HeadSlot) != targetEpoch {
+			continue
+		}
+		if peerChainState.HeadSlot > targetSlot {
+			targetSlot = peerChainState.HeadSlot
+		}
+	}
+
+	// Peers may claim a head past the current slot, where no block exists yet to sync to.
+	return min(targetSlot, f.clock.CurrentSlot())
 }
 
 // calculateHeadAndTargetEpochs return node's current head epoch, along with the best known target

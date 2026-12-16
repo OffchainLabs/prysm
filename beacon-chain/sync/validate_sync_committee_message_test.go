@@ -412,7 +412,9 @@ func TestService_ValidateSyncCommitteeMessage(t *testing.T) {
 			markInitSyncComplete(t, svc)
 			require.NoError(t, cw.SetClock(clock))
 			svc.verifierWaiter = verification.NewInitializerWaiter(cw, chainService.ForkChoiceStore, svc.cfg.stateGen, chainService)
-			go svc.Start()
+			svc.cfg.clock = clock
+			svc.markForChainStart()
+			go svc.verifierRoutine()
 
 			marshalledObj, err := tt.args.msg.MarshalSSZ()
 			assert.NoError(t, err)
@@ -425,12 +427,6 @@ func TestService_ValidateSyncCommitteeMessage(t *testing.T) {
 				ReceivedFrom:  "",
 				ValidatorData: nil,
 			}
-			for range 10 {
-				if !svc.chainIsStarted() {
-					time.Sleep(100 * time.Millisecond)
-				}
-			}
-			require.Equal(t, true, svc.chainIsStarted())
 			if got, err := svc.validateSyncCommitteeMessage(ctx, tt.args.pid, msg); got != tt.want {
 				_ = err
 				t.Errorf("validateSyncCommitteeMessage() = %v, want %v", got, tt.want)
@@ -507,6 +503,7 @@ func TestService_rejectIncorrectSyncCommittee(t *testing.T) {
 			cfg: &config{
 				chain: &mockChain.ChainService{},
 				clock: startup.NewClock(time.Now(), [32]byte{1}),
+				p2p:   mockp2p.NewTestP2P(t),
 			},
 			committeeIndices: []primitives.CommitteeIndex{0},
 			setupTopic: func(_ *Service) string {
@@ -519,16 +516,15 @@ func TestService_rejectIncorrectSyncCommittee(t *testing.T) {
 			cfg: &config{
 				chain: &mockChain.ChainService{},
 				clock: startup.NewClock(time.Now(), [32]byte{1}),
+				p2p:   mockp2p.NewTestP2P(t),
 			},
 			committeeIndices: []primitives.CommitteeIndex{0},
 			setupTopic: func(s *Service) string {
 				format := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.SyncCommitteeMessage]()]
 
-				digest, err := s.currentForkDigest()
-				require.NoError(t, err)
+				digest := s.currentForkDigest()
 				prefix := fmt.Sprintf(format, digest, 0 /* validator index 0 */)
-				topic := prefix + "foobar"
-				return topic
+				return prefix + s.cfg.p2p.Encoding().ProtocolSuffix()
 			},
 			want: pubsub.ValidationAccept,
 		},

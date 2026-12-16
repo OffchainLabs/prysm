@@ -1,6 +1,7 @@
 package state_native
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 
@@ -49,6 +50,17 @@ var emptyBuilderPendingPayment = &ethpb.BuilderPendingPayment{
 	},
 }
 
+func newBuilderIdxMap(builders []*ethpb.Builder) map[[fieldparams.BLSPubkeyLength]byte]primitives.BuilderIndex {
+	m := make(map[[fieldparams.BLSPubkeyLength]byte]primitives.BuilderIndex, len(builders))
+	for i, builder := range builders {
+		if builder == nil {
+			continue
+		}
+		m[bytesutil.ToBytes48(builder.Pubkey)] = primitives.BuilderIndex(i)
+	}
+	return m
+}
+
 // AppendBuilderPendingWithdrawals appends builder pending withdrawals to the beacon state.
 // If the withdrawals slice is shared, it copies the slice first to preserve references.
 func (b *BeaconState) AppendBuilderPendingWithdrawals(withdrawals []*ethpb.BuilderPendingWithdrawal) error {
@@ -63,6 +75,11 @@ func (b *BeaconState) AppendBuilderPendingWithdrawals(withdrawals []*ethpb.Build
 	b.lock.Lock()
 	defer b.lock.Unlock()
 
+	b.appendBuilderPendingWithdrawalsLockFree(withdrawals)
+	return nil
+}
+
+func (b *BeaconState) appendBuilderPendingWithdrawalsLockFree(withdrawals []*ethpb.BuilderPendingWithdrawal) {
 	pendingWithdrawals := b.builderPendingWithdrawals
 	if b.sharedFieldReferences[types.BuilderPendingWithdrawals].Refs() > 1 {
 		pendingWithdrawals = make([]*ethpb.BuilderPendingWithdrawal, 0, len(b.builderPendingWithdrawals)+len(withdrawals))
@@ -73,7 +90,6 @@ func (b *BeaconState) AppendBuilderPendingWithdrawals(withdrawals []*ethpb.Build
 
 	b.builderPendingWithdrawals = append(pendingWithdrawals, withdrawals...)
 	b.markFieldAsDirty(types.BuilderPendingWithdrawals)
-	return nil
 }
 
 // SetExecutionPayloadBid sets the latest execution payload bid in the state.
@@ -91,71 +107,96 @@ func (b *BeaconState) SetExecutionPayloadBid(h interfaces.ROExecutionPayloadBid)
 	randao := h.PrevRandao()
 	blobKzgCommitments := h.BlobKzgCommitments()
 	feeRecipient := h.FeeRecipient()
+	executionRequestsRoot := h.ExecutionRequestsRoot()
 	b.latestExecutionPayloadBid = &ethpb.ExecutionPayloadBid{
-		ParentBlockHash:    parentBlockHash[:],
-		ParentBlockRoot:    parentBlockRoot[:],
-		BlockHash:          blockHash[:],
-		PrevRandao:         randao[:],
-		GasLimit:           h.GasLimit(),
-		BuilderIndex:       h.BuilderIndex(),
-		Slot:               h.Slot(),
-		Value:              h.Value(),
-		ExecutionPayment:   h.ExecutionPayment(),
-		BlobKzgCommitments: blobKzgCommitments,
-		FeeRecipient:       feeRecipient[:],
+		ParentBlockHash:       parentBlockHash[:],
+		ParentBlockRoot:       parentBlockRoot[:],
+		BlockHash:             blockHash[:],
+		PrevRandao:            randao[:],
+		GasLimit:              h.GasLimit(),
+		BuilderIndex:          h.BuilderIndex(),
+		Slot:                  h.Slot(),
+		Value:                 h.Value(),
+		ExecutionPayment:      h.ExecutionPayment(),
+		BlobKzgCommitments:    blobKzgCommitments,
+		FeeRecipient:          feeRecipient[:],
+		ExecutionRequestsRoot: executionRequestsRoot[:],
 	}
 	b.markFieldAsDirty(types.LatestExecutionPayloadBid)
 
 	return nil
 }
 
-// ClearBuilderPendingPayment clears a builder pending payment at the specified index.
-func (b *BeaconState) ClearBuilderPendingPayment(index primitives.Slot) error {
+// ClearBuilderPendingPaymentsForProposer empties every pending payment recorded for proposerIdx.
+func (b *BeaconState) ClearBuilderPendingPaymentsForProposer(proposerIdx primitives.ValidatorIndex) error {
 	if b.version < version.Gloas {
-		return errNotSupported("ClearBuilderPendingPayment", b.version)
+		return nil
 	}
 
 	b.lock.Lock()
 	defer b.lock.Unlock()
 
-	if uint64(index) >= uint64(len(b.builderPendingPayments)) {
-		return fmt.Errorf("builder pending payments index %d out of range (len=%d)", index, len(b.builderPendingPayments))
+	cleared := false
+	for i, payment := range b.builderPendingPayments {
+		if payment == nil || payment.ProposerIndex != proposerIdx || isEmptyBuilderPendingPayment(payment) {
+			continue
+		}
+		b.builderPendingPayments[i] = emptyBuilderPendingPayment
+		cleared = true
 	}
-
-	b.builderPendingPayments[index] = emptyBuilderPendingPayment
-
-	b.markFieldAsDirty(types.BuilderPendingPayments)
+	if cleared {
+		b.markFieldAsDirty(types.BuilderPendingPayments)
+	}
 	return nil
 }
 
-// QueueBuilderPayment implements the builder payment queuing logic for Gloas.
-// Spec v1.7.0-alpha.0 (pseudocode):
-// payment = state.builder_pending_payments[SLOTS_PER_EPOCH + state.slot % SLOTS_PER_EPOCH]
-// amount = payment.withdrawal.amount
-// if amount > 0:
-//
-//	state.builder_pending_withdrawals.append(payment.withdrawal)
-//
-// state.builder_pending_payments[SLOTS_PER_EPOCH + state.slot % SLOTS_PER_EPOCH] = BuilderPendingPayment()
-func (b *BeaconState) QueueBuilderPayment() error {
+func isEmptyBuilderPendingPayment(p *ethpb.BuilderPendingPayment) bool {
+	if p.Weight != 0 || p.ProposerIndex != 0 || p.Withdrawal == nil {
+		return false
+	}
+	w := p.Withdrawal
+	return w.Amount == 0 && w.BuilderIndex == 0 && bytes.Equal(w.FeeRecipient, emptyBuilderPendingPayment.Withdrawal.FeeRecipient)
+}
+
+func (b *BeaconState) QueueBuilderPaymentForSlot(parentSlot primitives.Slot) error {
 	if b.version < version.Gloas {
-		return errNotSupported("QueueBuilderPayment", b.version)
+		return errNotSupported("QueueBuilderPaymentForSlot", b.version)
 	}
 
 	b.lock.Lock()
 	defer b.lock.Unlock()
 
-	slot := b.slot
 	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
-	paymentIndex := slotsPerEpoch + (slot % slotsPerEpoch)
+	currentEpoch := slots.ToEpoch(b.slot)
+	parentEpoch := slots.ToEpoch(parentSlot)
+
+	if parentEpoch == currentEpoch {
+		return b.queueBuilderPaymentAtIndex(slotsPerEpoch + (parentSlot % slotsPerEpoch))
+	}
+	if parentEpoch+1 == currentEpoch {
+		return b.queueBuilderPaymentAtIndex(parentSlot % slotsPerEpoch)
+	}
+	bid := b.latestExecutionPayloadBid
+	if bid == nil || bid.Value == 0 {
+		return nil
+	}
+	b.appendBuilderPendingWithdrawalsLockFree([]*ethpb.BuilderPendingWithdrawal{{
+		FeeRecipient: bytesutil.SafeCopyBytes(bid.FeeRecipient),
+		Amount:       bid.Value,
+		BuilderIndex: bid.BuilderIndex,
+	}})
+	return nil
+}
+
+// queueBuilderPaymentAtIndex requires the caller to hold the state lock.
+func (b *BeaconState) queueBuilderPaymentAtIndex(paymentIndex primitives.Slot) error {
 	if uint64(paymentIndex) >= uint64(len(b.builderPendingPayments)) {
 		return fmt.Errorf("builder pending payments index %d out of range (len=%d)", paymentIndex, len(b.builderPendingPayments))
 	}
 
 	payment := b.builderPendingPayments[paymentIndex]
 	if payment != nil && payment.Withdrawal != nil && payment.Withdrawal.Amount > 0 {
-		b.builderPendingWithdrawals = append(b.builderPendingWithdrawals, ethpb.CopyBuilderPendingWithdrawal(payment.Withdrawal))
-		b.markFieldAsDirty(types.BuilderPendingWithdrawals)
+		b.appendBuilderPendingWithdrawalsLockFree([]*ethpb.BuilderPendingWithdrawal{ethpb.CopyBuilderPendingWithdrawal(payment.Withdrawal)})
 	}
 
 	b.builderPendingPayments[paymentIndex] = emptyBuilderPendingPayment
@@ -261,6 +302,39 @@ func (b *BeaconState) SetExecutionPayloadAvailability(index primitives.Slot, ava
 	return nil
 }
 
+// UpdateBuilderAtIndex updates the builder at the given index.
+func (b *BeaconState) UpdateBuilderAtIndex(index primitives.BuilderIndex, builder *ethpb.Builder) error {
+	if b.version < version.Gloas {
+		return errNotSupported("UpdateBuilderAtIndex", b.version)
+	}
+
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	idx := uint64(index)
+	if idx >= uint64(len(b.builders)) {
+		return fmt.Errorf("builder index %d out of range (len=%d)", index, len(b.builders))
+	}
+
+	builders := b.builders
+	if b.sharedFieldReferences[types.Builders].Refs() > 1 {
+		builders = make([]*ethpb.Builder, len(b.builders))
+		copy(builders, b.builders)
+		b.sharedFieldReferences[types.Builders].MinusRef()
+		b.sharedFieldReferences[types.Builders] = stateutil.NewRef(1)
+	}
+
+	if old := builders[idx]; old != nil {
+		delete(b.builderIdxMap, bytesutil.ToBytes48(old.Pubkey))
+	}
+	builders[idx] = ethpb.CopyBuilder(builder)
+	b.builderIdxMap[bytesutil.ToBytes48(builder.Pubkey)] = index
+	b.builders = builders
+
+	b.markFieldAsDirty(types.Builders)
+	return nil
+}
+
 // IncreaseBuilderBalance increases the balance of the builder at the given index.
 func (b *BeaconState) IncreaseBuilderBalance(index primitives.BuilderIndex, amount uint64) error {
 	if b.version < version.Gloas {
@@ -307,20 +381,21 @@ func (b *BeaconState) AddBuilderFromDeposit(pubkey [fieldparams.BLSPubkeyLength]
 	b.lock.Lock()
 	defer b.lock.Unlock()
 
-	return b.addBuilderFromDepositAtEpoch(pubkey, withdrawalCredentials, amount, slots.ToEpoch(b.slot))
+	_, err := b.addBuilderFromDepositAtEpoch(pubkey, params.BeaconConfig().PayloadBuilderVersion, withdrawalCredentials, amount, slots.ToEpoch(b.slot), 0)
+	return err
 }
 
-func (b *BeaconState) addBuilderFromDepositAtEpoch(pubkey [fieldparams.BLSPubkeyLength]byte, withdrawalCredentials [fieldparams.RootLength]byte, amount uint64, depositEpoch primitives.Epoch) error {
+func (b *BeaconState) addBuilderFromDepositAtEpoch(pubkey [fieldparams.BLSPubkeyLength]byte, builderVersion byte, withdrawalCredentials [fieldparams.RootLength]byte, amount uint64, depositEpoch primitives.Epoch, from primitives.BuilderIndex) (primitives.BuilderIndex, error) {
 	if b.version < version.Gloas {
-		return errNotSupported("AddBuilderFromDeposit", b.version)
+		return 0, errNotSupported("AddBuilderFromDeposit", b.version)
 	}
 
 	currentEpoch := slots.ToEpoch(b.slot)
-	index := b.builderInsertionIndex(currentEpoch)
+	index := b.builderInsertionIndex(currentEpoch, from)
 
 	builder := &ethpb.Builder{
 		Pubkey:            bytesutil.SafeCopyBytes(pubkey[:]),
-		Version:           []byte{withdrawalCredentials[0]},
+		Version:           []byte{builderVersion},
 		ExecutionAddress:  bytesutil.SafeCopyBytes(withdrawalCredentials[12:]),
 		Balance:           primitives.Gwei(amount),
 		DepositEpoch:      depositEpoch,
@@ -336,22 +411,30 @@ func (b *BeaconState) addBuilderFromDepositAtEpoch(pubkey [fieldparams.BLSPubkey
 	}
 
 	if index < primitives.BuilderIndex(len(builders)) {
+		if old := builders[index]; old != nil {
+			delete(b.builderIdxMap, bytesutil.ToBytes48(old.Pubkey))
+		}
 		builders[index] = builder
 	} else {
 		gap := index - primitives.BuilderIndex(len(builders)) + 1
 		builders = append(builders, make([]*ethpb.Builder, gap)...)
 		builders[index] = builder
 	}
+	b.builderIdxMap[pubkey] = index
 	b.builders = builders
 
 	b.markFieldAsDirty(types.Builders)
-	return nil
+	return index, nil
 }
 
-func (b *BeaconState) builderInsertionIndex(currentEpoch primitives.Epoch) primitives.BuilderIndex {
-	for i, builder := range b.builders {
-		if builder.WithdrawableEpoch <= currentEpoch && builder.Balance == 0 {
-			return primitives.BuilderIndex(i)
+// A cursor is equivalent to a full rescan only while inserts merely fill slots and none frees
+// one. Callers that may run after a builder exit must pass 0.
+func (b *BeaconState) builderInsertionIndex(currentEpoch primitives.Epoch, from primitives.BuilderIndex) primitives.BuilderIndex {
+	for i := from; i < primitives.BuilderIndex(len(b.builders)); i++ {
+		builder := b.builders[i]
+		// A nil entry behaves like a zero-value builder, which is reusable.
+		if builder == nil || (builder.WithdrawableEpoch <= currentEpoch && builder.Balance == 0) {
+			return i
 		}
 	}
 	return primitives.BuilderIndex(len(b.builders))
@@ -374,6 +457,7 @@ func (b *BeaconState) builderInsertionIndex(currentEpoch primitives.Epoch) primi
 //
 //	proposer_reward_numerator = 0
 //	for index in get_attesting_indices(state, attestation):
+//	    had_no_participation = epoch_participation[index] == ParticipationFlags(0b0000_0000)
 //	    will_set_new_flag = False
 //	    for flag_index, weight in enumerate(PARTICIPATION_FLAG_WEIGHTS):
 //	        if flag_index in participation_flag_indices and not has_flag(epoch_participation[index], flag_index):
@@ -383,6 +467,7 @@ func (b *BeaconState) builderInsertionIndex(currentEpoch primitives.Epoch) primi
 //	            will_set_new_flag = True
 //	    if (
 //	        will_set_new_flag
+//	        and had_no_participation
 //	        and is_attestation_same_slot(state, data)
 //	        and payment.withdrawal.amount > 0
 //	    ):
@@ -443,6 +528,9 @@ func (b *BeaconState) UpdatePendingPaymentWeight(att ethpb.Att, indices []uint64
 				return false, fmt.Errorf("index %d exceeds participation length %d", idx, len(epochParticipation))
 			}
 			participation := epochParticipation[idx]
+			if participation != 0 {
+				continue
+			}
 			for _, f := range flagIndices {
 				if !participatedFlags[f] {
 					continue
@@ -537,9 +625,18 @@ func (b *BeaconState) DecreaseWithdrawalBalances(withdrawals []*enginev1.Withdra
 	defer b.lock.Unlock()
 
 	var (
-		balanceIndices []uint64
-		builderIndices []uint64
+		balanceIndices  []uint64
+		buildersChanged bool
 	)
+	defer func() {
+		if len(balanceIndices) > 0 {
+			b.markFieldAsDirty(types.Balances)
+			b.addDirtyIndices(types.Balances, balanceIndices)
+		}
+		if buildersChanged {
+			b.markFieldAsDirty(types.Builders)
+		}
+	}()
 
 	for _, withdrawal := range withdrawals {
 		if withdrawal == nil {
@@ -554,7 +651,7 @@ func (b *BeaconState) DecreaseWithdrawalBalances(withdrawals []*enginev1.Withdra
 			if err := b.decreaseBuilderBalanceLockFree(builderIndex, withdrawal.Amount); err != nil {
 				return err
 			}
-			builderIndices = append(builderIndices, uint64(builderIndex))
+			buildersChanged = true
 			continue
 		}
 
@@ -567,15 +664,6 @@ func (b *BeaconState) DecreaseWithdrawalBalances(withdrawals []*enginev1.Withdra
 			return pkgerrors.Wrap(err, "could not update balances")
 		}
 		balanceIndices = append(balanceIndices, uint64(withdrawal.ValidatorIndex))
-	}
-
-	if len(balanceIndices) > 0 {
-		b.markFieldAsDirty(types.Balances)
-		b.addDirtyIndices(types.Balances, balanceIndices)
-	}
-	if len(builderIndices) > 0 {
-		b.markFieldAsDirty(types.Builders)
-		b.addDirtyIndices(types.Builders, builderIndices)
 	}
 
 	return nil
@@ -613,51 +701,51 @@ func decreaseBalanceWithVal(currBalance, delta primitives.Gwei) primitives.Gwei 
 // OnboardBuildersFromPendingDeposits applies any pending builder deposits at the fork.
 // It mutates the state and prunes pending deposits accordingly.
 //
-//	<spec fn="onboard_builders_from_pending_deposits" fork="gloas">
+//	<spec fn="onboard_builders_from_pending_deposits" fork="gloas" hash="c1af1b9d">
 //	def onboard_builders_from_pending_deposits(state: BeaconState) -> None:
 //	    """
 //	    Applies any pending deposit for builders, effectively
 //	    onboarding builders at the fork.
 //	    """
-//	    validator_pubkeys = [v.pubkey for v in state.validators]
+//	    validator_pubkeys = [validator.pubkey for validator in state.validators]
 //
-//	    pending_deposits = []
+//	    pending_deposits = PendingDeposits()
 //	    for deposit in state.pending_deposits:
-//	        # Deposits for existing validators stay in pending queue
-//	        if deposit.pubkey in validator_pubkeys:
+//	        # Only builder-credential deposits can fund builders at the fork.
+//	        if not is_builder_withdrawal_credential(deposit.withdrawal_credentials):
 //	            pending_deposits.append(deposit)
 //	            continue
 //
-//	        # If the pubkey is associated with a builder that was created in a
-//	        # previous iteration or it is a builder deposit, try to apply the
-//	        # deposit to the new/existing builder. Note that the function
-//	        # apply_deposit_for_builder can mutate the state and may add a builder
-//	        # to the registry. For this reason, the list of builder pubkeys must
-//	        # be recomputed each iteration.
-//	        builder_pubkeys = [b.pubkey for b in state.builders]
-//	        is_existing_builder = deposit.pubkey in builder_pubkeys
-//	        has_builder_credentials = is_builder_withdrawal_credential(deposit.withdrawal_credentials)
-//	        if is_existing_builder or has_builder_credentials:
-//	            apply_deposit_for_builder(
-//	                state,
+//	        # Note that applying a deposit below can mutate the state and
+//	        # may add a builder to the registry. For this reason, the list
+//	        # of builder pubkeys must be recomputed each iteration.
+//	        builder_pubkeys = [builder.pubkey for builder in state.builders]
+//
+//	        if deposit.pubkey not in builder_pubkeys:
+//	            if not is_valid_deposit_signature(
 //	                deposit.pubkey,
 //	                deposit.withdrawal_credentials,
 //	                deposit.amount,
 //	                deposit.signature,
+//	            ):
+//	                # Preserve validator top-ups when no builder can receive them.
+//	                if deposit.pubkey in validator_pubkeys or is_pending_validator(
+//	                    pending_deposits, deposit.pubkey
+//	                ):
+//	                    pending_deposits.append(deposit)
+//	                continue
+//
+//	            add_builder_to_registry(
+//	                state,
+//	                deposit.pubkey,
+//	                PAYLOAD_BUILDER_VERSION,
+//	                ExecutionAddress(deposit.withdrawal_credentials[12:]),
+//	                deposit.amount,
 //	                deposit.slot,
 //	            )
-//	            continue
-//
-//	        # If there is a pending deposit for a new validator that has a valid
-//	        # signature, track the pubkey so that subsequent builder deposits for
-//	        # the same pubkey stay in pending (applied to the validator later)
-//	        # rather than creating a builder. Deposits with invalid signatures are
-//	        # dropped here since they would fail in apply_pending_deposit anyway.
-//	        if is_valid_deposit_signature(
-//	            deposit.pubkey, deposit.withdrawal_credentials, deposit.amount, deposit.signature
-//	        ):
-//	            validator_pubkeys.append(deposit.pubkey)
-//	            pending_deposits.append(deposit)
+//	        else:
+//	            builder_index = BuilderIndex(builder_pubkeys.index(deposit.pubkey))
+//	            state.builders[builder_index].balance += deposit.amount
 //
 //	    state.pending_deposits = pending_deposits
 //	</spec>
@@ -671,45 +759,21 @@ func (b *BeaconState) OnboardBuildersFromPendingDeposits() error {
 
 	pendingDeposits := b.pendingDeposits
 	newPendingDeposits := make([]*ethpb.PendingDeposit, 0, len(pendingDeposits))
-	newValidatorPubkeys := make(map[[fieldparams.BLSPubkeyLength]byte]bool)
+	pendingIdx := helpers.NewPendingValidatorIndex()
+	var insertionCursor primitives.BuilderIndex
 
 	for _, deposit := range pendingDeposits {
+		// Only builder-credential deposits can fund builders at the fork.
+		if !helpers.IsBuilderWithdrawalCredential(deposit.WithdrawalCredentials) {
+			newPendingDeposits = append(newPendingDeposits, deposit)
+			pendingIdx.Add(deposit)
+			continue
+		}
+
 		pubkey := bytesutil.ToBytes48(deposit.PublicKey)
-		if _, ok := newValidatorPubkeys[pubkey]; ok {
-			newPendingDeposits = append(newPendingDeposits, deposit)
-			continue
-		}
-		if _, ok := b.validatorIndexByPubkey(pubkey); ok {
-			newPendingDeposits = append(newPendingDeposits, deposit)
-			continue
-		}
-
-		if idx, ok := b.builderIndexByPubkey(pubkey); ok {
-			if err := b.increaseBuilderBalance(idx, deposit.Amount); err != nil {
-				return err
-			}
-			continue
-		}
-
-		if helpers.IsBuilderWithdrawalCredential(deposit.WithdrawalCredentials) {
-			valid, err := helpers.IsValidDepositSignature(&ethpb.Deposit_Data{
-				PublicKey:             deposit.PublicKey,
-				WithdrawalCredentials: deposit.WithdrawalCredentials,
-				Amount:                deposit.Amount,
-				Signature:             deposit.Signature,
-			})
-			if err != nil {
-				log.WithField("pubkey", fmt.Sprintf("%x", deposit.PublicKey)).WithError(err).Debug("Could not verify builder deposit signature")
-				continue
-			}
-			if valid {
-				depositEpoch := slots.ToEpoch(deposit.Slot)
-				if err := b.addBuilderFromDepositAtEpoch(pubkey, bytesutil.ToBytes32(deposit.WithdrawalCredentials), deposit.Amount, depositEpoch); err != nil {
-					log.WithField("pubkey", fmt.Sprintf("%x", deposit.PublicKey)).WithError(err).Debug("Failed to apply builder deposit")
-					continue
-				}
-			} else {
-				log.WithField("pubkey", fmt.Sprintf("%x", deposit.PublicKey)).Debug("Invalid signature for builder deposit")
+		if builderIdx, ok := b.builderIndexByPubkey(pubkey); ok {
+			if err := b.increaseBuilderBalance(builderIdx, deposit.Amount); err != nil {
+				return pkgerrors.Wrap(err, "could not increase builder balance")
 			}
 			continue
 		}
@@ -721,14 +785,29 @@ func (b *BeaconState) OnboardBuildersFromPendingDeposits() error {
 			Signature:             deposit.Signature,
 		})
 		if err != nil {
-			log.WithField("pubkey", fmt.Sprintf("%x", deposit.PublicKey)).WithError(err).Debug("Could not verify validator deposit signature")
+			return pkgerrors.Wrap(err, "could not verify builder deposit signature")
 		}
 		if valid {
-			newValidatorPubkeys[pubkey] = true
-			newPendingDeposits = append(newPendingDeposits, deposit)
-		} else {
-			log.WithField("pubkey", fmt.Sprintf("%x", deposit.PublicKey)).Debug("Invalid signature for validator deposit")
+			if err := b.applyDepositForNewBuilder(deposit, &insertionCursor); err != nil {
+				return pkgerrors.Wrap(err, "could not apply deposit for new builder")
+			}
+			continue
 		}
+
+		// Preserve validator top-ups when no builder can receive them.
+		_, isValidator := b.validatorIndexByPubkey(pubkey)
+		if !isValidator {
+			isPending, err := pendingIdx.HasValid(deposit.PublicKey)
+			if err != nil {
+				return pkgerrors.Wrap(err, "could not check pending deposit")
+			}
+			if !isPending {
+				continue
+			}
+		}
+
+		newPendingDeposits = append(newPendingDeposits, deposit)
+		pendingIdx.Add(deposit)
 	}
 
 	b.sharedFieldReferences[types.PendingDeposits].MinusRef()
@@ -737,4 +816,145 @@ func (b *BeaconState) OnboardBuildersFromPendingDeposits() error {
 	b.markFieldAsDirty(types.PendingDeposits)
 
 	return nil
+}
+
+// applyDepositForNewBuilder onboards a single pending deposit with a valid signature as a new builder,
+// used by onboard_builders_from_pending_deposits.
+func (b *BeaconState) applyDepositForNewBuilder(deposit *ethpb.PendingDeposit, insertionCursor *primitives.BuilderIndex) error {
+	pubkey := bytesutil.ToBytes48(deposit.PublicKey)
+	depositEpoch := slots.ToEpoch(deposit.Slot)
+	index, err := b.addBuilderFromDepositAtEpoch(pubkey, params.BeaconConfig().PayloadBuilderVersion, bytesutil.ToBytes32(deposit.WithdrawalCredentials), deposit.Amount, depositEpoch, *insertionCursor)
+	if err != nil {
+		log.WithField("pubkey", fmt.Sprintf("%x", deposit.PublicKey)).WithError(err).Debug("Skipping builder deposit: could not add builder")
+		return nil
+	}
+	*insertionCursor = index + 1
+	return nil
+}
+
+// SetBuilders replaces the entire builders registry.
+func (b *BeaconState) SetBuilders(val []*ethpb.Builder) error {
+	if b.version < version.Gloas {
+		return errNotSupported("SetBuilders", b.version)
+	}
+
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	b.sharedFieldReferences[types.Builders].MinusRef()
+	b.sharedFieldReferences[types.Builders] = stateutil.NewRef(1)
+	b.builders = val
+	b.builderIdxMap = newBuilderIdxMap(val)
+	b.markFieldAsDirty(types.Builders)
+	b.rebuildTrie[types.Builders] = true
+	return nil
+}
+
+// SetBuilderPendingPayments replaces the entire builder pending payments vector.
+func (b *BeaconState) SetBuilderPendingPayments(val []*ethpb.BuilderPendingPayment) error {
+	if b.version < version.Gloas {
+		return errNotSupported("SetBuilderPendingPayments", b.version)
+	}
+
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	b.builderPendingPayments = val
+	b.markFieldAsDirty(types.BuilderPendingPayments)
+	b.rebuildTrie[types.BuilderPendingPayments] = true
+	return nil
+}
+
+// SetBuilderPendingWithdrawals replaces the entire builder pending withdrawals list.
+func (b *BeaconState) SetBuilderPendingWithdrawals(val []*ethpb.BuilderPendingWithdrawal) error {
+	if b.version < version.Gloas {
+		return errNotSupported("SetBuilderPendingWithdrawals", b.version)
+	}
+
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	b.sharedFieldReferences[types.BuilderPendingWithdrawals].MinusRef()
+	b.sharedFieldReferences[types.BuilderPendingWithdrawals] = stateutil.NewRef(1)
+	b.builderPendingWithdrawals = val
+	b.markFieldAsDirty(types.BuilderPendingWithdrawals)
+	b.rebuildTrie[types.BuilderPendingWithdrawals] = true
+	return nil
+}
+
+// SetExecutionPayloadAvailabilityVector replaces the entire execution payload availability bitvector.
+func (b *BeaconState) SetExecutionPayloadAvailabilityVector(val []byte) error {
+	if b.version < version.Gloas {
+		return errNotSupported("SetExecutionPayloadAvailabilityVector", b.version)
+	}
+
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	b.executionPayloadAvailability = val
+	b.markFieldAsDirty(types.ExecutionPayloadAvailability)
+	return nil
+}
+
+// SetPTCWindow is a mutating call to the beacon state which sets the cached PTC window.
+func (b *BeaconState) SetPTCWindow(window []*ethpb.PTCs) error {
+	if b.version < version.Gloas {
+		return errNotSupported("SetPTCWindow", b.version)
+	}
+
+	expected := expectedPTCWindowSize()
+	if uint64(len(window)) != uint64(expected) {
+		return fmt.Errorf("invalid size for ptc window: got %d want %d", len(window), expected)
+	}
+
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	b.sharedFieldReferences[types.PTCWindow].MinusRef()
+	b.sharedFieldReferences[types.PTCWindow] = stateutil.NewRef(1)
+	b.ptcWindow = ethpb.CopyPTCWindow(window)
+	b.markFieldAsDirty(types.PTCWindow)
+	return nil
+}
+
+// RotatePTCWindow shifts the PTC window left by one epoch and fills the last epoch
+// with the provided new slots. This performs the rotation in-place under lock.
+func (b *BeaconState) RotatePTCWindow(newEpochSlots []*ethpb.PTCs) error {
+	if b.version < version.Gloas {
+		return errNotSupported("RotatePTCWindow", b.version)
+	}
+
+	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+	if uint64(len(newEpochSlots)) != uint64(slotsPerEpoch) {
+		return fmt.Errorf("invalid new epoch slots size: got %d want %d", len(newEpochSlots), slotsPerEpoch)
+	}
+
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	expected := expectedPTCWindowSize()
+	if uint64(len(b.ptcWindow)) != uint64(expected) {
+		return fmt.Errorf("invalid ptc window size: got %d want %d", len(b.ptcWindow), expected)
+	}
+
+	b.sharedFieldReferences[types.PTCWindow].MinusRef()
+	b.sharedFieldReferences[types.PTCWindow] = stateutil.NewRef(1)
+
+	newWindow := make([]*ethpb.PTCs, expected)
+
+	// Shift left by one epoch.
+	lastEpochStart := expected - slotsPerEpoch
+	copy(newWindow[:lastEpochStart], b.ptcWindow[slotsPerEpoch:])
+
+	// Fill the last epoch with copied new slots.
+	copy(newWindow[lastEpochStart:], ethpb.CopyPTCWindow(newEpochSlots))
+
+	b.ptcWindow = newWindow
+
+	b.markFieldAsDirty(types.PTCWindow)
+	return nil
+}
+
+func expectedPTCWindowSize() primitives.Slot {
+	return params.BeaconConfig().SlotsPerEpoch.Mul(uint64(2 + params.BeaconConfig().MinSeedLookahead))
 }

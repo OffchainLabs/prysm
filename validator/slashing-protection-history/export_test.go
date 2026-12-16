@@ -32,6 +32,32 @@ func TestExportStandardProtectionJSON_EmptyGenesisRoot(t *testing.T) {
 	}
 }
 
+func TestExportStandardProtectionJSON_AttesterOnlyKey(t *testing.T) {
+	ctx := t.Context()
+	// The kv store creates a proposer entry only for keys passed at setup.
+	validatorDB := dbtest.SetupDB(t, t.TempDir(), nil, false)
+	genesisValidatorsRoot := [32]byte{1}
+	require.NoError(t, validatorDB.SaveGenesisValidatorsRoot(ctx, genesisValidatorsRoot[:]))
+
+	pubKey := [fieldparams.BLSPubkeyLength]byte{1}
+	root := [fieldparams.RootLength]byte{4}
+	require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKey, root[:], createAttestation(0, 4)))
+	proposed, err := validatorDB.ProposedPublicKeys(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0, len(proposed))
+
+	for _, filter := range [][][]byte{nil, {pubKey[:]}} {
+		exported, err := ExportStandardProtectionJSON(ctx, validatorDB, filter...)
+		require.NoError(t, err)
+		require.NotNil(t, exported)
+		require.Equal(t, 1, len(exported.Data))
+		assert.Equal(t, fmt.Sprintf("%#x", pubKey), exported.Data[0].Pubkey)
+		assert.Equal(t, 0, len(exported.Data[0].SignedBlocks))
+		require.Equal(t, 1, len(exported.Data[0].SignedAttestations))
+		assert.Equal(t, "4", exported.Data[0].SignedAttestations[0].TargetEpoch)
+	}
+}
+
 func Test_getSignedAttestationsByPubKey(t *testing.T) {
 	for _, isSlashingProtectionMinimal := range [...]bool{false, true} {
 		t.Run(fmt.Sprintf("OK/isSlashingProtectionMinimal:%v", isSlashingProtectionMinimal), func(t *testing.T) {
@@ -50,11 +76,14 @@ func Test_getSignedAttestationsByPubKey(t *testing.T) {
 			lowestSourceEpoch := primitives.Epoch(0)
 			lowestTargetEpoch := primitives.Epoch(4)
 
-			require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKeys[0], [32]byte{4}, createAttestation(
+			dummyRoot4 := [fieldparams.RootLength]byte{4}
+			dummyRoot5 := [fieldparams.RootLength]byte{5}
+
+			require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKeys[0], dummyRoot4[:], createAttestation(
 				lowestSourceEpoch,
 				lowestTargetEpoch,
 			)))
-			require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKeys[0], [32]byte{5}, createAttestation(
+			require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKeys[0], dummyRoot5[:], createAttestation(
 				lowestSourceEpoch,
 				lowestTargetEpoch+1,
 			)))
@@ -111,11 +140,14 @@ func Test_getSignedAttestationsByPubKey(t *testing.T) {
 
 		// Next up, we simulate a DB affected by the bug where the next entry
 		// has a target epoch less than the previous one.
-		require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKeys[0], [32]byte{4}, createAttestation(
+		dummyRoot4 := [fieldparams.RootLength]byte{4}
+		dummyRoot5 := [fieldparams.RootLength]byte{5}
+
+		require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKeys[0], dummyRoot4[:], createAttestation(
 			lowestSourceEpoch,
 			lowestTargetEpoch,
 		)))
-		require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKeys[0], [32]byte{5}, createAttestation(
+		require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKeys[0], dummyRoot5[:], createAttestation(
 			1,
 			2,
 		)))
@@ -158,11 +190,14 @@ func Test_getSignedAttestationsByPubKey(t *testing.T) {
 
 		// Next up, we simulate a DB affected by the bug where the next entry
 		// has a target epoch less than the previous one.
-		require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKeys[0], [32]byte{4}, createAttestation(
+		dummyRoot4 := [fieldparams.RootLength]byte{4}
+		dummyRoot5 := [fieldparams.RootLength]byte{5}
+
+		require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKeys[0], dummyRoot4[:], createAttestation(
 			lowestSourceEpoch,
 			lowestTargetEpoch,
 		)))
-		require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKeys[0], [32]byte{5}, createAttestation(
+		require.NoError(t, validatorDB.SaveAttestationForPubKey(ctx, pubKeys[0], dummyRoot5[:], createAttestation(
 			1,
 			2,
 		)))
@@ -227,8 +262,7 @@ func Test_getSignedBlocksByPubKey(t *testing.T) {
 					SigningRoot: fmt.Sprintf("%#x", dummyRoot1),
 				},
 				{
-					Slot:        "3",
-					SigningRoot: "0x0000000000000000000000000000000000000000000000000000000000000000",
+					Slot: "3",
 				},
 				{
 					Slot:        "5",

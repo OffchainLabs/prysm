@@ -1,6 +1,7 @@
 package lookup
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,11 +16,13 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	"github.com/OffchainLabs/prysm/v7/proto/dbval"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/pkg/errors"
 )
 
 func TestGetState(t *testing.T) {
@@ -408,6 +411,23 @@ func TestGetStateRoot(t *testing.T) {
 		}
 		_, err := p.StateRoot(ctx, []byte(strconv.FormatUint(1, 10)))
 		assert.ErrorContains(t, "slot cannot be in the future", err)
+		// The state does not exist, so callers must be able to map this to a 404.
+		var notFoundErr *StateNotFoundError
+		assert.Equal(t, true, errors.As(err, &notFoundErr))
+	})
+	t.Run("no block at slot", func(t *testing.T) {
+		db := testDB.SetupDB(t)
+		slot := primitives.Slot(40)
+		p := BeaconDbStater{
+			GenesisTimeFetcher: &chainMock.ChainService{Slot: &slot},
+			BeaconDB:           db,
+		}
+
+		_, err := p.StateRoot(ctx, []byte(strconv.FormatUint(uint64(slot), 10)))
+		assert.ErrorContains(t, "no block exists at slot 40", err)
+		// The state does not exist, so callers must be able to map this to a 404.
+		var notFoundErr *StateNotFoundError
+		assert.Equal(t, true, errors.As(err, &notFoundErr))
 	})
 
 	t.Run("invalid state", func(t *testing.T) {
@@ -428,12 +448,15 @@ func TestStateBySlot_FutureSlot(t *testing.T) {
 	p := BeaconDbStater{GenesisTimeFetcher: &chainMock.ChainService{Slot: &slot}}
 	_, err := p.StateBySlot(t.Context(), 101)
 	assert.ErrorContains(t, "requested slot is in the future", err)
+	// The state does not exist, so callers must be able to map this to a 404.
+	var notFoundErr *StateNotFoundError
+	assert.Equal(t, true, errors.As(err, &notFoundErr))
 }
 
 func TestStateBySlot_AfterHeadSlot(t *testing.T) {
-	headSt, err := statenative.InitializeFromProtoPhase0(&ethpb.BeaconState{Slot: 100})
+	headSt, err := statenative.New(&ethpb.BeaconState{Slot: 100})
 	require.NoError(t, err)
-	slotSt, err := statenative.InitializeFromProtoPhase0(&ethpb.BeaconState{Slot: 101})
+	slotSt, err := statenative.New(&ethpb.BeaconState{Slot: 101})
 	require.NoError(t, err)
 	currentSlot := primitives.Slot(102)
 	mock := &chainMock.ChainService{State: headSt, Slot: &currentSlot}
@@ -445,6 +468,72 @@ func TestStateBySlot_AfterHeadSlot(t *testing.T) {
 	assert.Equal(t, primitives.Slot(101), st.Slot())
 }
 
+func TestStateBySlot_EarlierThanEarliestAvailableSlot(t *testing.T) {
+	ctx := t.Context()
+	db := testDB.SetupDB(t)
+	target := primitives.Slot(100)
+
+	genesisRoot := bytesutil.ToBytes32([]byte("genesis"))
+	require.NoError(t, db.SaveGenesisBlockRoot(ctx, genesisRoot))
+
+	b := util.NewBeaconBlock()
+	b.Block.ParentRoot = genesisRoot[:]
+	b.Block.Slot = target + 2
+	util.SaveBlock(t, ctx, db, b)
+
+	currentSlot := target + 3
+	p := BeaconDbStater{
+		BeaconDB:           db,
+		GenesisTimeFetcher: &chainMock.ChainService{Slot: &currentSlot},
+	}
+
+	_, err := p.StateBySlot(ctx, target)
+	require.ErrorContains(t, fmt.Sprintf("earliest available slot is %d", b.Block.Slot), err)
+	var stateNotFoundErr *StateNotFoundError
+	require.Equal(t, true, errors.As(err, &stateNotFoundErr))
+}
+
+func TestStateBySlot_BeforeBackfillLowSlot(t *testing.T) {
+	ctx := t.Context()
+	db := testDB.SetupDB(t)
+	target := primitives.Slot(100)
+
+	genesisRoot := bytesutil.ToBytes32([]byte("genesis"))
+	require.NoError(t, db.SaveGenesisBlockRoot(ctx, genesisRoot))
+
+	lowSlot := target + 1
+	require.NoError(t, db.SaveBackfillStatus(ctx, &dbval.BackfillStatus{LowSlot: uint64(lowSlot)}))
+
+	currentSlot := lowSlot + 1
+	p := BeaconDbStater{
+		BeaconDB:           db,
+		GenesisTimeFetcher: &chainMock.ChainService{Slot: &currentSlot},
+	}
+
+	_, err := p.StateBySlot(ctx, target)
+	require.ErrorContains(t, fmt.Sprintf("backfill starts at slot %d", lowSlot), err)
+	var stateNotFoundErr *StateNotFoundError
+	require.Equal(t, true, errors.As(err, &stateNotFoundErr))
+}
+
+func TestStateBySlot_ReplayNoDataForSlotReturnsNotFound(t *testing.T) {
+	target := primitives.Slot(100)
+	currentSlot := target + 1
+	mock := &chainMock.ChainService{Slot: &currentSlot}
+	mockReplayer := mockstategen.NewReplayerBuilder()
+	mockReplayer.SetMockSlotError(target, errors.Wrap(stategen.ErrNoDataForSlot, fmt.Sprintf("slot %d not in db due to checkpoint sync", target)))
+
+	p := BeaconDbStater{
+		GenesisTimeFetcher: mock,
+		ReplayerBuilder:    mockReplayer,
+	}
+
+	_, err := p.StateBySlot(t.Context(), target)
+	require.ErrorContains(t, "historical data not available", err)
+	var stateNotFoundErr *StateNotFoundError
+	require.Equal(t, true, errors.As(err, &stateNotFoundErr))
+}
+
 func TestStateByEpoch(t *testing.T) {
 	ctx := t.Context()
 	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
@@ -452,7 +541,7 @@ func TestStateByEpoch(t *testing.T) {
 	t.Run("current epoch uses head state", func(t *testing.T) {
 		// Head is at slot 5 (epoch 0), requesting epoch 0
 		headSlot := primitives.Slot(5)
-		headSt, err := statenative.InitializeFromProtoPhase0(&ethpb.BeaconState{Slot: headSlot})
+		headSt, err := statenative.New(&ethpb.BeaconState{Slot: headSlot})
 		require.NoError(t, err)
 
 		currentSlot := headSlot
@@ -469,7 +558,7 @@ func TestStateByEpoch(t *testing.T) {
 		// Head is at slot 5 (epoch 0), requesting epoch 1
 		// Current slot is 32 (epoch 1), so epoch 1 is current epoch
 		headSlot := primitives.Slot(5)
-		headSt, err := statenative.InitializeFromProtoPhase0(&ethpb.BeaconState{Slot: headSlot})
+		headSt, err := statenative.New(&ethpb.BeaconState{Slot: headSlot})
 		require.NoError(t, err)
 
 		currentSlot := slotsPerEpoch // slot 32, epoch 1
@@ -487,10 +576,10 @@ func TestStateByEpoch(t *testing.T) {
 	t.Run("past epoch uses replay", func(t *testing.T) {
 		// Head is at epoch 2, requesting epoch 0 (past)
 		headSlot := slotsPerEpoch * 2 // slot 64, epoch 2
-		headSt, err := statenative.InitializeFromProtoPhase0(&ethpb.BeaconState{Slot: headSlot})
+		headSt, err := statenative.New(&ethpb.BeaconState{Slot: headSlot})
 		require.NoError(t, err)
 
-		pastEpochSt, err := statenative.InitializeFromProtoPhase0(&ethpb.BeaconState{Slot: 0})
+		pastEpochSt, err := statenative.New(&ethpb.BeaconState{Slot: 0})
 		require.NoError(t, err)
 
 		currentSlot := headSlot
@@ -508,7 +597,7 @@ func TestStateByEpoch(t *testing.T) {
 		// Head is at slot 30 (epoch 0), requesting epoch 1 (next)
 		// Current slot is 30 (epoch 0), so epoch 1 is next epoch
 		headSlot := primitives.Slot(30)
-		headSt, err := statenative.InitializeFromProtoPhase0(&ethpb.BeaconState{Slot: headSlot})
+		headSt, err := statenative.New(&ethpb.BeaconState{Slot: headSlot})
 		require.NoError(t, err)
 
 		currentSlot := headSlot
@@ -524,7 +613,7 @@ func TestStateByEpoch(t *testing.T) {
 	t.Run("head state already at target slot returns immediately", func(t *testing.T) {
 		// Head is at slot 32 (epoch 1 start), requesting epoch 1
 		headSlot := slotsPerEpoch // slot 32
-		headSt, err := statenative.InitializeFromProtoPhase0(&ethpb.BeaconState{Slot: headSlot})
+		headSt, err := statenative.New(&ethpb.BeaconState{Slot: headSlot})
 		require.NoError(t, err)
 
 		currentSlot := headSlot
@@ -539,7 +628,7 @@ func TestStateByEpoch(t *testing.T) {
 	t.Run("head state past target slot returns head state", func(t *testing.T) {
 		// Head is at slot 40, requesting epoch 1 (starts at slot 32)
 		headSlot := primitives.Slot(40)
-		headSt, err := statenative.InitializeFromProtoPhase0(&ethpb.BeaconState{Slot: headSlot})
+		headSt, err := statenative.New(&ethpb.BeaconState{Slot: headSlot})
 		require.NoError(t, err)
 
 		currentSlot := headSlot

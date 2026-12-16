@@ -1,6 +1,8 @@
 package sync
 
 import (
+	"bytes"
+
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/encoder"
@@ -8,6 +10,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	libp2pcore "github.com/libp2p/go-libp2p/core"
@@ -66,8 +69,10 @@ func readFirstChunkedBlock(stream libp2pcore.Stream, tor blockchain.TemporalOrac
 	if err != nil {
 		return nil, err
 	}
-	err = p2p.Encoding().DecodeWithMaxLength(stream, blk)
-	return blk, err
+	if err := p2p.Encoding().DecodeWithMaxLength(stream, blk); err != nil {
+		return nil, err
+	}
+	return blk, validateBlockContext(rpcCtx, blk)
 }
 
 // readResponseChunk reads the response from the stream and decodes it into the
@@ -81,7 +86,6 @@ func readResponseChunk(stream libp2pcore.Stream, tor blockchain.TemporalOracle, 
 	if code != 0 {
 		return nil, errors.New(errMsg)
 	}
-	// No-op for now with the rpc context.
 	rpcCtx, err := readContextFromStream(stream)
 	if err != nil {
 		return nil, err
@@ -90,8 +94,23 @@ func readResponseChunk(stream libp2pcore.Stream, tor blockchain.TemporalOracle, 
 	if err != nil {
 		return nil, err
 	}
-	err = p2p.Encoding().DecodeWithMaxLength(stream, blk)
-	return blk, err
+	if err := p2p.Encoding().DecodeWithMaxLength(stream, blk); err != nil {
+		return nil, err
+	}
+	return blk, validateBlockContext(rpcCtx, blk)
+}
+
+// validateBlockContext checks that the context bytes are the fork digest of the block's slot.
+// Legacy v1 topics have no context bytes.
+func validateBlockContext(rpcCtx []byte, blk interfaces.ReadOnlySignedBeaconBlock) error {
+	if len(rpcCtx) == 0 {
+		return nil
+	}
+	digest := params.ForkDigest(slots.ToEpoch(blk.Block().Slot()))
+	if !bytes.Equal(rpcCtx, digest[:]) {
+		return errors.Errorf("context bytes %#x do not match fork digest %#x of block slot %d", rpcCtx, digest, blk.Block().Slot())
+	}
+	return nil
 }
 
 // WriteBlobSidecarChunk writes blob chunk object to stream.
@@ -169,7 +188,7 @@ func WriteExecutionPayloadEnvelopeChunk(stream libp2pcore.Stream, encoding encod
 	if _, err := stream.Write([]byte{responseCodeSuccess}); err != nil {
 		return err
 	}
-	ctxBytes := params.ForkDigest(slots.ToEpoch(envelope.Message.Slot))
+	ctxBytes := params.ForkDigest(slots.ToEpoch(primitives.Slot(envelope.Message.Payload.SlotNumber)))
 	if err := writeContextToStream(ctxBytes[:], stream); err != nil {
 		return err
 	}
@@ -179,18 +198,18 @@ func WriteExecutionPayloadEnvelopeChunk(stream libp2pcore.Stream, encoding encod
 
 // WriteDataColumnSidecarChunk writes data column chunk object to stream.
 // response_chunk  ::= <result> | <context-bytes> | <encoding-dependent-header> | <encoded-payload>
-func WriteDataColumnSidecarChunk(stream libp2pcore.Stream, tor blockchain.TemporalOracle, encoding encoder.NetworkEncoding, sidecar *ethpb.DataColumnSidecar) error {
+func WriteDataColumnSidecarChunk(stream libp2pcore.Stream, tor blockchain.TemporalOracle, encoding encoder.NetworkEncoding, sidecar blocks.RODataColumn) error {
 	// Success response code.
 	if _, err := stream.Write([]byte{responseCodeSuccess}); err != nil {
 		return errors.Wrap(err, "stream write")
 	}
-	ctxBytes := params.ForkDigest(slots.ToEpoch(sidecar.SignedBlockHeader.Header.Slot))
+	ctxBytes := params.ForkDigest(slots.ToEpoch(sidecar.Slot()))
 	if err := writeContextToStream(ctxBytes[:], stream); err != nil {
 		return errors.Wrap(err, "write context to stream")
 	}
 
 	// Sidecar.
-	if _, err := encoding.EncodeWithMaxLength(stream, sidecar); err != nil {
+	if _, err := encoding.EncodeWithMaxLength(stream, &sidecar); err != nil {
 		return errors.Wrap(err, "encode with max length")
 	}
 

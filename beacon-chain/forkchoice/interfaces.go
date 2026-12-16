@@ -39,6 +39,7 @@ type RLocker interface {
 // HeadRetriever retrieves head root and optimistic info of the current chain.
 type HeadRetriever interface {
 	Head(context.Context) ([32]byte, error)
+	FullHead(context.Context) ([32]byte, [32]byte, bool, error)
 	GetProposerHead() [32]byte
 	CachedHeadRoot() [32]byte
 }
@@ -63,15 +64,26 @@ type AttestationProcessor interface {
 type Getter interface {
 	FastGetter
 	AncestorRoot(ctx context.Context, root [32]byte, slot primitives.Slot) ([32]byte, error)
+	AncestorRoots(root [32]byte, terminalRoot [32]byte) ([][32]byte, error)
+	ArrivedLate(root [32]byte) bool
 	CommonAncestor(ctx context.Context, root1 [32]byte, root2 [32]byte) ([32]byte, primitives.Slot, error)
 	ForkChoiceDump(context.Context) (*forkchoice2.Dump, error)
+	ForkChoiceDumpV2(context.Context) (*forkchoice2.DumpV2, error)
+	IsAncestor(root [32]byte, ancestorRoot [32]byte) (bool, error)
+	IsProposerEquivocation(root [32]byte) bool
+	SlashedIndices() map[primitives.ValidatorIndex]bool
 	Tips() ([][32]byte, []primitives.Slot)
+	UnrealizedJustification(root [32]byte) (*forkchoicetypes.Checkpoint, error)
+	VoteSnapshot(buf []forkchoicetypes.VoteData) []forkchoicetypes.VoteData
+	VotingSource(root [32]byte) (*forkchoicetypes.Checkpoint, error)
 }
 
 type FastGetter interface {
 	FinalizedCheckpoint() *forkchoicetypes.Checkpoint
 	FinalizedPayloadBlockHash() [32]byte
+	HasFullNode([32]byte) bool
 	HasNode([32]byte) bool
+	FullBeatsEmpty([32]byte) bool
 	HighestReceivedBlockSlot() primitives.Slot
 	HighestReceivedBlockRoot() [32]byte
 	IsCanonical(root [32]byte) bool
@@ -80,6 +92,7 @@ type FastGetter interface {
 	JustifiedCheckpoint() *forkchoicetypes.Checkpoint
 	JustifiedPayloadBlockHash() [32]byte
 	NodeCount() int
+	UnrealizedJustifiedCheckpoint() *forkchoicetypes.Checkpoint
 	PreviousJustifiedCheckpoint() *forkchoicetypes.Checkpoint
 	ProposerBoost() [fieldparams.RootLength]byte
 	ReceivedBlocksLastEpoch() (uint64, error)
@@ -91,9 +104,19 @@ type FastGetter interface {
 	UnrealizedJustifiedPayloadBlockHash() [32]byte
 	Weight(root [32]byte) (uint64, error)
 	ConsensusNodeWeight(root [32]byte) (uint64, error)
+	CouldBuilderWithhold(root [32]byte) bool
+	BuilderIndex(root [32]byte) (primitives.BuilderIndex, error)
+	BuilderPubkey(root [32]byte) (*[fieldparams.BLSPubkeyLength]byte, error)
+	PayloadWeights(root [32]byte) (emptyWeight, fullWeight uint64, err error)
+	HasPayloadBlockHash(root, blockHash [32]byte) bool
+	PTCVotedEarlyAndAvailable(root [32]byte) bool
+	PTCVotedLate(root [32]byte) bool
 	ParentRoot(root [32]byte) ([32]byte, error)
+	ParentHash(root [32]byte) [32]byte
 	BlockHash(root [32]byte) ([32]byte, error)
+	GasLimit(root, blockHash [32]byte) (uint64, error)
 	CanonicalNodeAtSlot(slot primitives.Slot) ([32]byte, bool)
+	ConfirmedPayloadBlockHash(root [32]byte) [32]byte
 }
 
 // Setter allows to set forkchoice information
@@ -103,9 +126,10 @@ type Setter interface {
 	UpdateJustifiedCheckpoint(context.Context, *forkchoicetypes.Checkpoint) error
 	UpdateFinalizedCheckpoint(*forkchoicetypes.Checkpoint) error
 	SetGenesisTime(time.Time)
-	SetOriginRoot([32]byte)
 	NewSlot(context.Context, primitives.Slot) error
 	SetBalancesByRooter(BalancesByRooter)
 	InsertSlashedIndex(context.Context, primitives.ValidatorIndex)
+	RecordBlockForEquivocation(primitives.Slot, primitives.ValidatorIndex, [32]byte)
 	SetPTCVote(root [32]byte, ptcIdx uint64, payloadPresent, blobDataAvailable bool)
+	MarkFullNode(root [32]byte, gasLimit uint64)
 }

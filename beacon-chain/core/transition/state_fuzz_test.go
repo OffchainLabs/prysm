@@ -37,7 +37,7 @@ func TestOptimizedGenesisBeaconState_1000(t *testing.T) {
 	fuzzer := fuzz.NewWithSeed(0)
 	fuzzer.NilChance(0.1)
 	var genesisTime uint64
-	preState, err := state_native.InitializeFromProtoUnsafePhase0(&ethpb.BeaconState{})
+	preState, err := state_native.NewUnsafe(&ethpb.BeaconState{})
 	require.NoError(t, err)
 	eth1Data := &ethpb.Eth1Data{}
 	for range 1000 {
@@ -51,18 +51,5 @@ func TestOptimizedGenesisBeaconState_1000(t *testing.T) {
 					"pre state: %v eth1data: %v", gs, err, genesisTime, preState, eth1Data)
 			}
 		}
-	}
-}
-
-func TestIsValidGenesisState_100000(_ *testing.T) {
-	SkipSlotCache.Disable()
-	defer SkipSlotCache.Enable()
-	fuzzer := fuzz.NewWithSeed(0)
-	fuzzer.NilChance(0.1)
-	var chainStartDepositCount, currentTime uint64
-	for range 100000 {
-		fuzzer.Fuzz(&chainStartDepositCount)
-		fuzzer.Fuzz(&currentTime)
-		IsValidGenesisState(chainStartDepositCount, currentTime)
 	}
 }

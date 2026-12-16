@@ -1,6 +1,7 @@
 package eth
 
 import (
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 )
 
@@ -9,6 +10,9 @@ type copier[T any] interface {
 }
 
 func CopySlice[T any, C copier[T]](original []C) []T {
+	if original == nil {
+		return nil
+	}
 	// Create a new slice with the same length as the original
 	newSlice := make([]T, len(original))
 	for i := range newSlice {
@@ -144,17 +148,18 @@ func copySignedExecutionPayloadBid(header *SignedExecutionPayloadBid) *SignedExe
 	}
 	if header.Message != nil {
 		copied.Message = &ExecutionPayloadBid{
-			ParentBlockHash:    bytesutil.SafeCopyBytes(header.Message.ParentBlockHash),
-			ParentBlockRoot:    bytesutil.SafeCopyBytes(header.Message.ParentBlockRoot),
-			BlockHash:          bytesutil.SafeCopyBytes(header.Message.BlockHash),
-			PrevRandao:         bytesutil.SafeCopyBytes(header.Message.PrevRandao),
-			FeeRecipient:       bytesutil.SafeCopyBytes(header.Message.FeeRecipient),
-			GasLimit:           header.Message.GasLimit,
-			BuilderIndex:       header.Message.BuilderIndex,
-			Slot:               header.Message.Slot,
-			Value:              header.Message.Value,
-			ExecutionPayment:   header.Message.ExecutionPayment,
-			BlobKzgCommitments: bytesutil.SafeCopy2dBytes(header.Message.BlobKzgCommitments),
+			ParentBlockHash:       bytesutil.SafeCopyBytes(header.Message.ParentBlockHash),
+			ParentBlockRoot:       bytesutil.SafeCopyBytes(header.Message.ParentBlockRoot),
+			BlockHash:             bytesutil.SafeCopyBytes(header.Message.BlockHash),
+			PrevRandao:            bytesutil.SafeCopyBytes(header.Message.PrevRandao),
+			FeeRecipient:          bytesutil.SafeCopyBytes(header.Message.FeeRecipient),
+			GasLimit:              header.Message.GasLimit,
+			BuilderIndex:          header.Message.BuilderIndex,
+			Slot:                  header.Message.Slot,
+			Value:                 header.Message.Value,
+			ExecutionPayment:      header.Message.ExecutionPayment,
+			BlobKzgCommitments:    bytesutil.SafeCopy2dBytes(header.Message.BlobKzgCommitments),
+			ExecutionRequestsRoot: bytesutil.SafeCopyBytes(header.Message.ExecutionRequestsRoot),
 		}
 	}
 	return copied
@@ -188,6 +193,7 @@ func copyBeaconBlockBodyGloas(body *BeaconBlockBodyGloas) *BeaconBlockBodyGloas 
 
 	copied.SignedExecutionPayloadBid = copySignedExecutionPayloadBid(body.SignedExecutionPayloadBid)
 	copied.PayloadAttestations = copyPayloadAttestations(body.PayloadAttestations)
+	copied.ParentExecutionRequests = CopyExecutionRequestsGloas(body.ParentExecutionRequests)
 
 	return copied
 }
@@ -209,12 +215,11 @@ func copyExecutionPayloadEnvelope(env *ExecutionPayloadEnvelope) *ExecutionPaylo
 		return nil
 	}
 	return &ExecutionPayloadEnvelope{
-		Payload:           env.Payload, // engine proto, not deep copied here
-		ExecutionRequests: env.ExecutionRequests,
-		BuilderIndex:      env.BuilderIndex,
-		BeaconBlockRoot:   bytesutil.SafeCopyBytes(env.BeaconBlockRoot),
-		Slot:              env.Slot,
-		StateRoot:         bytesutil.SafeCopyBytes(env.StateRoot),
+		Payload:               env.Payload, // engine proto, not deep copied here
+		ExecutionRequests:     env.ExecutionRequests,
+		BuilderIndex:          env.BuilderIndex,
+		BeaconBlockRoot:       bytesutil.SafeCopyBytes(env.BeaconBlockRoot),
+		ParentBeaconBlockRoot: bytesutil.SafeCopyBytes(env.ParentBeaconBlockRoot),
 	}
 }
 
@@ -235,13 +240,36 @@ func copyBlindedExecutionPayloadEnvelope(env *BlindedExecutionPayloadEnvelope) *
 		return nil
 	}
 	return &BlindedExecutionPayloadEnvelope{
-		BlockHash:         bytesutil.SafeCopyBytes(env.BlockHash),
-		ExecutionRequests: env.ExecutionRequests,
-		BuilderIndex:      env.BuilderIndex,
-		BeaconBlockRoot:   bytesutil.SafeCopyBytes(env.BeaconBlockRoot),
-		Slot:              env.Slot,
-		StateRoot:         bytesutil.SafeCopyBytes(env.StateRoot),
+		BlockHash:             bytesutil.SafeCopyBytes(env.BlockHash),
+		ExecutionRequests:     env.ExecutionRequests,
+		BuilderIndex:          env.BuilderIndex,
+		BeaconBlockRoot:       bytesutil.SafeCopyBytes(env.BeaconBlockRoot),
+		Slot:                  env.Slot,
+		ParentBlockHash:       bytesutil.SafeCopyBytes(env.ParentBlockHash),
+		ParentBeaconBlockRoot: bytesutil.SafeCopyBytes(env.ParentBeaconBlockRoot),
 	}
+}
+
+// CopyPTCs creates a deep copy of a PTC slot.
+func CopyPTCs(slot *PTCs) *PTCs {
+	if slot == nil {
+		return nil
+	}
+	indices := make([]primitives.ValidatorIndex, len(slot.ValidatorIndices))
+	copy(indices, slot.ValidatorIndices)
+	return &PTCs{ValidatorIndices: indices}
+}
+
+// CopyPTCWindow creates a deep copy of a PTC window.
+func CopyPTCWindow(window []*PTCs) []*PTCs {
+	if window == nil {
+		return nil
+	}
+	copied := make([]*PTCs, len(window))
+	for i, slot := range window {
+		copied[i] = CopyPTCs(slot)
+	}
+	return copied
 }
 
 // CopyBuilderPendingPayment creates a deep copy of a builder pending payment.
@@ -251,8 +279,9 @@ func CopyBuilderPendingPayment(original *BuilderPendingPayment) *BuilderPendingP
 	}
 
 	return &BuilderPendingPayment{
-		Weight:     original.Weight,
-		Withdrawal: CopyBuilderPendingWithdrawal(original.Withdrawal),
+		Weight:        original.Weight,
+		Withdrawal:    CopyBuilderPendingWithdrawal(original.Withdrawal),
+		ProposerIndex: original.ProposerIndex,
 	}
 }
 
@@ -266,5 +295,36 @@ func CopyBuilderPendingWithdrawal(original *BuilderPendingWithdrawal) *BuilderPe
 		FeeRecipient: bytesutil.SafeCopyBytes(original.FeeRecipient),
 		Amount:       original.Amount,
 		BuilderIndex: original.BuilderIndex,
+	}
+}
+
+// Copy deep-copies the fork.
+func (f *Fork) Copy() *Fork {
+	if f == nil {
+		return nil
+	}
+	return &Fork{
+		PreviousVersion: bytesutil.SafeCopyBytes(f.PreviousVersion),
+		CurrentVersion:  bytesutil.SafeCopyBytes(f.CurrentVersion),
+		Epoch:           f.Epoch,
+	}
+}
+
+// Copy deep-copies the validator.
+func (v *Validator) Copy() *Validator {
+	if v == nil {
+		return nil
+	}
+	return CopyValidator(v)
+}
+
+// Copy deep-copies the sync committee.
+func (sc *SyncCommittee) Copy() *SyncCommittee {
+	if sc == nil {
+		return nil
+	}
+	return &SyncCommittee{
+		Pubkeys:         bytesutil.SafeCopy2dBytes(sc.Pubkeys),
+		AggregatePubkey: bytesutil.SafeCopyBytes(sc.AggregatePubkey),
 	}
 }

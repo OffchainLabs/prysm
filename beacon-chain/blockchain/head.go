@@ -5,9 +5,11 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	statefeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice"
+	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -17,7 +19,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
-	ethpbv1 "github.com/OffchainLabs/prysm/v7/proto/eth/v1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
@@ -41,7 +42,8 @@ func (s *Service) UpdateAndSaveHeadWithBalances(ctx context.Context) error {
 	if err != nil {
 		return errors.Wrap(err, "could not retrieve head state in DB")
 	}
-	return s.saveHead(ctx, headRoot, headBlock, headState)
+	full := s.cfg.ForkChoiceStore.FullBeatsEmpty(headRoot)
+	return s.saveHead(ctx, headRoot, headBlock, headState, full)
 }
 
 // This defines the current chain service's view of head.
@@ -50,18 +52,18 @@ type head struct {
 	block      interfaces.ReadOnlySignedBeaconBlock // current head block.
 	state      state.BeaconState                    // current head state.
 	slot       primitives.Slot                      // the head block slot number
+	full       bool                                 // whether the head's execution payload has been delivered (post-Gloas)
 	optimistic bool                                 // optimistic status when saved head
 }
 
 // This saves head info to the local service cache, it also saves the
 // new head root to the DB.
 // Caller of the method MUST acquire a lock on forkchoice.
-func (s *Service) saveHead(ctx context.Context, newHeadRoot [32]byte, headBlock interfaces.ReadOnlySignedBeaconBlock, headState state.BeaconState) error {
+func (s *Service) saveHead(ctx context.Context, newHeadRoot [32]byte, headBlock interfaces.ReadOnlySignedBeaconBlock, headState state.BeaconState, full bool) error {
 	ctx, span := trace.StartSpan(ctx, "blockChain.saveHead")
 	defer span.End()
 
-	// Do nothing if head hasn't changed.
-	if !s.isNewHead(newHeadRoot) {
+	if !s.isNewHead(newHeadRoot, full) {
 		return nil
 	}
 
@@ -99,7 +101,7 @@ func (s *Service) saveHead(ctx context.Context, newHeadRoot [32]byte, headBlock 
 	if err != nil {
 		log.WithError(err).Error("Could not check if node is optimistically synced")
 	}
-	if headBlock.Block().ParentRoot() != oldHeadRoot {
+	if newHeadRoot != oldHeadRoot && headBlock.Block().ParentRoot() != oldHeadRoot {
 		// A chain re-org occurred, so we fire an event notifying the rest of the services.
 		commonRoot, forkSlot, err := s.cfg.ForkChoiceStore.CommonAncestor(ctx, oldHeadRoot, newHeadRoot)
 		if err != nil {
@@ -110,20 +112,20 @@ func (s *Service) saveHead(ctx context.Context, newHeadRoot [32]byte, headBlock 
 		dep := max(uint64(headSlot-forkSlot), uint64(newHeadSlot-forkSlot))
 		oldWeight, err := s.cfg.ForkChoiceStore.Weight(oldHeadRoot)
 		if err != nil {
-			log.WithField("root", fmt.Sprintf("%#x", oldHeadRoot)).Warn("Could not determine node weight")
+			log.WithField("root", bytesutil.ShortRoot(oldHeadRoot[:])).Warning("Could not determine node weight")
 		}
 		newWeight, err := s.cfg.ForkChoiceStore.Weight(newHeadRoot)
 		if err != nil {
-			log.WithField("root", fmt.Sprintf("%#x", newHeadRoot)).Warn("Could not determine node weight")
+			log.WithField("root", bytesutil.ShortRoot(newHeadRoot[:])).Warning("Could not determine node weight")
 		}
 		log.WithFields(logrus.Fields{
 			"newSlot":            fmt.Sprintf("%d", newHeadSlot),
-			"newRoot":            fmt.Sprintf("%#x", newHeadRoot),
+			"newRoot":            bytesutil.ShortRoot(newHeadRoot[:]),
 			"newWeight":          newWeight,
 			"oldSlot":            fmt.Sprintf("%d", headSlot),
-			"oldRoot":            fmt.Sprintf("%#x", oldHeadRoot),
+			"oldRoot":            bytesutil.ShortRoot(oldHeadRoot[:]),
 			"oldWeight":          oldWeight,
-			"commonAncestorRoot": fmt.Sprintf("%#x", commonRoot),
+			"commonAncestorRoot": bytesutil.ShortRoot(commonRoot[:]),
 			"distance":           dis,
 			"depth":              dep,
 		}).Info("Chain reorg occurred")
@@ -132,13 +134,13 @@ func (s *Service) saveHead(ctx context.Context, newHeadRoot [32]byte, headBlock 
 
 		s.cfg.StateNotifier.StateFeed().Send(&feed.Event{
 			Type: statefeed.Reorg,
-			Data: &ethpbv1.EventChainReorg{
+			Data: &statefeed.ChainReorgData{
 				Slot:                newHeadSlot,
 				Depth:               max(uint64(headSlot-forkSlot), uint64(newHeadSlot-forkSlot)),
-				OldHeadBlock:        oldHeadRoot[:],
-				NewHeadBlock:        newHeadRoot[:],
-				OldHeadState:        oldStateRoot[:],
-				NewHeadState:        newStateRoot[:],
+				OldHeadBlock:        oldHeadRoot,
+				NewHeadBlock:        newHeadRoot,
+				OldHeadState:        oldStateRoot,
+				NewHeadState:        newStateRoot,
 				Epoch:               slots.ToEpoch(newHeadSlot),
 				ExecutionOptimistic: isOptimistic,
 			},
@@ -157,6 +159,7 @@ func (s *Service) saveHead(ctx context.Context, newHeadRoot [32]byte, headBlock 
 		state:      headState,
 		optimistic: isOptimistic,
 		slot:       headBlock.Block().Slot(),
+		full:       full,
 	}
 	if err := s.setHead(newHead); err != nil {
 		return errors.Wrap(err, "could not set head")
@@ -170,9 +173,13 @@ func (s *Service) saveHead(ctx context.Context, newHeadRoot [32]byte, headBlock 
 	// Forward an event capturing a new chain head over a common event feed
 	// done in a goroutine to avoid blocking the critical runtime main routine.
 	go func() {
-		if err := s.notifyNewHeadEvent(ctx, newHeadSlot, newStateRoot[:], newHeadRoot[:]); err != nil {
-			log.WithError(err).Error("Could not notify event feed of new chain head")
-		}
+		err := s.notifyNewHeadEvent(s.ctx, newHeadSlot, newStateRoot, newHeadRoot)
+		logHeadEventError(err, "head")
+	}()
+
+	go func() {
+		err := s.notifyNewHeadV2Event(s.ctx, newHeadSlot, newStateRoot, newHeadRoot, headBlock.Version(), full)
+		logHeadEventError(err, "head_v2")
 	}()
 
 	return nil
@@ -200,6 +207,19 @@ func (s *Service) saveHeadNoDB(ctx context.Context, b interfaces.ReadOnlySignedB
 	if err := s.setHeadInitialSync(r, bCp, hs, optimistic); err != nil {
 		return errors.Wrap(err, "could not set head")
 	}
+	if b.Version() >= version.Gloas {
+		bid, err := b.Block().Body().ExecutionPayloadBid()
+		if err != nil {
+			log.WithError(err).Error("Could not get bid parent block hash for forkchoice update")
+			return nil
+		}
+		parentHash := bid.ParentBlockHash()
+		go func() {
+			if _, _, err := s.notifyForkchoiceUpdateGloas(s.ctx, parentHash, nil); err != nil {
+				log.WithError(err).Error("Could not notify forkchoice update after batch import")
+			}
+		}()
+	}
 	return nil
 }
 
@@ -219,6 +239,7 @@ func (s *Service) setHead(newHead *head) error {
 		state:      newHead.state.Copy(),
 		optimistic: newHead.optimistic,
 		slot:       newHead.slot,
+		full:       newHead.full,
 	}
 	return nil
 }
@@ -323,22 +344,12 @@ func (s *Service) notifyNewHeadEvent(
 	ctx context.Context,
 	newHeadSlot primitives.Slot,
 	newHeadStateRoot,
-	newHeadRoot []byte,
+	newHeadRoot [32]byte,
 ) error {
 	currEpoch := slots.ToEpoch(newHeadSlot)
-	currentDutyDependentRoot, err := s.DependentRoot(currEpoch)
+	previousDutyDependentRoot, currentDutyDependentRoot, err := s.headEventDependentRoots(currEpoch)
 	if err != nil {
-		return errors.Wrap(err, "could not get duty dependent root")
-	}
-	if currentDutyDependentRoot == [32]byte{} {
-		currentDutyDependentRoot = s.originBlockRoot
-	}
-	previousDutyDependentRoot := currentDutyDependentRoot
-	if currEpoch > 0 {
-		previousDutyDependentRoot, err = s.DependentRoot(currEpoch.Sub(1))
-		if err != nil {
-			return errors.Wrap(err, "could not get duty dependent root")
-		}
+		return err
 	}
 
 	isOptimistic, err := s.IsOptimistic(ctx)
@@ -346,29 +357,145 @@ func (s *Service) notifyNewHeadEvent(
 		return errors.Wrap(err, "could not check if node is optimistically synced")
 	}
 
-	parentRoot, err := s.ParentRoot([32]byte(newHeadRoot))
+	epochTransition, err := s.headEpochTransition(newHeadSlot, newHeadRoot)
 	if err != nil {
-		return errors.Wrap(err, "could not obtain parent root in forkchoice")
+		return err
 	}
-	parentSlot, err := s.RecentBlockSlot(parentRoot)
-	if err != nil {
-		return errors.Wrap(err, "could not obtain parent slot in forkchoice")
-	}
-	epochTransition := slots.ToEpoch(newHeadSlot) > slots.ToEpoch(parentSlot)
 
 	s.cfg.StateNotifier.StateFeed().Send(&feed.Event{
 		Type: statefeed.NewHead,
-		Data: &ethpbv1.EventHead{
+		Data: &statefeed.HeadData{
 			Slot:                      newHeadSlot,
 			Block:                     newHeadRoot,
 			State:                     newHeadStateRoot,
 			EpochTransition:           epochTransition,
-			PreviousDutyDependentRoot: previousDutyDependentRoot[:],
-			CurrentDutyDependentRoot:  currentDutyDependentRoot[:],
+			PreviousDutyDependentRoot: previousDutyDependentRoot,
+			CurrentDutyDependentRoot:  currentDutyDependentRoot,
 			ExecutionOptimistic:       isOptimistic,
 		},
 	})
+
 	return nil
+}
+
+// notifyNewHeadV2Event emits the head_v2 event for the head at newHeadRoot.
+func (s *Service) notifyNewHeadV2Event(
+	ctx context.Context,
+	newHeadSlot primitives.Slot,
+	newHeadStateRoot, newHeadRoot [32]byte,
+	headVersion int,
+	full bool,
+) error {
+	var payloadStatus api.PayloadStatus = api.PayloadStatusFull
+	if headVersion >= version.Gloas && !full {
+		payloadStatus = api.PayloadStatusEmpty
+
+	}
+	s.headV2EventLock.Lock()
+	defer s.headV2EventLock.Unlock()
+	if newHeadRoot == s.lastHeadV2Root && payloadStatus == s.lastHeadV2Status {
+		return nil
+	}
+	currEpoch := slots.ToEpoch(newHeadSlot)
+	currentEpochDependentRoot, nextEpochDependentRoot, err := s.headEventDependentRoots(currEpoch)
+	if err != nil {
+		return err
+	}
+
+	isOptimistic, err := s.IsOptimisticForRoot(ctx, newHeadRoot)
+	if err != nil {
+		return errors.Wrap(err, "could not check if node is optimistically synced")
+	}
+
+	epochTransition, err := s.headEpochTransition(newHeadSlot, newHeadRoot)
+	if err != nil {
+		return err
+	}
+
+	s.lastHeadV2Root, s.lastHeadV2Status = newHeadRoot, payloadStatus
+	s.cfg.StateNotifier.StateFeed().Send(&feed.Event{
+		Type: statefeed.NewHeadV2,
+		Data: &statefeed.HeadV2Data{
+			Slot:                      newHeadSlot,
+			Block:                     newHeadRoot,
+			State:                     newHeadStateRoot,
+			EpochTransition:           epochTransition,
+			ExecutionOptimistic:       isOptimistic,
+			CurrentEpochDependentRoot: currentEpochDependentRoot,
+			NextEpochDependentRoot:    nextEpochDependentRoot,
+			PayloadStatus:             payloadStatus,
+			Version:                   headVersion,
+		},
+	})
+
+	return nil
+}
+
+// headEventDependentRoots computes the previous/current duty dependent roots shared by the
+// head and head_v2 events for the given head epoch, falling back to the origin root.
+// Note that the return values can be differently named depending on the context
+// they are used; head and head_v2.
+//
+// All dependent roots use the genesis block root in the case of underflow.
+func (s *Service) headEventDependentRoots(currEpoch primitives.Epoch) (previousDutyDependentRoot, currentDutyDependentRoot [32]byte, err error) {
+	currentDutyDependentRoot, err = s.DependentRoot(currEpoch)
+	if err != nil {
+		return [32]byte{}, [32]byte{}, errors.Wrap(err, "could not get duty dependent root")
+	}
+	if currentDutyDependentRoot == [32]byte{} {
+		currentDutyDependentRoot = s.originBlockRoot
+	}
+	if currEpoch > 0 {
+		previousDutyDependentRoot, err = s.DependentRoot(currEpoch.Sub(1))
+		if errors.Is(err, doublylinkedtree.ErrNilNode) {
+			return [32]byte{}, [32]byte{}, errDependentRootBeforeForkchoice
+		}
+
+		if err != nil {
+			return [32]byte{}, [32]byte{}, errors.Wrap(err, "could not get duty dependent root")
+		}
+	}
+	if previousDutyDependentRoot == [32]byte{} {
+		previousDutyDependentRoot = s.originBlockRoot
+	}
+	return previousDutyDependentRoot, currentDutyDependentRoot, nil
+}
+
+// logHeadEventError logs an error returned while emitting the `eventName` event.
+func logHeadEventError(err error, eventName string) {
+	if err == nil {
+		return
+	}
+
+	log := log.WithError(err).WithField("event", eventName)
+
+	// This only happens while the head is in the forkchoice tree root epoch, for example right
+	// after a checkpoint sync. The node is then still syncing, so no validator relies on this event.
+	if errors.Is(err, errDependentRootBeforeForkchoice) {
+		log.Debug("Skipping event feed notification of new chain head")
+		return
+	}
+
+	log.Error("Could not notify event feed of new chain head")
+}
+
+// headEpochTransition reports whether the head at newHeadSlot crossed an epoch boundary
+// relative to its parent block.
+func (s *Service) headEpochTransition(newHeadSlot primitives.Slot, newHeadRoot [32]byte) (bool, error) {
+	// Consider the head to be an epoch transition if it is the genesis block.
+	if newHeadSlot == 0 {
+		return true, nil
+	}
+
+	parentRoot, err := s.ParentRoot(newHeadRoot)
+	if err != nil {
+		return false, errors.Wrap(err, "could not obtain parent root in forkchoice")
+	}
+	parentSlot, err := s.RecentBlockSlot(parentRoot)
+	if err != nil {
+		return false, errors.Wrap(err, "could not obtain parent slot in forkchoice")
+	}
+	return slots.ToEpoch(newHeadSlot) > slots.ToEpoch(parentSlot), nil
 }
 
 // This saves the Attestations and BLSToExecChanges between `orphanedRoot` and the common ancestor root that is derived using `newHeadRoot`.

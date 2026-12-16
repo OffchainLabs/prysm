@@ -15,17 +15,18 @@ import (
 
 func validExecutionPayloadBid() *ethpb.ExecutionPayloadBid {
 	return &ethpb.ExecutionPayloadBid{
-		ParentBlockHash:    bytes.Repeat([]byte{0x01}, 32),
-		ParentBlockRoot:    bytes.Repeat([]byte{0x02}, 32),
-		BlockHash:          bytes.Repeat([]byte{0x03}, 32),
-		PrevRandao:         bytes.Repeat([]byte{0x04}, 32),
-		GasLimit:           123,
-		BuilderIndex:       5,
-		Slot:               6,
-		Value:              7,
-		ExecutionPayment:   8,
-		BlobKzgCommitments: [][]byte{bytes.Repeat([]byte{0x05}, 48)},
-		FeeRecipient:       bytes.Repeat([]byte{0x06}, 20),
+		ParentBlockHash:       bytes.Repeat([]byte{0x01}, 32),
+		ParentBlockRoot:       bytes.Repeat([]byte{0x02}, 32),
+		BlockHash:             bytes.Repeat([]byte{0x03}, 32),
+		PrevRandao:            bytes.Repeat([]byte{0x04}, 32),
+		GasLimit:              123,
+		BuilderIndex:          5,
+		Slot:                  6,
+		Value:                 7,
+		ExecutionPayment:      8,
+		BlobKzgCommitments:    [][]byte{bytes.Repeat([]byte{0x05}, 48)},
+		FeeRecipient:          bytes.Repeat([]byte{0x06}, 20),
+		ExecutionRequestsRoot: bytes.Repeat([]byte{0x07}, 32),
 	}
 }
 
@@ -58,6 +59,10 @@ func TestWrappedROExecutionPayloadBid(t *testing.T) {
 			{
 				name:   "fee recipient",
 				mutate: func(b *ethpb.ExecutionPayloadBid) { b.FeeRecipient = []byte{0x06} },
+			},
+			{
+				name:   "execution requests root",
+				mutate: func(b *ethpb.ExecutionPayloadBid) { b.ExecutionRequestsRoot = []byte{0x07} },
 			},
 		}
 
@@ -111,9 +116,7 @@ func TestWrappedROSignedExecutionPayloadBid(t *testing.T) {
 		wrapped, err := blocks.WrappedROSignedExecutionPayloadBid(signed)
 		require.NoError(t, err)
 
-		bid, err := wrapped.Bid()
-		require.NoError(t, err)
-		require.Equal(t, primitives.Gwei(8), bid.ExecutionPayment())
+		require.Equal(t, primitives.Gwei(8), wrapped.Bid().ExecutionPayment())
 
 		gotSig := wrapped.Signature()
 		assert.DeepEqual(t, [96]byte(sig), gotSig)
@@ -124,5 +127,11 @@ func TestWrappedROSignedExecutionPayloadBid(t *testing.T) {
 		gotRoot, err := wrapped.SigningRoot(domain)
 		require.NoError(t, err)
 		require.Equal(t, wantRoot, gotRoot)
+
+		wantHTR, err := signed.HashTreeRoot()
+		require.NoError(t, err)
+		gotHTR, err := wrapped.HashTreeRoot()
+		require.NoError(t, err)
+		require.Equal(t, wantHTR, gotHTR)
 	})
 }

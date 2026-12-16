@@ -7,15 +7,17 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	consensus_types "github.com/OffchainLabs/prysm/v7/consensus-types"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
+	"github.com/OffchainLabs/prysm/v7/testing/util"
 )
 
 func validExecutionPayloadEnvelope() *ethpb.ExecutionPayloadEnvelope {
-	payload := &enginev1.ExecutionPayloadDeneb{
+	payload := &enginev1.ExecutionPayloadGloas{
 		ParentHash:    bytes.Repeat([]byte{0x01}, 32),
 		FeeRecipient:  bytes.Repeat([]byte{0x02}, 20),
 		StateRoot:     bytes.Repeat([]byte{0x03}, 32),
@@ -28,15 +30,16 @@ func validExecutionPayloadEnvelope() *ethpb.ExecutionPayloadEnvelope {
 		Timestamp:     4,
 		BaseFeePerGas: bytes.Repeat([]byte{0x07}, 32),
 		BlockHash:     bytes.Repeat([]byte{0x08}, 32),
-		Transactions:  [][]byte{},
+		Transactions:  &enginev1.ProgressiveTransactionList{},
 		Withdrawals:   []*enginev1.Withdrawal{},
 		BlobGasUsed:   0,
 		ExcessBlobGas: 0,
+		SlotNumber:    9,
 	}
 
 	return &ethpb.ExecutionPayloadEnvelope{
 		Payload: payload,
-		ExecutionRequests: &enginev1.ExecutionRequests{
+		ExecutionRequests: &enginev1.ExecutionRequestsGloas{
 			Deposits: []*enginev1.DepositRequest{
 				{
 					Pubkey:                bytes.Repeat([]byte{0x09}, 48),
@@ -45,10 +48,9 @@ func validExecutionPayloadEnvelope() *ethpb.ExecutionPayloadEnvelope {
 				},
 			},
 		},
-		BuilderIndex:    10,
-		BeaconBlockRoot: bytes.Repeat([]byte{0xAA}, 32),
-		Slot:            9,
-		StateRoot:       bytes.Repeat([]byte{0xBB}, 32),
+		BuilderIndex:          10,
+		BeaconBlockRoot:       bytes.Repeat([]byte{0xAA}, 32),
+		ParentBeaconBlockRoot: bytes.Repeat([]byte{0xCC}, 32),
 	}
 }
 
@@ -75,7 +77,6 @@ func TestWrappedROExecutionPayloadEnvelope(t *testing.T) {
 		require.Equal(t, primitives.BuilderIndex(10), wrapped.BuilderIndex())
 		require.Equal(t, primitives.Slot(9), wrapped.Slot())
 		assert.DeepEqual(t, [32]byte(bytes.Repeat([]byte{0xAA}, 32)), wrapped.BeaconBlockRoot())
-		assert.DeepEqual(t, [32]byte(bytes.Repeat([]byte{0xBB}, 32)), wrapped.StateRoot())
 
 		reqs := wrapped.ExecutionRequests()
 		require.NotNil(t, reqs)
@@ -107,6 +108,14 @@ func TestWrappedROSignedExecutionPayloadEnvelope(t *testing.T) {
 		require.Equal(t, consensus_types.ErrNilObjectWrapped, err)
 	})
 
+	t.Run("returns error on nil message", func(t *testing.T) {
+		signed := &ethpb.SignedExecutionPayloadEnvelope{
+			Signature: bytes.Repeat([]byte{0xAA}, 96),
+		}
+		_, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signed)
+		require.Equal(t, consensus_types.ErrNilObjectWrapped, err)
+	})
+
 	t.Run("wraps and provides envelope/signing data", func(t *testing.T) {
 		sig := bytes.Repeat([]byte{0xAB}, 96)
 		signed := &ethpb.SignedExecutionPayloadEnvelope{
@@ -133,4 +142,50 @@ func TestWrappedROSignedExecutionPayloadEnvelope(t *testing.T) {
 
 		require.Equal(t, signed, wrapped.Proto())
 	})
+}
+
+func gloasBlockWithBid(t *testing.T, parentRoot, parentBlockHash [32]byte) blocks.ROBlock {
+	blk := util.NewBeaconBlockGloas()
+	blk.Block.ParentRoot = parentRoot[:]
+	blk.Block.Body.SignedExecutionPayloadBid.Message.ParentBlockHash = parentBlockHash[:]
+	signed, err := blocks.NewSignedBeaconBlock(blk)
+	require.NoError(t, err)
+	ro, err := blocks.NewROBlock(signed)
+	require.NoError(t, err)
+	return ro
+}
+
+func signedEnvelopeFor(t *testing.T, beaconBlockRoot, blockHash [32]byte) interfaces.ROSignedExecutionPayloadEnvelope {
+	env := validExecutionPayloadEnvelope()
+	env.BeaconBlockRoot = beaconBlockRoot[:]
+	env.Payload.BlockHash = blockHash[:]
+	signed, err := blocks.WrappedROSignedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelope{
+		Message:   env,
+		Signature: bytes.Repeat([]byte{0xAB}, 96),
+	})
+	require.NoError(t, err)
+	return signed
+}
+
+func TestBlockBuiltOnParentEnvelope(t *testing.T) {
+	blockHash, parentRoot := [32]byte{0xaa}, [32]byte{0x01}
+
+	for _, test := range []struct {
+		name          string
+		envRoot       [32]byte
+		blkParentHash [32]byte
+		wantBuiltOn   bool
+	}{
+		{name: "matching beacon parent root and execution hash returns true", envRoot: parentRoot, blkParentHash: blockHash, wantBuiltOn: true},
+		{name: "ancestor root with matching execution hash returns false", envRoot: [32]byte{0x02}, blkParentHash: blockHash},
+		{name: "matching beacon parent root with different execution hash returns false", envRoot: parentRoot, blkParentHash: [32]byte{0xbb}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			env := signedEnvelopeFor(t, test.envRoot, blockHash)
+			blk := gloasBlockWithBid(t, parentRoot, test.blkParentHash)
+			builtOn, err := blocks.BlockBuiltOnParentEnvelope(env, blk)
+			require.NoError(t, err)
+			require.Equal(t, test.wantBuiltOn, builtOn)
+		})
+	}
 }

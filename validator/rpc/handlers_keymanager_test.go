@@ -2,33 +2,30 @@ package rpc
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/config/proposer"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/validator"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	"github.com/OffchainLabs/prysm/v7/io/file"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	validatormock "github.com/OffchainLabs/prysm/v7/testing/validator-mock"
 	"github.com/OffchainLabs/prysm/v7/validator/accounts"
 	"github.com/OffchainLabs/prysm/v7/validator/accounts/iface"
-	"github.com/OffchainLabs/prysm/v7/validator/accounts/wallet"
 	"github.com/OffchainLabs/prysm/v7/validator/client"
-	"github.com/OffchainLabs/prysm/v7/validator/client/testutil"
 	dbCommon "github.com/OffchainLabs/prysm/v7/validator/db/common"
 	"github.com/OffchainLabs/prysm/v7/validator/db/filesystem"
 	DBIface "github.com/OffchainLabs/prysm/v7/validator/db/iface"
@@ -41,7 +38,6 @@ import (
 	mocks "github.com/OffchainLabs/prysm/v7/validator/testing"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/urfave/cli/v2"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -50,12 +46,8 @@ import (
 func TestServer_ListKeystores(t *testing.T) {
 	ctx := t.Context()
 	t.Run("wallet not ready", func(t *testing.T) {
-		m := &testutil.FakeValidator{}
-		vs, err := client.NewValidatorService(ctx, &client.Config{
-			Conn:      mocks.MockNodeConnection(),
-			Validator: m,
-		})
-		require.NoError(t, err)
+		vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+		vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
 		s := Server{
 			validatorService: vs,
 		}
@@ -81,14 +73,9 @@ func TestServer_ListKeystores(t *testing.T) {
 	require.NoError(t, err)
 	km, err := w.InitializeKeymanager(ctx, iface.InitKeymanagerConfig{ListenForChanges: false})
 	require.NoError(t, err)
-	vs, err := client.NewValidatorService(ctx, &client.Config{
-		Conn:   mocks.MockNodeConnection(),
-		Wallet: w,
-		Validator: &testutil.FakeValidator{
-			Km: km,
-		},
-	})
-	require.NoError(t, err)
+	vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+	vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 	s := &Server{
 		walletInitialized: true,
 		wallet:            w,
@@ -148,14 +135,9 @@ func TestServer_ImportKeystores(t *testing.T) {
 	require.NoError(t, err)
 	km, err := w.InitializeKeymanager(ctx, iface.InitKeymanagerConfig{ListenForChanges: false})
 	require.NoError(t, err)
-	vs, err := client.NewValidatorService(ctx, &client.Config{
-		Conn:   mocks.MockNodeConnection(),
-		Wallet: w,
-		Validator: &testutil.FakeValidator{
-			Km: km,
-		},
-	})
-	require.NoError(t, err)
+	vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+	vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 	s := &Server{
 		walletInitialized: true,
 		wallet:            w,
@@ -356,31 +338,20 @@ func TestServer_ImportKeystores(t *testing.T) {
 
 func TestServer_ImportKeystores_WrongKeymanagerKind(t *testing.T) {
 	ctx := t.Context()
-	app := cli.App{}
-	set := flag.NewFlagSet("test", 0)
-	newDir := filepath.Join(t.TempDir(), "new")
-	require.NoError(t, os.MkdirAll(newDir, 0700))
-	set.String(flags.WalletDirFlag.Name, newDir, "")
-	w := wallet.NewWalletForWeb3Signer(cli.NewContext(&app, set, nil))
 	root := make([]byte, fieldparams.RootLength)
 	root[0] = 1
-	km, err := w.InitializeKeymanager(ctx, iface.InitKeymanagerConfig{ListenForChanges: false, Web3SignerConfig: &remoteweb3signer.SetupConfig{
+	config := &remoteweb3signer.SetupConfig{
 		BaseEndpoint:          "http://example.com",
 		GenesisValidatorsRoot: root,
 		ProvidedPublicKeys:    []string{"0xa2b5aaad9c6efefe7bb9b1243a043404f3362937cfb6b31833929833173f476630ea2cfeb0d9ddf15f97ca8685948820"},
-	}})
+	}
+	km, err := remoteweb3signer.NewKeymanager(ctx, config)
 	require.NoError(t, err)
-	vs, err := client.NewValidatorService(ctx, &client.Config{
-		Conn:   mocks.MockNodeConnection(),
-		Wallet: w,
-		Validator: &testutil.FakeValidator{
-			Km: km,
-		},
-	})
-	require.NoError(t, err)
+	vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
+	vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
 	s := &Server{
 		walletInitialized: true,
-		wallet:            w,
 		validatorService:  vs,
 	}
 
@@ -577,6 +548,64 @@ func TestServer_DeleteKeystores(t *testing.T) {
 	}
 }
 
+func TestServer_DeleteKeystores_AttesterOnlyKey(t *testing.T) {
+	ctx := t.Context()
+	srv := setupServerWithWallet(t)
+	km, err := srv.validatorService.Keymanager()
+	require.NoError(t, err)
+	dr, ok := km.(*derived.Keymanager)
+	require.Equal(t, true, ok)
+	require.NoError(t, dr.RecoverAccountsFromMnemonic(ctx, mocks.TestMnemonic, derived.DefaultMnemonicLanguage, "", 1))
+	publicKeys, err := dr.FetchValidatingPublicKeys(ctx)
+	require.NoError(t, err)
+
+	validatorDB, err := kv.NewKVStore(ctx, defaultWalletPath, &kv.Config{PubKeys: publicKeys})
+	require.NoError(t, err)
+	srv.db = validatorDB
+	defer func() {
+		require.NoError(t, validatorDB.Close())
+	}()
+
+	// Import attestations for a key that is not in the keymanager and has no signed blocks.
+	activeKey := hexutil.Encode(publicKeys[0][:])
+	attesterOnlyKey := "0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591494"
+	interchange := &format.EIPSlashingProtectionFormat{
+		Data: []*format.ProtectionData{{
+			Pubkey:             attesterOnlyKey,
+			SignedBlocks:       []*format.SignedBlock{},
+			SignedAttestations: []*format.SignedAttestation{{SourceEpoch: "0", TargetEpoch: "4"}},
+		}},
+	}
+	interchange.Metadata.InterchangeFormatVersion = format.InterchangeFormatVersion
+	interchange.Metadata.GenesisValidatorsRoot = hexutil.Encode(bytesutil.PadTo([]byte{1}, fieldparams.RootLength))
+	encoded, err := json.Marshal(interchange)
+	require.NoError(t, err)
+	require.NoError(t, validatorDB.ImportStandardProtectionJSON(ctx, bytes.NewReader(encoded)))
+
+	var buf bytes.Buffer
+	require.NoError(t, json.NewEncoder(&buf).Encode(&DeleteKeystoresRequest{Pubkeys: []string{activeKey, attesterOnlyKey}}))
+	req := httptest.NewRequest(http.MethodDelete, "/eth/v1/keystores", &buf)
+	wr := httptest.NewRecorder()
+	srv.DeleteKeystores(wr, req)
+	require.Equal(t, http.StatusOK, wr.Code)
+	resp := &DeleteKeystoresResponse{}
+	require.NoError(t, json.Unmarshal(wr.Body.Bytes(), resp))
+	require.Equal(t, 2, len(resp.Data))
+	require.Equal(t, keymanager.StatusDeleted, resp.Data[0].Status)
+	require.Equal(t, keymanager.StatusNotActive, resp.Data[1].Status)
+	require.NotEqual(t, "null", resp.SlashingProtection)
+
+	exported := &format.EIPSlashingProtectionFormat{}
+	require.NoError(t, json.Unmarshal([]byte(resp.SlashingProtection), exported))
+	attsByKey := make(map[string]int)
+	for _, item := range exported.Data {
+		attsByKey[item.Pubkey] = len(item.SignedAttestations)
+	}
+	require.Equal(t, 2, len(attsByKey))
+	require.Equal(t, 0, attsByKey[activeKey])
+	require.Equal(t, 1, attsByKey[attesterOnlyKey])
+}
+
 func TestServer_DeleteKeystores_FailedSlashingProtectionExport(t *testing.T) {
 	for _, isSlashingProtectionMinimal := range []bool{false, true} {
 		t.Run(fmt.Sprintf("minimalSlashingProtection:%v", isSlashingProtectionMinimal), func(t *testing.T) {
@@ -640,32 +669,20 @@ func TestServer_DeleteKeystores_FailedSlashingProtectionExport(t *testing.T) {
 
 func TestServer_DeleteKeystores_WrongKeymanagerKind(t *testing.T) {
 	ctx := t.Context()
-	app := cli.App{}
-	set := flag.NewFlagSet("test", 0)
-	newDir := filepath.Join(t.TempDir(), "new")
-	require.NoError(t, os.MkdirAll(newDir, 0700))
-	set.String(flags.WalletDirFlag.Name, newDir, "")
-	w := wallet.NewWalletForWeb3Signer(cli.NewContext(&app, set, nil))
 	root := make([]byte, fieldparams.RootLength)
 	root[0] = 1
-	km, err := w.InitializeKeymanager(ctx, iface.InitKeymanagerConfig{ListenForChanges: false,
-		Web3SignerConfig: &remoteweb3signer.SetupConfig{
-			BaseEndpoint:          "http://example.com",
-			GenesisValidatorsRoot: root,
-			ProvidedPublicKeys:    []string{"0xa2b5aaad9c6efefe7bb9b1243a043404f3362937cfb6b31833929833173f476630ea2cfeb0d9ddf15f97ca8685948820"},
-		}})
+	config := &remoteweb3signer.SetupConfig{
+		BaseEndpoint:          "http://example.com",
+		GenesisValidatorsRoot: root,
+		ProvidedPublicKeys:    []string{"0xa2b5aaad9c6efefe7bb9b1243a043404f3362937cfb6b31833929833173f476630ea2cfeb0d9ddf15f97ca8685948820"},
+	}
+	km, err := remoteweb3signer.NewKeymanager(ctx, config)
 	require.NoError(t, err)
-	vs, err := client.NewValidatorService(ctx, &client.Config{
-		Conn:   mocks.MockNodeConnection(),
-		Wallet: w,
-		Validator: &testutil.FakeValidator{
-			Km: km,
-		},
-	})
-	require.NoError(t, err)
+	vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
+	vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
 	s := &Server{
 		walletInitialized: true,
-		wallet:            w,
 		validatorService:  vs,
 	}
 	request := &DeleteKeystoresRequest{
@@ -699,14 +716,9 @@ func setupServerWithWallet(t testing.TB) *Server {
 	require.NoError(t, err)
 	km, err := w.InitializeKeymanager(ctx, iface.InitKeymanagerConfig{ListenForChanges: false})
 	require.NoError(t, err)
-	vs, err := client.NewValidatorService(ctx, &client.Config{
-		Conn:   mocks.MockNodeConnection(),
-		Wallet: w,
-		Validator: &testutil.FakeValidator{
-			Km: km,
-		},
-	})
-	require.NoError(t, err)
+	vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+	vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 
 	return &Server{
 		walletInitialized: true,
@@ -734,12 +746,9 @@ func TestServer_SetVoluntaryExit(t *testing.T) {
 	km, err := w.InitializeKeymanager(ctx, iface.InitKeymanagerConfig{ListenForChanges: false})
 	require.NoError(t, err)
 
-	m := &testutil.FakeValidator{Km: km}
-	vs, err := client.NewValidatorService(ctx, &client.Config{
-		Conn:      mocks.MockNodeConnection(),
-		Validator: m,
-	})
-	require.NoError(t, err)
+	vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+	vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 
 	dr, ok := km.(*derived.Keymanager)
 	require.Equal(t, true, ok)
@@ -904,18 +913,25 @@ func TestServer_SetVoluntaryExit(t *testing.T) {
 }
 
 func TestServer_GetGasLimit(t *testing.T) {
-	ctx := t.Context()
 	byteval, err := hexutil.Decode("0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493")
 	byteval2, err2 := hexutil.Decode("0x1234567878903438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493")
 	require.NoError(t, err)
 	require.NoError(t, err2)
 
 	tests := []struct {
-		name   string
-		args   *proposer.Settings
-		pubkey [48]byte
-		want   uint64
+		name     string
+		args     *proposer.Settings
+		pubkey   [48]byte
+		schedule bool
+		want     uint64
 	}{
+		{
+			name:     "No proposerSetting at gloas uses the gas limit schedule",
+			args:     nil,
+			pubkey:   bytesutil.ToBytes48(byteval),
+			schedule: true,
+			want:     60_000_000,
+		},
 		{
 			name: "ProposerSetting for specific pubkey exists",
 			args: &proposer.Settings{
@@ -956,14 +972,17 @@ func TestServer_GetGasLimit(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := &testutil.FakeValidator{}
-			err := m.SetProposerSettings(ctx, tt.args)
-			require.NoError(t, err)
-			vs, err := client.NewValidatorService(ctx, &client.Config{
-				Conn:      mocks.MockNodeConnection(),
-				Validator: m,
-			})
-			require.NoError(t, err)
+			vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+			vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+			vs.EXPECT().ProposerSettings().Return(tt.args).AnyTimes()
+			vs.EXPECT().GenesisTime().Return(time.Time{}).AnyTimes()
+			if tt.schedule {
+				params.SetupTestConfigCleanup(t)
+				cfg := params.BeaconConfig().Copy()
+				cfg.GloasForkEpoch = 0
+				cfg.GasLimitSchedule = []params.GasLimitScheduleEntry{{Epoch: 0, GasLimit: 60_000_000}}
+				params.OverrideBeaconConfig(cfg)
+			}
 			s := &Server{
 				validatorService: vs,
 			}
@@ -984,17 +1003,11 @@ func TestServer_SetGasLimit(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	beaconClient := validatormock.NewMockValidatorClient(ctrl)
-	ctx := t.Context()
 
 	pubkey1, err := hexutil.Decode("0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493")
 	pubkey2, err2 := hexutil.Decode("0xbedefeaa94e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2cdddddddddddddddddddddddd")
 	require.NoError(t, err)
 	require.NoError(t, err2)
-
-	type beaconResp struct {
-		resp  *eth.FeeRecipientByPubKeyResponse
-		error error
-	}
 
 	type want struct {
 		pubkey   []byte
@@ -1007,54 +1020,37 @@ func TestServer_SetGasLimit(t *testing.T) {
 		newGasLimit      uint64
 		proposerSettings *proposer.Settings
 		w                []*want
-		beaconReturn     *beaconResp
 		wantErr          string
 	}{
 		{
-			name:             "ProposerSettings is nil",
+			name:             "nil settings create fresh v2 settings with the option-level value",
 			pubkey:           pubkey1,
 			newGasLimit:      9999,
 			proposerSettings: nil,
-			wantErr:          "No proposer settings were found to update",
+			w:                []*want{{pubkey1, 9999}},
 		},
 		{
-			name:        "ProposerSettings.ProposeConfig is nil AND ProposerSettings.DefaultConfig is nil",
+			name:        "empty settings accept the write at the option level",
 			pubkey:      pubkey1,
 			newGasLimit: 9999,
 			proposerSettings: &proposer.Settings{
 				ProposeConfig: nil,
 				DefaultConfig: nil,
 			},
-			wantErr: "Gas limit changes only apply when builder is enabled",
+			w: []*want{{pubkey1, 9999}},
 		},
 		{
-			name:        "ProposerSettings.ProposeConfig is nil AND ProposerSettings.DefaultConfig.BuilderConfig is nil",
+			name:        "no builder config anywhere still accepts the write",
 			pubkey:      pubkey1,
 			newGasLimit: 9999,
 			proposerSettings: &proposer.Settings{
 				ProposeConfig: nil,
-				DefaultConfig: &proposer.Option{
-					BuilderConfig: nil,
-				},
+				DefaultConfig: &proposer.Option{BuilderConfig: nil},
 			},
-			wantErr: "Gas limit changes only apply when builder is enabled",
+			w: []*want{{pubkey1, 9999}},
 		},
 		{
-			name:        "ProposerSettings.ProposeConfig is defined for pubkey, BuilderConfig is nil AND ProposerSettings.DefaultConfig is nil",
-			pubkey:      pubkey1,
-			newGasLimit: 9999,
-			proposerSettings: &proposer.Settings{
-				ProposeConfig: map[[48]byte]*proposer.Option{
-					bytesutil.ToBytes48(pubkey1): {
-						BuilderConfig: nil,
-					},
-				},
-				DefaultConfig: nil,
-			},
-			wantErr: "Gas limit changes only apply when builder is enabled",
-		},
-		{
-			name:        "ProposerSettings.ProposeConfig is defined for pubkey, BuilderConfig is defined AND ProposerSettings.DefaultConfig is nil",
+			name:        "disabled builder no longer gates the write",
 			pubkey:      pubkey1,
 			newGasLimit: 9999,
 			proposerSettings: &proposer.Settings{
@@ -1065,10 +1061,10 @@ func TestServer_SetGasLimit(t *testing.T) {
 				},
 				DefaultConfig: nil,
 			},
-			wantErr: "Gas limit changes only apply when builder is enabled",
+			w: []*want{{pubkey1, 9999}},
 		},
 		{
-			name:        "ProposerSettings.ProposeConfig is NOT defined for pubkey, BuilderConfig is defined AND ProposerSettings.DefaultConfig is nil",
+			name:        "option-level write wins over an existing builder-level value",
 			pubkey:      pubkey2,
 			newGasLimit: 9999,
 			proposerSettings: &proposer.Settings{
@@ -1082,60 +1078,49 @@ func TestServer_SetGasLimit(t *testing.T) {
 				},
 				DefaultConfig: nil,
 			},
-			w: []*want{{
-				pubkey2,
-				9999,
-			},
-			},
+			w: []*want{{pubkey2, 9999}},
 		},
 		{
-			name:        "ProposerSettings.ProposeConfig is defined for pubkey, BuilderConfig is nil AND ProposerSettings.DefaultConfig.BuilderConfig is defined",
+			name:        "write for a key with no option creates one",
 			pubkey:      pubkey1,
 			newGasLimit: 9999,
 			proposerSettings: &proposer.Settings{
 				ProposeConfig: map[[48]byte]*proposer.Option{
-					bytesutil.ToBytes48(pubkey2): {
-						BuilderConfig: nil,
-					},
+					bytesutil.ToBytes48(pubkey2): {BuilderConfig: nil},
 				},
 				DefaultConfig: &proposer.Option{
-					BuilderConfig: &proposer.BuilderConfig{
-						Enabled: true,
-					},
+					BuilderConfig: &proposer.BuilderConfig{Enabled: true},
 				},
 			},
-			w: []*want{{
-				pubkey1,
-				9999,
-			},
-			},
+			w: []*want{{pubkey1, 9999}},
 		},
 	}
 	for _, isSlashingProtectionMinimal := range [...]bool{false, true} {
 		for _, tt := range tests {
 			t.Run(fmt.Sprintf("%s/isSlashingProtectionMinimal:%v", tt.name, isSlashingProtectionMinimal), func(t *testing.T) {
-				m := &testutil.FakeValidator{}
-				err := m.SetProposerSettings(ctx, tt.proposerSettings)
-				require.NoError(t, err)
 				validatorDB := dbtest.SetupDB(t, t.TempDir(), [][fieldparams.BLSPubkeyLength]byte{}, isSlashingProtectionMinimal)
-				vs, err := client.NewValidatorService(ctx, &client.Config{
-					Conn:      mocks.MockNodeConnection(),
-					Validator: m,
-					DB:        validatorDB,
-				})
-				require.NoError(t, err)
+				vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+				vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+				vs.EXPECT().ProposerSettings().DoAndReturn(func() *proposer.Settings {
+					return tt.proposerSettings.Clone()
+				}).AnyTimes()
+				var written *proposer.Settings
+				vs.EXPECT().UpdateProposerSettings(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, mutate func(*proposer.Settings) (*proposer.Settings, error)) error {
+					next, err := mutate(tt.proposerSettings.Clone())
+					if err != nil {
+						return err
+					}
+					if next != nil {
+						written = next
+					}
+					return nil
+				}).AnyTimes()
+				_ = written
 
 				s := &Server{
 					validatorService:          vs,
 					beaconNodeValidatorClient: beaconClient,
 					db:                        validatorDB,
-				}
-
-				if tt.beaconReturn != nil {
-					beaconClient.EXPECT().FeeRecipientByPubKey(
-						gomock.Any(),
-						gomock.Any(),
-					).Return(tt.beaconReturn.resp, tt.beaconReturn.error)
 				}
 
 				request := &SetGasLimitRequest{
@@ -1159,7 +1144,8 @@ func TestServer_SetGasLimit(t *testing.T) {
 				} else {
 					assert.Equal(t, http.StatusAccepted, w.Code)
 					for _, wantObj := range tt.w {
-						assert.Equal(t, wantObj.gaslimit, uint64(s.validatorService.ProposerSettings().ProposeConfig[bytesutil.ToBytes48(wantObj.pubkey)].BuilderConfig.GasLimit))
+						require.NotNil(t, written)
+						assert.Equal(t, wantObj.gaslimit, uint64(written.GasLimit(bytesutil.ToBytes48(wantObj.pubkey))))
 					}
 				}
 			})
@@ -1192,8 +1178,47 @@ func TestServer_SetGasLimit_InvalidPubKey(t *testing.T) {
 	require.StringContains(t, "Invalid pubkey", w.Body.String())
 }
 
+func TestServer_SetGasLimit_NilSettings(t *testing.T) {
+	// Fresh settings are stamped v2 only once the network schedules gloas.
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 100
+	params.OverrideBeaconConfig(cfg)
+	pubkey, err := hexutil.Decode("0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493")
+	require.NoError(t, err)
+
+	validatorDB := dbtest.SetupDB(t, t.TempDir(), [][fieldparams.BLSPubkeyLength]byte{}, false)
+	vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+	vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+	var written *proposer.Settings
+	vs.EXPECT().UpdateProposerSettings(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, mutate func(*proposer.Settings) (*proposer.Settings, error)) error {
+		next, err := mutate(nil)
+		if err != nil {
+			return err
+		}
+		if next != nil {
+			written = next
+		}
+		return nil
+	})
+	s := &Server{validatorService: vs, db: validatorDB}
+
+	body, err := json.Marshal(&SetGasLimitRequest{GasLimit: "9999"})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/eth/v1/validator/{pubkey}/gas_limit", bytes.NewReader(body))
+	req.SetPathValue("pubkey", hexutil.Encode(pubkey))
+	w := httptest.NewRecorder()
+	w.Body = &bytes.Buffer{}
+
+	s.SetGasLimit(w, req)
+	// Nil settings are created fresh at v2 with the option-level value.
+	assert.Equal(t, http.StatusAccepted, w.Code)
+	require.NotNil(t, written)
+	assert.Equal(t, proposer.SchemaV2, written.Version)
+	assert.Equal(t, validator.Uint64(9999), written.ProposeConfig[bytesutil.ToBytes48(pubkey)].GasLimit)
+}
+
 func TestServer_DeleteGasLimit(t *testing.T) {
-	ctx := t.Context()
 	pubkey1, err := hexutil.Decode("0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493")
 	pubkey2, err2 := hexutil.Decode("0xbedefeaa94e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2cdddddddddddddddddddddddd")
 	require.NoError(t, err)
@@ -1285,35 +1310,36 @@ func TestServer_DeleteGasLimit(t *testing.T) {
 					},
 				},
 			},
-			wantError: fmt.Errorf("%d", http.StatusNotFound),
-			w: []want{
-				// pubkey1's gaslimit is unaffected
-				{
-					pubkey:   pubkey1,
-					gaslimit: validator.Uint64(987654321),
-				},
-			},
+			w: []want{},
 		},
 		{
-			name:      "delete nonexist gas limit 2",
-			pubkey:    pubkey2,
-			wantError: fmt.Errorf("%d", http.StatusNotFound),
-			w:         []want{},
+			name:   "delete nonexist gas limit 2",
+			pubkey: pubkey2,
+			w:      []want{},
 		},
 	}
 	for _, isSlashingProtectionMinimal := range [...]bool{false, true} {
 		for _, tt := range tests {
 			t.Run(fmt.Sprintf("%s/isSlashingProtectionMinimal:%v", tt.name, isSlashingProtectionMinimal), func(t *testing.T) {
-				m := &testutil.FakeValidator{}
-				err := m.SetProposerSettings(ctx, tt.proposerSettings)
-				require.NoError(t, err)
 				validatorDB := dbtest.SetupDB(t, t.TempDir(), [][fieldparams.BLSPubkeyLength]byte{}, isSlashingProtectionMinimal)
-				vs, err := client.NewValidatorService(ctx, &client.Config{
-					Conn:      mocks.MockNodeConnection(),
-					Validator: m,
-					DB:        validatorDB,
-				})
-				require.NoError(t, err)
+				vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+				vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+				vs.EXPECT().ProposerSettings().DoAndReturn(func() *proposer.Settings {
+					return tt.proposerSettings.Clone()
+				}).AnyTimes()
+				// The handler always runs the transactional update; a 404 row's
+				// mutate simply declines to write.
+				var written *proposer.Settings
+				vs.EXPECT().UpdateProposerSettings(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, mutate func(*proposer.Settings) (*proposer.Settings, error)) error {
+					next, err := mutate(tt.proposerSettings.Clone())
+					if err != nil {
+						return err
+					}
+					if next != nil {
+						written = next
+					}
+					return nil
+				}).AnyTimes()
 				s := &Server{
 					validatorService: vs,
 					db:               validatorDB,
@@ -1333,47 +1359,144 @@ func TestServer_DeleteGasLimit(t *testing.T) {
 				} else {
 					assert.Equal(t, http.StatusNoContent, w.Code)
 				}
-				for _, wantedObj := range tt.w {
-					assert.Equal(t, wantedObj.gaslimit, s.validatorService.ProposerSettings().ProposeConfig[bytesutil.ToBytes48(wantedObj.pubkey)].BuilderConfig.GasLimit)
+				if tt.wantError == nil {
+					for _, wantedObj := range tt.w {
+						assert.Equal(t, wantedObj.gaslimit, written.ProposeConfig[bytesutil.ToBytes48(wantedObj.pubkey)].BuilderConfig.GasLimit)
+					}
 				}
 			})
 		}
 	}
 }
 
+func TestServer_GasLimit_V2Schema(t *testing.T) {
+	pubkey1, err := hexutil.Decode("0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493")
+	require.NoError(t, err)
+
+	originBeaconChainGasLimit := params.BeaconConfig().DefaultBuilderGasLimit
+	defer func() {
+		params.BeaconConfig().DefaultBuilderGasLimit = originBeaconChainGasLimit
+	}()
+
+	setupServer := func(t *testing.T, settings *proposer.Settings) (*Server, func() *proposer.Settings) {
+		validatorDB := dbtest.SetupDB(t, t.TempDir(), [][fieldparams.BLSPubkeyLength]byte{}, false)
+		vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+		vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+		vs.EXPECT().ProposerSettings().Return(settings).AnyTimes()
+		vs.EXPECT().GenesisTime().Return(time.Time{}).AnyTimes()
+		var written *proposer.Settings
+		vs.EXPECT().UpdateProposerSettings(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, mutate func(*proposer.Settings) (*proposer.Settings, error)) error {
+			next, err := mutate(settings.Clone())
+			if err != nil {
+				return err
+			}
+			if next != nil {
+				written = next
+			}
+			return nil
+		}).AnyTimes()
+		return &Server{
+			validatorService: vs,
+			db:               validatorDB,
+		}, func() *proposer.Settings { return written }
+	}
+
+	t.Run("SetGasLimit on v2 writes per-validator GasLimit", func(t *testing.T) {
+		s, written := setupServer(t, &proposer.Settings{Version: 2})
+		body, err := json.Marshal(&SetGasLimitRequest{GasLimit: "12345678"})
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/eth/v1/validator/{pubkey}/gas_limit", bytes.NewReader(body))
+		req.SetPathValue("pubkey", hexutil.Encode(pubkey1))
+		w := httptest.NewRecorder()
+		w.Body = &bytes.Buffer{}
+
+		s.SetGasLimit(w, req)
+		assert.Equal(t, http.StatusAccepted, w.Code)
+		settings := written()
+		opt, found := settings.ProposeConfig[bytesutil.ToBytes48(pubkey1)]
+		require.Equal(t, true, found)
+		assert.Equal(t, validator.Uint64(12345678), opt.GasLimit)
+		assert.Equal(t, true, opt.BuilderConfig == nil)
+	})
+
+	t.Run("GetGasLimit returns top-level DefaultConfig.GasLimit on v2", func(t *testing.T) {
+		s, _ := setupServer(t, &proposer.Settings{
+			Version: 2,
+			DefaultConfig: &proposer.Option{
+				GasLimit: validator.Uint64(42424242),
+			},
+		})
+		req := httptest.NewRequest(http.MethodGet, "/eth/v1/validator/{pubkey}/gas_limit", nil)
+		req.SetPathValue("pubkey", hexutil.Encode(pubkey1))
+		w := httptest.NewRecorder()
+		w.Body = &bytes.Buffer{}
+
+		s.GetGasLimit(w, req)
+		assert.Equal(t, http.StatusOK, w.Code)
+		resp := &GetGasLimitResponse{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
+		assert.Equal(t, "42424242", resp.Data.GasLimit)
+	})
+
+	t.Run("DeleteGasLimit unsets the per-validator GasLimit on v2", func(t *testing.T) {
+		params.BeaconConfig().DefaultBuilderGasLimit = uint64(0xbbdd)
+		s, written := setupServer(t, &proposer.Settings{
+			Version: 2,
+			ProposeConfig: map[[fieldparams.BLSPubkeyLength]byte]*proposer.Option{
+				bytesutil.ToBytes48(pubkey1): {GasLimit: validator.Uint64(99887766)},
+			},
+		})
+		req := httptest.NewRequest(http.MethodDelete, "/eth/v1/validator/{pubkey}/gas_limit", nil)
+		req.SetPathValue("pubkey", hexutil.Encode(pubkey1))
+		w := httptest.NewRecorder()
+		w.Body = &bytes.Buffer{}
+
+		s.DeleteGasLimit(w, req)
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		// Unset rather than pinned to today's chain default, so the key follows
+		// future default gas limit increases; reads resolve the chain default.
+		ps := written()
+		require.NotNil(t, ps)
+		assert.Equal(t, validator.Uint64(0), ps.ProposeConfig[bytesutil.ToBytes48(pubkey1)].GasLimit)
+		assert.Equal(t, validator.Uint64(0xbbdd), ps.GasLimit(bytesutil.ToBytes48(pubkey1)))
+	})
+
+	t.Run("DeleteGasLimit returns 204 on v2 when no per-validator entry exists", func(t *testing.T) {
+		s, written := setupServer(t, nil)
+		req := httptest.NewRequest(http.MethodDelete, "/eth/v1/validator/{pubkey}/gas_limit", nil)
+		req.SetPathValue("pubkey", hexutil.Encode(pubkey1))
+		w := httptest.NewRecorder()
+		w.Body = &bytes.Buffer{}
+
+		s.DeleteGasLimit(w, req)
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		assert.Equal(t, true, written() == nil)
+	})
+}
+
 func TestServer_ListRemoteKeys(t *testing.T) {
 	ctx := t.Context()
-	app := cli.App{}
-	set := flag.NewFlagSet("test", 0)
-	newDir := filepath.Join(t.TempDir(), "new")
-	set.String(flags.WalletDirFlag.Name, newDir, "")
-	w := wallet.NewWalletForWeb3Signer(cli.NewContext(&app, set, nil))
 	root := make([]byte, fieldparams.RootLength)
 	root[0] = 1
+	flagKey := "0x93247f2209abcacf57b75a51dafae777f9dd38bc7053d1af526f220a7489a6d3a2753e5f3e8b1cfe39b56f43611df74a"
+	fileKey := "0x800057e262bfe42413c2cfce948ff77f11efeea19721f590c8b5b2f32fecb0e164cafba987c80465878408d05b97c9be"
+	keyFilePath := filepath.Join(t.TempDir(), "keyfile.txt")
+	require.NoError(t, file.WriteFile(keyFilePath, []byte(fileKey+"\n")))
 	config := &remoteweb3signer.SetupConfig{
 		BaseEndpoint:          "http://example.com",
 		GenesisValidatorsRoot: root,
-		ProvidedPublicKeys:    []string{"0x93247f2209abcacf57b75a51dafae777f9dd38bc7053d1af526f220a7489a6d3a2753e5f3e8b1cfe39b56f43611df74a"},
+		ProvidedPublicKeys:    []string{flagKey},
+		KeyFilePath:           keyFilePath,
 	}
-	km, err := w.InitializeKeymanager(ctx, iface.InitKeymanagerConfig{ListenForChanges: false, Web3SignerConfig: config})
+	km, err := remoteweb3signer.NewKeymanager(ctx, config)
 	require.NoError(t, err)
-	vs, err := client.NewValidatorService(ctx, &client.Config{
-		Conn:   mocks.MockNodeConnection(),
-		Wallet: w,
-		Validator: &testutil.FakeValidator{
-			Km: km,
-		},
-		Web3SignerConfig: config,
-	})
-	require.NoError(t, err)
+	vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
+	vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
 	s := &Server{
 		walletInitialized: true,
-		wallet:            w,
 		validatorService:  vs,
 	}
-	expectedKeys, err := km.FetchValidatingPublicKeys(ctx)
-	require.NoError(t, err)
-
 	t.Run("returns proper data with existing pub keystores", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/eth/v1/remotekeys", nil)
 		w := httptest.NewRecorder()
@@ -1382,8 +1505,12 @@ func TestServer_ListRemoteKeys(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 		resp := &ListRemoteKeysResponse{}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
-		for i := 0; i < len(resp.Data); i++ {
-			require.DeepEqual(t, hexutil.Encode(expectedKeys[i][:]), resp.Data[i].Pubkey)
+		wantReadonly := map[string]bool{flagKey: true, fileKey: false}
+		require.Equal(t, len(wantReadonly), len(resp.Data))
+		for _, key := range resp.Data {
+			readonly, ok := wantReadonly[key.Pubkey]
+			require.Equal(t, true, ok)
+			require.Equal(t, readonly, key.Readonly)
 		}
 	})
 	t.Run("calling list keystores while using a remote wallet returns empty", func(t *testing.T) {
@@ -1400,32 +1527,22 @@ func TestServer_ListRemoteKeys(t *testing.T) {
 
 func TestServer_ImportRemoteKeys(t *testing.T) {
 	ctx := t.Context()
-	app := cli.App{}
-	set := flag.NewFlagSet("test", 0)
-	newDir := filepath.Join(t.TempDir(), "new")
-	set.String(flags.WalletDirFlag.Name, newDir, "")
-	w := wallet.NewWalletForWeb3Signer(cli.NewContext(&app, set, nil))
 	root := make([]byte, fieldparams.RootLength)
 	root[0] = 1
+	keyFilePath := filepath.Join(t.TempDir(), "keyfile.txt")
+	require.NoError(t, file.WriteFile(keyFilePath, nil))
 	config := &remoteweb3signer.SetupConfig{
 		BaseEndpoint:          "http://example.com",
 		GenesisValidatorsRoot: root,
-		ProvidedPublicKeys:    nil,
+		KeyFilePath:           keyFilePath,
 	}
-	km, err := w.InitializeKeymanager(ctx, iface.InitKeymanagerConfig{ListenForChanges: false, Web3SignerConfig: config})
+	km, err := remoteweb3signer.NewKeymanager(ctx, config)
 	require.NoError(t, err)
-	vs, err := client.NewValidatorService(ctx, &client.Config{
-		Conn:   mocks.MockNodeConnection(),
-		Wallet: w,
-		Validator: &testutil.FakeValidator{
-			Km: km,
-		},
-		Web3SignerConfig: config,
-	})
-	require.NoError(t, err)
+	vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
+	vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
 	s := &Server{
 		walletInitialized: true,
-		wallet:            w,
 		validatorService:  vs,
 	}
 	pubkey := "0x93247f2209abcacf57b75a51dafae777f9dd38bc7053d1af526f220a7489a6d3a2753e5f3e8b1cfe39b56f43611df74a"
@@ -1458,37 +1575,54 @@ func TestServer_ImportRemoteKeys(t *testing.T) {
 			require.Equal(t, fmt.Sprintf("%v", expectedStatuses[i].Status), strings.ToLower(string(resp.Data[i].Status)))
 		}
 	})
+
+	t.Run("no key file", func(t *testing.T) {
+		config := &remoteweb3signer.SetupConfig{
+			BaseEndpoint:          "http://example.com",
+			GenesisValidatorsRoot: root,
+		}
+		km, err := remoteweb3signer.NewKeymanager(ctx, config)
+		require.NoError(t, err)
+		vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+		vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
+		vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
+		s := &Server{walletInitialized: true, validatorService: vs}
+
+		b, err := json.Marshal(&ImportRemoteKeysRequest{RemoteKeys: []*RemoteKey{{Pubkey: pubkey}}})
+		require.NoError(t, err)
+		req := httptest.NewRequest("POST", "/eth/v1/remotekeys", bytes.NewReader(b))
+		w := httptest.NewRecorder()
+		w.Body = &bytes.Buffer{}
+		s.ImportRemoteKeys(w, req)
+
+		// Per-key statuses in a 200, never an HTTP error.
+		require.Equal(t, http.StatusOK, w.Code)
+		resp := &RemoteKeysResponse{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
+		require.Equal(t, 1, len(resp.Data))
+		require.Equal(t, keymanager.StatusError, resp.Data[0].Status)
+	})
 }
 
 func TestServer_DeleteRemoteKeys(t *testing.T) {
 	ctx := t.Context()
-	app := cli.App{}
-	set := flag.NewFlagSet("test", 0)
-	newDir := filepath.Join(t.TempDir(), "new")
-	set.String(flags.WalletDirFlag.Name, newDir, "")
-	w := wallet.NewWalletForWeb3Signer(cli.NewContext(&app, set, nil))
 	root := make([]byte, fieldparams.RootLength)
 	root[0] = 1
 	pkey := "0x93247f2209abcacf57b75a51dafae777f9dd38bc7053d1af526f220a7489a6d3a2753e5f3e8b1cfe39b56f43611df74a"
+	keyFilePath := filepath.Join(t.TempDir(), "keyfile.txt")
+	require.NoError(t, file.WriteFile(keyFilePath, []byte(pkey+"\n")))
 	config := &remoteweb3signer.SetupConfig{
 		BaseEndpoint:          "http://example.com",
 		GenesisValidatorsRoot: root,
-		ProvidedPublicKeys:    []string{pkey},
+		KeyFilePath:           keyFilePath,
 	}
-	km, err := w.InitializeKeymanager(ctx, iface.InitKeymanagerConfig{ListenForChanges: false, Web3SignerConfig: config})
+	km, err := remoteweb3signer.NewKeymanager(ctx, config)
 	require.NoError(t, err)
-	vs, err := client.NewValidatorService(ctx, &client.Config{
-		Conn:   mocks.MockNodeConnection(),
-		Wallet: w,
-		Validator: &testutil.FakeValidator{
-			Km: km,
-		},
-		Web3SignerConfig: config,
-	})
-	require.NoError(t, err)
+	vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
+	vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
 	s := &Server{
 		walletInitialized: true,
-		wallet:            w,
 		validatorService:  vs,
 	}
 
@@ -1520,10 +1654,43 @@ func TestServer_DeleteRemoteKeys(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 0, len(expectedKeys))
 	})
+
+	t.Run("unknown and derived keys", func(t *testing.T) {
+		unknownKey := "0xa2b5aaad9c6efefe7bb9b1243a043404f3362937cfb6b31833929833173f476630ea2cfeb0d9ddf15f97ca8685948820"
+		// pkey comes from the flag, not the key file, so it is not deletable.
+		keyFilePath := filepath.Join(t.TempDir(), "keyfile.txt")
+		require.NoError(t, file.WriteFile(keyFilePath, nil))
+		config := &remoteweb3signer.SetupConfig{
+			BaseEndpoint:          "http://example.com",
+			GenesisValidatorsRoot: root,
+			KeyFilePath:           keyFilePath,
+			ProvidedPublicKeys:    []string{pkey},
+		}
+		km, err := remoteweb3signer.NewKeymanager(ctx, config)
+		require.NoError(t, err)
+		vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+		vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
+		vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
+		s := &Server{walletInitialized: true, validatorService: vs}
+
+		b, err := json.Marshal(&DeleteRemoteKeysRequest{Pubkeys: []string{pkey, unknownKey}})
+		require.NoError(t, err)
+		req := httptest.NewRequest("DELETE", "/eth/v1/remotekeys", bytes.NewReader(b))
+		w := httptest.NewRecorder()
+		w.Body = &bytes.Buffer{}
+		s.DeleteRemoteKeys(w, req)
+
+		// Nothing matched, but the spec still wants a 200 with statuses in request order.
+		require.Equal(t, http.StatusOK, w.Code)
+		resp := &RemoteKeysResponse{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
+		require.Equal(t, 2, len(resp.Data))
+		require.Equal(t, keymanager.StatusError, resp.Data[0].Status)
+		require.Equal(t, keymanager.StatusNotFound, resp.Data[1].Status)
+	})
 }
 
 func TestServer_ListFeeRecipientByPubkey(t *testing.T) {
-	ctx := t.Context()
 	pubkey := "0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493"
 	byteval, err := hexutil.Decode(pubkey)
 	require.NoError(t, err)
@@ -1533,10 +1700,9 @@ func TestServer_ListFeeRecipientByPubkey(t *testing.T) {
 	}
 
 	tests := []struct {
-		name   string
-		args   *proposer.Settings
-		want   *want
-		cached *eth.FeeRecipientByPubKeyResponse
+		name string
+		args *proposer.Settings
+		want *want
 	}{
 		{
 			name: "ProposerSettings.ProposeConfig.FeeRecipientConfig defined for pubkey (and ProposerSettings.DefaultConfig.FeeRecipientConfig defined)",
@@ -1575,16 +1741,9 @@ func TestServer_ListFeeRecipientByPubkey(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := &testutil.FakeValidator{}
-			err := m.SetProposerSettings(ctx, tt.args)
-			require.NoError(t, err)
-
-			vs, err := client.NewValidatorService(ctx, &client.Config{
-				Conn:      mocks.MockNodeConnection(),
-				Validator: m,
-			})
-			require.NoError(t, err)
-
+			vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+			vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+			vs.EXPECT().ProposerSettings().Return(tt.args).AnyTimes()
 			s := &Server{
 				validatorService: vs,
 			}
@@ -1602,13 +1761,9 @@ func TestServer_ListFeeRecipientByPubkey(t *testing.T) {
 }
 
 func TestServer_ListFeeRecipientByPubKey_NoFeeRecipientSet(t *testing.T) {
-	ctx := t.Context()
-
-	vs, err := client.NewValidatorService(ctx, &client.Config{
-		Conn:      mocks.MockNodeConnection(),
-		Validator: &testutil.FakeValidator{},
-	})
-	require.NoError(t, err)
+	vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+	vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+	vs.EXPECT().ProposerSettings().Return(nil)
 
 	s := &Server{
 		validatorService: vs,
@@ -1652,7 +1807,6 @@ func TestServer_FeeRecipientByPubkey(t *testing.T) {
 	defer ctrl.Finish()
 
 	beaconClient := validatormock.NewMockValidatorClient(ctrl)
-	ctx := t.Context()
 	pubkey := "0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493"
 	byteval, err := hexutil.Decode(pubkey)
 	require.NoError(t, err)
@@ -1661,17 +1815,12 @@ func TestServer_FeeRecipientByPubkey(t *testing.T) {
 		valEthAddress     string
 		defaultEthaddress string
 	}
-	type beaconResp struct {
-		resp  *eth.FeeRecipientByPubKeyResponse
-		error error
-	}
 	tests := []struct {
 		name             string
 		args             string
 		proposerSettings *proposer.Settings
 		want             *want
 		wantErr          bool
-		beaconReturn     *beaconResp
 	}{
 		{
 			name:             "ProposerSetting is nil",
@@ -1681,10 +1830,6 @@ func TestServer_FeeRecipientByPubkey(t *testing.T) {
 				valEthAddress: "0x046Fb65722E7b2455012BFEBf6177F1D2e9738D9",
 			},
 			wantErr: false,
-			beaconReturn: &beaconResp{
-				resp:  nil,
-				error: nil,
-			},
 		},
 		{
 			name: "ProposerSetting.ProposeConfig is nil",
@@ -1696,10 +1841,6 @@ func TestServer_FeeRecipientByPubkey(t *testing.T) {
 				valEthAddress: "0x046Fb65722E7b2455012BFEBf6177F1D2e9738D9",
 			},
 			wantErr: false,
-			beaconReturn: &beaconResp{
-				resp:  nil,
-				error: nil,
-			},
 		},
 		{
 			name: "ProposerSetting.ProposeConfig is nil AND ProposerSetting.Defaultconfig is defined",
@@ -1712,10 +1853,6 @@ func TestServer_FeeRecipientByPubkey(t *testing.T) {
 				valEthAddress: "0x046Fb65722E7b2455012BFEBf6177F1D2e9738D9",
 			},
 			wantErr: false,
-			beaconReturn: &beaconResp{
-				resp:  nil,
-				error: nil,
-			},
 		},
 		{
 			name: "ProposerSetting.ProposeConfig is defined for pubkey",
@@ -1729,10 +1866,6 @@ func TestServer_FeeRecipientByPubkey(t *testing.T) {
 				valEthAddress: "0x046Fb65722E7b2455012BFEBf6177F1D2e9738D9",
 			},
 			wantErr: false,
-			beaconReturn: &beaconResp{
-				resp:  nil,
-				error: nil,
-			},
 		},
 		{
 			name: "ProposerSetting.ProposeConfig not defined for pubkey",
@@ -1744,10 +1877,6 @@ func TestServer_FeeRecipientByPubkey(t *testing.T) {
 				valEthAddress: "0x046Fb65722E7b2455012BFEBf6177F1D2e9738D9",
 			},
 			wantErr: false,
-			beaconReturn: &beaconResp{
-				resp:  nil,
-				error: nil,
-			},
 		},
 		{
 			name: "ProposerSetting.ProposeConfig is nil for pubkey",
@@ -1761,10 +1890,6 @@ func TestServer_FeeRecipientByPubkey(t *testing.T) {
 				valEthAddress: "0x046Fb65722E7b2455012BFEBf6177F1D2e9738D9",
 			},
 			wantErr: false,
-			beaconReturn: &beaconResp{
-				resp:  nil,
-				error: nil,
-			},
 		},
 		{
 			name: "ProposerSetting.ProposeConfig is nil for pubkey AND DefaultConfig is not nil",
@@ -1779,27 +1904,31 @@ func TestServer_FeeRecipientByPubkey(t *testing.T) {
 				valEthAddress: "0x046Fb65722E7b2455012BFEBf6177F1D2e9738D9",
 			},
 			wantErr: false,
-			beaconReturn: &beaconResp{
-				resp:  nil,
-				error: nil,
-			},
 		},
 	}
 	for _, isSlashingProtectionMinimal := range [...]bool{false, true} {
 		for _, tt := range tests {
 			t.Run(fmt.Sprintf("%s/isSlashingProtectionMinimal:%v", tt.name, isSlashingProtectionMinimal), func(t *testing.T) {
-				m := &testutil.FakeValidator{}
-				err := m.SetProposerSettings(ctx, tt.proposerSettings)
-				require.NoError(t, err)
 				validatorDB := dbtest.SetupDB(t, t.TempDir(), [][fieldparams.BLSPubkeyLength]byte{}, isSlashingProtectionMinimal)
 
 				// save a default here
-				vs, err := client.NewValidatorService(ctx, &client.Config{
-					Conn:      mocks.MockNodeConnection(),
-					Validator: m,
-					DB:        validatorDB,
-				})
-				require.NoError(t, err)
+				vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+				vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+				vs.EXPECT().ProposerSettings().DoAndReturn(func() *proposer.Settings {
+					return tt.proposerSettings.Clone()
+				}).AnyTimes()
+				var written *proposer.Settings
+				vs.EXPECT().UpdateProposerSettings(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, mutate func(*proposer.Settings) (*proposer.Settings, error)) error {
+					next, err := mutate(tt.proposerSettings.Clone())
+					if err != nil {
+						return err
+					}
+					if next != nil {
+						written = next
+					}
+					return nil
+				}).AnyTimes()
+				_ = written
 				s := &Server{
 					validatorService:          vs,
 					beaconNodeValidatorClient: beaconClient,
@@ -1820,7 +1949,7 @@ func TestServer_FeeRecipientByPubkey(t *testing.T) {
 				s.SetFeeRecipientByPubkey(w, req)
 				assert.Equal(t, http.StatusAccepted, w.Code)
 
-				assert.Equal(t, tt.want.valEthAddress, s.validatorService.ProposerSettings().ProposeConfig[bytesutil.ToBytes48(byteval)].FeeRecipientConfig.FeeRecipient.Hex())
+				assert.Equal(t, tt.want.valEthAddress, written.ProposeConfig[bytesutil.ToBytes48(byteval)].FeeRecipientConfig.FeeRecipient.Hex())
 			})
 		}
 	}
@@ -1837,6 +1966,28 @@ func TestServer_SetFeeRecipientByPubkey_InvalidPubKey(t *testing.T) {
 	s.SetFeeRecipientByPubkey(w, req)
 	assert.NotEqual(t, http.StatusAccepted, w.Code)
 	require.StringContains(t, "Invalid pubkey", w.Body.String())
+}
+
+func TestServer_SetFeeRecipientByPubkey_ZeroFeeRecipient(t *testing.T) {
+	pubkey := "0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493"
+
+	s := &Server{
+		validatorService: &client.ValidatorService{},
+	}
+	request := &SetFeeRecipientByPubkeyRequest{
+		Ethaddress: "0x0000000000000000000000000000000000000000",
+	}
+
+	var buf bytes.Buffer
+	err := json.NewEncoder(&buf).Encode(request)
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/eth/v1/validator/{pubkey}/feerecipient", &buf)
+	req.SetPathValue("pubkey", pubkey)
+	w := httptest.NewRecorder()
+	w.Body = &bytes.Buffer{}
+	s.SetFeeRecipientByPubkey(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	require.StringContains(t, "Cannot set the zero fee recipient address", w.Body.String())
 }
 
 func TestServer_SetFeeRecipientByPubkey_InvalidFeeRecipient(t *testing.T) {
@@ -1863,7 +2014,6 @@ func TestServer_SetFeeRecipientByPubkey_InvalidFeeRecipient(t *testing.T) {
 }
 
 func TestServer_DeleteFeeRecipientByPubkey(t *testing.T) {
-	ctx := t.Context()
 	pubkey := "0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493"
 	byteval, err := hexutil.Decode(pubkey)
 	require.NoError(t, err)
@@ -1901,16 +2051,24 @@ func TestServer_DeleteFeeRecipientByPubkey(t *testing.T) {
 	for _, isSlashingProtectionMinimal := range [...]bool{false, true} {
 		for _, tt := range tests {
 			t.Run(fmt.Sprintf("%s/isSlashingProtectionMinimal:%v", tt.name, isSlashingProtectionMinimal), func(t *testing.T) {
-				m := &testutil.FakeValidator{}
-				err := m.SetProposerSettings(ctx, tt.proposerSettings)
-				require.NoError(t, err)
 				validatorDB := dbtest.SetupDB(t, t.TempDir(), [][fieldparams.BLSPubkeyLength]byte{}, isSlashingProtectionMinimal)
-				vs, err := client.NewValidatorService(ctx, &client.Config{
-					Conn:      mocks.MockNodeConnection(),
-					Validator: m,
-					DB:        validatorDB,
-				})
-				require.NoError(t, err)
+				vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+				vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+				vs.EXPECT().ProposerSettings().DoAndReturn(func() *proposer.Settings {
+					return tt.proposerSettings.Clone()
+				}).AnyTimes()
+				var written *proposer.Settings
+				vs.EXPECT().UpdateProposerSettings(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, mutate func(*proposer.Settings) (*proposer.Settings, error)) error {
+					next, err := mutate(tt.proposerSettings.Clone())
+					if err != nil {
+						return err
+					}
+					if next != nil {
+						written = next
+					}
+					return nil
+				}).AnyTimes()
+				_ = written
 				s := &Server{
 					validatorService: vs,
 					db:               validatorDB,
@@ -1921,7 +2079,7 @@ func TestServer_DeleteFeeRecipientByPubkey(t *testing.T) {
 				w.Body = &bytes.Buffer{}
 				s.DeleteFeeRecipientByPubkey(w, req)
 				assert.Equal(t, http.StatusNoContent, w.Code)
-				assert.Equal(t, true, s.validatorService.ProposerSettings().ProposeConfig[bytesutil.ToBytes48(byteval)].FeeRecipientConfig == nil)
+				assert.Equal(t, true, written.ProposeConfig[bytesutil.ToBytes48(byteval)].FeeRecipientConfig == nil)
 			})
 		}
 	}
@@ -1955,46 +2113,79 @@ func TestServer_DeleteFeeRecipientByPubkey_InvalidPubKey(t *testing.T) {
 
 func TestServer_Graffiti(t *testing.T) {
 	graffiti := "graffiti"
-	m := &testutil.FakeValidator{}
-	vs, err := client.NewValidatorService(t.Context(), &client.Config{
-		Conn:      mocks.MockNodeConnection(),
-		Validator: m,
-	})
+	pubkey := "0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493"
+	pubkeyBytes, err := hexutil.Decode(pubkey)
 	require.NoError(t, err)
+	key := bytesutil.ToBytes48(pubkeyBytes)
+
+	vs := validatormock.NewMockValidatorService(gomock.NewController(t))
+	vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
+	vs.EXPECT().SetGraffiti(gomock.Any(), key, []byte(graffiti)).Return(nil)
+	vs.EXPECT().Graffiti(gomock.Any(), key).Return([]byte(graffiti), nil)
+	vs.EXPECT().DeleteGraffiti(gomock.Any(), key).Return(nil)
 	s := &Server{
 		validatorService: vs,
 	}
 
-	var request struct {
-		Graffiti string `json:"graffiti"`
-	}
-	request.Graffiti = graffiti
-	pubkey := "0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591493"
-	var buf bytes.Buffer
-	err = json.NewEncoder(&buf).Encode(request)
-	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/eth/v1/validator/{pubkey}/graffiti"), &buf)
-	req.SetPathValue("pubkey", pubkey)
-	w := httptest.NewRecorder()
-	w.Body = &bytes.Buffer{}
-	s.SetGraffiti(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
+	t.Run("set", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, json.NewEncoder(&buf).Encode(struct {
+			Graffiti string `json:"graffiti"`
+		}{Graffiti: graffiti}))
+		req := httptest.NewRequest(http.MethodPost, "/eth/v1/validator/{pubkey}/graffiti", &buf)
+		req.SetPathValue("pubkey", pubkey)
+		w := httptest.NewRecorder()
+		s.SetGraffiti(w, req)
+		require.Equal(t, http.StatusAccepted, w.Code)
+	})
 
-	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/eth/v1/validator/{pubkey}/graffiti"), nil)
-	req.SetPathValue("pubkey", pubkey)
-	w = httptest.NewRecorder()
-	w.Body = &bytes.Buffer{}
-	s.GetGraffiti(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
-	resp := &GetGraffitiResponse{}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
-	assert.Equal(t, resp.Data.Graffiti, request.Graffiti)
-	assert.Equal(t, resp.Data.Pubkey, pubkey)
+	t.Run("set 32 bytes", func(t *testing.T) {
+		maxGraffiti := strings.Repeat("a", 30) + "é"
+		vs.EXPECT().SetGraffiti(gomock.Any(), key, []byte(maxGraffiti)).Return(nil)
+		var buf bytes.Buffer
+		require.NoError(t, json.NewEncoder(&buf).Encode(struct {
+			Graffiti string `json:"graffiti"`
+		}{Graffiti: maxGraffiti}))
+		req := httptest.NewRequest(http.MethodPost, "/eth/v1/validator/{pubkey}/graffiti", &buf)
+		req.SetPathValue("pubkey", pubkey)
+		w := httptest.NewRecorder()
+		s.SetGraffiti(w, req)
+		require.Equal(t, http.StatusAccepted, w.Code)
+	})
 
-	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/eth/v1/validator/{pubkey}/graffiti"), nil)
-	req.SetPathValue("pubkey", pubkey)
-	w = httptest.NewRecorder()
-	w.Body = &bytes.Buffer{}
-	s.DeleteGraffiti(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
+	t.Run("set 33 bytes returns 400", func(t *testing.T) {
+		// 32 characters but 33 bytes: the limit counts UTF-8 bytes.
+		tooLong := strings.Repeat("a", 31) + "é"
+		var buf bytes.Buffer
+		require.NoError(t, json.NewEncoder(&buf).Encode(struct {
+			Graffiti string `json:"graffiti"`
+		}{Graffiti: tooLong}))
+		req := httptest.NewRequest(http.MethodPost, "/eth/v1/validator/{pubkey}/graffiti", &buf)
+		req.SetPathValue("pubkey", pubkey)
+		w := httptest.NewRecorder()
+		s.SetGraffiti(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.StringContains(t, "32 bytes", w.Body.String())
+	})
+
+	t.Run("get", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/eth/v1/validator/{pubkey}/graffiti", nil)
+		req.SetPathValue("pubkey", pubkey)
+		w := httptest.NewRecorder()
+		s.GetGraffiti(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+		resp := &GetGraffitiResponse{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
+		require.Equal(t, graffiti, resp.Data.Graffiti)
+		require.Equal(t, pubkey, resp.Data.Pubkey)
+	})
+
+	t.Run("delete returns 204", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodDelete, "/eth/v1/validator/{pubkey}/graffiti", nil)
+		req.SetPathValue("pubkey", pubkey)
+		w := httptest.NewRecorder()
+		s.DeleteGraffiti(w, req)
+		require.Equal(t, http.StatusNoContent, w.Code)
+		require.Equal(t, 0, w.Body.Len())
+	})
 }

@@ -21,10 +21,10 @@ func TestBuilderQuorumThreshold(t *testing.T) {
 		{EffectiveBalance: cfg.MaxEffectiveBalance, ActivationEpoch: 0, ExitEpoch: 1},
 		{EffectiveBalance: cfg.MaxEffectiveBalance, ActivationEpoch: 0, ExitEpoch: 1},
 	}
-	st, err := state_native.InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{Validators: validators})
+	st, err := state_native.NewUnsafe(&ethpb.BeaconStateGloas{Validators: validators})
 	require.NoError(t, err)
 
-	got, err := builderQuorumThreshold(st)
+	got, err := builderQuorumThreshold(t.Context(), st)
 	require.NoError(t, err)
 
 	total := uint64(len(validators)) * cfg.MaxEffectiveBalance
@@ -55,7 +55,7 @@ func TestProcessBuilderPendingPayments(t *testing.T) {
 		{EffectiveBalance: cfg.MaxEffectiveBalance, ActivationEpoch: 0, ExitEpoch: 1},
 		{EffectiveBalance: cfg.MaxEffectiveBalance, ActivationEpoch: 0, ExitEpoch: 1},
 	}
-	pbSt, err := state_native.InitializeFromProtoPhase0(&ethpb.BeaconState{Validators: validators})
+	beaconState, err := state_native.New(&ethpb.BeaconState{Validators: validators})
 	require.NoError(t, err)
 
 	total := uint64(len(validators)) * cfg.MaxEffectiveBalance
@@ -65,9 +65,9 @@ func TestProcessBuilderPendingPayments(t *testing.T) {
 
 	t.Run("append qualifying withdrawals", func(t *testing.T) {
 		payments := buildPayments(primitives.Gwei(quorum+1), primitives.Gwei(quorum+2))
-		st := &testProcessState{BeaconState: pbSt, payments: payments}
+		st := &testProcessState{BeaconState: beaconState, payments: payments}
 
-		require.NoError(t, ProcessBuilderPendingPayments(st))
+		require.NoError(t, ProcessBuilderPendingPayments(t.Context(), st))
 		require.Equal(t, 2, len(st.withdrawals))
 		require.Equal(t, payments[0].Withdrawal, st.withdrawals[0])
 		require.Equal(t, payments[1].Withdrawal, st.withdrawals[1])
@@ -82,9 +82,9 @@ func TestProcessBuilderPendingPayments(t *testing.T) {
 
 	t.Run("no withdrawals when below quorum", func(t *testing.T) {
 		payments := buildPayments(primitives.Gwei(quorum - 1))
-		st := &testProcessState{BeaconState: pbSt, payments: payments}
+		st := &testProcessState{BeaconState: beaconState, payments: payments}
 
-		require.NoError(t, ProcessBuilderPendingPayments(st))
+		require.NoError(t, ProcessBuilderPendingPayments(t.Context(), st))
 		require.Equal(t, 0, len(st.withdrawals))
 	})
 }

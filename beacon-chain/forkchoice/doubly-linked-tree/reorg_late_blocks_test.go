@@ -26,7 +26,7 @@ func TestForkChoice_ShouldOverrideFCU(t *testing.T) {
 	for i := range attesters {
 		attesters[i] = uint64(i + 64)
 	}
-	f.ProcessAttestation(ctx, attesters, blk.Root(), 0, true)
+	f.ProcessAttestation(ctx, attesters, blk.Root(), 1, true)
 
 	orphanLateBlockFirstThreshold := time.Duration(params.BeaconConfig().SecondsPerSlot/params.BeaconConfig().IntervalsPerSlot) * time.Second
 	driftGenesisTime(f, 2, orphanLateBlockFirstThreshold+time.Second)
@@ -49,14 +49,6 @@ func TestForkChoice_ShouldOverrideFCU(t *testing.T) {
 		driftGenesisTime(f, 3, 0)
 		require.Equal(t, false, f.ShouldOverrideFCU())
 		driftGenesisTime(f, 2, orphanLateBlockFirstThreshold+time.Second)
-	})
-	t.Run("head is from epoch boundary", func(t *testing.T) {
-		saved := f.store.headNode.slot
-		driftGenesisTime(f, params.BeaconConfig().SlotsPerEpoch-1, 0)
-		f.store.headNode.slot = params.BeaconConfig().SlotsPerEpoch - 1
-		require.Equal(t, false, f.ShouldOverrideFCU())
-		driftGenesisTime(f, 2, orphanLateBlockFirstThreshold+time.Second)
-		f.store.headNode.slot = saved
 	})
 	t.Run("head is early", func(t *testing.T) {
 		fn := f.store.fullNodeByRoot[f.store.headNode.root]
@@ -124,7 +116,7 @@ func TestForkChoice_GetProposerHead(t *testing.T) {
 	for i := range attesters {
 		attesters[i] = uint64(i + 64)
 	}
-	f.ProcessAttestation(ctx, attesters, blk.Root(), 0, true)
+	f.ProcessAttestation(ctx, attesters, blk.Root(), 1, true)
 
 	driftGenesisTime(f, 3, 1*time.Second)
 	childRoot := [32]byte{'b'}
@@ -150,14 +142,6 @@ func TestForkChoice_GetProposerHead(t *testing.T) {
 		driftGenesisTime(f, 4, 0)
 		require.Equal(t, childRoot, f.GetProposerHead())
 		driftGenesisTime(f, 3, 1*time.Second)
-	})
-	t.Run("head is from epoch boundary", func(t *testing.T) {
-		saved := f.store.headNode.slot
-		driftGenesisTime(f, params.BeaconConfig().SlotsPerEpoch, 0)
-		f.store.headNode.slot = params.BeaconConfig().SlotsPerEpoch - 1
-		require.Equal(t, childRoot, f.GetProposerHead())
-		driftGenesisTime(f, 3, 1*time.Second)
-		f.store.headNode.slot = saved
 	})
 	t.Run("head is early", func(t *testing.T) {
 		fn := f.store.fullNodeByRoot[f.store.headNode.root]
@@ -197,4 +181,134 @@ func TestForkChoice_GetProposerHead(t *testing.T) {
 		f.store.headNode.weight = f.store.committeeWeight
 		require.Equal(t, childRoot, f.GetProposerHead())
 	})
+}
+
+// Regression test: a weak, late head whose next slot lands on an epoch boundary
+// must still be reorgeable. Reorgs used to be skipped on epoch boundaries.
+func TestForkChoice_ShouldOverrideFCU_EpochBoundary(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.FuluForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+	f := setup(0, 0)
+	numValidators := uint64(640)
+	f.justifiedBalances = make([]uint64, numValidators)
+	for i := range f.justifiedBalances {
+		f.justifiedBalances[i] = uint64(10)
+		f.store.committeeWeight += uint64(10)
+	}
+	f.store.committeeWeight /= uint64(params.BeaconConfig().SlotsPerEpoch)
+	ctx := t.Context()
+
+	parentSlot := params.BeaconConfig().SlotsPerEpoch - 2 // 30
+	headSlot := params.BeaconConfig().SlotsPerEpoch - 1   // 31; headSlot+1 == 32 is an epoch boundary
+	driftGenesisTime(f, parentSlot, 0)
+	st, parent, err := prepareForkchoiceState(ctx, parentSlot, [32]byte{'a'}, [32]byte{}, [32]byte{'A'}, 0, 0)
+	require.NoError(t, err)
+	require.NoError(t, f.InsertNode(ctx, st, parent))
+	attesters := make([]uint64, numValidators-64)
+	for i := range attesters {
+		attesters[i] = uint64(i + 64)
+	}
+	f.ProcessAttestation(ctx, attesters, parent.Root(), parentSlot, true)
+
+	orphanLateBlockFirstThreshold := time.Duration(params.BeaconConfig().SecondsPerSlot/params.BeaconConfig().IntervalsPerSlot) * time.Second
+	driftGenesisTime(f, headSlot, orphanLateBlockFirstThreshold+time.Second)
+	st, head, err := prepareForkchoiceState(ctx, headSlot, [32]byte{'b'}, [32]byte{'a'}, [32]byte{'B'}, 0, 0)
+	require.NoError(t, err)
+	require.NoError(t, f.InsertNode(ctx, st, head))
+	headRoot, err := f.Head(ctx)
+	require.NoError(t, err)
+	require.Equal(t, head.Root(), headRoot)
+
+	require.Equal(t, true, f.ShouldOverrideFCU())
+}
+
+// Regression test: GetProposerHead must orphan a weak, late head even when the
+// proposing slot is an epoch boundary.
+func TestForkChoice_GetProposerHead_EpochBoundary(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.FuluForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+	f := setup(0, 0)
+	numValidators := uint64(640)
+	f.justifiedBalances = make([]uint64, numValidators)
+	for i := range f.justifiedBalances {
+		f.justifiedBalances[i] = uint64(10)
+		f.store.committeeWeight += uint64(10)
+	}
+	f.store.committeeWeight /= uint64(params.BeaconConfig().SlotsPerEpoch)
+	ctx := t.Context()
+
+	parentSlot := params.BeaconConfig().SlotsPerEpoch - 2 // 30
+	headSlot := params.BeaconConfig().SlotsPerEpoch - 1   // 31; headSlot+1 == 32 is an epoch boundary
+	parentRoot := [32]byte{'a'}
+	driftGenesisTime(f, parentSlot, 0)
+	st, parent, err := prepareForkchoiceState(ctx, parentSlot, parentRoot, [32]byte{}, [32]byte{'A'}, 0, 0)
+	require.NoError(t, err)
+	require.NoError(t, f.InsertNode(ctx, st, parent))
+	attesters := make([]uint64, numValidators-64)
+	for i := range attesters {
+		attesters[i] = uint64(i + 64)
+	}
+	f.ProcessAttestation(ctx, attesters, parent.Root(), parentSlot, true)
+
+	driftGenesisTime(f, headSlot+1, 1*time.Second)
+	childRoot := [32]byte{'b'}
+	st, head, err := prepareForkchoiceState(ctx, headSlot, childRoot, parentRoot, [32]byte{'B'}, 0, 0)
+	require.NoError(t, err)
+	require.NoError(t, f.InsertNode(ctx, st, head))
+	headRoot, err := f.Head(ctx)
+	require.NoError(t, err)
+	require.Equal(t, head.Root(), headRoot)
+
+	orphanLateBlockFirstThreshold := params.BeaconConfig().SlotComponentDuration(params.BeaconConfig().AttestationDueBPS)
+	fn := f.store.fullNodeByRoot[f.store.headNode.root]
+	fn.timestamp = fn.timestamp.Add(-1 * (params.BeaconConfig().SlotDuration() - orphanLateBlockFirstThreshold))
+
+	require.Equal(t, parentRoot, f.GetProposerHead())
+}
+
+func TestForkChoice_GetProposerHead_ReorgCutoffScalesWithSlotDuration(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.SecondsPerSlot = 6
+	cfg.SlotDurationMilliseconds = 6000
+	params.OverrideBeaconConfig(cfg)
+	f := setup(0, 0)
+	numValidators := uint64(640)
+	f.justifiedBalances = make([]uint64, numValidators)
+	for i := range f.justifiedBalances {
+		f.justifiedBalances[i] = uint64(10)
+		f.store.committeeWeight += uint64(10)
+	}
+	f.store.committeeWeight /= uint64(params.BeaconConfig().SlotsPerEpoch)
+	ctx := t.Context()
+
+	parentRoot := [32]byte{'a'}
+	driftGenesisTime(f, 1, 0)
+	st, blk, err := prepareForkchoiceState(ctx, 1, parentRoot, [32]byte{}, [32]byte{'A'}, 0, 0)
+	require.NoError(t, err)
+	require.NoError(t, f.InsertNode(ctx, st, blk))
+	attesters := make([]uint64, numValidators-64)
+	for i := range attesters {
+		attesters[i] = uint64(i + 64)
+	}
+	f.ProcessAttestation(ctx, attesters, blk.Root(), 1, true)
+
+	driftGenesisTime(f, 3, 500*time.Millisecond)
+	childRoot := [32]byte{'b'}
+	st, blk, err = prepareForkchoiceState(ctx, 2, childRoot, parentRoot, [32]byte{'B'}, 0, 0)
+	require.NoError(t, err)
+	require.NoError(t, f.InsertNode(ctx, st, blk))
+	headRoot, err := f.Head(ctx)
+	require.NoError(t, err)
+	require.Equal(t, childRoot, headRoot)
+
+	f.store.genesisTime = time.Now().Add(-3*params.BeaconConfig().SlotDuration() - 500*time.Millisecond)
+	require.Equal(t, parentRoot, f.GetProposerHead())
+
+	f.store.genesisTime = time.Now().Add(-3*params.BeaconConfig().SlotDuration() - 1500*time.Millisecond)
+	require.Equal(t, childRoot, f.GetProposerHead())
 }

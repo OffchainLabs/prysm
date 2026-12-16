@@ -2,6 +2,7 @@ package state_native
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -22,7 +23,7 @@ func TestLatestBlockHash(t *testing.T) {
 	})
 
 	t.Run("returns zero hash when unset", func(t *testing.T) {
-		st, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{})
+		st, err := New(&ethpb.BeaconStateGloas{})
 		require.NoError(t, err)
 
 		got, err := st.LatestBlockHash()
@@ -35,7 +36,7 @@ func TestLatestBlockHash(t *testing.T) {
 		var want [32]byte
 		copy(want[:], hashBytes)
 
-		st, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		st, err := New(&ethpb.BeaconStateGloas{
 			LatestBlockHash: hashBytes,
 		})
 		require.NoError(t, err)
@@ -64,7 +65,7 @@ func TestIsAttestationSameSlot(t *testing.T) {
 			blockRoots[slot%cfg.SlotsPerHistoricalRoot] = root
 		}
 
-		stIface, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		stIface, err := New(&ethpb.BeaconStateGloas{
 			Slot:       stateSlot,
 			BlockRoots: blockRoots,
 		})
@@ -149,7 +150,7 @@ func TestBuilderPubkey(t *testing.T) {
 
 	t.Run("returns pubkey copy", func(t *testing.T) {
 		pubkey := bytes.Repeat([]byte{0xAA}, 48)
-		stIface, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		stIface, err := New(&ethpb.BeaconStateGloas{
 			Builders: []*ethpb.Builder{
 				{
 					Pubkey:            pubkey,
@@ -173,7 +174,7 @@ func TestBuilderPubkey(t *testing.T) {
 	})
 
 	t.Run("out of range returns error", func(t *testing.T) {
-		stIface, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		stIface, err := New(&ethpb.BeaconStateGloas{
 			Builders: []*ethpb.Builder{},
 		})
 		require.NoError(t, err)
@@ -186,7 +187,7 @@ func TestBuilderPubkey(t *testing.T) {
 
 func TestBuilderHelpers(t *testing.T) {
 	t.Run("is active builder", func(t *testing.T) {
-		st, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		st, err := New(&ethpb.BeaconStateGloas{
 			Builders: []*ethpb.Builder{
 				{
 					Balance:           10,
@@ -203,7 +204,7 @@ func TestBuilderHelpers(t *testing.T) {
 		require.Equal(t, true, active)
 
 		// Not active when withdrawable epoch is set.
-		stProto := &ethpb.BeaconStateGloas{
+		container := &ethpb.BeaconStateGloas{
 			Builders: []*ethpb.Builder{
 				{
 					Balance:           10,
@@ -213,7 +214,7 @@ func TestBuilderHelpers(t *testing.T) {
 			},
 			FinalizedCheckpoint: &ethpb.Checkpoint{Epoch: 2},
 		}
-		stInactive, err := InitializeFromProtoGloas(stProto)
+		stInactive, err := New(container)
 		require.NoError(t, err)
 
 		active, err = stInactive.IsActiveBuilder(0)
@@ -222,7 +223,7 @@ func TestBuilderHelpers(t *testing.T) {
 	})
 
 	t.Run("can builder cover bid", func(t *testing.T) {
-		stIface, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		stIface, err := New(&ethpb.BeaconStateGloas{
 			Builders: []*ethpb.Builder{
 				{
 					Balance:           primitives.Gwei(params.BeaconConfig().MinDepositAmount + 50),
@@ -251,8 +252,59 @@ func TestBuilderHelpers(t *testing.T) {
 	})
 }
 
+func TestBuilderBidLimit(t *testing.T) {
+	gwei := params.BeaconConfig().GweiPerEth
+	newState := func(t *testing.T, balance, withdrawal, payment uint64) *BeaconState {
+		st, err := New(&ethpb.BeaconStateGloas{
+			Builders: []*ethpb.Builder{{Balance: primitives.Gwei(balance)}, {Balance: primitives.Gwei(balance)}},
+			BuilderPendingWithdrawals: []*ethpb.BuilderPendingWithdrawal{
+				{Amount: primitives.Gwei(withdrawal), BuilderIndex: 0},
+				{Amount: primitives.Gwei(gwei), BuilderIndex: 1},
+			},
+			BuilderPendingPayments: []*ethpb.BuilderPendingPayment{
+				{Withdrawal: &ethpb.BuilderPendingWithdrawal{Amount: primitives.Gwei(payment), BuilderIndex: 0}},
+				{Withdrawal: &ethpb.BuilderPendingWithdrawal{Amount: primitives.Gwei(gwei), BuilderIndex: 1}},
+			},
+		})
+		require.NoError(t, err)
+		return st.(*BeaconState)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		balance    uint64
+		withdrawal uint64
+		payment    uint64
+		want       uint64
+	}{
+		{name: "below one ETH", balance: gwei - 1, want: 0},
+		{name: "exactly one ETH", balance: gwei, want: 1},
+		{name: "rounds down", balance: 3*gwei - 1, want: 2},
+		{name: "excludes pending withdrawal", balance: 5 * gwei, withdrawal: 2 * gwei, want: 3},
+		{name: "excludes pending payment", balance: 5 * gwei, payment: gwei + 1, want: 3},
+		{name: "excludes both", balance: 5 * gwei, withdrawal: gwei, payment: gwei, want: 3},
+		{name: "pending above balance", balance: gwei, withdrawal: gwei, payment: 1, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := newState(t, tc.balance, tc.withdrawal, tc.payment).BuilderBidLimit(0)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+
+	t.Run("index out of range", func(t *testing.T) {
+		_, err := newState(t, gwei, 0, 0).BuilderBidLimit(2)
+		require.ErrorContains(t, "out of range", err)
+	})
+
+	t.Run("unsupported version", func(t *testing.T) {
+		_, err := (&BeaconState{version: version.Fulu}).BuilderBidLimit(0)
+		require.ErrorContains(t, "is not supported", err)
+	})
+}
+
 func TestBuilderPendingPayments_UnsupportedVersion(t *testing.T) {
-	stIface, err := InitializeFromProtoElectra(&ethpb.BeaconStateElectra{})
+	stIface, err := New(&ethpb.BeaconStateElectra{})
 	require.NoError(t, err)
 	st := stIface.(*BeaconState)
 
@@ -271,7 +323,7 @@ func TestWithdrawalsMatchPayloadExpected(t *testing.T) {
 		withdrawals := []*enginev1.Withdrawal{
 			{Index: 0, ValidatorIndex: 1, Address: bytes.Repeat([]byte{0x01}, 20), Amount: 10},
 		}
-		st, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		st, err := New(&ethpb.BeaconStateGloas{
 			PayloadExpectedWithdrawals: withdrawals,
 		})
 		require.NoError(t, err)
@@ -289,7 +341,7 @@ func TestWithdrawalsMatchPayloadExpected(t *testing.T) {
 			{Index: 0, ValidatorIndex: 1, Address: bytes.Repeat([]byte{0x01}, 20), Amount: 11},
 		}
 
-		st, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		st, err := New(&ethpb.BeaconStateGloas{
 			PayloadExpectedWithdrawals: expected,
 		})
 		require.NoError(t, err)
@@ -302,7 +354,7 @@ func TestWithdrawalsMatchPayloadExpected(t *testing.T) {
 
 func TestBuilder(t *testing.T) {
 	t.Run("nil builders returns error", func(t *testing.T) {
-		st, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		st, err := New(&ethpb.BeaconStateGloas{
 			Builders: nil,
 		})
 		require.NoError(t, err)
@@ -312,7 +364,7 @@ func TestBuilder(t *testing.T) {
 	})
 
 	t.Run("out of bounds returns error", func(t *testing.T) {
-		st, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		st, err := New(&ethpb.BeaconStateGloas{
 			Builders: []*ethpb.Builder{{}},
 		})
 		require.NoError(t, err)
@@ -323,7 +375,7 @@ func TestBuilder(t *testing.T) {
 
 	t.Run("returns copy", func(t *testing.T) {
 		pubkey := bytes.Repeat([]byte{0xAA}, fieldparams.BLSPubkeyLength)
-		st, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		st, err := New(&ethpb.BeaconStateGloas{
 			Builders: []*ethpb.Builder{
 				{
 					Pubkey:            pubkey,
@@ -351,7 +403,7 @@ func TestBuilder(t *testing.T) {
 
 func TestBuilderIndexByPubkey(t *testing.T) {
 	t.Run("not found returns false", func(t *testing.T) {
-		st, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		st, err := New(&ethpb.BeaconStateGloas{
 			Builders: []*ethpb.Builder{
 				{Pubkey: bytes.Repeat([]byte{0x11}, fieldparams.BLSPubkeyLength)},
 			},
@@ -369,7 +421,7 @@ func TestBuilderIndexByPubkey(t *testing.T) {
 		wantIdx := primitives.BuilderIndex(1)
 		wantPkBytes := bytes.Repeat([]byte{0xAB}, fieldparams.BLSPubkeyLength)
 
-		st, err := InitializeFromProtoGloas(&ethpb.BeaconStateGloas{
+		st, err := New(&ethpb.BeaconStateGloas{
 			Builders: []*ethpb.Builder{
 				nil,
 				{Pubkey: wantPkBytes},
@@ -383,6 +435,115 @@ func TestBuilderIndexByPubkey(t *testing.T) {
 		require.Equal(t, true, ok)
 		require.Equal(t, wantIdx, idx)
 	})
+
+	t.Run("AddBuilderFromDeposit populates map", func(t *testing.T) {
+		st, err := New(&ethpb.BeaconStateGloas{})
+		require.NoError(t, err)
+
+		var pk [fieldparams.BLSPubkeyLength]byte
+		copy(pk[:], bytes.Repeat([]byte{0xCD}, fieldparams.BLSPubkeyLength))
+		var wc [32]byte
+		require.NoError(t, st.AddBuilderFromDeposit(pk, wc, 1))
+
+		idx, ok := st.BuilderIndexByPubkey(pk)
+		require.Equal(t, true, ok)
+		require.Equal(t, primitives.BuilderIndex(0), idx)
+	})
+
+	t.Run("reused slot evicts old pubkey", func(t *testing.T) {
+		oldPk := bytes.Repeat([]byte{0x11}, fieldparams.BLSPubkeyLength)
+		st, err := New(&ethpb.BeaconStateGloas{
+			Builders: []*ethpb.Builder{
+				{
+					Pubkey:            oldPk,
+					WithdrawableEpoch: 0,
+					Balance:           0,
+				},
+			},
+		})
+		require.NoError(t, err)
+
+		var oldPkArr [fieldparams.BLSPubkeyLength]byte
+		copy(oldPkArr[:], oldPk)
+		_, ok := st.BuilderIndexByPubkey(oldPkArr)
+		require.Equal(t, true, ok)
+
+		var newPk [fieldparams.BLSPubkeyLength]byte
+		copy(newPk[:], bytes.Repeat([]byte{0x22}, fieldparams.BLSPubkeyLength))
+		var wc [32]byte
+		require.NoError(t, st.AddBuilderFromDeposit(newPk, wc, 1))
+
+		_, ok = st.BuilderIndexByPubkey(oldPkArr)
+		require.Equal(t, false, ok)
+		idx, ok := st.BuilderIndexByPubkey(newPk)
+		require.Equal(t, true, ok)
+		require.Equal(t, primitives.BuilderIndex(0), idx)
+	})
+
+	t.Run("SetBuilders rebuilds map", func(t *testing.T) {
+		st, err := New(&ethpb.BeaconStateGloas{
+			Builders: []*ethpb.Builder{
+				{Pubkey: bytes.Repeat([]byte{0x11}, fieldparams.BLSPubkeyLength)},
+			},
+		})
+		require.NoError(t, err)
+
+		var oldPk [fieldparams.BLSPubkeyLength]byte
+		copy(oldPk[:], bytes.Repeat([]byte{0x11}, fieldparams.BLSPubkeyLength))
+		newPkBytes := bytes.Repeat([]byte{0x33}, fieldparams.BLSPubkeyLength)
+		require.NoError(t, st.SetBuilders([]*ethpb.Builder{{Pubkey: newPkBytes}}))
+
+		_, ok := st.BuilderIndexByPubkey(oldPk)
+		require.Equal(t, false, ok)
+		var newPk [fieldparams.BLSPubkeyLength]byte
+		copy(newPk[:], newPkBytes)
+		idx, ok := st.BuilderIndexByPubkey(newPk)
+		require.Equal(t, true, ok)
+		require.Equal(t, primitives.BuilderIndex(0), idx)
+	})
+
+	t.Run("UpdateBuilderAtIndex swaps pubkey mapping", func(t *testing.T) {
+		oldPk := bytes.Repeat([]byte{0x11}, fieldparams.BLSPubkeyLength)
+		st, err := New(&ethpb.BeaconStateGloas{
+			Builders: []*ethpb.Builder{
+				{Pubkey: oldPk},
+			},
+		})
+		require.NoError(t, err)
+
+		newPkBytes := bytes.Repeat([]byte{0x44}, fieldparams.BLSPubkeyLength)
+		require.NoError(t, st.UpdateBuilderAtIndex(0, &ethpb.Builder{Pubkey: newPkBytes}))
+
+		var oldPkArr [fieldparams.BLSPubkeyLength]byte
+		copy(oldPkArr[:], oldPk)
+		_, ok := st.BuilderIndexByPubkey(oldPkArr)
+		require.Equal(t, false, ok)
+		var newPk [fieldparams.BLSPubkeyLength]byte
+		copy(newPk[:], newPkBytes)
+		idx, ok := st.BuilderIndexByPubkey(newPk)
+		require.Equal(t, true, ok)
+		require.Equal(t, primitives.BuilderIndex(0), idx)
+	})
+
+	t.Run("Copy yields independent maps", func(t *testing.T) {
+		st, err := New(&ethpb.BeaconStateGloas{
+			Builders: []*ethpb.Builder{
+				{Pubkey: bytes.Repeat([]byte{0x55}, fieldparams.BLSPubkeyLength)},
+			},
+		})
+		require.NoError(t, err)
+
+		copied := st.Copy()
+		var newPk [fieldparams.BLSPubkeyLength]byte
+		copy(newPk[:], bytes.Repeat([]byte{0x66}, fieldparams.BLSPubkeyLength))
+		var wc [32]byte
+		require.NoError(t, copied.AddBuilderFromDeposit(newPk, wc, 1))
+
+		_, ok := st.BuilderIndexByPubkey(newPk)
+		require.Equal(t, false, ok)
+		_, ok = copied.BuilderIndexByPubkey(newPk)
+		require.Equal(t, true, ok)
+	})
 }
 
 func TestBuilderPendingPayment(t *testing.T) {
@@ -392,7 +553,7 @@ func TestBuilderPendingPayment(t *testing.T) {
 		target := uint64(slotsPerEpoch + 1)
 		payments[target] = &ethpb.BuilderPendingPayment{Weight: 10}
 
-		st, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+		st, err := NewUnsafe(&ethpb.BeaconStateGloas{
 			BuilderPendingPayments: payments,
 		})
 		require.NoError(t, err)
@@ -409,7 +570,7 @@ func TestBuilderPendingPayment(t *testing.T) {
 	})
 
 	t.Run("unsupported version", func(t *testing.T) {
-		stIface, err := InitializeFromProtoElectra(&ethpb.BeaconStateElectra{})
+		stIface, err := New(&ethpb.BeaconStateElectra{})
 		require.NoError(t, err)
 		st := stIface.(*BeaconState)
 
@@ -418,7 +579,7 @@ func TestBuilderPendingPayment(t *testing.T) {
 	})
 
 	t.Run("out of range", func(t *testing.T) {
-		stIface, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+		stIface, err := NewUnsafe(&ethpb.BeaconStateGloas{
 			BuilderPendingPayments: []*ethpb.BuilderPendingPayment{},
 		})
 		require.NoError(t, err)
@@ -430,7 +591,7 @@ func TestBuilderPendingPayment(t *testing.T) {
 
 func TestExecutionPayloadAvailability(t *testing.T) {
 	t.Run("unsupported version", func(t *testing.T) {
-		stIface, err := InitializeFromProtoElectra(&ethpb.BeaconStateElectra{})
+		stIface, err := New(&ethpb.BeaconStateElectra{})
 		require.NoError(t, err)
 		st := stIface.(*BeaconState)
 
@@ -446,7 +607,7 @@ func TestExecutionPayloadAvailability(t *testing.T) {
 		slot := primitives.Slot(9) // byteIndex=1, bitIndex=1
 		availability[1] = 0b00000010
 
-		stIface, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+		stIface, err := NewUnsafe(&ethpb.BeaconStateGloas{
 			ExecutionPayloadAvailability: availability,
 		})
 		require.NoError(t, err)
@@ -461,16 +622,16 @@ func TestExecutionPayloadAvailability(t *testing.T) {
 	})
 }
 
-func TestIsParentBlockFull(t *testing.T) {
+func TestLatestBlockHashMatchesBidBlockHash(t *testing.T) {
 	t.Run("returns error before gloas", func(t *testing.T) {
 		st := &BeaconState{version: version.Fulu}
-		_, err := st.IsParentBlockFull()
+		_, err := st.LatestBlockHashMatchesBidBlockHash()
 		require.ErrorContains(t, "is not supported", err)
 	})
 
 	t.Run("returns false when bid is nil", func(t *testing.T) {
 		st := &BeaconState{version: version.Gloas}
-		got, err := st.IsParentBlockFull()
+		got, err := st.LatestBlockHashMatchesBidBlockHash()
 		require.NoError(t, err)
 		require.Equal(t, false, got)
 	})
@@ -485,7 +646,7 @@ func TestIsParentBlockFull(t *testing.T) {
 			latestBlockHash: hash,
 		}
 
-		got, err := st.IsParentBlockFull()
+		got, err := st.LatestBlockHashMatchesBidBlockHash()
 		require.NoError(t, err)
 		require.Equal(t, true, got)
 	})
@@ -501,7 +662,7 @@ func TestIsParentBlockFull(t *testing.T) {
 			latestBlockHash: other,
 		}
 
-		got, err := st.IsParentBlockFull()
+		got, err := st.LatestBlockHashMatchesBidBlockHash()
 		require.NoError(t, err)
 		require.Equal(t, false, got)
 	})
@@ -684,6 +845,33 @@ func TestAppendBuildersSweepWithdrawals(t *testing.T) {
 		require.Equal(t, expectedNext, nextBuilderIndex)
 	})
 
+	t.Run("subtracts prior withdrawals for the builder", func(t *testing.T) {
+		epoch := primitives.Epoch(3)
+		st := &BeaconState{
+			slot: slots.UnsafeEpochStart(epoch),
+			builders: []*ethpb.Builder{
+				{ExecutionAddress: []byte{0x01}, Balance: 100, WithdrawableEpoch: epoch},
+				{ExecutionAddress: []byte{0x02}, Balance: 50, WithdrawableEpoch: epoch},
+			},
+		}
+		withdrawals := []*enginev1.Withdrawal{
+			{Index: 10, ValidatorIndex: primitives.BuilderIndex(0).ToValidatorIndex(), Address: []byte{0x01}, Amount: 30},
+			{Index: 11, ValidatorIndex: primitives.BuilderIndex(1).ToValidatorIndex(), Address: []byte{0x02}, Amount: 50},
+		}
+
+		nextIndex, nextBuilderIndex, err := st.appendBuildersSweepWithdrawals(12, &withdrawals)
+		require.NoError(t, err)
+		require.Equal(t, uint64(13), nextIndex)
+		require.Equal(t, primitives.BuilderIndex(0), nextBuilderIndex)
+		require.Equal(t, 3, len(withdrawals))
+		require.DeepEqual(t, &enginev1.Withdrawal{
+			Index:          12,
+			ValidatorIndex: primitives.BuilderIndex(0).ToValidatorIndex(),
+			Address:        []byte{0x01},
+			Amount:         70,
+		}, withdrawals[2])
+	})
+
 	t.Run("stops when payload limit reached", func(t *testing.T) {
 		cfg := params.BeaconConfig()
 		limit := cfg.MaxWithdrawalsPerPayload - 1
@@ -707,5 +895,434 @@ func TestAppendBuildersSweepWithdrawals(t *testing.T) {
 		require.Equal(t, uint64(20), nextIndex)
 		require.Equal(t, int(limit), len(withdrawals))
 		require.Equal(t, primitives.BuilderIndex(0), nextBuilderIndex)
+	})
+}
+
+func TestBuilderPendingWithdrawals(t *testing.T) {
+	t.Run("returns error before gloas", func(t *testing.T) {
+		stIface, err := New(&ethpb.BeaconStateElectra{})
+		require.NoError(t, err)
+		st := stIface.(*BeaconState)
+
+		_, err = st.BuilderPendingWithdrawals()
+		require.ErrorContains(t, "BuilderPendingWithdrawals", err)
+	})
+
+	t.Run("returns copy", func(t *testing.T) {
+		original := []*ethpb.BuilderPendingWithdrawal{
+			{Amount: 10, BuilderIndex: 1},
+		}
+		st, err := New(&ethpb.BeaconStateGloas{
+			BuilderPendingWithdrawals: original,
+		})
+		require.NoError(t, err)
+
+		got1, err := st.BuilderPendingWithdrawals()
+		require.NoError(t, err)
+		require.Equal(t, len(original), len(got1))
+		require.Equal(t, original[0].Amount, got1[0].Amount)
+		require.Equal(t, original[0].BuilderIndex, got1[0].BuilderIndex)
+
+		got1[0].Amount = 99
+		got2, err := st.BuilderPendingWithdrawals()
+		require.NoError(t, err)
+		require.Equal(t, len(original), len(got2))
+		require.Equal(t, original[0].Amount, got2[0].Amount)
+		require.Equal(t, original[0].BuilderIndex, got2[0].BuilderIndex)
+
+	})
+}
+
+func TestBuildersGetter(t *testing.T) {
+	t.Run("returns error before gloas", func(t *testing.T) {
+		stIface, err := New(&ethpb.BeaconStateElectra{})
+		require.NoError(t, err)
+		st := stIface.(*BeaconState)
+
+		_, err = st.Builders()
+		require.ErrorContains(t, "Builders", err)
+	})
+
+	t.Run("returns copy", func(t *testing.T) {
+		pubkey := bytes.Repeat([]byte{0xAB}, fieldparams.BLSPubkeyLength)
+		buildr := &ethpb.Builder{
+			Pubkey:            pubkey,
+			Balance:           42,
+			DepositEpoch:      3,
+			WithdrawableEpoch: 4,
+		}
+		st, err := New(&ethpb.BeaconStateGloas{
+			Builders: []*ethpb.Builder{buildr},
+		})
+		require.NoError(t, err)
+
+		got1, err := st.Builders()
+		require.NoError(t, err)
+		require.DeepEqual(t, buildr, got1[0])
+
+		got1[0].Pubkey[0] = 0xFF
+		got2, err := st.Builders()
+		require.NoError(t, err)
+		require.DeepEqual(t, buildr, got2[0])
+	})
+}
+
+func TestNextWithdrawalBuilderIndex(t *testing.T) {
+	t.Run("returns error before gloas", func(t *testing.T) {
+		stIface, err := New(&ethpb.BeaconStateElectra{})
+		require.NoError(t, err)
+		st := stIface.(*BeaconState)
+
+		_, err = st.NextWithdrawalBuilderIndex()
+		require.ErrorContains(t, "NextWithdrawalBuilderIndex", err)
+	})
+
+	t.Run("returns configured value", func(t *testing.T) {
+		st, err := New(&ethpb.BeaconStateGloas{
+			NextWithdrawalBuilderIndex: 2,
+		})
+		require.NoError(t, err)
+
+		got, err := st.NextWithdrawalBuilderIndex()
+		require.NoError(t, err)
+		require.Equal(t, primitives.BuilderIndex(2), got)
+	})
+}
+
+func TestPayloadExpectedWithdrawals(t *testing.T) {
+	t.Run("returns error before gloas", func(t *testing.T) {
+		stIface, err := New(&ethpb.BeaconStateElectra{})
+		require.NoError(t, err)
+		st := stIface.(*BeaconState)
+
+		_, err = st.PayloadExpectedWithdrawals()
+		require.ErrorContains(t, "PayloadExpectedWithdrawals", err)
+	})
+
+	t.Run("returns copy", func(t *testing.T) {
+		original := enginev1.Withdrawal{
+			Index:          1,
+			ValidatorIndex: 2,
+			Address:        bytes.Repeat([]byte{0x01}, 20),
+			Amount:         10,
+		}
+		st, err := New(&ethpb.BeaconStateGloas{
+			PayloadExpectedWithdrawals: []*enginev1.Withdrawal{&original},
+		})
+		require.NoError(t, err)
+
+		got1, err := st.PayloadExpectedWithdrawals()
+		require.NoError(t, err)
+		require.DeepEqual(t, &original, got1[0])
+
+		got1[0].Amount = 99
+		got2, err := st.PayloadExpectedWithdrawals()
+		require.NoError(t, err)
+		require.DeepEqual(t, &original, got2[0])
+	})
+}
+
+func TestWithdrawalsForPayload(t *testing.T) {
+	t.Run("returns error before gloas", func(t *testing.T) {
+		st := &BeaconState{version: version.Fulu}
+		_, err := st.WithdrawalsForPayload()
+		require.ErrorContains(t, "WithdrawalsForPayload", err)
+	})
+
+	t.Run("returns existing withdrawals when parent empty", func(t *testing.T) {
+		existing := []*enginev1.Withdrawal{
+			{Index: 5, ValidatorIndex: 10, Address: bytes.Repeat([]byte{0x26}, 20), Amount: 100},
+		}
+		// Parent is empty: bid block hash differs from latest block hash.
+		st, err := New(&ethpb.BeaconStateGloas{
+			LatestExecutionPayloadBid: &ethpb.ExecutionPayloadBid{
+				BlockHash: bytes.Repeat([]byte{0xAA}, 32),
+			},
+			LatestBlockHash:            bytes.Repeat([]byte{0xBB}, 32),
+			PayloadExpectedWithdrawals: existing,
+		})
+		require.NoError(t, err)
+
+		got, err := st.WithdrawalsForPayload()
+		require.NoError(t, err)
+		require.DeepEqual(t, existing, got)
+	})
+
+	t.Run("computes fresh withdrawals when parent full", func(t *testing.T) {
+		hash := bytes.Repeat([]byte{0xAB}, 32)
+		stale := []*enginev1.Withdrawal{
+			{Index: 1, ValidatorIndex: 2, Address: bytes.Repeat([]byte{0x01}, 20), Amount: 999},
+		}
+		// Parent is full: bid block hash == latest block hash.
+		// With no validators/pending withdrawals, fresh computation returns empty.
+		st, err := New(&ethpb.BeaconStateGloas{
+			LatestExecutionPayloadBid: &ethpb.ExecutionPayloadBid{
+				BlockHash: hash,
+			},
+			LatestBlockHash:            hash,
+			PayloadExpectedWithdrawals: stale,
+		})
+		require.NoError(t, err)
+
+		got, err := st.WithdrawalsForPayload()
+		require.NoError(t, err)
+		// Fresh computation with no validators yields empty, not the stale value.
+		require.Equal(t, 0, len(got))
+	})
+}
+
+func TestExecutionPayloadAvailabilityVector(t *testing.T) {
+	t.Run("returns error before gloas", func(t *testing.T) {
+		stIface, err := New(&ethpb.BeaconStateElectra{})
+		require.NoError(t, err)
+		st := stIface.(*BeaconState)
+
+		_, err = st.ExecutionPayloadAvailabilityVector()
+		require.ErrorContains(t, "ExecutionPayloadAvailabilityVector", err)
+	})
+
+	t.Run("returns copy", func(t *testing.T) {
+		availability := []byte{0xAA, 0xBB, 0xCC}
+		st, err := New(&ethpb.BeaconStateGloas{
+			ExecutionPayloadAvailability: availability,
+		})
+		require.NoError(t, err)
+
+		got1, err := st.ExecutionPayloadAvailabilityVector()
+		require.NoError(t, err)
+		require.DeepEqual(t, availability, got1)
+
+		got1[0] = 0xFF
+		got2, err := st.ExecutionPayloadAvailabilityVector()
+		require.NoError(t, err)
+		require.DeepEqual(t, availability, got2)
+	})
+}
+
+// testPTCWindow creates a PTC window of the expected size where each slot's
+// first validator index encodes the slot offset for easy identification.
+func testPTCWindow(t *testing.T) []*ethpb.PTCs {
+	t.Helper()
+	size := int(expectedPTCWindowSize())
+	window := make([]*ethpb.PTCs, size)
+	for i := range window {
+		indices := make([]primitives.ValidatorIndex, fieldparams.PTCSize)
+		indices[0] = primitives.ValidatorIndex(i) + 1 // non-zero marker
+		window[i] = &ethpb.PTCs{ValidatorIndices: indices}
+	}
+	return window
+}
+
+func TestPtcWindowOffset(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+
+	t.Run("current epoch slot", func(t *testing.T) {
+		// State at epoch 2, query slot in epoch 2 → offset = (2-2+1)*32 + slot%32 = 32 + slot%32
+		stateSlot := slotsPerEpoch * 2 // slot 64, epoch 2
+		querySlot := stateSlot + 3     // slot 67, epoch 2
+		offset, err := ptcWindowOffset(stateSlot, querySlot)
+		require.NoError(t, err)
+		expected := slotsPerEpoch + (querySlot % slotsPerEpoch) // offset in "current epoch" region
+		require.Equal(t, expected, offset)
+	})
+
+	t.Run("previous epoch slot", func(t *testing.T) {
+		stateSlot := slotsPerEpoch * 2 // epoch 2
+		querySlot := slotsPerEpoch + 5 // slot 37, epoch 1 (previous)
+		offset, err := ptcWindowOffset(stateSlot, querySlot)
+		require.NoError(t, err)
+		require.Equal(t, querySlot%slotsPerEpoch, offset) // previous epoch region
+	})
+
+	t.Run("lookahead epoch slot", func(t *testing.T) {
+		stateSlot := slotsPerEpoch * 2    // epoch 2
+		querySlot := slotsPerEpoch*3 + 10 // slot 106, epoch 3 (lookahead with MinSeedLookahead=1)
+		offset, err := ptcWindowOffset(stateSlot, querySlot)
+		require.NoError(t, err)
+		// epoch_diff = 3-2 = 1, offset = (1+1)*32 + 10 = 74
+		expected := slotsPerEpoch.Mul(uint64(slots.ToEpoch(querySlot)-slots.ToEpoch(stateSlot)+1)) + (querySlot % slotsPerEpoch)
+		require.Equal(t, expected, offset)
+	})
+
+	t.Run("error: epoch too far in past", func(t *testing.T) {
+		stateSlot := slotsPerEpoch * 3 // epoch 3
+		querySlot := slotsPerEpoch + 1 // slot 33, epoch 1 (two epochs back)
+		_, err := ptcWindowOffset(stateSlot, querySlot)
+		require.ErrorContains(t, "only supports previous epoch lookups", err)
+	})
+
+	t.Run("error: epoch too far in future", func(t *testing.T) {
+		stateSlot := slotsPerEpoch * 2   // epoch 2
+		querySlot := slotsPerEpoch*4 + 1 // epoch 4 (beyond MinSeedLookahead=1 from epoch 2)
+		_, err := ptcWindowOffset(stateSlot, querySlot)
+		require.ErrorContains(t, "out of range", err)
+	})
+}
+
+func TestPayloadCommitteeReadOnly(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+
+	t.Run("returns error before gloas", func(t *testing.T) {
+		st := &BeaconState{version: version.Fulu}
+		_, err := st.PayloadCommitteeReadOnly(0)
+		require.ErrorContains(t, "PayloadCommitteeReadOnly", err)
+	})
+
+	t.Run("returns committee from current epoch", func(t *testing.T) {
+		window := testPTCWindow(t)
+		st := &BeaconState{
+			version:   version.Gloas,
+			slot:      slotsPerEpoch * 2, // epoch 2
+			ptcWindow: window,
+		}
+		// Query slot 64 (first slot of epoch 2) → offset = 32
+		ptc, err := st.PayloadCommitteeReadOnly(slotsPerEpoch * 2)
+		require.NoError(t, err)
+		require.Equal(t, primitives.ValidatorIndex(slotsPerEpoch+1), ptc[0])
+	})
+
+	t.Run("returns committee from previous epoch", func(t *testing.T) {
+		window := testPTCWindow(t)
+		st := &BeaconState{
+			version:   version.Gloas,
+			slot:      slotsPerEpoch * 2, // epoch 2
+			ptcWindow: window,
+		}
+		// Query slot 35 (epoch 1, offset 3) → previous epoch region, offset = 3
+		ptc, err := st.PayloadCommitteeReadOnly(slotsPerEpoch + 3)
+		require.NoError(t, err)
+		require.Equal(t, primitives.ValidatorIndex(4), ptc[0]) // window[3] has marker 4
+	})
+
+	t.Run("rejects pre-gloas slot at the fork epoch", func(t *testing.T) {
+		st := &BeaconState{
+			version:   version.Gloas,
+			slot:      slotsPerEpoch * 2,
+			fork:      &ethpb.Fork{CurrentVersion: params.BeaconConfig().GloasForkVersion, Epoch: 2},
+			ptcWindow: testPTCWindow(t),
+		}
+		_, err := st.PayloadCommitteeReadOnly(slotsPerEpoch + 3)
+		require.ErrorContains(t, "precedes the gloas fork epoch", err)
+		_, err = st.PayloadCommitteeReadOnly(slotsPerEpoch * 2)
+		require.NoError(t, err)
+	})
+
+	t.Run("allows previous epoch once past the fork epoch", func(t *testing.T) {
+		st := &BeaconState{
+			version:   version.Gloas,
+			slot:      slotsPerEpoch * 2,
+			fork:      &ethpb.Fork{CurrentVersion: params.BeaconConfig().GloasForkVersion, Epoch: 1},
+			ptcWindow: testPTCWindow(t),
+		}
+		_, err := st.PayloadCommitteeReadOnly(slotsPerEpoch + 3)
+		require.NoError(t, err)
+	})
+
+	t.Run("error on nil ptc slot", func(t *testing.T) {
+		window := testPTCWindow(t)
+		window[slotsPerEpoch] = nil // nil out the first current-epoch slot
+		st := &BeaconState{
+			version:   version.Gloas,
+			slot:      slotsPerEpoch * 2,
+			ptcWindow: window,
+		}
+		_, err := st.PayloadCommitteeReadOnly(slotsPerEpoch * 2)
+		require.ErrorContains(t, "is nil", err)
+	})
+}
+
+func TestSetPTCWindow(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+
+	t.Run("returns error before gloas", func(t *testing.T) {
+		st := &BeaconState{version: version.Fulu}
+		err := st.SetPTCWindow(nil)
+		require.ErrorContains(t, "SetPTCWindow", err)
+	})
+
+	t.Run("rejects wrong size", func(t *testing.T) {
+		st, err := New(&ethpb.BeaconStateGloas{
+			PtcWindow: testPTCWindow(t),
+		})
+		require.NoError(t, err)
+		err = st.SetPTCWindow(make([]*ethpb.PTCs, 10))
+		require.ErrorContains(t, "invalid size", err)
+	})
+
+	t.Run("sets and copies window", func(t *testing.T) {
+		st, err := New(&ethpb.BeaconStateGloas{
+			PtcWindow: testPTCWindow(t),
+		})
+		require.NoError(t, err)
+
+		newWindow := testPTCWindow(t)
+		newWindow[0].ValidatorIndices[0] = 999
+		require.NoError(t, st.SetPTCWindow(newWindow))
+
+		got, err := st.PTCWindow()
+		require.NoError(t, err)
+		require.Equal(t, primitives.ValidatorIndex(999), got[0].ValidatorIndices[0])
+
+		// Verify it's a copy — mutating the input doesn't affect state.
+		newWindow[0].ValidatorIndices[0] = 0
+		got2, err := st.PTCWindow()
+		require.NoError(t, err)
+		require.Equal(t, primitives.ValidatorIndex(999), got2[0].ValidatorIndices[0])
+	})
+}
+
+func TestRotatePTCWindow(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+
+	t.Run("returns error before gloas", func(t *testing.T) {
+		st := &BeaconState{version: version.Fulu}
+		err := st.RotatePTCWindow(nil)
+		require.ErrorContains(t, "RotatePTCWindow", err)
+	})
+
+	t.Run("rejects wrong new epoch size", func(t *testing.T) {
+		st, err := New(&ethpb.BeaconStateGloas{
+			PtcWindow: testPTCWindow(t),
+		})
+		require.NoError(t, err)
+		err = st.RotatePTCWindow(make([]*ethpb.PTCs, 5))
+		require.ErrorContains(t, "invalid new epoch slots size", err)
+	})
+
+	t.Run("rotates window correctly", func(t *testing.T) {
+		origWindow := testPTCWindow(t)
+		st, err := New(&ethpb.BeaconStateGloas{
+			PtcWindow: origWindow,
+		})
+		require.NoError(t, err)
+
+		// Build new epoch slots with distinct markers.
+		newEpoch := make([]*ethpb.PTCs, slotsPerEpoch)
+		for i := range newEpoch {
+			indices := make([]primitives.ValidatorIndex, fieldparams.PTCSize)
+			indices[0] = primitives.ValidatorIndex(1000 + i)
+			newEpoch[i] = &ethpb.PTCs{ValidatorIndices: indices}
+		}
+		require.NoError(t, st.RotatePTCWindow(newEpoch))
+
+		got, err := st.PTCWindow()
+		require.NoError(t, err)
+
+		// First two epochs should be shifted from original epochs 1 and 2.
+		for i := range 2 * slotsPerEpoch {
+			expected := origWindow[slotsPerEpoch+i].ValidatorIndices[0]
+			require.Equal(t, expected, got[i].ValidatorIndices[0],
+				fmt.Sprintf("mismatch at shifted slot %d", i))
+		}
+
+		// Last epoch should be the new epoch slots.
+		lastStart := 2 * slotsPerEpoch
+		for i := range slotsPerEpoch {
+			require.Equal(t, primitives.ValidatorIndex(1000+i), got[lastStart+i].ValidatorIndices[0],
+				fmt.Sprintf("mismatch at new slot %d", i))
+		}
 	})
 }

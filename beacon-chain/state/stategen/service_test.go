@@ -29,8 +29,8 @@ func TestResume(t *testing.T) {
 
 	resumeState, err := service.Resume(ctx, beaconState)
 	require.NoError(t, err)
-	require.DeepSSZEqual(t, beaconState.ToProtoUnsafe(), resumeState.ToProtoUnsafe())
-	assert.Equal(t, params.BeaconConfig().SlotsPerEpoch, service.finalizedInfo.slot, "Did not get watned slot")
+	require.DeepSSZEqual(t, beaconState.ToContainerUnsafe(), resumeState.ToContainerUnsafe())
 	assert.Equal(t, service.finalizedInfo.root, root, "Did not get wanted root")
-	assert.NotNil(t, service.FinalizedState(), "Wanted a non nil finalized state")
+	assert.Equal(t, beaconState.Slot(), service.migratedSlot)
+	require.Equal(t, float64(beaconState.Slot()), readStateGenMetric(t, migrateToColdMigratedSlot).Gauge.GetValue())
 }

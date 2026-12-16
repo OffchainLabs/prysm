@@ -7,9 +7,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	prefixed "github.com/OffchainLabs/prysm/v7/runtime/logging/logrus-prefixed-formatter"
 	"github.com/pkg/errors"
@@ -107,7 +109,7 @@ func ConfigurePersistentLogging(logFileName string, format string, lvl logrus.Le
 	return nil
 }
 
-// ConfigureEphemeralLogFile adds a log file that keeps 24 hours of logs with >debug verbosity.
+// ConfigureEphemeralLogFile adds a debug-level log file rotated at 250 MB, with one backup kept (at most ~500 MB on disk).
 func ConfigureEphemeralLogFile(datadirPath string, app string) error {
 	logFilePath := filepath.Join(datadirPath, "logs", app+".log")
 	if err := file.MkdirAll(filepath.Dir(logFilePath)); err != nil {
@@ -122,7 +124,8 @@ func ConfigureEphemeralLogFile(datadirPath string, app string) error {
 	// the colors are ANSI codes and seen as gibberish in the log files.
 	formatter.DisableColors = true
 
-	// configure the lumberjack log writer to rotate logs every ~24 hours
+	// Configure the lumberjack log writer. Lumberjack rotates by size only: MaxAge prunes
+	// backups older than one day, and only when a rotation or a startup happens.
 	debugWriter := &lumberjack.Logger{
 		Filename:   logFilePath,
 		MaxSize:    250, // MB, to avoid unbounded growth
@@ -162,4 +165,11 @@ func MaskCredentialsLogging(currUrl string) string {
 		MaskedUrl = strings.Replace(MaskedUrl, u.RawFragment, "***", 1)
 	}
 	return MaskedUrl
+}
+
+func BuilderIndexLabel(idx primitives.BuilderIndex) string {
+	if idx == params.BeaconConfig().BuilderIndexSelfBuild {
+		return "self-build"
+	}
+	return strconv.FormatUint(uint64(idx), 10)
 }

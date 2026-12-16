@@ -3,8 +3,8 @@ package kv
 import (
 	"context"
 	"fmt"
+	"math"
 	"testing"
-	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/filters"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -18,8 +18,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/pkg/errors"
 	bolt "go.etcd.io/bbolt"
 	"google.golang.org/protobuf/proto"
 )
@@ -617,6 +615,66 @@ func TestStore_HistoricalDataBeforeSlot(t *testing.T) {
 
 }
 
+func TestStore_DeleteHistoricalDataBeforeSlot_ClearsOriginCheckpointPointerWhenOriginBlockPruned(t *testing.T) {
+	db := setupDB(t)
+	ctx := t.Context()
+
+	require.NoError(t, db.SaveGenesisBlockRoot(ctx, genesisBlockRoot))
+	blks := makeBlocks(t, 0, 8, genesisBlockRoot)
+	require.NoError(t, db.SaveBlocks(ctx, blks))
+
+	originBlk := blks[2]
+	originRoot, err := originBlk.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, db.SaveOriginCheckpointBlockRoot(ctx, originRoot))
+
+	gotRoot, err := db.OriginCheckpointBlockRoot(ctx)
+	require.NoError(t, err)
+	require.Equal(t, originRoot, gotRoot)
+	gotBlock, err := db.Block(ctx, originRoot)
+	require.NoError(t, err)
+	require.NotNil(t, gotBlock)
+
+	slotsDeleted, err := db.DeleteHistoricalDataBeforeSlot(ctx, originBlk.Block().Slot()+1, 8)
+	require.NoError(t, err)
+	require.NotEqual(t, 0, slotsDeleted)
+
+	_, err = db.OriginCheckpointBlockRoot(ctx)
+	require.ErrorIs(t, err, ErrNotFoundOriginBlockRoot)
+	gotBlock, err = db.Block(ctx, originRoot)
+	require.NoError(t, err)
+	require.Equal(t, nil, gotBlock)
+}
+
+func TestStore_DeleteHistoricalDataBeforeSlot_ClearsAlreadyDanglingOriginCheckpointPointer(t *testing.T) {
+	db := setupDB(t)
+	ctx := t.Context()
+
+	require.NoError(t, db.SaveGenesisBlockRoot(ctx, genesisBlockRoot))
+	blks := makeBlocks(t, 0, 2, genesisBlockRoot)
+	require.NoError(t, db.SaveBlocks(ctx, blks))
+
+	originBlk := blks[0]
+	originRoot, err := originBlk.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, db.SaveOriginCheckpointBlockRoot(ctx, originRoot))
+	require.NoError(t, db.DeleteBlock(ctx, originRoot))
+
+	gotRoot, err := db.OriginCheckpointBlockRoot(ctx)
+	require.NoError(t, err)
+	require.Equal(t, originRoot, gotRoot)
+	gotBlock, err := db.Block(ctx, originRoot)
+	require.NoError(t, err)
+	require.Equal(t, nil, gotBlock)
+
+	slotsDeleted, err := db.DeleteHistoricalDataBeforeSlot(ctx, primitives.Slot(0), 8)
+	require.NoError(t, err)
+	require.Equal(t, 0, slotsDeleted)
+
+	_, err = db.OriginCheckpointBlockRoot(ctx)
+	require.ErrorIs(t, err, ErrNotFoundOriginBlockRoot)
+}
+
 func TestStore_GenesisBlock(t *testing.T) {
 	db := setupDB(t)
 	ctx := t.Context()
@@ -905,6 +963,20 @@ func TestCleanupMissingForkedBlockIndices(t *testing.T) {
 			}))
 		})
 	}
+}
+
+func TestCleanupMissingBlockIndices_NothingMissing(t *testing.T) {
+	ctx := t.Context()
+	db := setupDB(t)
+	chain := testBlockChain(t, blockTests[0].newBlock, testSlotSlice(1, 10), nil)
+	require.NoError(t, db.SaveBlocks(ctx, chain))
+
+	writes := db.db.Stats().TxStats.Write
+	_, roots, err := db.Blocks(ctx, filters.NewFilter().SetStartSlot(1).SetEndSlot(10))
+	require.NoError(t, err)
+	require.Equal(t, len(chain), len(roots))
+	// A range read with no missing blocks must not commit a write transaction.
+	require.Equal(t, writes, db.db.Stats().TxStats.Write)
 }
 
 func TestStore_Blocks_VerifyBlockRoots(t *testing.T) {
@@ -1280,104 +1352,6 @@ func TestStore_BlocksBySlot_BlockRootsBySlot(t *testing.T) {
 	}
 }
 
-func TestStore_FeeRecipientByValidatorID(t *testing.T) {
-	db := setupDB(t)
-	ctx := t.Context()
-	ids := []primitives.ValidatorIndex{0, 0, 0}
-	feeRecipients := []common.Address{{}, {}, {}, {}}
-	require.ErrorContains(t, "validatorIDs and feeRecipients must be the same length", db.SaveFeeRecipientsByValidatorIDs(ctx, ids, feeRecipients))
-
-	ids = []primitives.ValidatorIndex{0, 1, 2}
-	feeRecipients = []common.Address{{'a'}, {'b'}, {'c'}}
-	require.NoError(t, db.SaveFeeRecipientsByValidatorIDs(ctx, ids, feeRecipients))
-	f, err := db.FeeRecipientByValidatorID(ctx, 0)
-	require.NoError(t, err)
-	require.Equal(t, common.Address{'a'}, f)
-	f, err = db.FeeRecipientByValidatorID(ctx, 1)
-	require.NoError(t, err)
-	require.Equal(t, common.Address{'b'}, f)
-	f, err = db.FeeRecipientByValidatorID(ctx, 2)
-	require.NoError(t, err)
-	require.Equal(t, common.Address{'c'}, f)
-	_, err = db.FeeRecipientByValidatorID(ctx, 3)
-	want := errors.Wrap(ErrNotFoundFeeRecipient, "validator id 3")
-	require.Equal(t, want.Error(), err.Error())
-
-	regs := []*ethpb.ValidatorRegistrationV1{
-		{
-			FeeRecipient: bytesutil.PadTo([]byte("a"), 20),
-			GasLimit:     1,
-			Timestamp:    2,
-			Pubkey:       bytesutil.PadTo([]byte("b"), 48),
-		}}
-	require.NoError(t, db.SaveRegistrationsByValidatorIDs(ctx, []primitives.ValidatorIndex{3}, regs))
-	f, err = db.FeeRecipientByValidatorID(ctx, 3)
-	require.NoError(t, err)
-	require.Equal(t, common.Address{'a'}, f)
-
-	_, err = db.FeeRecipientByValidatorID(ctx, 4)
-	want = errors.Wrap(ErrNotFoundFeeRecipient, "validator id 4")
-	require.Equal(t, want.Error(), err.Error())
-}
-
-func TestStore_RegistrationsByValidatorID(t *testing.T) {
-	db := setupDB(t)
-	ctx := t.Context()
-	ids := []primitives.ValidatorIndex{0, 0, 0}
-	regs := []*ethpb.ValidatorRegistrationV1{{}, {}, {}, {}}
-	require.ErrorContains(t, "ids and registrations must be the same length", db.SaveRegistrationsByValidatorIDs(ctx, ids, regs))
-	timestamp := time.Now().Unix()
-	ids = []primitives.ValidatorIndex{0, 1, 2}
-	regs = []*ethpb.ValidatorRegistrationV1{
-		{
-			FeeRecipient: bytesutil.PadTo([]byte("a"), 20),
-			GasLimit:     1,
-			Timestamp:    uint64(timestamp),
-			Pubkey:       bytesutil.PadTo([]byte("b"), 48),
-		},
-		{
-			FeeRecipient: bytesutil.PadTo([]byte("c"), 20),
-			GasLimit:     3,
-			Timestamp:    uint64(timestamp),
-			Pubkey:       bytesutil.PadTo([]byte("d"), 48),
-		},
-		{
-			FeeRecipient: bytesutil.PadTo([]byte("e"), 20),
-			GasLimit:     5,
-			Timestamp:    uint64(timestamp),
-			Pubkey:       bytesutil.PadTo([]byte("f"), 48),
-		},
-	}
-	require.NoError(t, db.SaveRegistrationsByValidatorIDs(ctx, ids, regs))
-	f, err := db.RegistrationByValidatorID(ctx, 0)
-	require.NoError(t, err)
-	require.DeepEqual(t, &ethpb.ValidatorRegistrationV1{
-		FeeRecipient: bytesutil.PadTo([]byte("a"), 20),
-		GasLimit:     1,
-		Timestamp:    uint64(timestamp),
-		Pubkey:       bytesutil.PadTo([]byte("b"), 48),
-	}, f)
-	f, err = db.RegistrationByValidatorID(ctx, 1)
-	require.NoError(t, err)
-	require.DeepEqual(t, &ethpb.ValidatorRegistrationV1{
-		FeeRecipient: bytesutil.PadTo([]byte("c"), 20),
-		GasLimit:     3,
-		Timestamp:    uint64(timestamp),
-		Pubkey:       bytesutil.PadTo([]byte("d"), 48),
-	}, f)
-	f, err = db.RegistrationByValidatorID(ctx, 2)
-	require.NoError(t, err)
-	require.DeepEqual(t, &ethpb.ValidatorRegistrationV1{
-		FeeRecipient: bytesutil.PadTo([]byte("e"), 20),
-		GasLimit:     5,
-		Timestamp:    uint64(timestamp),
-		Pubkey:       bytesutil.PadTo([]byte("f"), 48),
-	}, f)
-	_, err = db.RegistrationByValidatorID(ctx, 3)
-	want := errors.Wrap(ErrNotFoundFeeRecipient, "validator id 3")
-	require.Equal(t, want.Error(), err.Error())
-}
-
 // Block creates a phase0 beacon block at the specified slot and saves it to the database.
 func createAndSaveBlock(t *testing.T, ctx context.Context, db *Store, slot primitives.Slot) {
 	block := util.NewBeaconBlock()
@@ -1459,4 +1433,75 @@ func TestStore_EarliestSlot(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, nextEpochSlot, slot)
 	})
+}
+
+func TestStore_LowestRootsAtOrAboveSlot(t *testing.T) {
+	for _, tt := range blockTests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := setupDB(t)
+			ctx := t.Context()
+
+			block1, err := tt.newBlock(primitives.Slot(10), nil)
+			require.NoError(t, err)
+			block2, err := tt.newBlock(primitives.Slot(50), nil)
+			require.NoError(t, err)
+			block3, err := tt.newBlock(primitives.Slot(100), nil)
+			require.NoError(t, err)
+
+			require.NoError(t, db.SaveBlock(ctx, block1))
+			require.NoError(t, db.SaveBlock(ctx, block2))
+			require.NoError(t, db.SaveBlock(ctx, block3))
+
+			// Before first block: slot 5 → block at slot 10.
+			foundSlot, roots, err := db.LowestRootsAtOrAboveSlot(ctx, 5)
+			require.NoError(t, err)
+			require.Equal(t, 1, len(roots))
+			assert.Equal(t, primitives.Slot(10), foundSlot)
+
+			// Exact match: slot 10 → block at slot 10.
+			foundSlot, roots, err = db.LowestRootsAtOrAboveSlot(ctx, 10)
+			require.NoError(t, err)
+			require.Equal(t, 1, len(roots))
+			assert.Equal(t, primitives.Slot(10), foundSlot)
+
+			// Gap: slot 11 → block at slot 50 (slots 11-49 missing).
+			foundSlot, roots, err = db.LowestRootsAtOrAboveSlot(ctx, 11)
+			require.NoError(t, err)
+			require.Equal(t, 1, len(roots))
+			assert.Equal(t, primitives.Slot(50), foundSlot)
+
+			// Past last block: slot 101 → nothing.
+			_, roots, err = db.LowestRootsAtOrAboveSlot(ctx, 101)
+			require.NoError(t, err)
+			assert.Equal(t, 0, len(roots))
+
+			// Max-slot: should return empty.
+			_, roots, err = db.LowestRootsAtOrAboveSlot(ctx, math.MaxUint64)
+			require.NoError(t, err)
+			assert.Equal(t, 0, len(roots))
+		})
+	}
+}
+
+func TestStore_LowestRootsAtOrAboveSlot_MultipleBlocksSameSlot(t *testing.T) {
+	for _, tt := range blockTests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := setupDB(t)
+			ctx := t.Context()
+
+			// Save two different blocks at the same slot with different parent roots.
+			block1, err := tt.newBlock(primitives.Slot(20), bytesutil.PadTo([]byte{1}, 32))
+			require.NoError(t, err)
+			block2, err := tt.newBlock(primitives.Slot(20), bytesutil.PadTo([]byte{2}, 32))
+			require.NoError(t, err)
+
+			require.NoError(t, db.SaveBlock(ctx, block1))
+			require.NoError(t, db.SaveBlock(ctx, block2))
+
+			foundSlot, roots, err := db.LowestRootsAtOrAboveSlot(ctx, 20)
+			require.NoError(t, err)
+			assert.Equal(t, primitives.Slot(20), foundSlot)
+			assert.Equal(t, 2, len(roots))
+		})
+	}
 }

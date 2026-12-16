@@ -16,19 +16,57 @@ const (
 	// Data columns specific.
 	RequireValidFields
 	RequireCorrectSubnet
+	RequireBlockSeenGloas
+	RequireSlotMatchesBlockGloas
+	RequireValidFieldsGloas
+	RequireSidecarKzgProofVerifiedGloas
+	RequireNotSeenGloas
 
 	// Payload attestation specific.
 	RequireCurrentSlot
 	RequireMessageNotSeen
 	RequireValidatorInPTC
 	RequireBlockRootSeen
+	RequireBlockSlotMatches
 	RequireBlockRootValid
 	RequireSignatureValid
 
 	// Execution payload envelope specific.
 	RequireBuilderValid
 	RequirePayloadHashValid
+	RequireExecutionRequestsRootValid
+	RequireExecutionRequestsLimitsValid
+	RequireWithdrawalsLimitValid
+	RequireTransactionsLimitValid
+	RequireExecutionBlockHashValid
 	RequireEnvelopeSlotAboveFinalized
 	RequireEnvelopeSlotMatchesBlock
 	RequireBuilderSignatureValid
+	RequirePayloadMatchesBlock
+	RequireNoEmptyTransactions
+
+	// Execution payload bid specific.
+	RequireBidCurrentOrNextSlot
+	RequireBidBuilderActive
+	RequireBidBuilderVersionValid
+	RequireBidExecutionPaymentZero
+	RequireBidFeeRecipientMatches
+	RequireBidBlobKzgCommitmentsLimit
+	RequireBidPrevRandaoValid
+	RequireBidGasLimitCompatible
+	RequireBidParentBlockRootSeen
+	RequireBidSlotHigherThanParent
+	RequireBidParentBlockHashValid
+	RequireBidBuilderCanCover
+	RequireBidBuilderNotExiting
+	RequireBidSignatureValid
+	RequireBidSlotMatches
+	RequireBidCompatibleWithHead
+	RequireBidAfterPayloadAttestationDue
+
+	// Signed proposer preferences specific.
+	RequireProposerPreferencesCurrentOrNextEpoch
+	RequireProposerPreferencesDependentRootSeen
+	RequireProposerPreferencesProposalSlotValid
+	RequireProposerPreferencesSignatureValid
 )

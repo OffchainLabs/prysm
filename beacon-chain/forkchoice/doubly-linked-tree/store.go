@@ -6,16 +6,34 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/go-bitfield"
+	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	consensus_blocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 )
+
+// clampCheckpointRoot maps a checkpoint at or below the tree root onto the tree root.
+// A genesis store carries the zero-root checkpoints of the genesis state, so they map onto the tree root.
+func (s *Store) clampCheckpointRoot(epoch primitives.Epoch, root [32]byte) [32]byte {
+	if s.treeRootNode == nil {
+		return root
+	}
+	if en := s.emptyNodeByRoot[root]; en != nil {
+		return root
+	}
+	start, err := slots.EpochStart(epoch)
+	if err != nil || start > s.treeRootNode.slot {
+		return root
+	}
+	return s.treeRootNode.root
+}
 
 // head starts from justified root and then follows the best descendant links
 // to find the best block for head.
@@ -28,20 +46,11 @@ func (s *Store) head(ctx context.Context) ([32]byte, error) {
 	}
 
 	// JustifiedRoot has to be known
-	var jn *Node
-	ej := s.emptyNodeByRoot[s.justifiedCheckpoint.Root]
-	if ej != nil {
-		jn = ej.node
-	} else {
-		// If the justifiedCheckpoint is from genesis, then the root is
-		// zeroHash. In this case it should be the root of forkchoice
-		// tree.
-		if s.justifiedCheckpoint.Epoch == params.BeaconConfig().GenesisEpoch {
-			jn = s.treeRootNode
-		} else {
-			return [32]byte{}, errors.WithMessage(errUnknownJustifiedRoot, fmt.Sprintf("%#x", s.justifiedCheckpoint.Root))
-		}
+	ej := s.emptyNodeByRoot[s.clampCheckpointRoot(s.justifiedCheckpoint.Epoch, s.justifiedCheckpoint.Root)]
+	if ej == nil {
+		return [32]byte{}, errors.WithMessage(errUnknownJustifiedRoot, fmt.Sprintf("%#x", s.justifiedCheckpoint.Root))
 	}
+	jn := ej.node
 
 	// If the justified node doesn't have a best descendant,
 	// the best node is itself.
@@ -71,7 +80,7 @@ func (s *Store) head(ctx context.Context) ([32]byte, error) {
 // It then updates the new node's parent with the best child and descendant node.
 func (s *Store) insert(ctx context.Context,
 	roblock consensus_blocks.ROBlock,
-	justifiedEpoch, finalizedEpoch primitives.Epoch,
+	justifiedEpoch primitives.Epoch, justifiedRoot [32]byte, finalizedEpoch primitives.Epoch,
 ) (*PayloadNode, error) {
 	ctx, span := trace.StartSpan(ctx, "doublyLinkedForkchoice.insert")
 	defer span.End()
@@ -85,9 +94,13 @@ func (s *Store) insert(ctx context.Context,
 	block := roblock.Block()
 	slot := block.Slot()
 	var parent *PayloadNode
-	blockHash := &[32]byte{}
+	var blockHash [32]byte
+	var gasLimit uint64
+	var builderIndex primitives.BuilderIndex
 	if block.Version() >= version.Gloas {
-		if err := s.resolveParentPayloadStatus(block, &parent, blockHash); err != nil {
+		var err error
+		parent, blockHash, builderIndex, err = s.resolveParentPayloadStatus(block)
+		if err != nil {
 			return nil, err
 		}
 	} else {
@@ -97,6 +110,7 @@ func (s *Store) insert(ctx context.Context,
 				return nil, err
 			}
 			copy(blockHash[:], execution.BlockHash())
+			gasLimit = execution.GasLimit()
 		}
 		parentRoot := block.ParentRoot()
 		en := s.emptyNodeByRoot[parentRoot]
@@ -109,15 +123,18 @@ func (s *Store) insert(ctx context.Context,
 
 	n := &Node{
 		slot:                        slot,
+		proposerIndex:               block.ProposerIndex(),
+		builderIndex:                builderIndex,
 		root:                        root,
 		parent:                      parent,
 		justifiedEpoch:              justifiedEpoch,
-		unrealizedJustifiedEpoch:    justifiedEpoch,
+		unrealizedJustified:         forkchoicetypes.Checkpoint{Epoch: justifiedEpoch, Root: justifiedRoot},
 		finalizedEpoch:              finalizedEpoch,
 		unrealizedFinalizedEpoch:    finalizedEpoch,
-		blockHash:                   *blockHash,
+		blockHash:                   blockHash,
 		payloadAvailabilityVote:     bitfield.NewBitvector512(),
 		payloadDataAvailabilityVote: bitfield.NewBitvector512(),
+		payloadAttesters:            bitfield.NewBitvector512(),
 	}
 	// Set the node's target checkpoint
 	if slot%params.BeaconConfig().SlotsPerEpoch == 0 {
@@ -150,6 +167,7 @@ func (s *Store) insert(ctx context.Context,
 			optimistic: true,
 			timestamp:  time.Now(),
 			full:       true,
+			gasLimit:   gasLimit,
 		}
 		ret = fn
 		s.fullNodeByRoot[root] = fn
@@ -157,12 +175,14 @@ func (s *Store) insert(ctx context.Context,
 
 	if parent == nil {
 		if s.treeRootNode == nil {
+			s.finalizedDependentRoot = block.ParentRoot()
 			s.treeRootNode = n
 			s.headNode = n
 			s.highestReceivedNode = n
 		} else {
 			delete(s.emptyNodeByRoot, root)
 			delete(s.fullNodeByRoot, root)
+			updatePayloadNodeMetrics(s)
 			return nil, errInvalidParentRoot
 		}
 	} else {
@@ -177,10 +197,28 @@ func (s *Store) insert(ctx context.Context,
 		if err != nil {
 			return nil, fmt.Errorf("could not determine time since current slot started: %w", err)
 		}
-		boostThreshold := params.BeaconConfig().SlotComponentDuration(params.BeaconConfig().AttestationDueBPS)
+		bps := params.BeaconConfig().AttestationDueBPS
+		if block.Version() >= version.Gloas {
+			bps = params.BeaconConfig().AttestationDueBPSGloas
+		}
+		boostThreshold := params.BeaconConfig().SlotComponentDuration(bps)
 		isFirstBlock := s.proposerBoostRoot == [32]byte{}
 		if currentSlot == slot && sss < boostThreshold && isFirstBlock {
-			s.proposerBoostRoot = root
+			depEpoch := slots.ToEpoch(currentSlot)
+			if depEpoch > 0 {
+				depEpoch--
+			}
+			depRoot, err := s.dependentRootForEpoch(root, depEpoch)
+			if err != nil {
+				return nil, errors.Wrap(err, "could not get block dependent root.")
+			}
+			headDepRoot, err := s.dependentRoot(depEpoch)
+			if err != nil {
+				return nil, errors.Wrap(err, "could not get head dependent root.")
+			}
+			if depRoot == headDepRoot {
+				s.proposerBoostRoot = root
+			}
 		}
 
 		// Update best descendants
@@ -189,13 +227,14 @@ func (s *Store) insert(ctx context.Context,
 		if err := s.updateBestDescendantConsensusNode(ctx, s.treeRootNode, jEpoch, fEpoch, slots.ToEpoch(currentSlot)); err != nil {
 			log.WithError(err).WithFields(logrus.Fields{
 				"slot": slot,
-				"root": root,
+				"root": bytesutil.ShortRoot(root[:]),
 			}).Error("Could not update best descendant")
 		}
 	}
 	// Update metrics.
 	processedBlockCount.Inc()
 	nodeCount.Set(float64(len(s.emptyNodeByRoot)))
+	updatePayloadNodeMetrics(s)
 
 	// Only update received block slot if it's within epoch from current time.
 	if slot+params.BeaconConfig().SlotsPerEpoch > slots.CurrentSlot(s.genesisTime) {
@@ -235,6 +274,7 @@ func (s *Store) pruneFinalizedNodeByRootMap(ctx context.Context, node, finalized
 		fn.children = nil
 		delete(s.fullNodeByRoot, node.root)
 	}
+	updatePayloadNodeMetrics(s)
 	return nil
 }
 
@@ -245,17 +285,19 @@ func (s *Store) prune(ctx context.Context) error {
 	ctx, span := trace.StartSpan(ctx, "doublyLinkedForkchoice.Prune")
 	defer span.End()
 
-	finalizedRoot := s.finalizedCheckpoint.Root
 	finalizedEpoch := s.finalizedCheckpoint.Epoch
+	finalizedRoot := s.clampCheckpointRoot(finalizedEpoch, s.finalizedCheckpoint.Root)
 	fen, ok := s.emptyNodeByRoot[finalizedRoot]
 	if !ok || fen == nil {
-		return errors.WithMessage(errUnknownFinalizedRoot, fmt.Sprintf("%#x", finalizedRoot))
+		return errors.WithMessage(errUnknownFinalizedRoot, fmt.Sprintf("%#x", s.finalizedCheckpoint.Root))
 	}
 	fn := fen.node
 	// return early if we haven't changed the finalized checkpoint
 	if fn.parent == nil {
 		return nil
 	}
+	s.finalizedPayloadBlockHash = s.checkpointPayloadHashForRoot(finalizedRoot)
+	treeRootParentHash := s.parentHash(fen)
 
 	// Save the new finalized dependent root because it will be pruned
 	s.finalizedDependentRoot = fn.parent.node.root
@@ -267,6 +309,7 @@ func (s *Store) prune(ctx context.Context) error {
 
 	fn.parent = nil
 	s.treeRootNode = fn
+	s.treeRootParentHash = treeRootParentHash
 
 	prunedCount.Inc()
 	// Prune all children of the finalized checkpoint block that are incompatible with it
@@ -278,13 +321,32 @@ func (s *Store) prune(ctx context.Context) error {
 		return nil
 	}
 
+	remaining := fen.children[:0]
 	for _, child := range fen.children {
 		if child != nil && child.slot <= checkpointMaxSlot {
 			if err := s.pruneFinalizedNodeByRootMap(ctx, child, fn); err != nil {
 				return errors.Wrap(err, "could not prune incompatible finalized child")
 			}
+			continue
 		}
+		remaining = append(remaining, child)
 	}
+	fen.children = remaining
+	ffn := s.fullNodeByRoot[finalizedRoot]
+	if ffn == nil {
+		return nil
+	}
+	remaining = ffn.children[:0]
+	for _, child := range ffn.children {
+		if child != nil && child.slot <= checkpointMaxSlot {
+			if err := s.pruneFinalizedNodeByRootMap(ctx, child, fn); err != nil {
+				return errors.Wrap(err, "could not prune incompatible finalized child")
+			}
+			continue
+		}
+		remaining = append(remaining, child)
+	}
+	ffn.children = remaining
 	return nil
 }
 
@@ -295,7 +357,7 @@ func (s *Store) tips() ([][32]byte, []primitives.Slot) {
 	var slots []primitives.Slot
 
 	for root, n := range s.emptyNodeByRoot {
-		if len(s.allConsensusChildren(n.node)) == 0 {
+		if !s.hasConsensusChildren(n.node) {
 			roots = append(roots, root)
 			slots = append(slots, n.node.slot)
 		}

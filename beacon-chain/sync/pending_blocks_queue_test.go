@@ -1,7 +1,12 @@
 package sync
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
 	"math"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -12,11 +17,14 @@ import (
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution"
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	p2ptypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
+	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -26,10 +34,14 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/ethereum/go-ethereum/p2p/enr"
+	pubsub "github.com/libp2p/go-libp2p-pubsub"
+	pb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/network"
+	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 	gcache "github.com/patrickmn/go-cache"
 	logTest "github.com/sirupsen/logrus/hooks/test"
+	"google.golang.org/protobuf/proto"
 )
 
 //	/- b1 - b2
@@ -57,7 +69,7 @@ func TestRegularSyncBeaconBlockSubscriber_ProcessPendingBlocks1(t *testing.T) {
 			stateGen: stategen.New(db, doublylinkedtree.New()),
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	r.initCaches()
 
@@ -137,7 +149,7 @@ func TestRegularSyncBeaconBlockSubscriber_OptimisticStatus(t *testing.T) {
 			stateGen: stategen.New(db, doublylinkedtree.New()),
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	r.initCaches()
 
@@ -218,7 +230,7 @@ func TestRegularSyncBeaconBlockSubscriber_ExecutionEngineTimesOut(t *testing.T) 
 			stateGen: stategen.New(db, fcs),
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	r.initCaches()
 
@@ -297,7 +309,7 @@ func TestRegularSync_InsertDuplicateBlocks(t *testing.T) {
 			},
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	r.initCaches()
 
@@ -352,7 +364,7 @@ func TestRegularSyncBeaconBlockSubscriber_DoNotReprocessBlock(t *testing.T) {
 			stateGen: stategen.New(db, doublylinkedtree.New()),
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	r.initCaches()
 
@@ -421,7 +433,7 @@ func TestRegularSyncBeaconBlockSubscriber_ProcessPendingBlocks_2Chains(t *testin
 			stateGen: stategen.New(db, doublylinkedtree.New()),
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	r.initCaches()
 
@@ -528,7 +540,7 @@ func TestRegularSyncBeaconBlockSubscriber_PruneOldPendingBlocks(t *testing.T) {
 			},
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	r.initCaches()
 
@@ -590,7 +602,7 @@ func TestRegularSyncBeaconBlockSubscriber_PruneOldPendingBlocks(t *testing.T) {
 func TestService_sortedPendingSlots(t *testing.T) {
 	r := &Service{
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 
 	var lastSlot primitives.Slot = math.MaxUint64
@@ -618,13 +630,15 @@ func TestService_BatchRootRequest(t *testing.T) {
 	p1.Connect(p2)
 	assert.Equal(t, 1, len(p1.BHost.Network().Peers()), "Expected peers to be connected")
 
+	st, keys := util.DeterministicGenesisState(t, 64)
 	chain := &mock.ChainService{
+		State: st,
 		FinalizedCheckPoint: &ethpb.Checkpoint{
 			Epoch: 1,
 			Root:  make([]byte, 32),
 		},
 		ValidatorsRoot: [32]byte{},
-		Genesis:        time.Now(),
+		Genesis:        time.Now().Add(-10 * params.BeaconConfig().SlotDuration()), // The requested blocks must not be from the future.
 	}
 	r := &Service{
 		cfg: &config{
@@ -634,7 +648,7 @@ func TestService_BatchRootRequest(t *testing.T) {
 			clock:    startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	r.initCaches()
 
@@ -674,6 +688,11 @@ func TestService_BatchRootRequest(t *testing.T) {
 	b4Root, err := b4.Block.HashTreeRoot()
 	require.NoError(t, err)
 
+	for _, blk := range []*ethpb.SignedBeaconBlock{b2, b3, b4, b5} {
+		blk.Signature, err = signing.ComputeDomainAndSign(st, 0, blk.Block, params.BeaconConfig().DomainBeaconProposer, keys[0])
+		require.NoError(t, err)
+	}
+
 	// Send in duplicated roots to also test deduplication.
 	sentRoots := p2ptypes.BeaconBlockByRootsReq{b2Root, b2Root, b3Root, b3Root, b4Root, b5Root}
 	expectedRoots := p2ptypes.BeaconBlockByRootsReq{b2Root, b3Root, b4Root, b5Root}
@@ -696,7 +715,7 @@ func TestService_BatchRootRequest(t *testing.T) {
 		assert.NoError(t, stream.Close())
 	})
 
-	require.NoError(t, r.sendBatchRootRequest(t.Context(), sentRoots, rand.NewGenerator()))
+	require.NoError(t, r.sendBatchRootRequest(t.Context(), sentRoots, nil, rand.NewGenerator()))
 
 	if util.WaitTimeout(&wg, 1*time.Second) {
 		t.Fatal("Did not receive stream within 1 sec")
@@ -708,7 +727,7 @@ func TestService_BatchRootRequest(t *testing.T) {
 func TestService_AddPendingBlockToQueueOverMax(t *testing.T) {
 	r := &Service{
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 
 	b := util.NewBeaconBlock()
@@ -754,7 +773,7 @@ func TestService_ProcessPendingBlockOnCorrectSlot(t *testing.T) {
 			stateGen: stategen.New(db, fcs),
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	r.initCaches()
 
@@ -830,7 +849,7 @@ func TestService_ProcessBadPendingBlocks(t *testing.T) {
 			stateGen: stategen.New(db, doublylinkedtree.New()),
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	r.initCaches()
 
@@ -893,7 +912,7 @@ func TestAlreadySyncingBlock(t *testing.T) {
 			stateGen: stategen.New(db, doublylinkedtree.New()),
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 	}
 	r.initCaches()
 
@@ -952,8 +971,8 @@ func TestExpirationCache_PruneOldBlocksCorrectly(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, r.insertBlockToPendingQueue(1, wsb, b2Root))
 
-	require.Equal(t, true, r.seenPendingBlocks[b1Root])
-	require.Equal(t, true, r.seenPendingBlocks[b2Root])
+	require.Equal(t, true, r.hasPendingBlock(b1Root))
+	require.Equal(t, true, r.hasPendingBlock(b2Root))
 	require.Equal(t, 2, len(r.pendingBlocksInCache(1)))
 
 	// Wait for expiration cache to cleanup and remove old block.
@@ -962,7 +981,472 @@ func TestExpirationCache_PruneOldBlocksCorrectly(t *testing.T) {
 	// Run pending queue with expired blocks.
 	require.NoError(t, r.processPendingBlocks(ctx))
 
-	assert.Equal(t, false, r.seenPendingBlocks[b1Root])
-	assert.Equal(t, false, r.seenPendingBlocks[b2Root])
+	assert.Equal(t, false, r.hasPendingBlock(b1Root))
+	assert.Equal(t, false, r.hasPendingBlock(b2Root))
 	assert.Equal(t, 0, len(r.pendingBlocksInCache(1)))
+}
+
+// Override only the transport so requests still exercise the shared fetch and RPC paths.
+type parentRequestP2P struct {
+	p2p.P2P
+	send func(context.Context, any) (network.Stream, error)
+}
+
+func (p *parentRequestP2P) Send(ctx context.Context, msg any, _ string, _ peer.ID) (network.Stream, error) {
+	return p.send(ctx, msg)
+}
+
+type stalledParentStream struct {
+	network.Stream
+	reading chan struct{}
+	reset   chan struct{}
+	started sync.Once
+	once    sync.Once
+}
+
+func (s *stalledParentStream) Read([]byte) (int, error) {
+	s.started.Do(func() { close(s.reading) })
+	<-s.reset
+	return 0, network.ErrReset
+}
+
+func (s *stalledParentStream) Reset() error {
+	s.once.Do(func() { close(s.reset) })
+	return nil
+}
+
+func (*stalledParentStream) Close() error                    { return nil }
+func (*stalledParentStream) SetReadDeadline(time.Time) error { return nil }
+
+func parentRequestService(t *testing.T, send func(context.Context, any) (network.Stream, error)) *Service {
+	t.Helper()
+	p := &parentRequestP2P{P2P: p2ptest.NewTestP2P(t), send: send}
+	pid := peer.ID("parent-peer")
+	p.Peers().Add(new(enr.Record), pid, nil, network.DirOutbound)
+	p.Peers().SetConnectionState(pid, peers.Connected)
+	p.Peers().SetChainState(pid, &ethpb.StatusV2{FinalizedEpoch: 1})
+	s := NewService(t.Context(), WithP2P(p), WithDatabase(dbtest.SetupDB(t)),
+		WithChainService(&mock.ChainService{FinalizedCheckPoint: &ethpb.Checkpoint{}}))
+	t.Cleanup(s.cancel)
+	s.cfg.clock = startup.NewClock(time.Now(), [32]byte{})
+	s.cfg.initialSync = &mockSync.Sync{}
+	return s
+}
+
+func TestValidateSidecar_ParentRequestServiceLifetime(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	params.BeaconConfig().FuluForkEpoch = 0
+	params.BeaconConfig().GloasForkEpoch = 1
+	params.BeaconConfig().InitializeForkSchedule()
+
+	requests := make(chan context.Context, numOfTries)
+	stream := &stalledParentStream{reading: make(chan struct{}), reset: make(chan struct{})}
+	t.Cleanup(func() { _ = stream.Reset() })
+	s := parentRequestService(t, func(ctx context.Context, _ any) (network.Stream, error) {
+		requests <- ctx
+		return stream, nil
+	})
+	missingParent := errors.New("missing parent")
+	s.newBlobVerifier = func(blocks.ROBlob, []verification.Requirement) verification.BlobVerifier {
+		return &verification.MockBlobVerifier{ErrSidecarParentSeen: missingParent}
+	}
+	_, blobs := util.GenerateTestDenebBlockWithSidecar(t, [32]byte{1}, 1, 1)
+	buf := new(bytes.Buffer)
+	_, err := s.cfg.p2p.Encoding().EncodeGossip(buf, blobs[0].BlobSidecar)
+	require.NoError(t, err)
+	topic := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.BlobSidecar]()]
+	topic = s.addDigestAndIndexToTopic(topic, s.currentForkDigest(), 0) + s.cfg.p2p.Encoding().ProtocolSuffix()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result, err := s.validateBlob(ctx, peer.ID("parent-peer"), &pubsub.Message{Message: &pb.Message{Data: buf.Bytes(), Topic: &topic}})
+	cancel()
+	require.Equal(t, pubsub.ValidationIgnore, result)
+	require.ErrorIs(t, err, missingParent)
+
+	select {
+	case <-stream.reading:
+	case <-time.After(time.Second):
+		t.Fatal("parent request did not reach response read after validation returned")
+	}
+	requestCtx := <-requests
+	require.NoError(t, requestCtx.Err(), "validation cancellation must not cancel parent fetch")
+
+	// Ensure the request context has a bounded deadline.
+	_, bounded := requestCtx.Deadline()
+	require.Equal(t, true, bounded)
+
+	// Stop the service and ensure the parent request is canceled.
+	require.NoError(t, s.Stop())
+	require.ErrorIs(t, requestCtx.Err(), context.Canceled)
+	select {
+	case <-stream.reset:
+	case <-time.After(time.Second):
+		t.Fatal("service stop did not interrupt the parent response read")
+	}
+}
+
+func TestService_BatchRootRequestCancellation(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	params.BeaconConfig().GloasForkEpoch = 0
+	params.BeaconConfig().InitializeForkSchedule()
+
+	t.Run("block and envelope reads", func(t *testing.T) {
+		streams := make(chan *stalledParentStream, 2*numOfTries)
+		s := parentRequestService(t, func(ctx context.Context, _ any) (network.Stream, error) {
+			_, bounded := ctx.Deadline()
+			assert.Equal(t, true, bounded)
+			stream := &stalledParentStream{reading: make(chan struct{}), reset: make(chan struct{})}
+			t.Cleanup(func() { _ = stream.Reset() })
+			streams <- stream
+			return stream, nil
+		})
+		done := make(chan error, 1)
+		go func() { done <- s.sendBatchRootRequest(s.ctx, [][32]byte{{1}}, nil, rand.NewGenerator()) }()
+		for range 2 {
+			select {
+			case stream := <-streams:
+				select {
+				case <-stream.reading:
+				case <-time.After(time.Second):
+					t.Fatal("request did not reach response read")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("block and envelope requests did not both start")
+			}
+		}
+		require.NoError(t, s.Stop())
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, context.Canceled)
+		case <-time.After(time.Second):
+			t.Fatal("canceled batch did not return promptly")
+		}
+		require.Equal(t, 0, len(streams), "canceled requests must not be retried")
+	})
+
+	t.Run("envelope timeouts preserve retries", func(t *testing.T) {
+		previousTimeout := respTimeout
+		respTimeout = 20 * time.Millisecond
+		t.Cleanup(func() { respTimeout = previousTimeout })
+
+		blockAttempts, envelopeAttempts := 0, 0
+		s := parentRequestService(t, func(ctx context.Context, msg any) (network.Stream, error) {
+			if _, ok := msg.(*p2ptypes.ExecutionPayloadEnvelopesByRootReq); ok {
+				envelopeAttempts++
+				<-ctx.Done()
+				assert.Equal(t, context.DeadlineExceeded, ctx.Err())
+				return nil, ctx.Err()
+			}
+			blockAttempts++
+			return nil, errors.New("request failed")
+		})
+
+		require.NoError(t, s.sendBatchRootRequest(s.ctx, [][32]byte{{1}}, nil, rand.NewGenerator()))
+		require.NoError(t, s.ctx.Err())
+		require.Equal(t, numOfTries, blockAttempts)
+		require.Equal(t, numOfTries, envelopeAttempts)
+	})
+
+	params.BeaconConfig().GloasForkEpoch = 1
+	for _, cancelAt := range []int{0, 1, numOfTries, numOfTries + 1} {
+		t.Run(fmt.Sprintf("cancel at attempt %d", cancelAt), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			attempts := 0
+			s := parentRequestService(t, func(context.Context, any) (network.Stream, error) {
+				attempts++
+				if attempts == cancelAt {
+					cancel()
+				}
+				return nil, errors.New("request failed")
+			})
+			if cancelAt == 0 {
+				cancel()
+			}
+			err := s.sendBatchRootRequest(ctx, [][32]byte{{1}}, nil, rand.NewGenerator())
+			if cancelAt <= numOfTries {
+				require.ErrorIs(t, err, context.Canceled)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, min(cancelAt, numOfTries), attempts)
+		})
+	}
+}
+
+type blockBroadcastRecorder struct {
+	p2p.P2P
+	current primitives.Epoch
+	epochs  []primitives.Epoch
+}
+
+func (p *blockBroadcastRecorder) Broadcast(context.Context, proto.Message) error {
+	p.epochs = append(p.epochs, p.current)
+	return nil
+}
+
+func (p *blockBroadcastRecorder) BroadcastForEpoch(_ context.Context, _ proto.Message, epoch primitives.Epoch) error {
+	p.epochs = append(p.epochs, epoch)
+	return nil
+}
+
+func TestService_ProcessPendingBlocks_BroadcastsOnBlockForkDigest(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig()
+	cfg.AltairForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+
+	ctx := t.Context()
+	db := dbtest.SetupDB(t)
+	beaconState, privKeys := util.DeterministicGenesisState(t, 100)
+	parent := util.NewBeaconBlock()
+	util.SaveBlock(t, ctx, db, parent)
+	parentRoot, err := parent.Block.HashTreeRoot()
+	require.NoError(t, err)
+
+	// The node is at the first Altair slot, so the current digest differs from the block's.
+	clock := startup.NewClock(time.Now(), [32]byte{}, startup.WithSlotAsNow(params.BeaconConfig().SlotsPerEpoch))
+	require.NotEqual(t, params.ForkDigest(0), params.ForkDigest(clock.CurrentEpoch()))
+	p := &blockBroadcastRecorder{P2P: p2ptest.NewTestP2P(t), current: clock.CurrentEpoch()}
+	r := &Service{
+		cfg: &config{
+			p2p:      p,
+			beaconDB: db,
+			chain:    &mock.ChainService{Root: parentRoot[:], State: beaconState, FinalizedCheckPoint: &ethpb.Checkpoint{}},
+			clock:    clock,
+			stateGen: stategen.New(db, doublylinkedtree.New()),
+		},
+		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
+	}
+	r.initCaches()
+
+	copied := beaconState.Copy()
+	require.NoError(t, copied.SetSlot(1))
+	proposerIdx, err := helpers.BeaconProposerIndex(ctx, copied)
+	require.NoError(t, err)
+	b := util.NewBeaconBlock()
+	b.Block.Slot = 1
+	b.Block.ParentRoot = parentRoot[:]
+	b.Block.ProposerIndex = proposerIdx
+	b.Signature, err = signing.ComputeDomainAndSign(beaconState, 0, b.Block, params.BeaconConfig().DomainBeaconProposer, privKeys[proposerIdx])
+	require.NoError(t, err)
+	root, err := b.Block.HashTreeRoot()
+	require.NoError(t, err)
+	wsb, err := blocks.NewSignedBeaconBlock(b)
+	require.NoError(t, err)
+	require.NoError(t, r.insertBlockToPendingQueue(b.Block.Slot, wsb, root))
+
+	require.NoError(t, r.processPendingBlocks(ctx))
+	require.Equal(t, 0, len(r.slotToPendingBlocks.Items()), "pending block was not processed")
+	require.DeepEqual(t, []primitives.Epoch{0}, p.epochs, "block must be broadcast on its own fork digest, not the current one")
+}
+
+func TestRequestBlocksAccountable(t *testing.T) {
+	genesisState, keys := util.DeterministicGenesisState(t, 64)
+	require.NoError(t, genesisState.SetSlot(10))
+
+	block := util.NewBeaconBlock()
+	block.Block.Slot = 5
+	var err error
+	block.Signature, err = signing.ComputeDomainAndSign(genesisState, 0, block.Block, params.BeaconConfig().DomainBeaconProposer, keys[0])
+	require.NoError(t, err)
+	root, err := block.Block.HashTreeRoot()
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name          string
+		response      []*ethpb.SignedBeaconBlock
+		expectedCount int
+	}{
+		{name: "served", response: []*ethpb.SignedBeaconBlock{block}, expectedCount: 0},
+		{name: "not served", response: nil, expectedCount: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p1, p2 := p2ptest.NewTestP2P(t), p2ptest.NewTestP2P(t)
+			p1.Connect(p2)
+			p1.Peers().Add(new(enr.Record), p2.PeerID(), nil, network.DirOutbound)
+
+			chain := &mock.ChainService{
+				State:               genesisState,
+				FinalizedCheckPoint: &ethpb.Checkpoint{Epoch: 0, Root: make([]byte, 32)},
+				Genesis:             time.Now().Add(-10 * params.BeaconConfig().SlotDuration()),
+			}
+			r := &Service{
+				cfg: &config{
+					p2p:   p1,
+					chain: chain,
+					clock: startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
+				},
+				slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
+				seenPendingBlocks:   make(map[[32]byte]parentLink),
+				ctx:                 t.Context(),
+			}
+
+			pcl := protocol.ID("/eth2/beacon_chain/req/beacon_blocks_by_root/1/ssz_snappy")
+			p2.BHost.SetStreamHandler(pcl, func(stream network.Stream) {
+				var out p2ptypes.BeaconBlockByRootsReq
+				assert.NoError(t, p2.Encoding().DecodeWithMaxLength(stream, &out))
+				for _, blk := range tc.response {
+					_, err := stream.Write([]byte{responseCodeSuccess})
+					assert.NoError(t, err)
+					_, err = p2.Encoding().EncodeWithMaxLength(stream, blk)
+					assert.NoError(t, err)
+				}
+				assert.NoError(t, stream.Close())
+			})
+
+			r.requestBlocksAccountable(t.Context(), p2.PeerID(), [][32]byte{root}, nil)
+
+			count, err := p1.Peers().Scorers().BadResponsesScorer().Count(p2.PeerID())
+			require.NoError(t, err)
+			require.Equal(t, tc.expectedCount, count)
+		})
+	}
+
+	t.Run("request failed, no other peer asked", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		params.BeaconConfig().GloasForkEpoch = 1
+		params.BeaconConfig().InitializeForkSchedule()
+
+		attempts := 0
+		s := parentRequestService(t, func(context.Context, any) (network.Stream, error) {
+			attempts++
+			return nil, errors.New("request failed")
+		})
+
+		pid := peer.ID("parent-peer")
+		s.requestBlocksAccountable(s.ctx, pid, [][32]byte{{1}}, nil)
+		require.Equal(t, 1, attempts)
+
+		count, err := s.cfg.p2p.Peers().Scorers().BadResponsesScorer().Count(pid)
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+	})
+}
+
+func TestProcessPendingBlocks_RequestsFirstMissingAncestor(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	params.BeaconConfig().FuluForkEpoch = 0
+	params.BeaconConfig().GloasForkEpoch = 1
+	params.BeaconConfig().InitializeForkSchedule()
+
+	headState, _ := util.DeterministicGenesisStateFulu(t, 64)
+	missingRoot := [32]byte{'m'}
+
+	for _, tc := range []struct {
+		name string
+		// chain lists the pending blocks from the lowest slot, true for a block from the expected proposer.
+		// The first block has missingRoot as parent.
+		chain    []bool
+		expected [][32]byte
+	}{
+		{
+			name:     "block from the expected proposer requests its missing parent",
+			chain:    []bool{true},
+			expected: [][32]byte{missingRoot},
+		},
+		{
+			name:     "block from another proposer requests nothing",
+			chain:    []bool{false},
+			expected: nil,
+		},
+		{
+			name:     "block from the expected proposer requests the missing parent of its pending ancestors",
+			chain:    []bool{false, false, true},
+			expected: [][32]byte{missingRoot},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				mu        sync.Mutex
+				requested = make(map[[32]byte]bool)
+			)
+
+			s := parentRequestService(t, func(_ context.Context, msg any) (network.Stream, error) {
+				if req, ok := msg.(*p2ptypes.BeaconBlockByRootsReq); ok {
+					mu.Lock()
+					for _, root := range *req {
+						requested[root] = true
+					}
+					mu.Unlock()
+				}
+
+				return nil, errors.New("request failed")
+			})
+			s.cfg.chain = &mock.ChainService{State: headState, FinalizedCheckPoint: &ethpb.Checkpoint{}}
+			s.cfg.clock = startup.NewClock(time.Now().Add(-time.Duration(len(tc.chain)+1)*params.BeaconConfig().SlotDuration()), [32]byte{})
+
+			parentRoot := missingRoot
+			for i, expectedProposer := range tc.chain {
+				slot := primitives.Slot(i + 1)
+				proposer, err := helpers.BeaconProposerIndexAtSlot(t.Context(), headState, slot)
+				require.NoError(t, err)
+				if !expectedProposer {
+					proposer = (proposer + 1) % 64
+				}
+
+				blk := util.NewBeaconBlock()
+				blk.Block.Slot = slot
+				blk.Block.ParentRoot = parentRoot[:]
+				blk.Block.ProposerIndex = proposer
+				signed, err := blocks.NewSignedBeaconBlock(blk)
+				require.NoError(t, err)
+				parentRoot, err = blk.Block.HashTreeRoot()
+				require.NoError(t, err)
+
+				s.pendingQueueLock.Lock()
+				require.NoError(t, s.insertBlockToPendingQueue(slot, signed, parentRoot))
+				s.pendingQueueLock.Unlock()
+			}
+
+			require.NoError(t, s.processPendingBlocks(t.Context()))
+
+			mu.Lock()
+			defer mu.Unlock()
+			require.Equal(t, len(tc.expected), len(requested))
+			for _, root := range tc.expected {
+				require.Equal(t, true, requested[root])
+			}
+		})
+	}
+}
+
+func TestFirstMissingAncestor(t *testing.T) {
+	a, b, c, d := [32]byte{'a'}, [32]byte{'b'}, [32]byte{'c'}, [32]byte{'d'}
+
+	// d -> c -> b -> a, with c and b pending and missing their parent.
+	missingParents := map[[32]byte]parentLink{
+		c: {root: b, childSlot: 3},
+		b: {root: a, childSlot: 2},
+	}
+
+	testCases := []struct {
+		name     string
+		link     parentLink
+		expected parentLink
+	}{
+		{
+			name:     "parent not pending",
+			link:     parentLink{root: d, childSlot: 5},
+			expected: parentLink{root: d, childSlot: 5},
+		},
+		{
+			name:     "one hop",
+			link:     parentLink{root: b, childSlot: 3},
+			expected: parentLink{root: a, childSlot: 2},
+		},
+		{
+			name:     "several hops",
+			link:     parentLink{root: c, childSlot: 4},
+			expected: parentLink{root: a, childSlot: 2},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.expected, firstMissingAncestor(missingParents, tc.link))
+		})
+	}
 }

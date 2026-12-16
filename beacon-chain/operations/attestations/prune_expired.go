@@ -10,9 +10,9 @@ import (
 
 // pruneExpired prunes attestations pool on every slot interval.
 func (s *Service) pruneExpired() {
-	secondsPerSlot := params.BeaconConfig().SecondsPerSlot
-	offset := time.Duration(secondsPerSlot-1) * time.Second
-	slotTicker := slots.NewSlotTickerWithOffset(s.genesisTime, offset, secondsPerSlot)
+	slotDuration := params.BeaconConfig().SlotDuration()
+	offset := max(slotDuration-time.Second, 0)
+	slotTicker := slots.NewSlotTickerWithOffset(s.genesisTime, offset, slotDuration)
 	defer slotTicker.Done()
 	for {
 		select {
@@ -81,6 +81,29 @@ func (s *Service) pruneExpiredAtts() {
 			expiredBlockAtts.Inc()
 		}
 	}
+
+	s.pruneExpiredForkchoiceAtts()
+
+	expirySlot, err := s.expirySlot()
+	if err != nil {
+		log.WithError(err).Error("Could not get expiry slot for seen aggregated attestations")
+		return
+	}
+
+	s.cfg.Pool.DeleteSeenAggregatedAttestationsBefore(expirySlot)
+}
+
+// pruneExpiredForkchoiceAtts deletes fork choice attestations from before the previous epoch, which fork choice
+// no longer accepts. Attestations for blocks that are never imported would otherwise stay in the pool forever.
+func (s *Service) pruneExpiredForkchoiceAtts() {
+	currentEpoch := slots.ToEpoch(slots.CurrentSlot(s.genesisTime))
+	for _, att := range s.cfg.Pool.ForkchoiceAttestations() {
+		if slots.ToEpoch(att.GetData().Slot)+1 < currentEpoch {
+			if err := s.cfg.Pool.DeleteForkchoiceAttestation(att); err != nil {
+				log.WithError(err).Error("Could not delete expired fork choice attestation")
+			}
+		}
+	}
 }
 
 // Return true if the input slot has been expired.
@@ -98,7 +121,7 @@ func (s *Service) expired(providedSlot primitives.Slot) bool {
 // Handles expiration of attestations before deneb.
 func (s *Service) expiredPreDeneb(slot primitives.Slot) bool {
 	expirationSlot := slot + params.BeaconConfig().SlotsPerEpoch
-	expirationTime := s.genesisTime.Add(time.Duration(expirationSlot.Mul(params.BeaconConfig().SecondsPerSlot)) * time.Second)
+	expirationTime := s.genesisTime.Add(params.SlotsDuration(expirationSlot, params.BeaconConfig()))
 	return expirationTime.Before(time.Now())
 }
 

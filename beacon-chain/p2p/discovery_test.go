@@ -25,6 +25,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers/scorers"
 	testp2p "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/wrapper"
 	leakybucket "github.com/OffchainLabs/prysm/v7/container/leaky-bucket"
@@ -150,7 +151,7 @@ func TestCreateListener(t *testing.T) {
 		custodyInfo:           &custodyInfo{},
 		custodyInfoSet:        custodyInfoSet,
 	}
-	listener, err := s.createListener(ipAddr, pkey)
+	listener, err := s.createListener(ipAddr, pkey, nil)
 	require.NoError(t, err)
 	defer listener.Close()
 
@@ -183,14 +184,9 @@ func TestStartDiscV5_DiscoverAllPeers(t *testing.T) {
 		custodyInfo:           &custodyInfo{},
 		custodyInfoSet:        custodyInfoSet,
 	}
-	bootListener, err := s.createListener(ipAddr, pkey)
+	bootListener, err := s.createListener(ipAddr, pkey, nil)
 	require.NoError(t, err)
 	defer bootListener.Close()
-
-	// Allow bootnode's table to have its initial refresh. This allows
-	// inbound nodes to be added in.
-	time.Sleep(5 * time.Second)
-
 	bootNode := bootListener.Self()
 
 	var listeners []*listenerWrapper
@@ -227,18 +223,19 @@ func TestStartDiscV5_DiscoverAllPeers(t *testing.T) {
 		}
 	}()
 
-	// Wait for the nodes to have their local routing tables to be populated with the other nodes
-	time.Sleep(discoveryWaitTime)
-
+	var nodes []*enode.Node
 	lastListener := listeners[len(listeners)-1]
-	nodes := lastListener.Lookup(bootNode.ID())
-	if len(nodes) < 4 {
-		t.Errorf("The node's local table doesn't have the expected number of nodes. "+
-			"Expected more than or equal to %d but got %d", 4, len(nodes))
-	}
+	require.Eventually(t, func() bool {
+		nodes = lastListener.Lookup(bootNode.ID())
+		return len(nodes) > 4
+	}, 10*time.Second, 100*time.Millisecond, fmt.Errorf("The node's local table doesn't have the expected number of nodes. "+
+		"Expected more than or equal to %d but got %d", 4, len(nodes)))
 }
 
 func TestCreateLocalNode(t *testing.T) {
+	resetCfg := features.InitWithReset(&features.Flags{EnableQUIC: true})
+	defer resetCfg()
+
 	testCases := []struct {
 		name          string
 		cfg           *Config
@@ -257,6 +254,11 @@ func TestCreateLocalNode(t *testing.T) {
 		{
 			name:          "valid host address",
 			cfg:           &Config{HostAddress: "192.168.0.1"},
+			expectedError: false,
+		},
+		{
+			name:          "valid IPv6 host address",
+			cfg:           &Config{HostAddress: "2001:db8::2"},
 			expectedError: false,
 		},
 		{
@@ -312,11 +314,18 @@ func TestCreateLocalNode(t *testing.T) {
 
 			// Check IP.
 			// IP is not checked int case of DNS, since it can be resolved to different IPs.
+			ipv6 := isIPv6(expectedAddress)
 			if tt.cfg == nil || tt.cfg.HostDNS == "" {
+				ipKey := "ip"
+				if ipv6 {
+					ipKey = "ip6"
+				}
 				ip := new(net.IP)
-				require.NoError(t, localNode.Node().Record().Load(enr.WithEntry("ip", ip)))
+				require.NoError(t, localNode.Node().Record().Load(enr.WithEntry(ipKey, ip)))
 				require.Equal(t, true, ip.Equal(expectedAddress))
-				require.Equal(t, true, localNode.Node().IP().Equal(expectedAddress))
+				if !ipv6 {
+					require.Equal(t, true, localNode.Node().IP().Equal(expectedAddress))
+				}
 			}
 
 			// Check UDP.
@@ -328,6 +337,22 @@ func TestCreateLocalNode(t *testing.T) {
 			tcp := new(uint16)
 			require.NoError(t, localNode.Node().Record().Load(enr.WithEntry("tcp", tcp)))
 			require.Equal(t, tcpPort, localNode.Node().TCP())
+
+			// Check TCP6 and QUIC6 are only advertised alongside an IPv6 address.
+			if tt.cfg == nil || tt.cfg.HostDNS == "" {
+				tcp6, quic6 := new(uint16), new(uint16)
+				errTCP6 := localNode.Node().Record().Load(enr.WithEntry("tcp6", tcp6))
+				errQUIC6 := localNode.Node().Record().Load(enr.WithEntry("quic6", quic6))
+				if ipv6 {
+					require.NoError(t, errTCP6)
+					require.NoError(t, errQUIC6)
+					require.Equal(t, uint16(tcpPort), *tcp6)
+					require.Equal(t, uint16(quicPort), *quic6)
+				} else {
+					require.Equal(t, true, enr.IsNotFound(errTCP6))
+					require.Equal(t, true, enr.IsNotFound(errQUIC6))
+				}
+			}
 
 			// Check fork is set.
 			fork := new([]byte)
@@ -352,43 +377,96 @@ func TestCreateLocalNode(t *testing.T) {
 	}
 }
 
+func freeUDPPort(t *testing.T) uint {
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{})
+	require.NoError(t, err)
+	port := conn.LocalAddr().(*net.UDPAddr).Port
+	require.NoError(t, conn.Close())
+	return uint(port)
+}
+
 func TestRebootDiscoveryListener(t *testing.T) {
 	ipAddr, pkey := createAddrAndPrivKey(t)
-
-	db := testDB.SetupDB(t)
 	custodyInfoSet := make(chan struct{})
 	close(custodyInfoSet)
 
 	s := &Service{
-		ctx:                   t.Context(),
-		genesisTime:           time.Now(),
-		genesisValidatorsRoot: bytesutil.PadTo([]byte{'A'}, 32),
-		cfg:                   &Config{UDPPort: 0, DB: db}, // Use 0 to let OS assign an available port
-		custodyInfo:           &custodyInfo{},
-		custodyInfoSet:        custodyInfoSet,
+		ctx:            t.Context(),
+		genesisTime:    time.Now(),
+		cfg:            &Config{UDPPort: freeUDPPort(t), DiscoveryDir: t.TempDir()},
+		custodyInfo:    &custodyInfo{},
+		custodyInfoSet: custodyInfoSet,
 	}
 
-	createListener := func() (*discover.UDPv5, error) {
-		return s.createListener(ipAddr, pkey)
-	}
-	listener, err := newListener(createListener)
+	listener, err := s.startDiscoveryV5(ipAddr, pkey)
 	require.NoError(t, err)
-	currentPubkey := listener.Self().Pubkey()
-	currentID := listener.Self().ID()
-	currentPort := listener.Self().UDP()
-	currentAddr := listener.Self().IP()
+	db := listener.LocalNode().Database()
+	t.Cleanup(db.Close)
+	t.Cleanup(listener.Close)
+	initial := listener.Self()
 
-	assert.NoError(t, listener.RebootListener())
+	for range 2 {
+		require.NoError(t, listener.RebootListener())
+		assert.DeepEqual(t, initial.Record(), listener.Self().Record())
+	}
 
-	newPubkey := listener.Self().Pubkey()
-	newID := listener.Self().ID()
-	newPort := listener.Self().UDP()
-	newAddr := listener.Self().IP()
+	// A failed reboot must not lose ENR updates or let the seq go backwards.
+	s.cfg.Discv5BootStrapAddrs = []string{"invalid"}
+	require.ErrorContains(t, "could not bootstrap addr", listener.RebootListener())
+	listener.LocalNode().Set(enr.WithEntry(syncCommsSubnetEnrKey, []byte{1}))
+	updated := listener.Self()
+	require.Equal(t, initial.Seq()+1, updated.Seq())
 
-	assert.Equal(t, true, currentPubkey.Equal(newPubkey))
-	assert.Equal(t, currentID, newID)
-	assert.Equal(t, currentPort, newPort)
-	assert.Equal(t, currentAddr.String(), newAddr.String())
+	s.cfg.Discv5BootStrapAddrs = nil
+	require.NoError(t, listener.RebootListener())
+	assert.DeepEqual(t, updated.Record(), listener.Self().Record())
+
+	listener.Close()
+	require.ErrorContains(t, "listener is closed", listener.RebootListener())
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: int(s.cfg.UDPPort)})
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	db.Close()
+	db, err = enode.OpenDB(s.cfg.DiscoveryDir)
+	require.NoError(t, err)
+	defer db.Close()
+	require.Equal(t, updated.Seq(), enode.NewLocalNode(db, pkey).Seq())
+}
+
+func TestCreateListener_ReleasesPortAndDBOnError(t *testing.T) {
+	ipAddr, pkey := createAddrAndPrivKey(t)
+	custodyInfoSet := make(chan struct{})
+	close(custodyInfoSet)
+
+	for _, tc := range []struct {
+		name     string
+		breakCfg func(*Config)
+		errMsg   string
+	}{
+		{"invalid bootnode", func(c *Config) { c.Discv5BootStrapAddrs = []string{"invalid"} }, "could not bootstrap addr"},
+		{"invalid host address", func(c *Config) { c.HostAddress = "invalid" }, "invalid host address"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{UDPPort: freeUDPPort(t), DiscoveryDir: t.TempDir()}
+			s := &Service{
+				ctx:            t.Context(),
+				genesisTime:    time.Now(),
+				cfg:            cfg,
+				custodyInfo:    &custodyInfo{},
+				custodyInfoSet: custodyInfoSet,
+			}
+
+			tc.breakCfg(cfg)
+			_, err := s.createListener(ipAddr, pkey, nil)
+			require.ErrorContains(t, tc.errMsg, err)
+
+			cfg.Discv5BootStrapAddrs, cfg.HostAddress = nil, ""
+			listener, err := s.startDiscoveryV5(ipAddr, pkey)
+			require.NoError(t, err)
+			listener.Close()
+			listener.LocalNode().Database().Close()
+		})
+	}
 }
 
 func TestMultiAddrsConversion_InvalidIPAddr(t *testing.T) {
@@ -433,7 +511,7 @@ func TestMultiAddrConversion_OK(t *testing.T) {
 		custodyInfo:           &custodyInfo{},
 		custodyInfoSet:        custodyInfoSet,
 	}
-	listener, err := s.createListener(ipAddr, pkey)
+	listener, err := s.createListener(ipAddr, pkey, nil)
 	require.NoError(t, err)
 	defer listener.Close()
 
@@ -441,6 +519,23 @@ func TestMultiAddrConversion_OK(t *testing.T) {
 	require.LogsDoNotContain(t, hook, "Node doesn't have an ip4 address")
 	require.LogsDoNotContain(t, hook, "Invalid port, the tcp port of the node is a reserved port")
 	require.LogsDoNotContain(t, hook, "Could not get multiaddr")
+}
+
+func TestPeersFromStringAddrs_SkipsUnusablePeer(t *testing.T) {
+	const validAddr = "/ip4/127.0.0.1/tcp/13000"
+	_, pkey := createAddrAndPrivKey(t)
+
+	db, err := enode.OpenDB("")
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+
+	localNode := enode.NewLocalNode(db, pkey)
+	localNode.Set(enr.TCP(13001))
+
+	addrs, err := PeersFromStringAddrs([]string{validAddr, localNode.Node().String()})
+	require.NoError(t, err)
+	require.Equal(t, 1, len(addrs))
+	assert.Equal(t, validAddr, addrs[0].String())
 }
 
 func TestStaticPeering_PeersAreAdded(t *testing.T) {
@@ -517,7 +612,7 @@ func TestHostIsResolved(t *testing.T) {
 		custodyInfoSet:        custodyInfoSet,
 	}
 	ip, key := createAddrAndPrivKey(t)
-	list, err := s.createListener(ip, key)
+	list, err := s.createListener(ip, key, nil)
 	require.NoError(t, err)
 
 	newIP := list.Self().IP()
@@ -593,8 +688,8 @@ func TestUDPMultiAddress(t *testing.T) {
 		custodyInfoSet:        custodyInfoSet,
 	}
 
-	createListener := func() (*discover.UDPv5, error) {
-		return s.createListener(ipAddr, pkey)
+	createListener := func(localNode *enode.LocalNode) (*discover.UDPv5, error) {
+		return s.createListener(ipAddr, pkey, localNode)
 	}
 	listener, err := newListener(createListener)
 	require.NoError(t, err)
@@ -966,8 +1061,8 @@ func TestRefreshPersistentSubnets(t *testing.T) {
 			close(service.custodyInfoSet)
 
 			// Set the listener and the metadata.
-			createListener := func() (*discover.UDPv5, error) {
-				return service.createListener(nil, privateKey)
+			createListener := func(localNode *enode.LocalNode) (*discover.UDPv5, error) {
+				return service.createListener(nil, privateKey, localNode)
 			}
 
 			listener, err := newListener(createListener)
@@ -1298,4 +1393,74 @@ func TestFindPeers_received_bad_existing_node(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, 1, len(result))
+}
+
+func TestGetPort_ZeroPortTreatedAsAbsent(t *testing.T) {
+	localNode := createTestNodeRandom(t)
+	localNode.Set(enr.TCP(0))
+
+	port, ok, err := getPort(localNode.Node(), tcp)
+
+	require.NoError(t, err)
+	require.Equal(t, false, ok)
+	require.Equal(t, uint(0), port)
+}
+
+func TestRetrieveMultiAddrsFromNode_IPv6Ports(t *testing.T) {
+	resetCfg := features.InitWithReset(&features.Flags{EnableQUIC: true})
+	defer resetCfg()
+
+	_, pkey := createAddrAndPrivKey(t)
+	ip6 := enr.IPv6(net.ParseIP("2001:db8::2"))
+
+	tests := []struct {
+		name    string
+		entries []enr.Entry
+		want    []string
+	}{
+		{
+			name:    "ipv6-only peer uses tcp6 and quic6",
+			entries: []enr.Entry{ip6, enr.TCP6(30324), enr.QUIC6(30325)},
+			want:    []string{"/ip6/2001:db8::2/udp/30325/quic-v1/", "/ip6/2001:db8::2/tcp/30324/"},
+		},
+		{
+			name:    "ipv6 peer falls back to quic when quic6 is absent",
+			entries: []enr.Entry{ip6, enr.TCP6(30324), enr.QUIC(30305)},
+			want:    []string{"/ip6/2001:db8::2/udp/30305/quic-v1/", "/ip6/2001:db8::2/tcp/30324/"},
+		},
+		{
+			name:    "ipv6 peer falls back to tcp and quic when tcp6 and quic6 are malformed",
+			entries: []enr.Entry{ip6, enr.TCP(30304), enr.QUIC(30305), enr.WithEntry("tcp6", "malformed"), enr.WithEntry("quic6", "malformed")},
+			want:    []string{"/ip6/2001:db8::2/udp/30305/quic-v1/", "/ip6/2001:db8::2/tcp/30304/"},
+		},
+		{
+			name:    "dual-stack peer with global ipv6 prefers tcp6 over tcp",
+			entries: []enr.Entry{enr.IPv4{192, 168, 77, 2}, enr.TCP(30304), ip6, enr.TCP6(30324)},
+			want:    []string{"/ip6/2001:db8::2/tcp/30324/"},
+		},
+		{
+			name:    "ipv6 peer falls back to tcp when tcp6 is absent",
+			entries: []enr.Entry{ip6, enr.TCP(30304)},
+			want:    []string{"/ip6/2001:db8::2/tcp/30304/"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var record enr.Record
+			for _, entry := range tt.entries {
+				record.Set(entry)
+			}
+			require.NoError(t, enode.SignV4(&record, pkey))
+			node, err := enode.New(enode.ValidSchemes, &record)
+			require.NoError(t, err)
+
+			addrs, err := retrieveMultiAddrsFromNode(node)
+			require.NoError(t, err)
+			require.Equal(t, len(tt.want), len(addrs))
+			for i, want := range tt.want {
+				assert.StringContains(t, want, addrs[i].String())
+			}
+		})
+	}
 }

@@ -9,6 +9,7 @@ import (
 	v "github.com/OffchainLabs/prysm/v7/beacon-chain/core/validators"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -21,6 +22,9 @@ var ValidatorAlreadyExitedMsg = "has already submitted an exit, which will take 
 // ValidatorCannotExitYetMsg defines a message saying that a validator cannot exit
 // because it has not been active long enough.
 var ValidatorCannotExitYetMsg = "validator has not been active long enough to exit"
+
+// ErrPendingBalanceToWithdraw depends on the head state. Gossip validation ignores it instead of rejecting it.
+var ErrPendingBalanceToWithdraw = errors.New("must have no pending balance to withdraw")
 
 // ProcessVoluntaryExits is one of the operations performed
 // on each processed beacon block to determine which validators
@@ -49,14 +53,16 @@ func ProcessVoluntaryExits(
 	ctx context.Context,
 	beaconState state.BeaconState,
 	exits []*ethpb.SignedVoluntaryExit,
-	exitInfo *v.ExitInfo,
+	preElectraExitInfo *v.ExitInfo,
 ) (state.BeaconState, error) {
+	ctx, span := trace.StartSpan(ctx, "blocks.ProcessVoluntaryExits")
+	defer span.End()
+
+	span.SetAttributes(trace.Int64Attribute("count", int64(len(exits))))
+
 	// Avoid calculating the epoch churn if no exits exist.
 	if len(exits) == 0 {
 		return beaconState, nil
-	}
-	if exitInfo == nil {
-		return nil, errors.New("exit info required to process voluntary exits")
 	}
 	for idx, exit := range exits {
 		if exit == nil || exit.Exit == nil {
@@ -64,14 +70,14 @@ func ProcessVoluntaryExits(
 		}
 		val, err := beaconState.ValidatorAtIndexReadOnly(exit.Exit.ValidatorIndex)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("get validator %d of exit %d: %w", exit.Exit.ValidatorIndex, idx, err)
 		}
 		if err := VerifyExitAndSignature(val, beaconState, exit); err != nil {
 			return nil, errors.Wrapf(err, "could not verify exit %d", idx)
 		}
-		beaconState, err = v.InitiateValidatorExit(ctx, beaconState, exit.Exit.ValidatorIndex, exitInfo)
+		beaconState, err = v.InitiateValidatorExit(ctx, beaconState, exit.Exit.ValidatorIndex, preElectraExitInfo)
 		if err != nil && !errors.Is(err, v.ErrValidatorAlreadyExited) {
-			return nil, err
+			return nil, fmt.Errorf("initiate exit of validator %d: %w", exit.Exit.ValidatorIndex, err)
 		}
 	}
 	return beaconState, nil
@@ -102,19 +108,38 @@ func ProcessVoluntaryExits(
 //	 initiate_validator_exit(state, voluntary_exit.validator_index)
 func VerifyExitAndSignature(
 	validator state.ReadOnlyValidator,
-	state state.ReadOnlyBeaconState,
+	st state.ReadOnlyBeaconState,
 	signed *ethpb.SignedVoluntaryExit,
+) error {
+	return verifyExitAndSignature(validator, st, signed, true)
+}
+
+// VerifyExitAndSignatureWithoutEpochCheck is VerifyExitAndSignature without the
+// `get_current_epoch(state) >= voluntary_exit.epoch` check, used in gossip validation.
+func VerifyExitAndSignatureWithoutEpochCheck(
+	validator state.ReadOnlyValidator,
+	st state.ReadOnlyBeaconState,
+	signed *ethpb.SignedVoluntaryExit,
+) error {
+	return verifyExitAndSignature(validator, st, signed, false)
+}
+
+func verifyExitAndSignature(
+	validator state.ReadOnlyValidator,
+	st state.ReadOnlyBeaconState,
+	signed *ethpb.SignedVoluntaryExit,
+	checkEpoch bool,
 ) error {
 	if signed == nil || signed.Exit == nil {
 		return errors.New("nil exit")
 	}
 
-	fork := state.Fork()
-	genesisRoot := state.GenesisValidatorsRoot()
+	fork := st.Fork()
+	genesisRoot := st.GenesisValidatorsRoot()
 
 	// EIP-7044: Beginning in Deneb, fix the fork version to Capella.
 	// This allows for signed validator exits to be valid forever.
-	if state.Version() >= version.Deneb {
+	if st.Version() >= version.Deneb {
 		fork = &ethpb.Fork{
 			PreviousVersion: params.BeaconConfig().CapellaForkVersion,
 			CurrentVersion:  params.BeaconConfig().CapellaForkVersion,
@@ -123,7 +148,7 @@ func VerifyExitAndSignature(
 	}
 
 	exit := signed.Exit
-	if err := verifyExitConditions(state, validator, exit); err != nil {
+	if err := verifyExitConditions(st, validator, exit, checkEpoch); err != nil {
 		return err
 	}
 	domain, err := signing.Domain(fork, exit.Epoch, params.BeaconConfig().DomainVoluntaryExit, genesisRoot)
@@ -160,7 +185,7 @@ func VerifyExitAndSignature(
 //	 assert bls.Verify(validator.pubkey, signing_root, signed_voluntary_exit.signature)
 //	 # Initiate exit
 //	 initiate_validator_exit(state, voluntary_exit.validator_index)
-func verifyExitConditions(st state.ReadOnlyBeaconState, validator state.ReadOnlyValidator, exit *ethpb.VoluntaryExit) error {
+func verifyExitConditions(st state.ReadOnlyBeaconState, validator state.ReadOnlyValidator, exit *ethpb.VoluntaryExit, checkEpoch bool) error {
 	currentEpoch := slots.ToEpoch(st.Slot())
 	// Verify the validator is active.
 	if !helpers.IsActiveValidatorUsingTrie(validator, currentEpoch) {
@@ -171,7 +196,7 @@ func verifyExitConditions(st state.ReadOnlyBeaconState, validator state.ReadOnly
 		return fmt.Errorf("validator with index %d %s: %v", exit.ValidatorIndex, ValidatorAlreadyExitedMsg, validator.ExitEpoch())
 	}
 	// Exits must specify an epoch when they become valid; they are not valid before then.
-	if currentEpoch < exit.Epoch {
+	if checkEpoch && currentEpoch < exit.Epoch {
 		return fmt.Errorf("expected current epoch >= exit epoch, received %d < %d", currentEpoch, exit.Epoch)
 	}
 	// Verify the validator has been active long enough.
@@ -192,7 +217,7 @@ func verifyExitConditions(st state.ReadOnlyBeaconState, validator state.ReadOnly
 			return fmt.Errorf("unable to retrieve pending balance to withdraw for validator %d: %w", exit.ValidatorIndex, err)
 		}
 		if ok {
-			return fmt.Errorf("validator %d must have no pending balance to withdraw", exit.ValidatorIndex)
+			return fmt.Errorf("validator %d %w", exit.ValidatorIndex, ErrPendingBalanceToWithdraw)
 		}
 	}
 

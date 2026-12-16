@@ -34,6 +34,18 @@ func (b *BeaconState) LatestBlockHash() ([32]byte, error) {
 	return [32]byte(b.latestBlockHash), nil
 }
 
+// PTCWindow returns a copy of the cached PTC window.
+func (b *BeaconState) PTCWindow() ([]*ethpb.PTCs, error) {
+	if b.version < version.Gloas {
+		return nil, errNotSupported("PTCWindow", b.version)
+	}
+
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+
+	return b.ptcWindowVal(), nil
+}
+
 // IsAttestationSameSlot checks if the attestation is for the same slot as the block root in the state.
 // Spec v1.7.0-alpha pseudocode:
 //
@@ -161,6 +173,37 @@ func (b *BeaconState) CanBuilderCoverBid(builderIndex primitives.BuilderIndex, b
 	return balance-minBalance >= uint64(bidAmount), nil
 }
 
+// BuilderBidLimit returns the number of bids the builder may submit for each slot and parent.
+//
+//	<spec fn="get_builder_bid_limit" fork="gloas" hash="a4aadb9b">
+//	def get_builder_bid_limit(state: BeaconState, builder_index: BuilderIndex) -> Uint64:
+//	    """
+//	    Return the number of bids the builder may submit for each slot and parent.
+//	    """
+//	    balance = state.builders[builder_index].balance
+//	    pending_withdrawals_amount = get_pending_balance_to_withdraw_for_builder(state, builder_index)
+//	    return Uint64(saturating_sub(balance, pending_withdrawals_amount) // ETH_TO_GWEI)
+//	</spec>
+func (b *BeaconState) BuilderBidLimit(builderIndex primitives.BuilderIndex) (uint64, error) {
+	if b.version < version.Gloas {
+		return 0, errNotSupported("BuilderBidLimit", b.version)
+	}
+
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+
+	builder, err := b.builderAtIndex(builderIndex)
+	if err != nil {
+		return 0, err
+	}
+	balance := uint64(builder.Balance)
+	pending := b.builderPendingBalanceToWithdraw(builderIndex)
+	if balance < pending {
+		return 0, nil
+	}
+	return (balance - pending) / params.BeaconConfig().GweiPerEth, nil
+}
+
 // builderAtIndex intentionally returns the underlying pointer without copying.
 func (b *BeaconState) builderAtIndex(builderIndex primitives.BuilderIndex) (*ethpb.Builder, error) {
 	idx := uint64(builderIndex)
@@ -190,6 +233,32 @@ func (b *BeaconState) builderPendingBalanceToWithdraw(builderIndex primitives.Bu
 		}
 	}
 	return total
+}
+
+// BuilderPendingBalanceToWithdraw returns the total pending balance to withdraw for a builder.
+//
+//	<spec fn="get_pending_balance_to_withdraw_for_builder" fork="gloas" hash="f3416d55">
+//	def get_pending_balance_to_withdraw_for_builder(
+//	    state: BeaconState, builder_index: BuilderIndex
+//	) -> Gwei:
+//	    balance = Gwei(0)
+//	    for withdrawal in state.builder_pending_withdrawals:
+//	        if withdrawal.builder_index == builder_index:
+//	            balance += withdrawal.amount
+//	    for payment in state.builder_pending_payments:
+//	        if payment.withdrawal.builder_index == builder_index:
+//	            balance += payment.withdrawal.amount
+//	    return balance
+//	</spec>
+func (b *BeaconState) BuilderPendingBalanceToWithdraw(builderIndex primitives.BuilderIndex) (uint64, error) {
+	if b.version < version.Gloas {
+		return 0, errNotSupported("BuilderPendingBalanceToWithdraw", b.version)
+	}
+
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+
+	return b.builderPendingBalanceToWithdraw(builderIndex), nil
 }
 
 // BuilderPendingPayments returns a copy of the builder pending payments.
@@ -265,20 +334,15 @@ func withdrawalsEqual(a, b []*enginev1.Withdrawal) bool {
 	return true
 }
 
-// IsParentBlockFull returns true if the last committed payload bid was fulfilled with a payload,
+// LatestBlockHashMatchesBidBlockHash returns true if the last committed payload bid was fulfilled with a payload,
 // which can only happen when both beacon block and payload were present.
 //
 // WARNING: This must be called on a beacon state before processing the bid for the current block
 // (process_execution_payload_bid), otherwise it will compare against the in-flight bid and produce
 // incorrect results.
-//
-//	<spec fn="is_parent_block_full" fork="gloas" hash="b59640c9">
-//	def is_parent_block_full(state: BeaconState) -> bool:
-//	    return state.latest_execution_payload_bid.block_hash == state.latest_block_hash
-//	</spec>
-func (b *BeaconState) IsParentBlockFull() (bool, error) {
+func (b *BeaconState) LatestBlockHashMatchesBidBlockHash() (bool, error) {
 	if b.version < version.Gloas {
-		return false, errNotSupported("IsParentBlockFull", b.version)
+		return false, errNotSupported("LatestBlockHashMatchesBidBlockHash", b.version)
 	}
 
 	b.lock.RLock()
@@ -333,25 +397,18 @@ func (b *BeaconState) BuilderIndexByPubkey(pubkey [fieldparams.BLSPubkeyLength]b
 }
 
 func (b *BeaconState) builderIndexByPubkey(pubkey [fieldparams.BLSPubkeyLength]byte) (primitives.BuilderIndex, bool) {
-	for i, builder := range b.builders {
-		if builder == nil {
-			continue
-		}
-		if bytes.Equal(builder.Pubkey, pubkey[:]) {
-			return primitives.BuilderIndex(i), true
-		}
-	}
-	return 0, false
+	idx, ok := b.builderIdxMap[pubkey]
+	return idx, ok
 }
 
 // ExpectedWithdrawalsGloas returns the withdrawals that a proposer will need to pack in the next block
 // applied to the current state. It is also used by validators to check that the execution payload carried
 // the right number of withdrawals.
 //
-//	<spec fn="get_expected_withdrawals" fork="gloas" hash="8d0675cb">
+//	<spec fn="get_expected_withdrawals" fork="gloas" hash="c817ad13">
 //	def get_expected_withdrawals(state: BeaconState) -> ExpectedWithdrawals:
 //	    withdrawal_index = state.next_withdrawal_index
-//	    withdrawals: List[Withdrawal] = []
+//	    withdrawals: list[Withdrawal] = []
 //
 //	    # [New in Gloas:EIP7732]
 //	    # Get builder withdrawals
@@ -432,19 +489,19 @@ func (b *BeaconState) ExpectedWithdrawalsGloas() (state.ExpectedWithdrawalsGloas
 // appendBuilderWithdrawals returns builder pending withdrawals, the updated withdrawal index,
 // and the processed count.
 //
-//	<spec fn="get_builder_withdrawals" fork="gloas" hash="d54dd146">
+//	<spec fn="get_builder_withdrawals" fork="gloas" hash="e920ef37">
 //	def get_builder_withdrawals(
 //	    state: BeaconState,
 //	    withdrawal_index: WithdrawalIndex,
 //	    prior_withdrawals: Sequence[Withdrawal],
-//	) -> Tuple[Sequence[Withdrawal], WithdrawalIndex, uint64]:
+//	) -> tuple[Sequence[Withdrawal], WithdrawalIndex, Uint64]:
 //	    withdrawals_limit = MAX_WITHDRAWALS_PER_PAYLOAD - 1
 //	    assert len(prior_withdrawals) <= withdrawals_limit
 //
-//	    processed_count: uint64 = 0
-//	    withdrawals: List[Withdrawal] = []
+//	    processed_count = Uint64(0)
+//	    withdrawals: list[Withdrawal] = []
 //	    for withdrawal in state.builder_pending_withdrawals:
-//	        all_withdrawals = prior_withdrawals + withdrawals
+//	        all_withdrawals = list(prior_withdrawals) + withdrawals
 //	        has_reached_limit = len(all_withdrawals) >= withdrawals_limit
 //	        if has_reached_limit:
 //	            break
@@ -458,7 +515,7 @@ func (b *BeaconState) ExpectedWithdrawalsGloas() (state.ExpectedWithdrawalsGloas
 //	                amount=withdrawal.amount,
 //	            )
 //	        )
-//	        withdrawal_index += WithdrawalIndex(1)
+//	        withdrawal_index += 1
 //	        processed_count += 1
 //
 //	    return withdrawals, withdrawal_index, processed_count
@@ -494,39 +551,40 @@ func (b *BeaconState) appendBuilderWithdrawals(withdrawalIndex uint64, withdrawa
 // appendBuildersSweepWithdrawals returns builder sweep withdrawals, the updated withdrawal index,
 // and the processed count.
 //
-//	<spec fn="get_builders_sweep_withdrawals" fork="gloas" hash="04c1cb10">
+//	<spec fn="get_builders_sweep_withdrawals" fork="gloas" hash="d23af7b7">
 //	def get_builders_sweep_withdrawals(
 //	    state: BeaconState,
 //	    withdrawal_index: WithdrawalIndex,
 //	    prior_withdrawals: Sequence[Withdrawal],
-//	) -> Tuple[Sequence[Withdrawal], WithdrawalIndex, uint64]:
+//	) -> tuple[Sequence[Withdrawal], WithdrawalIndex, Uint64]:
 //	    epoch = get_current_epoch(state)
 //	    builders_limit = min(len(state.builders), MAX_BUILDERS_PER_WITHDRAWALS_SWEEP)
 //	    withdrawals_limit = MAX_WITHDRAWALS_PER_PAYLOAD - 1
 //	    assert len(prior_withdrawals) <= withdrawals_limit
 //
-//	    processed_count: uint64 = 0
-//	    withdrawals: List[Withdrawal] = []
+//	    processed_count = Uint64(0)
+//	    withdrawals: list[Withdrawal] = []
 //	    builder_index = state.next_withdrawal_builder_index
 //	    for _ in range(builders_limit):
-//	        all_withdrawals = prior_withdrawals + withdrawals
+//	        all_withdrawals = list(prior_withdrawals) + withdrawals
 //	        has_reached_limit = len(all_withdrawals) >= withdrawals_limit
 //	        if has_reached_limit:
 //	            break
 //
 //	        builder = state.builders[builder_index]
-//	        if builder.withdrawable_epoch <= epoch and builder.balance > 0:
+//	        balance = get_builder_balance_after_withdrawals(state, builder_index, all_withdrawals)
+//	        if builder.withdrawable_epoch <= epoch and balance > 0:
 //	            withdrawals.append(
 //	                Withdrawal(
 //	                    index=withdrawal_index,
 //	                    validator_index=convert_builder_index_to_validator_index(builder_index),
 //	                    address=builder.execution_address,
-//	                    amount=builder.balance,
+//	                    amount=balance,
 //	                )
 //	            )
-//	            withdrawal_index += WithdrawalIndex(1)
+//	            withdrawal_index += 1
 //
-//	        builder_index = BuilderIndex((builder_index + 1) % len(state.builders))
+//	        builder_index = (builder_index + 1) % len(state.builders)
 //	        processed_count += 1
 //
 //	    return withdrawals, withdrawal_index, processed_count
@@ -560,12 +618,14 @@ func (b *BeaconState) appendBuildersSweepWithdrawals(withdrawalIndex uint64, wit
 		if builder == nil {
 			return withdrawalIndex, 0, fmt.Errorf("builder at index %d is nil", builderIndex)
 		}
-		if builder.WithdrawableEpoch <= epoch && builder.Balance > 0 {
+		// Subtracts this payload's earlier withdrawals for the builder, get_builder_balance_after_withdrawals in v1.7.0-beta.3+.
+		balance := builderBalanceAfterWithdrawals(builder, builderIndex.ToValidatorIndex(), ws)
+		if builder.WithdrawableEpoch <= epoch && balance > 0 {
 			ws = append(ws, &enginev1.Withdrawal{
 				Index:          withdrawalIndex,
 				ValidatorIndex: builderIndex.ToValidatorIndex(),
 				Address:        builder.ExecutionAddress,
-				Amount:         uint64(builder.Balance),
+				Amount:         balance,
 			})
 			withdrawalIndex++
 		}
@@ -575,4 +635,169 @@ func (b *BeaconState) appendBuildersSweepWithdrawals(withdrawalIndex uint64, wit
 
 	*withdrawals = ws
 	return withdrawalIndex, builderIndex, nil
+}
+
+func builderBalanceAfterWithdrawals(builder *ethpb.Builder, validatorIndex primitives.ValidatorIndex, withdrawals []*enginev1.Withdrawal) uint64 {
+	withdrawn := uint64(0)
+	for _, w := range withdrawals {
+		if w != nil && w.ValidatorIndex == validatorIndex {
+			withdrawn += w.Amount
+		}
+	}
+	if withdrawn >= uint64(builder.Balance) {
+		return 0
+	}
+	return uint64(builder.Balance) - withdrawn
+}
+
+// Builders returns a copy of the builders registry.
+func (b *BeaconState) Builders() ([]*ethpb.Builder, error) {
+	if b.version < version.Gloas {
+		return nil, errNotSupported("Builders", b.version)
+	}
+
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+
+	return b.buildersVal(), nil
+}
+
+// ExecutionPayloadAvailabilityVector returns a copy of the execution payload availability bitvector.
+func (b *BeaconState) ExecutionPayloadAvailabilityVector() ([]byte, error) {
+	if b.version < version.Gloas {
+		return nil, errNotSupported("ExecutionPayloadAvailabilityVector", b.version)
+	}
+
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+
+	return b.executionPayloadAvailabilityVal(), nil
+}
+
+// BuilderPendingWithdrawals returns a copy of the builder pending withdrawals.
+func (b *BeaconState) BuilderPendingWithdrawals() ([]*ethpb.BuilderPendingWithdrawal, error) {
+	if b.version < version.Gloas {
+		return nil, errNotSupported("BuilderPendingWithdrawals", b.version)
+	}
+
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+
+	return b.builderPendingWithdrawalsVal(), nil
+}
+
+// PayloadExpectedWithdrawals returns a copy of the payload expected withdrawals.
+func (b *BeaconState) PayloadExpectedWithdrawals() ([]*enginev1.Withdrawal, error) {
+	if b.version < version.Gloas {
+		return nil, errNotSupported("PayloadExpectedWithdrawals", b.version)
+	}
+
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+
+	return b.payloadExpectedWithdrawalsVal(), nil
+}
+
+// WithdrawalsForPayload returns the withdrawals that should be included in the
+// execution payload for the current slot. If the parent block was full,
+// fresh withdrawals are computed via ExpectedWithdrawalsGloas; otherwise
+// the existing payload_expected_withdrawals from state are reused unchanged.
+// This method does not acquire a lock directly; it delegates to
+// LatestBlockHashMatchesBidBlockHash, ExpectedWithdrawalsGloas, and PayloadExpectedWithdrawals
+// which each acquire their own read lock.
+func (b *BeaconState) WithdrawalsForPayload() ([]*enginev1.Withdrawal, error) {
+	if b.version < version.Gloas {
+		return nil, errNotSupported("WithdrawalsForPayload", b.version)
+	}
+
+	full, err := b.LatestBlockHashMatchesBidBlockHash()
+	if err != nil {
+		return nil, err
+	}
+	if full {
+		result, err := b.ExpectedWithdrawalsGloas()
+		if err != nil {
+			return nil, err
+		}
+		return result.Withdrawals, nil
+	}
+	return b.PayloadExpectedWithdrawals()
+}
+
+// NextWithdrawalBuilderIndex returns the next withdrawal builder index.
+func (b *BeaconState) NextWithdrawalBuilderIndex() (primitives.BuilderIndex, error) {
+	if b.version < version.Gloas {
+		return 0, errNotSupported("NextWithdrawalBuilderIndex", b.version)
+	}
+
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+
+	return b.nextWithdrawalBuilderIndex, nil
+}
+
+// PayloadCommitteeReadOnly returns the payload timeliness committee for a given slot
+// by looking up the cached PTC window in state.
+//
+//	<spec fn="get_ptc" fork="gloas" hash="66143783">
+//	def get_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
+//	    """
+//	    Get the payload timeliness committee for the given ``slot``.
+//	    """
+//	    epoch = compute_epoch_at_slot(slot)
+//	    assert epoch >= GLOAS_FORK_EPOCH
+//	    state_epoch = get_current_epoch(state)
+//	    if epoch < state_epoch:
+//	        assert epoch + 1 == state_epoch
+//	        return state.ptc_window[slot % SLOTS_PER_EPOCH]
+//	    assert epoch <= state_epoch + MIN_SEED_LOOKAHEAD
+//	    offset = Uint64(epoch - state_epoch + 1) * SLOTS_PER_EPOCH
+//	    return state.ptc_window[offset + slot % SLOTS_PER_EPOCH]
+//	</spec>
+func (b *BeaconState) PayloadCommitteeReadOnly(slot primitives.Slot) ([]primitives.ValidatorIndex, error) {
+	if b.version < version.Gloas {
+		return nil, errNotSupported("PayloadCommitteeReadOnly", b.version)
+	}
+
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+
+	if b.fork != nil && bytes.Equal(b.fork.CurrentVersion, params.BeaconConfig().GloasForkVersion) && slots.ToEpoch(slot) < b.fork.Epoch {
+		return nil, fmt.Errorf("ptc lookup for slot %d precedes the gloas fork epoch %d", slot, b.fork.Epoch)
+	}
+
+	offset, err := ptcWindowOffset(b.slot, slot)
+	if err != nil {
+		return nil, err
+	}
+
+	if uint64(offset) >= uint64(len(b.ptcWindow)) {
+		return nil, fmt.Errorf("ptc window offset %d out of range for size %d", offset, len(b.ptcWindow))
+	}
+	ptcSlot := b.ptcWindow[offset]
+	if ptcSlot == nil {
+		return nil, fmt.Errorf("ptc window slot %d is nil", offset)
+	}
+
+	return ptcSlot.ValidatorIndices, nil
+}
+
+func ptcWindowOffset(stateSlot, slot primitives.Slot) (primitives.Slot, error) {
+	epoch := slots.ToEpoch(slot)
+	stateEpoch := slots.ToEpoch(stateSlot)
+	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+
+	if epoch < stateEpoch {
+		if epoch+1 != stateEpoch {
+			return 0, fmt.Errorf("%w: ptc window only supports previous epoch lookups: state_epoch=%d slot_epoch=%d", state.ErrNoPayloadCommitteeAvailable, stateEpoch, epoch)
+		}
+		return slot % slotsPerEpoch, nil
+	}
+
+	if epoch > stateEpoch+params.BeaconConfig().MinSeedLookahead {
+		return 0, fmt.Errorf("%w: ptc window lookup out of range: state_epoch=%d slot_epoch=%d", state.ErrNoPayloadCommitteeAvailable, stateEpoch, epoch)
+	}
+
+	offset := slotsPerEpoch.Mul(uint64(epoch-stateEpoch+1)) + (slot % slotsPerEpoch)
+	return offset, nil
 }

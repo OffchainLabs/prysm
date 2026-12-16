@@ -4,6 +4,8 @@ import (
 	"flag"
 	"testing"
 
+	validatorflags "github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/sirupsen/logrus/hooks/test"
@@ -38,6 +40,27 @@ func TestInitWithReset(t *testing.T) {
 	assert.Equal(t, true, Get().EnableDoppelGanger)
 }
 
+func TestConfigureValidator_RESTApiEnabledByEndpoint(t *testing.T) {
+	defer Init(&Flags{})
+	app := cli.App{}
+
+	// Explicitly setting the REST endpoint implies the REST API is enabled,
+	// even without --enable-beacon-rest-api.
+	set := flag.NewFlagSet("test", 0)
+	set.String(validatorflags.BeaconRESTApiProviderFlag.Name, "", "test")
+	require.NoError(t, set.Set(validatorflags.BeaconRESTApiProviderFlag.Name, "http://127.0.0.1:3500"))
+	context := cli.NewContext(&app, set, nil)
+	require.NoError(t, ConfigureValidator(context))
+	assert.Equal(t, true, Get().EnableBeaconRESTApi)
+
+	// Not setting the endpoint or the enable flag leaves REST disabled.
+	set = flag.NewFlagSet("test", 0)
+	set.String(validatorflags.BeaconRESTApiProviderFlag.Name, "http://127.0.0.1:3500", "test")
+	context = cli.NewContext(&app, set, nil)
+	require.NoError(t, ConfigureValidator(context))
+	assert.Equal(t, false, Get().EnableBeaconRESTApi)
+}
+
 func TestConfigureBeaconConfig(t *testing.T) {
 	app := cli.App{}
 	set := flag.NewFlagSet("test", 0)
@@ -46,6 +69,46 @@ func TestConfigureBeaconConfig(t *testing.T) {
 	require.NoError(t, ConfigureBeaconChain(context))
 	c := Get()
 	assert.Equal(t, true, c.SaveInvalidBlock)
+}
+
+func TestConfigureBeaconChain_LightClient(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	for _, tt := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "omitted", want: false},
+		{name: "bare flag", args: []string{"--enable-light-client"}, want: true},
+		{name: "explicit true", args: []string{"--enable-light-client=true"}, want: true},
+		{name: "explicit false", args: []string{"--enable-light-client=false"}, want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Cleanup(InitWithReset(&Flags{EnableLightClient: true}))
+			lightClientFlag := *EnableLightClient
+			app := &cli.App{
+				Flags:  []cli.Flag{&lightClientFlag},
+				Action: ConfigureBeaconChain,
+			}
+			require.NoError(t, app.Run(append([]string{"beacon-chain"}, tt.args...)))
+			require.Equal(t, tt.want, Get().EnableLightClient)
+		})
+	}
+}
+
+func TestConfigureBeaconConfig_ReorgLatePayloads(t *testing.T) {
+	app := cli.App{}
+	set := flag.NewFlagSet("test", 0)
+	context := cli.NewContext(&app, set, nil)
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, false, Get().ReorgLatePayloads)
+	assert.Equal(t, true, reorgLatePayloads.Hidden)
+
+	set = flag.NewFlagSet("test", 0)
+	set.Bool(reorgLatePayloads.Name, true, "test")
+	context = cli.NewContext(&app, set, nil)
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, true, Get().ReorgLatePayloads)
 }
 
 func TestValidateNetworkFlags(t *testing.T) {
@@ -116,4 +179,33 @@ func Test_parseBlacklistedRoots(t *testing.T) {
 	for _, root := range expected {
 		require.Equal(t, true, BlacklistedBlock(root))
 	}
+}
+
+// --enable-archive is meaningless without the state-diff layout, so it turns it on rather than requiring the
+// operator to pass both.
+func TestConfigureBeaconChain_ArchiveImpliesStateDiff(t *testing.T) {
+	resetCfg := InitWithReset(&Flags{})
+	defer resetCfg()
+
+	app := cli.App{}
+	set := flag.NewFlagSet("test", 0)
+	set.Bool(EnableArchive.Name, true, "")
+	require.NoError(t, ConfigureBeaconChain(cli.NewContext(&app, set, nil)))
+
+	require.Equal(t, true, Get().EnableArchive)
+	require.Equal(t, true, Get().EnableStateDiff)
+}
+
+func TestConfigureBeaconChain_StateDiffWithoutArchive(t *testing.T) {
+	resetCfg := InitWithReset(&Flags{})
+	defer resetCfg()
+
+	app := cli.App{}
+	set := flag.NewFlagSet("test", 0)
+	set.Bool(EnableStateDiff.Name, true, "")
+	require.NoError(t, set.Set(EnableStateDiff.Name, "true"))
+	require.NoError(t, ConfigureBeaconChain(cli.NewContext(&app, set, nil)))
+
+	require.Equal(t, false, Get().EnableArchive)
+	require.Equal(t, true, Get().EnableStateDiff)
 }

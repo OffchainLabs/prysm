@@ -49,8 +49,9 @@ func (t testExecutionPayloadBid) BlobKzgCommitments() [][]byte { return t.blobKz
 func (t testExecutionPayloadBid) BlobKzgCommitmentCount() uint64 {
 	return uint64(len(t.blobKzgCommitments))
 }
-func (t testExecutionPayloadBid) FeeRecipient() [20]byte { return t.feeRecipient }
-func (t testExecutionPayloadBid) IsNil() bool            { return false }
+func (t testExecutionPayloadBid) FeeRecipient() [20]byte          { return t.feeRecipient }
+func (t testExecutionPayloadBid) ExecutionRequestsRoot() [32]byte { return [32]byte{} }
+func (t testExecutionPayloadBid) IsNil() bool                     { return false }
 
 func TestSetExecutionPayloadBid(t *testing.T) {
 	t.Run("previous fork returns expected error", func(t *testing.T) {
@@ -149,117 +150,43 @@ func TestSetBuilderPendingPayment(t *testing.T) {
 	})
 }
 
-func TestClearBuilderPendingPayment(t *testing.T) {
-	t.Run("previous fork returns expected error", func(t *testing.T) {
+func TestClearBuilderPendingPaymentsForProposer(t *testing.T) {
+	t.Run("previous fork is a no-op", func(t *testing.T) {
 		st := &BeaconState{version: version.Fulu}
-		err := st.ClearBuilderPendingPayment(0)
-		require.ErrorContains(t, "is not supported", err)
+		require.NoError(t, st.ClearBuilderPendingPaymentsForProposer(0))
 	})
 
-	t.Run("clears and marks dirty", func(t *testing.T) {
+	payment := func(proposer primitives.ValidatorIndex) *ethpb.BuilderPendingPayment {
+		return &ethpb.BuilderPendingPayment{
+			Weight:        2,
+			Withdrawal:    &ethpb.BuilderPendingWithdrawal{Amount: 99, BuilderIndex: 1, FeeRecipient: bytes.Repeat([]byte{0x02}, 20)},
+			ProposerIndex: proposer,
+		}
+	}
+
+	t.Run("clears only the proposer's payments and marks dirty", func(t *testing.T) {
 		st := &BeaconState{
 			version:                version.Gloas,
 			dirtyFields:            make(map[types.FieldIndex]bool),
-			builderPendingPayments: make([]*ethpb.BuilderPendingPayment, 2),
-		}
-		st.builderPendingPayments[1] = &ethpb.BuilderPendingPayment{
-			Weight: 2,
-			Withdrawal: &ethpb.BuilderPendingWithdrawal{
-				Amount:       99,
-				BuilderIndex: 1,
-			},
+			builderPendingPayments: []*ethpb.BuilderPendingPayment{payment(3), emptyBuilderPendingPayment, payment(7), payment(3)},
 		}
 
-		require.NoError(t, st.ClearBuilderPendingPayment(1))
-		require.DeepEqual(t, emptyBuilderPendingPayment, st.builderPendingPayments[1])
+		require.NoError(t, st.ClearBuilderPendingPaymentsForProposer(3))
+		require.DeepEqual(t, emptyBuilderPendingPayment, st.builderPendingPayments[0])
+		require.DeepEqual(t, emptyBuilderPendingPayment, st.builderPendingPayments[3])
+		require.Equal(t, primitives.ValidatorIndex(7), st.builderPendingPayments[2].ProposerIndex)
 		require.Equal(t, true, st.dirtyFields[types.BuilderPendingPayments])
 	})
 
-	t.Run("returns error on out of range index", func(t *testing.T) {
+	t.Run("empty payments do not match proposer zero", func(t *testing.T) {
 		st := &BeaconState{
 			version:                version.Gloas,
 			dirtyFields:            make(map[types.FieldIndex]bool),
-			builderPendingPayments: make([]*ethpb.BuilderPendingPayment, 1),
+			builderPendingPayments: []*ethpb.BuilderPendingPayment{emptyBuilderPendingPayment, payment(7)},
 		}
 
-		err := st.ClearBuilderPendingPayment(2)
-
-		require.ErrorContains(t, "out of range", err)
+		require.NoError(t, st.ClearBuilderPendingPaymentsForProposer(0))
 		require.Equal(t, false, st.dirtyFields[types.BuilderPendingPayments])
-	})
-}
-
-func TestQueueBuilderPayment(t *testing.T) {
-	t.Run("previous fork returns expected error", func(t *testing.T) {
-		st := &BeaconState{version: version.Fulu}
-		err := st.QueueBuilderPayment()
-		require.ErrorContains(t, "is not supported", err)
-	})
-
-	t.Run("appends withdrawal, clears payment, and marks dirty", func(t *testing.T) {
-		slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
-		slot := primitives.Slot(3)
-		paymentIndex := slotsPerEpoch + (slot % slotsPerEpoch)
-
-		st := &BeaconState{
-			version:                   version.Gloas,
-			slot:                      slot,
-			dirtyFields:               make(map[types.FieldIndex]bool),
-			rebuildTrie:               make(map[types.FieldIndex]bool),
-			sharedFieldReferences:     make(map[types.FieldIndex]*stateutil.Reference),
-			builderPendingPayments:    make([]*ethpb.BuilderPendingPayment, slotsPerEpoch*2),
-			builderPendingWithdrawals: []*ethpb.BuilderPendingWithdrawal{},
-		}
-		st.builderPendingPayments[paymentIndex] = &ethpb.BuilderPendingPayment{
-			Weight: 1,
-			Withdrawal: &ethpb.BuilderPendingWithdrawal{
-				FeeRecipient: bytes.Repeat([]byte{0xAB}, 20),
-				Amount:       99,
-				BuilderIndex: 1,
-			},
-		}
-
-		require.NoError(t, st.QueueBuilderPayment())
-		require.DeepEqual(t, emptyBuilderPendingPayment, st.builderPendingPayments[paymentIndex])
-		require.Equal(t, true, st.dirtyFields[types.BuilderPendingPayments])
-		require.Equal(t, true, st.dirtyFields[types.BuilderPendingWithdrawals])
-		require.Equal(t, 1, len(st.builderPendingWithdrawals))
-		require.DeepEqual(t, bytes.Repeat([]byte{0xAB}, 20), st.builderPendingWithdrawals[0].FeeRecipient)
-		require.Equal(t, primitives.Gwei(99), st.builderPendingWithdrawals[0].Amount)
-
-		// Ensure copied withdrawal is not aliased.
-		st.builderPendingPayments[paymentIndex].Withdrawal.FeeRecipient[0] = 0x01
-		require.Equal(t, byte(0xAB), st.builderPendingWithdrawals[0].FeeRecipient[0])
-	})
-
-	t.Run("zero amount does not append withdrawal", func(t *testing.T) {
-		slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
-		slot := primitives.Slot(3)
-		paymentIndex := slotsPerEpoch + (slot % slotsPerEpoch)
-
-		st := &BeaconState{
-			version:                   version.Gloas,
-			slot:                      slot,
-			dirtyFields:               make(map[types.FieldIndex]bool),
-			rebuildTrie:               make(map[types.FieldIndex]bool),
-			sharedFieldReferences:     make(map[types.FieldIndex]*stateutil.Reference),
-			builderPendingPayments:    make([]*ethpb.BuilderPendingPayment, slotsPerEpoch*2),
-			builderPendingWithdrawals: []*ethpb.BuilderPendingWithdrawal{},
-		}
-		st.builderPendingPayments[paymentIndex] = &ethpb.BuilderPendingPayment{
-			Weight: 1,
-			Withdrawal: &ethpb.BuilderPendingWithdrawal{
-				FeeRecipient: bytes.Repeat([]byte{0xAB}, 20),
-				Amount:       0,
-				BuilderIndex: 1,
-			},
-		}
-
-		require.NoError(t, st.QueueBuilderPayment())
-		require.DeepEqual(t, emptyBuilderPendingPayment, st.builderPendingPayments[paymentIndex])
-		require.Equal(t, true, st.dirtyFields[types.BuilderPendingPayments])
-		require.Equal(t, false, st.dirtyFields[types.BuilderPendingWithdrawals])
-		require.Equal(t, 0, len(st.builderPendingWithdrawals))
 	})
 }
 
@@ -354,6 +281,34 @@ func TestUpdatePendingPaymentWeight(t *testing.T) {
 			require.Equal(t, tt.wantWeight, payment.Weight)
 		})
 	}
+
+	t.Run("target equivocation credits once", func(t *testing.T) {
+		paymentIdx := int(slotsPerEpoch + (slot % slotsPerEpoch))
+		state := buildGloasStateForPaymentWeightTest(t, stateSlot, paymentIdx, 1, 0, map[primitives.Slot][]byte{
+			slot: rootA,
+		})
+
+		att := &ethpb.Attestation{
+			Data: &ethpb.AttestationData{
+				Slot:            slot,
+				Index:           0,
+				BeaconBlockRoot: rootA,
+				Source:          &ethpb.Checkpoint{},
+				Target: &ethpb.Checkpoint{
+					Epoch: stateEpoch,
+				},
+			},
+		}
+		indices := []uint64{0}
+
+		require.NoError(t, state.UpdatePendingPaymentWeight(att, indices, map[uint8]bool{cfg.TimelySourceFlagIndex: true}))
+		state.currentEpochParticipation[0] |= 1 << cfg.TimelySourceFlagIndex
+		require.NoError(t, state.UpdatePendingPaymentWeight(att, indices, map[uint8]bool{cfg.TimelyTargetFlagIndex: true}))
+
+		payment, err := state.BuilderPendingPayment(uint64(paymentIdx))
+		require.NoError(t, err)
+		require.Equal(t, primitives.Gwei(cfg.MinActivationBalance), payment.Weight)
+	})
 }
 
 func TestRotateBuilderPendingPayments(t *testing.T) {
@@ -371,11 +326,11 @@ func TestRotateBuilderPendingPayments(t *testing.T) {
 		}
 	}
 
-	statePb, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+	beaconState, err := NewUnsafe(&ethpb.BeaconStateGloas{
 		BuilderPendingPayments: payments,
 	})
 	require.NoError(t, err)
-	st, ok := statePb.(*BeaconState)
+	st, ok := beaconState.(*BeaconState)
 	require.Equal(t, true, ok)
 
 	oldPayments, err := st.BuilderPendingPayments()
@@ -463,7 +418,7 @@ func TestDecreaseWithdrawalBalances(t *testing.T) {
 		require.Equal(t, 0, len(st.dirtyIndices))
 	})
 
-	t.Run("updates validator and builder balances and tracks dirty indices", func(t *testing.T) {
+	t.Run("updates validator and builder balances; tracks Balances dirty indices only", func(t *testing.T) {
 		st := &BeaconState{
 			version:      version.Gloas,
 			dirtyFields:  make(map[types.FieldIndex]bool),
@@ -496,7 +451,7 @@ func TestDecreaseWithdrawalBalances(t *testing.T) {
 		require.Equal(t, true, st.dirtyFields[types.Balances])
 		require.Equal(t, true, st.dirtyFields[types.Builders])
 		require.DeepEqual(t, []uint64{1, 2}, st.dirtyIndices[types.Balances])
-		require.DeepEqual(t, []uint64{1, 0}, st.dirtyIndices[types.Builders])
+		require.Equal(t, 0, len(st.dirtyIndices[types.Builders]))
 	})
 
 	t.Run("returns error on builder index out of range", func(t *testing.T) {
@@ -639,12 +594,12 @@ func TestAppendBuilderPendingWithdrawal_CopyOnWrite(t *testing.T) {
 		Amount:       1,
 		BuilderIndex: 2,
 	}
-	statePb, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+	beaconState, err := NewUnsafe(&ethpb.BeaconStateGloas{
 		BuilderPendingWithdrawals: []*ethpb.BuilderPendingWithdrawal{wd},
 	})
 	require.NoError(t, err)
 
-	st, ok := statePb.(*BeaconState)
+	st, ok := beaconState.(*BeaconState)
 	require.Equal(t, true, ok)
 
 	copied := st.Copy().(*BeaconState)
@@ -771,7 +726,7 @@ func buildGloasStateForPaymentWeightTest(
 
 	execPayloadAvailability := make([]byte, cfg.SlotsPerHistoricalRoot/8)
 
-	stProto := &ethpb.BeaconStateGloas{
+	container := &ethpb.BeaconStateGloas{
 		Slot:                         stateSlot,
 		GenesisValidatorsRoot:        bytes.Repeat([]byte{0x33}, 32),
 		BlockRoots:                   blockRoots,
@@ -790,15 +745,15 @@ func buildGloasStateForPaymentWeightTest(
 		},
 	}
 
-	statePb, err := InitializeFromProtoGloas(stProto)
+	st, err := New(container)
 	require.NoError(t, err)
-	return statePb.(*BeaconState)
+	return st.(*BeaconState)
 }
 
 func newGloasStateWithAvailability(t *testing.T, availability []byte) *BeaconState {
 	t.Helper()
 
-	st, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+	st, err := NewUnsafe(&ethpb.BeaconStateGloas{
 		ExecutionPayloadAvailability: availability,
 	})
 	require.NoError(t, err)
@@ -923,12 +878,12 @@ func TestIncreaseBuilderBalance(t *testing.T) {
 
 func TestIncreaseBuilderBalance_CopyOnWrite(t *testing.T) {
 	orig := &ethpb.Builder{Balance: 10}
-	statePb, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+	beaconState, err := NewUnsafe(&ethpb.BeaconStateGloas{
 		Builders: []*ethpb.Builder{orig},
 	})
 	require.NoError(t, err)
 
-	st, ok := statePb.(*BeaconState)
+	st, ok := beaconState.(*BeaconState)
 	require.Equal(t, true, ok)
 
 	copied := st.Copy().(*BeaconState)
@@ -955,7 +910,7 @@ func TestAddBuilderFromDeposit(t *testing.T) {
 		copy(pubkey[:], bytes.Repeat([]byte{0xAA}, 48))
 		var wc [32]byte
 		copy(wc[:], bytes.Repeat([]byte{0xBB}, 32))
-		wc[0] = 0x42 // version byte
+		wc[0] = 0x42 // registered version must ignore the credential prefix
 
 		st := &BeaconState{
 			version:     version.Gloas,
@@ -970,6 +925,7 @@ func TestAddBuilderFromDeposit(t *testing.T) {
 					Balance:           0,
 				},
 			},
+			builderIdxMap: map[[fieldparams.BLSPubkeyLength]byte]primitives.BuilderIndex{},
 		}
 
 		require.NoError(t, st.AddBuilderFromDeposit(pubkey, wc, 123))
@@ -977,7 +933,7 @@ func TestAddBuilderFromDeposit(t *testing.T) {
 		got := st.builders[0]
 		require.NotNil(t, got)
 		require.DeepEqual(t, pubkey[:], got.Pubkey)
-		require.DeepEqual(t, []byte{0x42}, got.Version)
+		require.DeepEqual(t, []byte{params.BeaconConfig().PayloadBuilderVersion}, got.Version)
 		require.DeepEqual(t, wc[12:], got.ExecutionAddress)
 		require.Equal(t, primitives.Gwei(123), got.Balance)
 		require.Equal(t, primitives.Epoch(0), got.DepositEpoch)
@@ -1004,6 +960,7 @@ func TestAddBuilderFromDeposit(t *testing.T) {
 					Balance:           1,
 				},
 			},
+			builderIdxMap: map[[fieldparams.BLSPubkeyLength]byte]primitives.BuilderIndex{},
 		}
 
 		require.NoError(t, st.AddBuilderFromDeposit(pubkey, wc, 5))
@@ -1020,7 +977,7 @@ func TestAddBuilderFromDeposit_CopyOnWrite(t *testing.T) {
 	copy(wc[:], bytes.Repeat([]byte{0xBB}, 32))
 	wc[0] = 0x42 // version byte
 
-	statePb, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+	beaconState, err := NewUnsafe(&ethpb.BeaconStateGloas{
 		Slot: 0,
 		Builders: []*ethpb.Builder{
 			{
@@ -1031,7 +988,7 @@ func TestAddBuilderFromDeposit_CopyOnWrite(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	st, ok := statePb.(*BeaconState)
+	st, ok := beaconState.(*BeaconState)
 	require.Equal(t, true, ok)
 
 	copied := st.Copy().(*BeaconState)
@@ -1049,26 +1006,6 @@ func TestOnboardBuildersFromPendingDeposits(t *testing.T) {
 		st := &BeaconState{version: version.Fulu}
 		err := st.OnboardBuildersFromPendingDeposits()
 		require.ErrorContains(t, "OnboardBuildersFromPendingDeposits", err)
-	})
-
-	t.Run("keeps pending deposits for existing validator", func(t *testing.T) {
-		sk, err := bls.RandKey()
-		require.NoError(t, err)
-		pubkey := sk.PublicKey().Marshal()
-		validator := &ethpb.Validator{PublicKey: pubkey}
-		builderCreds := builderWithdrawalCredentials(0xAB)
-		deposit := &ethpb.PendingDeposit{
-			PublicKey:             pubkey,
-			WithdrawalCredentials: builderCreds,
-			Amount:                10,
-			Signature:             make([]byte, fieldparams.BLSSignatureLength),
-			Slot:                  0,
-		}
-
-		st := newGloasState(t, []*ethpb.Validator{validator}, nil, []*ethpb.PendingDeposit{deposit}, 0)
-		require.NoError(t, st.OnboardBuildersFromPendingDeposits())
-		require.Equal(t, 1, len(st.pendingDeposits))
-		require.Equal(t, 0, len(st.builders))
 	})
 
 	t.Run("creates builder for valid builder deposit", func(t *testing.T) {
@@ -1089,65 +1026,25 @@ func TestOnboardBuildersFromPendingDeposits(t *testing.T) {
 		require.DeepEqual(t, builderCreds[12:], builder.ExecutionAddress)
 		require.Equal(t, primitives.Gwei(amount), builder.Balance)
 		require.Equal(t, slots.ToEpoch(depSlot), builder.DepositEpoch)
+		require.DeepEqual(t, []byte{params.BeaconConfig().PayloadBuilderVersion}, builder.Version)
+		require.Equal(t, params.BeaconConfig().FarFutureEpoch, builder.WithdrawableEpoch)
 	})
 
-	t.Run("increases balance for existing builder", func(t *testing.T) {
+	t.Run("creates builder then increases balance for same pubkey", func(t *testing.T) {
 		sk, err := bls.RandKey()
 		require.NoError(t, err)
-		pubkey := sk.PublicKey().Marshal()
-		builder := &ethpb.Builder{
-			Pubkey:            pubkey,
-			Balance:           10,
-			WithdrawableEpoch: params.BeaconConfig().FarFutureEpoch,
-		}
-		nonBuilderCreds := nonBuilderWithdrawalCredentials()
-		deposit := newPendingDeposit(t, sk, nonBuilderCreds, 5, 0, false)
+		builderCreds := builderWithdrawalCredentials(0x11)
+		depSlot := primitives.Slot(params.BeaconConfig().SlotsPerEpoch * 2)
+		depositCreate := newPendingDeposit(t, sk, builderCreds, 10, depSlot, true)
+		depositTopUp := newPendingDeposit(t, sk, builderCreds, 5, depSlot, true)
 
-		st := newGloasState(t, nil, []*ethpb.Builder{builder}, []*ethpb.PendingDeposit{deposit}, 0)
+		st := newGloasState(t, nil, nil, []*ethpb.PendingDeposit{depositCreate, depositTopUp}, 0)
 		require.NoError(t, st.OnboardBuildersFromPendingDeposits())
 		require.Equal(t, 0, len(st.pendingDeposits))
 		require.Equal(t, 1, len(st.builders))
 		require.Equal(t, primitives.Gwei(15), st.builders[0].Balance)
 	})
 
-	t.Run("drops invalid builder deposit", func(t *testing.T) {
-		sk, err := bls.RandKey()
-		require.NoError(t, err)
-		builderCreds := builderWithdrawalCredentials(0xDD)
-		deposit := newPendingDeposit(t, sk, builderCreds, 10, 0, false)
-
-		st := newGloasState(t, nil, nil, []*ethpb.PendingDeposit{deposit}, 0)
-		require.NoError(t, st.OnboardBuildersFromPendingDeposits())
-		require.Equal(t, 0, len(st.pendingDeposits))
-		require.Equal(t, 0, len(st.builders))
-	})
-
-	t.Run("validator deposit blocks later builder deposit for same pubkey", func(t *testing.T) {
-		sk, err := bls.RandKey()
-		require.NoError(t, err)
-		validatorCreds := nonBuilderWithdrawalCredentials()
-		builderCreds := builderWithdrawalCredentials(0xEE)
-
-		depositValidator := newPendingDeposit(t, sk, validatorCreds, 5, 0, true)
-		depositBuilder := newPendingDeposit(t, sk, builderCreds, 7, 0, true)
-
-		st := newGloasState(t, nil, nil, []*ethpb.PendingDeposit{depositValidator, depositBuilder}, 0)
-		require.NoError(t, st.OnboardBuildersFromPendingDeposits())
-		require.Equal(t, 2, len(st.pendingDeposits))
-		require.Equal(t, 0, len(st.builders))
-	})
-
-	t.Run("drops invalid non-builder deposit", func(t *testing.T) {
-		sk, err := bls.RandKey()
-		require.NoError(t, err)
-		validatorCreds := nonBuilderWithdrawalCredentials()
-		deposit := newPendingDeposit(t, sk, validatorCreds, 5, 0, false)
-
-		st := newGloasState(t, nil, nil, []*ethpb.PendingDeposit{deposit}, 0)
-		require.NoError(t, st.OnboardBuildersFromPendingDeposits())
-		require.Equal(t, 0, len(st.pendingDeposits))
-		require.Equal(t, 0, len(st.builders))
-	})
 }
 
 func newGloasState(
@@ -1158,7 +1055,7 @@ func newGloasState(
 	slot primitives.Slot,
 ) *BeaconState {
 	t.Helper()
-	statePb, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+	beaconState, err := NewUnsafe(&ethpb.BeaconStateGloas{
 		Slot:            slot,
 		Validators:      validators,
 		Builders:        builders,
@@ -1166,7 +1063,7 @@ func newGloasState(
 	})
 	require.NoError(t, err)
 
-	st, ok := statePb.(*BeaconState)
+	st, ok := beaconState.(*BeaconState)
 	require.Equal(t, true, ok)
 	return st
 }

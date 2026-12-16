@@ -2,20 +2,17 @@ package validator
 
 import (
 	"bytes"
-	"cmp"
 	"context"
-	"fmt"
-	"slices"
 	"sort"
 
 	"github.com/OffchainLabs/go-bitfield"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/electra"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/attestation"
@@ -24,8 +21,17 @@ import (
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/sirupsen/logrus"
 )
+
+// onChainAggregateLayersCapped tracks how often aggregates were dropped because on-chain
+// aggregate generation hit the maximum number of layers.
+var onChainAggregateLayersCapped = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "on_chain_aggregate_layers_capped",
+	Help: "The number of times aggregates were dropped for exceeding the maximum number of on-chain aggregate layers.",
+})
 
 type proposerAtts []ethpb.Att
 
@@ -54,8 +60,10 @@ func (vs *Server) packAttestations(ctx context.Context, latestState state.Beacon
 	versionAtts := make([]ethpb.Att, 0, len(atts))
 	if postElectra {
 		for _, a := range atts {
-			if a.Version() == version.Electra {
-				versionAtts = append(versionAtts, a)
+			if converted, ok := ethpb.AttestationElectraFromAtt(a); ok {
+				// Aggregate-and-proof gossip remains Electra-shaped. Normalize
+				// Gloas block attestations from the pool before deduplication.
+				versionAtts = append(versionAtts, converted)
 			}
 		}
 	} else {
@@ -110,20 +118,18 @@ func (vs *Server) packAttestations(ctx context.Context, latestState state.Beacon
 		return nil, err
 	}
 
-	var sorted proposerAtts
 	if postElectra {
-		sorted, err = deduped.sortOnChainAggregates(ctx, latestState)
+		atts, err = deduped.selectByMarginalReward(ctx, latestState, params.BeaconConfig().MaxAttestationsElectra)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		sorted, err = deduped.sort()
+		sorted, err := deduped.sort()
 		if err != nil {
 			return nil, err
 		}
+		atts = sorted.limitToMaxAttestations()
 	}
-
-	atts = sorted.limitToMaxAttestations()
 	return vs.filterAttestationBySignature(ctx, atts, latestState)
 }
 
@@ -143,9 +149,11 @@ func onChainAggregates(attsById map[attestation.Id][]ethpb.Att) (proposerAtts, e
 
 	// We construct the first on-chain aggregate by taking the first aggregate for each ID.
 	// We construct the second on-chain aggregate by taking the second aggregate for each ID.
-	// We continue doing this until we run out of aggregates.
+	// We continue doing this until we run out of aggregates or until we have built as many
+	// layers as a block could possibly include, whichever comes first.
+	maxLayers := int(params.BeaconConfig().MaxAttestationsElectra) // lint:ignore uintcast -- always small.
 	idx := 0
-	for {
+	for ; idx < maxLayers; idx++ {
 		topAggregates := make([]ethpb.Att, 0, len(attsById))
 		for _, as := range attsById {
 			// In case there are no more aggregates for an ID, we skip that ID.
@@ -164,8 +172,19 @@ func onChainAggregates(attsById map[attestation.Id][]ethpb.Att) (proposerAtts, e
 			return nil, err
 		}
 		result = append(result, onChainAggs...)
+	}
 
-		idx++
+	if idx == maxLayers {
+		var dropped int
+		for _, as := range attsById {
+			if len(as) > maxLayers {
+				dropped += len(as) - maxLayers
+			}
+		}
+		if dropped > 0 {
+			onChainAggregateLayersCapped.Inc()
+			log.WithField("droppedAggregates", dropped).Debug("Ignoring aggregates beyond the maximum number of on-chain aggregate layers")
+		}
 	}
 
 	return result, nil
@@ -173,7 +192,7 @@ func onChainAggregates(attsById map[attestation.Id][]ethpb.Att) (proposerAtts, e
 
 // filter separates attestation list into two groups: valid and invalid attestations.
 // The first group passes the all the required checks for attestation to be considered for proposing.
-// And attestations from the second group should be deleted.
+// And attestations from the second group can't be included in a block at the slot of the state.
 func (a proposerAtts) filter(ctx context.Context, st state.BeaconState) (proposerAtts, proposerAtts) {
 	validAtts := make([]ethpb.Att, 0, len(a))
 	invalidAtts := make([]ethpb.Att, 0, len(a))
@@ -200,41 +219,6 @@ func (a proposerAtts) sort() (proposerAtts, error) {
 		return a, nil
 	}
 	return a.sortBySlotAndCommittee()
-}
-
-func (a proposerAtts) sortOnChainAggregates(ctx context.Context, st state.ReadOnlyBeaconState) (proposerAtts, error) {
-	if len(a) < 2 {
-		return a, nil
-	}
-
-	totalBalance, err := helpers.TotalActiveBalance(st)
-	if err != nil {
-		return nil, err
-	}
-
-	// Sort attestation by proposer reward numerator using a cache.
-	cache := make(map[ethpb.Att]uint64)
-
-	getCachedReward := func(att ethpb.Att) uint64 {
-		if val, ok := cache[att]; ok {
-			return val
-		}
-		r, err := electra.GetProposerRewardNumerator(ctx, st, att, totalBalance)
-		if err != nil {
-			log.WithError(err).Debug("Failed to get proposer reward numerator")
-			return 0
-		}
-		cache[att] = r
-		return r
-	}
-
-	slices.SortFunc(a, func(a, b ethpb.Att) int {
-		r1 := getCachedReward(a)
-		r2 := getCachedReward(b)
-		return cmp.Compare(r2, r1)
-	})
-
-	return a, nil
 }
 
 // Separate attestations by slot, as slot number takes higher precedence when sorting.
@@ -414,12 +398,27 @@ func (a proposerAtts) dedup() (proposerAtts, error) {
 }
 
 // This filters the input attestations to return a list of valid attestations to be packaged inside a beacon block.
+// Invalid attestations are deleted from the pool, unless they can still be included in a later block.
 func (vs *Server) validateAndDeleteAttsInPool(ctx context.Context, st state.BeaconState, atts []ethpb.Att) []ethpb.Att {
 	ctx, span := trace.StartSpan(ctx, "ProposerServer.validateAndDeleteAttsInPool")
 	defer span.End()
 
 	validAtts, invalidAtts := proposerAtts(atts).filter(ctx, st)
-	if err := vs.deleteAttsInPool(ctx, invalidAtts); err != nil {
+	// The pool is shared with fork choice, aggregation and later proposals, while validity is relative
+	// to the slot of the state, which follows the requested block slot. A state ahead of the clock makes
+	// live attestations look expired, so nothing can be concluded about them.
+	if st.Slot() > vs.TimeFetcher.CurrentSlot() {
+		return validAtts
+	}
+	staleAtts := make([]ethpb.Att, 0, len(invalidAtts))
+	for _, att := range invalidAtts {
+		// Too recent for the state, the attestation can be included in a later slot.
+		if att.GetData().Slot+params.BeaconConfig().MinAttestationInclusionDelay > st.Slot() {
+			continue
+		}
+		staleAtts = append(staleAtts, att)
+	}
+	if err := vs.deleteAttsInPool(ctx, staleAtts); err != nil {
 		log.WithError(err).Error("Could not delete invalid attestations")
 	}
 	return validAtts
@@ -552,6 +551,10 @@ func (vs *Server) filterAttestationBySignature(ctx context.Context, atts propose
 	var verifiedAtts proposerAtts
 	var unverifiedAtts proposerAtts
 	for _, att := range atts {
+		if bytes.Equal(att.GetSignature(), common.InfiniteSignature[:]) {
+			log.WithFields(attestationFields(att)).Warn("Dropping attestation with infinite aggregate signature")
+			continue
+		}
 		ok, err := vs.filterCurrentEpochAttestationByTarget(att, targetRoot, targetEpoch, currentEpoch)
 		if err != nil {
 			log.WithFields(attestationFields(att)).WithError(err).Error("Could not filter current epoch attestation by target")
@@ -638,8 +641,8 @@ func attestationFields(att ethpb.Att) logrus.Fields {
 	return logrus.Fields{
 		"slot":            att.GetData().Slot,
 		"index":           att.GetData().Index,
-		"targetRoot":      fmt.Sprintf("%x", att.GetData().Target.Root),
+		"targetRoot":      bytesutil.ShortRoot(att.GetData().Target.Root),
 		"targetEpoch":     att.GetData().Target.Epoch,
-		"beaconBlockRoot": fmt.Sprintf("%x", att.GetData().BeaconBlockRoot),
+		"beaconBlockRoot": bytesutil.ShortRoot(att.GetData().BeaconBlockRoot),
 	}
 }

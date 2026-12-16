@@ -2,17 +2,18 @@ package verification
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	payloadattestation "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attestation"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	"github.com/pkg/errors"
 )
 
 // RequirementList defines a list of requirements.
@@ -24,6 +25,7 @@ var PayloadAttGossipRequirements = []Requirement{
 	RequireMessageNotSeen,
 	RequireValidatorInPTC,
 	RequireBlockRootSeen,
+	RequireBlockSlotMatches,
 	RequireBlockRootValid,
 	RequireSignatureValid,
 }
@@ -34,6 +36,7 @@ var GossipPayloadAttestationMessageRequirements = RequirementList(PayloadAttGoss
 var (
 	ErrIncorrectPayloadAttSlot      = errors.New("payload att slot does not match the current slot")
 	ErrPayloadAttBlockRootNotSeen   = errors.New("block root not seen")
+	ErrPayloadAttBlockSlotMismatch  = errors.New("block slot does not match attestation slot")
 	ErrPayloadAttBlockRootInvalid   = errors.New("block root invalid")
 	ErrIncorrectPayloadAttValidator = errors.New("validator not present in payload timeliness committee")
 	ErrInvalidPayloadAttMessage     = errors.New("invalid payload attestation message")
@@ -54,9 +57,12 @@ type PayloadAttMsgVerifier struct {
 func (v *PayloadAttMsgVerifier) VerifyCurrentSlot() (err error) {
 	defer v.record(RequireCurrentSlot, &err)
 
-	currentSlot := v.clock.CurrentSlot()
-	if v.pa.Slot() != currentSlot {
-		return fmt.Errorf("%w: got %d want %d", ErrIncorrectPayloadAttSlot, v.pa.Slot(), currentSlot)
+	ok, err := v.withinSlotRange(v.pa.Slot(), v.pa.Slot())
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: got %d want %d", ErrIncorrectPayloadAttSlot, v.pa.Slot(), v.clock.CurrentSlot())
 	}
 
 	return nil
@@ -71,6 +77,18 @@ func (v *PayloadAttMsgVerifier) VerifyBlockRootSeen(blockRootSeen func([32]byte)
 		return nil
 	}
 	return fmt.Errorf("%w: root=%#x", ErrPayloadAttBlockRootNotSeen, v.pa.BeaconBlockRoot())
+}
+
+// VerifyBlockSlotMatches verifies the block referenced by data.beacon_block_root is at slot data.slot.
+// Represents the following spec verification:
+// [IGNORE] The block referenced by data.beacon_block_root is at slot data.slot.
+func (v *PayloadAttMsgVerifier) VerifyBlockSlotMatches(blockSlot primitives.Slot) (err error) {
+	defer v.record(RequireBlockSlotMatches, &err)
+
+	if blockSlot != v.pa.Slot() {
+		return fmt.Errorf("%w: block=%d attestation=%d", ErrPayloadAttBlockSlotMismatch, blockSlot, v.pa.Slot())
+	}
+	return nil
 }
 
 // VerifyBlockRootValid verifies if the block root is valid.
@@ -92,13 +110,10 @@ func (v *PayloadAttMsgVerifier) VerifyBlockRootValid(badBlock func([32]byte) boo
 func (v *PayloadAttMsgVerifier) VerifyValidatorInPTC(ctx context.Context, st state.ReadOnlyBeaconState) (err error) {
 	defer v.record(RequireValidatorInPTC, &err)
 
-	ptc, err := gloas.PayloadCommittee(ctx, st, v.pa.Slot())
-	if err != nil {
-		return err
-	}
-
-	if slices.Index(ptc, v.pa.ValidatorIndex()) == -1 {
+	if _, err := gloas.PayloadCommitteeIndex(ctx, st, v.pa.Slot(), v.pa.ValidatorIndex()); errors.Is(err, gloas.ErrValidatorNotInPTC) {
 		return fmt.Errorf("%w: validatorIndex=%d", ErrIncorrectPayloadAttValidator, v.pa.ValidatorIndex())
+	} else if err != nil {
+		return err
 	}
 
 	return nil
@@ -110,7 +125,8 @@ func (v *PayloadAttMsgVerifier) VerifyValidatorInPTC(ctx context.Context, st sta
 func (v *PayloadAttMsgVerifier) VerifySignature(st state.ReadOnlyBeaconState) (err error) {
 	defer v.record(RequireSignatureValid, &err)
 
-	err = validatePayloadAttestationMessageSignature(st, v.pa)
+	sig := v.pa.Signature()
+	err = verifyPayloadAttestationMessageSignature(st, v.pa, sig[:])
 	if err != nil {
 		return err
 	}
@@ -131,8 +147,16 @@ func (v *PayloadAttMsgVerifier) SatisfyRequirement(req Requirement) {
 	v.record(req, nil)
 }
 
-// ValidatePayloadAttestationMessageSignature verifies the signature of a payload attestation message.
-func validatePayloadAttestationMessageSignature(st state.ReadOnlyBeaconState, payloadAtt payloadattestation.ROMessage) error {
+// VerifyPayloadAttestationMessageSignature verifies the signature of a raw payload attestation message.
+func VerifyPayloadAttestationMessageSignature(st state.ReadOnlyBeaconState, msg *eth.PayloadAttestationMessage) error {
+	payloadAtt, err := payloadattestation.NewReadOnly(msg)
+	if err != nil {
+		return err
+	}
+	return verifyPayloadAttestationMessageSignature(st, payloadAtt, msg.Signature)
+}
+
+func verifyPayloadAttestationMessageSignature(st state.ReadOnlyBeaconState, payloadAtt payloadattestation.ROMessage, signature []byte) error {
 	val, err := st.ValidatorAtIndex(payloadAtt.ValidatorIndex())
 	if err != nil {
 		return fmt.Errorf("validator %d: %w", payloadAtt.ValidatorIndex(), err)
@@ -143,8 +167,7 @@ func validatePayloadAttestationMessageSignature(st state.ReadOnlyBeaconState, pa
 		return fmt.Errorf("public key: %w", err)
 	}
 
-	s := payloadAtt.Signature()
-	sig, err := bls.SignatureFromBytes(s[:])
+	sig, err := bls.SignatureFromBytes(signature)
 	if err != nil {
 		return fmt.Errorf("signature bytes: %w", err)
 	}

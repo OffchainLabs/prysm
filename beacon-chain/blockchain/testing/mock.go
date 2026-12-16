@@ -5,6 +5,7 @@ package testing
 import (
 	"bytes"
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -36,50 +37,88 @@ var ErrNilState = errors.New("nil state")
 
 // ChainService defines the mock interface for testing
 type ChainService struct {
-	NotFinalized                bool
-	Optimistic                  bool
-	ValidAttestation            bool
-	ValidatorsRoot              [32]byte
-	PublicKey                   [fieldparams.BLSPubkeyLength]byte
-	FinalizedCheckPoint         *ethpb.Checkpoint
-	CurrentJustifiedCheckPoint  *ethpb.Checkpoint
-	PreviousJustifiedCheckPoint *ethpb.Checkpoint
-	Slot                        *primitives.Slot // Pointer because 0 is a useful value, so checking against it can be incorrect.
-	Balance                     *precompute.Balance
-	CanonicalRoots              map[[32]byte]bool
+	NotFinalized                         bool
+	BuiltOnFullParentVal                 bool
+	ReceivePayloadEnvelopeCtxHadDeadline bool
+	Full                                 bool
+	ValidAttestation                     bool
+	Optimistic                           bool
+	BidCompatibleWithHead                bool
+	ValidatorsRoot                       [32]byte
+	OptimisticCheckRootReceived          [32]byte
+	SyncingRoot                          [32]byte
+	TargetRoot                           [32]byte
+	HeadDependentRoot                    [32]byte
+	PublicKey                            [fieldparams.BLSPubkeyLength]byte
+	MockHeadSlot                         *primitives.Slot
+	DependentRootCB                      func([32]byte, primitives.Epoch) ([32]byte, error)
+	MockCanonicalRoots                   map[primitives.Slot][32]byte
+	InitSyncBlockRoots                   map[[32]byte]bool
+	MockPayloadEarly                     map[[32]byte]bool
+	MockDataAvailable                    map[[32]byte]bool
+	MockDataAvailableErr                 error
+	ParentPayloadReadyVal                *bool
+	HasPayloadBlockHashVal               *bool
+	BlockSlot                            primitives.Slot
+	RecentBlockSlotErr                   error
+	OptimisticRoots                      map[[32]byte]bool
+	FinalizedRoots                       map[[32]byte]bool
+	ForkchoiceRoots                      map[[32]byte]bool
+	ForkchoiceBlockHashes                map[[32]byte][32]byte
+	BuilderPubkeys                       map[[32]byte]*[fieldparams.BLSPubkeyLength]byte
+	ForkchoiceGasLimits                  map[[32]byte]uint64
+	FinalizedCheckPoint                  *ethpb.Checkpoint
+	CurrentJustifiedCheckPoint           *ethpb.Checkpoint
+	PreviousJustifiedCheckPoint          *ethpb.Checkpoint
+	Slot                                 *primitives.Slot // Pointer because 0 is a useful value, so checking against it can be incorrect.
+	Balance                              *precompute.Balance
+	CanonicalRoots                       map[[32]byte]bool
+	// Ancestors lets a test stub the result of Ancestor(root, slot) without
+	// wiring a full forkchoice store. Keyed by the input root.
+	Ancestors                   map[[32]byte][32]byte
 	Fork                        *ethpb.Fork
+	RecordedEquivocations       map[EquivocationKey][][32]byte
+	MockCanonicalFull           map[primitives.Slot]bool
 	ETH1Data                    *ethpb.Eth1Data
-	InitSyncBlockRoots          map[[32]byte]bool
-	DB                          db.Database
-	State                       state.BeaconState
-	HeadStateErr                error
-	Block                       interfaces.ReadOnlySignedBeaconBlock
-	VerifyBlkDescendantErr      error
+	ReceivePayloadEnvelopeErr   error
 	stateNotifier               statefeed.Notifier
-	BlocksReceived              []interfaces.ReadOnlySignedBeaconBlock
-	SyncCommitteeIndices        []primitives.CommitteeIndex
+	VerifyBlkDescendantErr      error
+	Block                       interfaces.ReadOnlySignedBeaconBlock
+	PtcLookupStateErr           error
+	HeadStateErr                error
+	State                       state.BeaconState
+	DB                          db.Database
 	blockNotifier               blockfeed.Notifier
 	opNotifier                  opfeed.Notifier
-	Root                        []byte
-	SyncCommitteeDomain         []byte
+	ReceiveBlockMockErr         error
+	ForkChoiceStore             forkchoice.ForkChoicer
 	SyncSelectionProofDomain    []byte
 	SyncContributionProofDomain []byte
 	SyncCommitteePubkeys        [][]byte
 	Genesis                     time.Time
-	ForkChoiceStore             forkchoice.ForkChoicer
-	ReceiveBlockMockErr         error
-	OptimisticCheckRootReceived [32]byte
-	FinalizedRoots              map[[32]byte]bool
-	OptimisticRoots             map[[32]byte]bool
-	BlockSlot                   primitives.Slot
-	SyncingRoot                 [32]byte
+	SyncCommitteeIndices        []primitives.CommitteeIndex
+	Root                        []byte
+	BlocksReceived              []interfaces.ReadOnlySignedBeaconBlock
 	Blobs                       []blocks.VerifiedROBlob
 	DataColumns                 []blocks.VerifiedRODataColumn
-	TargetRoot                  [32]byte
-	MockHeadSlot                *primitives.Slot
+	SyncCommitteeDomain         []byte
+}
+
+type EquivocationKey struct {
+	Slot     primitives.Slot
+	Proposer primitives.ValidatorIndex
 }
 
 func (s *ChainService) Ancestor(ctx context.Context, root []byte, slot primitives.Slot) ([]byte, error) {
+	if s.Ancestors != nil {
+		r := bytesutil.ToBytes32(root)
+		if a, ok := s.Ancestors[r]; ok {
+			return a[:], nil
+		}
+	}
+	if s.ForkChoiceStore == nil {
+		return nil, errors.New("mock ChainService: no Ancestors map or ForkChoiceStore configured")
+	}
 	r, err := s.ForkChoiceStore.AncestorRoot(ctx, bytesutil.ToBytes32(root), slot)
 	return r[:], err
 }
@@ -274,7 +313,7 @@ func (s *ChainService) ReceiveBlockInitialSync(ctx context.Context, block interf
 }
 
 // ReceiveBlockBatch processes blocks in batches from initial-sync.
-func (s *ChainService) ReceiveBlockBatch(ctx context.Context, blks []blocks.ROBlock, _ das.AvailabilityChecker) error {
+func (s *ChainService) ReceiveBlockBatch(ctx context.Context, blks []blocks.ROBlock, _ []interfaces.ROSignedExecutionPayloadEnvelope, _ das.AvailabilityChecker) error {
 	if s.State == nil {
 		return ErrNilState
 	}
@@ -334,6 +373,16 @@ func (s *ChainService) ReceiveBlock(ctx context.Context, block interfaces.ReadOn
 	return nil
 }
 
+// GetBlockPreState mocks the same method in the chain service.
+func (s *ChainService) GetBlockPreState(_ context.Context, _ blocks.ROBlock) (state.BeaconState, error) {
+	return s.State, nil
+}
+
+// GetPrestateToPropose mocks the same method in the chain service.
+func (s *ChainService) GetPrestateToPropose(_ context.Context, _ blocks.ROBlock) (state.BeaconState, error) {
+	return s.State.Copy(), nil
+}
+
 // HeadSlot mocks HeadSlot method in chain service.
 func (s *ChainService) HeadSlot() primitives.Slot {
 	if s.MockHeadSlot != nil {
@@ -353,6 +402,22 @@ func (s *ChainService) HeadRoot(_ context.Context) ([]byte, error) {
 	return make([]byte, 32), nil
 }
 
+// HeadRootAndFull mocks HeadRootAndFull method in chain service.
+func (s *ChainService) HeadRootAndFull() ([32]byte, bool) {
+	return bytesutil.ToBytes32(s.Root), s.Full
+}
+
+// HeadAndCanonicalNodeAtSlot mocks HeadAndCanonicalNodeAtSlot method in chain service.
+func (s *ChainService) HeadAndCanonicalNodeAtSlot(slot primitives.Slot) ([32]byte, bool, state.ReadOnlyBeaconState, [32]byte, bool) {
+	headRoot, headFull := s.HeadRootAndFull()
+	canonicalRoot, canonicalFull := s.CanonicalNodeAtSlot(slot)
+	var headState state.ReadOnlyBeaconState
+	if s.HeadStateErr == nil && s.State != nil {
+		headState = s.State
+	}
+	return headRoot, headFull, headState, canonicalRoot, canonicalFull
+}
+
 // HeadBlock mocks HeadBlock method in chain service.
 func (s *ChainService) HeadBlock(context.Context) (interfaces.ReadOnlySignedBeaconBlock, error) {
 	return s.Block, nil
@@ -360,6 +425,9 @@ func (s *ChainService) HeadBlock(context.Context) (interfaces.ReadOnlySignedBeac
 
 // HeadState mocks HeadState method in chain service.
 func (s *ChainService) HeadState(context.Context) (state.BeaconState, error) {
+	if s.HeadStateErr != nil {
+		return nil, s.HeadStateErr
+	}
 	return s.State, nil
 }
 
@@ -429,7 +497,7 @@ func (s *ChainService) CurrentSlot() primitives.Slot {
 	if s.Slot != nil {
 		return *s.Slot
 	}
-	return primitives.Slot(uint64(time.Now().Unix()-s.Genesis.Unix()) / params.BeaconConfig().SecondsPerSlot)
+	return primitives.Slot(uint64(time.Since(s.Genesis).Milliseconds()) / params.BeaconConfig().SlotDurationMillis())
 }
 
 // Participation mocks the same method in the chain service.
@@ -453,8 +521,8 @@ func (s *ChainService) IsCanonical(_ context.Context, r [32]byte) (bool, error) 
 }
 
 // DependentRoot mocks the base method in the chain service.
-func (*ChainService) DependentRoot(_ primitives.Epoch) ([32]byte, error) {
-	return [32]byte{}, nil
+func (s *ChainService) DependentRoot(_ primitives.Epoch) ([32]byte, error) {
+	return s.HeadDependentRoot, nil
 }
 
 // HasBlock mocks the same method in the chain service.
@@ -503,6 +571,9 @@ func (s *ChainService) AvailableBlocks(ctx context.Context, blockRoots [][32]byt
 
 // RecentBlockSlot mocks the same method in the chain service.
 func (s *ChainService) RecentBlockSlot([32]byte) (primitives.Slot, error) {
+	if s.RecentBlockSlotErr != nil {
+		return 0, s.RecentBlockSlotErr
+	}
 	return s.BlockSlot, nil
 }
 
@@ -569,8 +640,52 @@ func (s *ChainService) IsOptimistic(_ context.Context) (bool, error) {
 }
 
 // InForkchoice mocks the same method in the chain service
-func (s *ChainService) InForkchoice(_ [32]byte) bool {
+func (s *ChainService) InForkchoice(root [32]byte) bool {
+	if s.ForkchoiceRoots != nil {
+		return s.ForkchoiceRoots[root]
+	}
 	return !s.NotFinalized
+}
+
+// IsBidCompatibleWithHead mocks the same method in the chain service.
+func (s *ChainService) IsBidCompatibleWithHead(_ interfaces.ROExecutionPayloadBid) bool {
+	return s.BidCompatibleWithHead
+}
+
+// BlockHash mocks the execution payload block hash lookup for a beacon block root.
+func (s *ChainService) BlockHash(root [32]byte) ([32]byte, error) {
+	if s.ForkchoiceBlockHashes != nil {
+		if blockHash, ok := s.ForkchoiceBlockHashes[root]; ok {
+			return blockHash, nil
+		}
+	}
+	return [32]byte{}, errors.New("block hash not found")
+}
+
+// BuilderPubkey mocks the same method in the chain service.
+func (s *ChainService) BuilderPubkey(root [32]byte) (*[fieldparams.BLSPubkeyLength]byte, error) {
+	if pk, ok := s.BuilderPubkeys[root]; ok {
+		return pk, nil
+	}
+	if s.ForkChoiceStore == nil {
+		return nil, errors.New("builder pubkey not found")
+	}
+	s.ForkChoiceStore.RLock()
+	defer s.ForkChoiceStore.RUnlock()
+	return s.ForkChoiceStore.BuilderPubkey(root)
+}
+
+// HasPayloadBlockHash mocks the same method in the chain service.
+func (s *ChainService) HasPayloadBlockHash(root, blockHash [32]byte) bool {
+	if s.HasPayloadBlockHashVal != nil {
+		return *s.HasPayloadBlockHashVal
+	}
+	if s.ForkChoiceStore == nil {
+		return false
+	}
+	s.ForkChoiceStore.RLock()
+	defer s.ForkChoiceStore.RUnlock()
+	return s.ForkChoiceStore.HasPayloadBlockHash(root, blockHash)
 }
 
 // IsOptimisticForRoot mocks the same method in the chain service.
@@ -630,7 +745,7 @@ func prepareForkchoiceState(
 	}
 
 	base.BlockRoots[0] = append(base.BlockRoots[0], blockRoot[:]...)
-	st, err := state_native.InitializeFromProtoBellatrix(base)
+	st, err := state_native.NewUnsafe(base)
 	if err != nil {
 		return nil, blocks.ROBlock{}, err
 	}
@@ -689,7 +804,105 @@ func (s *ChainService) HighestReceivedBlockSlot() primitives.Slot {
 	if s.ForkChoiceStore != nil {
 		return s.ForkChoiceStore.HighestReceivedBlockSlot()
 	}
-	return 0
+	if s.Slot != nil {
+		return *s.Slot
+	}
+	return s.BlockSlot
+}
+
+// HighestReceivedBlockRoot mocks the same method in the chain service
+func (s *ChainService) HighestReceivedBlockRoot() [32]byte {
+	if s.ForkChoiceStore != nil {
+		return s.ForkChoiceStore.HighestReceivedBlockRoot()
+	}
+	if s.Slot != nil && s.MockCanonicalRoots != nil {
+		if root, ok := s.MockCanonicalRoots[*s.Slot]; ok {
+			return root
+		}
+	}
+	if len(s.Root) == 32 {
+		return bytesutil.ToBytes32(s.Root)
+	}
+	return [32]byte{}
+}
+
+// HasNode mocks the same method in the chain service
+func (s *ChainService) HasNode(root [32]byte) bool {
+	if s.ForkChoiceStore != nil {
+		return s.ForkChoiceStore.HasNode(root)
+	}
+	if s.ForkchoiceRoots != nil {
+		return s.ForkchoiceRoots[root]
+	}
+	return false
+}
+
+// HasFullNode mocks the same method in the chain service
+func (s *ChainService) HasFullNode(root [32]byte) bool {
+	if s.ForkChoiceStore != nil {
+		return s.ForkChoiceStore.HasFullNode(root)
+	}
+	if s.Slot != nil && s.MockCanonicalRoots != nil && s.MockCanonicalFull != nil {
+		if r, ok := s.MockCanonicalRoots[*s.Slot]; ok && r == root {
+			return s.MockCanonicalFull[*s.Slot]
+		}
+	}
+	if s.ForkchoiceRoots != nil {
+		return s.ForkchoiceRoots[root]
+	}
+	return false
+}
+
+// PayloadEarly mocks the same method in the chain service.
+func (s *ChainService) PayloadEarly(root [32]byte) (bool, bool) {
+	if s.MockPayloadEarly == nil {
+		return false, false
+	}
+	early, ok := s.MockPayloadEarly[root]
+	return early, ok
+}
+
+// DataAvailable mocks the same method in the chain service.
+func (s *ChainService) DataAvailable(_ context.Context, root [32]byte, _ primitives.Slot) (bool, error) {
+	if s.MockDataAvailableErr != nil {
+		return false, s.MockDataAvailableErr
+	}
+	return s.MockDataAvailable[root], nil
+}
+
+// FullBeatsEmpty mocks the same method in the chain service.
+func (s *ChainService) FullBeatsEmpty(root [32]byte) bool {
+	if s.ForkChoiceStore != nil {
+		return s.ForkChoiceStore.FullBeatsEmpty(root)
+	}
+	if s.ForkchoiceRoots != nil {
+		return s.ForkchoiceRoots[root]
+	}
+	return false
+}
+
+// ShouldIgnoreData returns true if the data for the given parent root and slot should be ignored.
+func (s *ChainService) ShouldIgnoreData(_ [32]byte, _ primitives.Slot) bool {
+	return false
+}
+
+// RecordBlockForEquivocation mocks the same method in the chain service.
+func (s *ChainService) RecordBlockForEquivocation(slot primitives.Slot, proposer primitives.ValidatorIndex, root [32]byte) {
+	if s.ForkChoiceStore != nil {
+		s.ForkChoiceStore.RecordBlockForEquivocation(slot, proposer, root)
+	}
+	if s.RecordedEquivocations == nil {
+		s.RecordedEquivocations = make(map[EquivocationKey][][32]byte)
+	}
+	key := EquivocationKey{Slot: slot, Proposer: proposer}
+	roots := s.RecordedEquivocations[key]
+	if len(roots) >= 2 {
+		return
+	}
+	if slices.Contains(roots, root) {
+		return
+	}
+	s.RecordedEquivocations[key] = append(roots, root)
 }
 
 // InsertNode mocks the same method in the chain service
@@ -712,6 +925,14 @@ func (s *ChainService) InsertPayload(pe interfaces.ROExecutionPayloadEnvelope) e
 func (s *ChainService) ForkChoiceDump(ctx context.Context) (*forkchoice2.Dump, error) {
 	if s.ForkChoiceStore != nil {
 		return s.ForkChoiceStore.ForkChoiceDump(ctx)
+	}
+	return nil, nil
+}
+
+// ForkChoiceDumpV2 mocks the same method in the chain service
+func (s *ChainService) ForkChoiceDumpV2(ctx context.Context) (*forkchoice2.DumpV2, error) {
+	if s.ForkChoiceStore != nil {
+		return s.ForkChoiceStore.ForkChoiceDumpV2(ctx)
 	}
 	return nil, nil
 }
@@ -739,6 +960,11 @@ func (*ChainService) FinalizedBlockHash() [32]byte {
 
 // UnrealizedJustifiedPayloadBlockHash mocks the same method in the chain service
 func (*ChainService) UnrealizedJustifiedPayloadBlockHash() [32]byte {
+	return [32]byte{}
+}
+
+// SafeBlockHash mocks the same method in the chain service
+func (*ChainService) SafeBlockHash() [32]byte {
 	return [32]byte{}
 }
 
@@ -770,19 +996,68 @@ func (c *ChainService) ReceivePayloadAttestationMessage(_ context.Context, _ *et
 	return nil
 }
 
+// PtcLookupState implements the same method in the chain service.
+func (c *ChainService) PtcLookupState(_ context.Context, _ [32]byte, _ primitives.Slot) (state.ReadOnlyBeaconState, error) {
+	if c.PtcLookupStateErr != nil {
+		return nil, c.PtcLookupStateErr
+	}
+	if c.State == nil {
+		return nil, nil
+	}
+	return c.State, nil
+}
+
 // ReceiveExecutionPayloadEnvelope implements the same method in the chain service.
-func (c *ChainService) ReceiveExecutionPayloadEnvelope(_ context.Context, _ interfaces.ROSignedExecutionPayloadEnvelope) error {
-	return nil
+func (c *ChainService) ReceiveExecutionPayloadEnvelope(ctx context.Context, _ interfaces.ROSignedExecutionPayloadEnvelope) error {
+	_, c.ReceivePayloadEnvelopeCtxHadDeadline = ctx.Deadline()
+	return c.ReceivePayloadEnvelopeErr
+}
+
+// BuiltOnFullParent mocks the same method in the chain service.
+func (s *ChainService) BuiltOnFullParent(_ interfaces.ReadOnlyBeaconBlock) bool {
+	return s.BuiltOnFullParentVal
+}
+
+// ParentPayloadReady mocks the same method in the chain service.
+func (s *ChainService) ParentPayloadReady(_ interfaces.ReadOnlyBeaconBlock) bool {
+	if s.ParentPayloadReadyVal != nil {
+		return *s.ParentPayloadReadyVal
+	}
+	return true
+}
+
+// GasLimit mocks the execution payload gas limit lookup for a beacon block root. The block hash is ignored.
+func (s *ChainService) GasLimit(root, _ [32]byte) (uint64, error) {
+	if s.ForkchoiceGasLimits != nil {
+		if gasLimit, ok := s.ForkchoiceGasLimits[root]; ok {
+			return gasLimit, nil
+		}
+	}
+	return 0, errors.New("gas limit not found")
 }
 
 // DependentRootForEpoch mocks the same method in the chain service
-func (c *ChainService) DependentRootForEpoch(_ [32]byte, _ primitives.Epoch) ([32]byte, error) {
+func (c *ChainService) DependentRootForEpoch(root [32]byte, epoch primitives.Epoch) ([32]byte, error) {
+	if c.DependentRootCB != nil {
+		return c.DependentRootCB(root, epoch)
+	}
 	return c.TargetRoot, nil
 }
 
 // TargetRootForEpoch mocks the same method in the chain service
 func (c *ChainService) TargetRootForEpoch(_ [32]byte, _ primitives.Epoch) ([32]byte, error) {
 	return c.TargetRoot, nil
+}
+
+func (c *ChainService) CanonicalNodeAtSlot(slot primitives.Slot) ([32]byte, bool) {
+	var root [32]byte
+	if c.MockCanonicalRoots != nil {
+		root = c.MockCanonicalRoots[slot]
+	}
+	if c.MockCanonicalFull != nil {
+		return root, c.MockCanonicalFull[slot]
+	}
+	return root, false
 }
 
 // MockSyncChecker is a mock implementation of blockchain.Checker.

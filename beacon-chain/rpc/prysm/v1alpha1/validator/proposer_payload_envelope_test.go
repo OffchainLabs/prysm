@@ -1,24 +1,43 @@
+//go:build minimal
+
 package validator
 
 import (
+	"bytes"
 	"context"
 	"math/big"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/kzg"
+	mockChain "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
+	opfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/peerdas"
+	mockExecution "github.com/OffchainLabs/prysm/v7/beacon-chain/execution/testing"
 	mockp2p "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
-	mockstategen "github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen/mock"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/pkg/errors"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
-func TestExtractExecutionPayloadDeneb(t *testing.T) {
-	payload := &enginev1.ExecutionPayloadDeneb{
+func testGloasBlock(t *testing.T) (*consensusblocks.GetPayloadResponse, interfaces.SignedBeaconBlock) {
+	t.Helper()
+
+	payload := &enginev1.ExecutionPayloadGloas{
 		ParentHash:    make([]byte, 32),
 		FeeRecipient:  make([]byte, 20),
 		StateRoot:     make([]byte, 32),
@@ -29,7 +48,47 @@ func TestExtractExecutionPayloadDeneb(t *testing.T) {
 		BlockHash:     make([]byte, 32),
 		ExtraData:     make([]byte, 0),
 	}
-	ed, err := consensusblocks.WrappedExecutionPayloadDeneb(payload)
+	ed, err := consensusblocks.WrappedExecutionPayloadGloas(payload)
+	require.NoError(t, err)
+
+	local := &consensusblocks.GetPayloadResponse{
+		ExecutionData:          ed,
+		Bid:                    big.NewInt(0),
+		ExecutionRequestsGloas: &enginev1.ExecutionRequestsGloas{},
+	}
+
+	sBlk, err := consensusblocks.NewSignedBeaconBlock(util.NewBeaconBlockGloas())
+	require.NoError(t, err)
+
+	return local, sBlk
+}
+
+func TestStoreExecutionPayloadEnvelope(t *testing.T) {
+	local, sBlk := testGloasBlock(t)
+
+	vs := &Server{ExecutionPayloadEnvelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+	envelope, err := vs.storeExecutionPayloadEnvelope(sBlk, local)
+	require.NoError(t, err)
+	require.Equal(t, sBlk.Block().Slot(), envelope.Payload.SlotNumber)
+
+	contents, ok := vs.ExecutionPayloadEnvelopeCache.Contents()
+	require.Equal(t, true, ok)
+	require.Equal(t, sBlk.Block().Slot(), contents.Envelope.Payload.SlotNumber)
+}
+
+func TestExtractExecutionPayloadGloas(t *testing.T) {
+	payload := &enginev1.ExecutionPayloadGloas{
+		ParentHash:    make([]byte, 32),
+		FeeRecipient:  make([]byte, 20),
+		StateRoot:     make([]byte, 32),
+		ReceiptsRoot:  make([]byte, 32),
+		LogsBloom:     make([]byte, 256),
+		PrevRandao:    make([]byte, 32),
+		BaseFeePerGas: make([]byte, 32),
+		BlockHash:     make([]byte, 32),
+		ExtraData:     make([]byte, 0),
+	}
+	ed, err := consensusblocks.WrappedExecutionPayloadGloas(payload)
 	require.NoError(t, err)
 
 	local := &consensusblocks.GetPayloadResponse{
@@ -37,78 +96,19 @@ func TestExtractExecutionPayloadDeneb(t *testing.T) {
 		Bid:           big.NewInt(0),
 	}
 
-	result := extractExecutionPayloadDeneb(local)
+	result := extractExecutionPayloadGloas(local)
 	require.NotNil(t, result)
 	require.DeepEqual(t, payload, result)
 }
 
-func TestExtractExecutionPayloadDeneb_Nil(t *testing.T) {
-	require.Equal(t, true, extractExecutionPayloadDeneb(nil) == nil)
-	require.Equal(t, true, extractExecutionPayloadDeneb(&consensusblocks.GetPayloadResponse{}) == nil)
-}
-
-func TestSetGetExecutionPayloadEnvelope(t *testing.T) {
-	slot := primitives.Slot(42)
-
-	envelope := &ethpb.ExecutionPayloadEnvelope{
-		Payload: &enginev1.ExecutionPayloadDeneb{
-			ParentHash:    make([]byte, 32),
-			FeeRecipient:  make([]byte, 20),
-			StateRoot:     make([]byte, 32),
-			ReceiptsRoot:  make([]byte, 32),
-			LogsBloom:     make([]byte, 256),
-			PrevRandao:    make([]byte, 32),
-			BaseFeePerGas: make([]byte, 32),
-			BlockHash:     make([]byte, 32),
-		},
-		BuilderIndex:    primitives.BuilderIndex(7),
-		BeaconBlockRoot: make([]byte, 32),
-		Slot:            slot,
-		StateRoot:       make([]byte, 32),
-	}
-
-	vs := &Server{}
-	vs.setExecutionPayloadEnvelope(envelope)
-
-	got, found := vs.getExecutionPayloadEnvelope(slot)
-	require.Equal(t, true, found)
-	require.DeepEqual(t, envelope, got)
-}
-
-func TestGetExecutionPayloadEnvelope_SlotMismatch(t *testing.T) {
-	envelope := &ethpb.ExecutionPayloadEnvelope{
-		Payload: &enginev1.ExecutionPayloadDeneb{
-			ParentHash:    make([]byte, 32),
-			FeeRecipient:  make([]byte, 20),
-			StateRoot:     make([]byte, 32),
-			ReceiptsRoot:  make([]byte, 32),
-			LogsBloom:     make([]byte, 256),
-			PrevRandao:    make([]byte, 32),
-			BaseFeePerGas: make([]byte, 32),
-			BlockHash:     make([]byte, 32),
-		},
-		BuilderIndex:    primitives.BuilderIndex(7),
-		BeaconBlockRoot: make([]byte, 32),
-		Slot:            42,
-		StateRoot:       make([]byte, 32),
-	}
-
-	vs := &Server{}
-	vs.setExecutionPayloadEnvelope(envelope)
-
-	_, found := vs.getExecutionPayloadEnvelope(999)
-	require.Equal(t, false, found)
-}
-
-func TestGetExecutionPayloadEnvelope_Nil(t *testing.T) {
-	vs := &Server{}
-	_, found := vs.getExecutionPayloadEnvelope(1)
-	require.Equal(t, false, found)
+func TestExtractExecutionPayloadGloas_Nil(t *testing.T) {
+	require.Equal(t, true, extractExecutionPayloadGloas(nil) == nil)
+	require.Equal(t, true, extractExecutionPayloadGloas(&consensusblocks.GetPayloadResponse{}) == nil)
 }
 
 func TestGetExecutionPayloadEnvelopeRPC_NilRequest(t *testing.T) {
 	vs := &Server{}
-	_, err := vs.GetExecutionPayloadEnvelope(t.Context(), nil)
+	_, err := vs.GetExecutionPayloadEnvelopeV2(t.Context(), nil)
 	require.ErrorContains(t, "request cannot be nil", err)
 }
 
@@ -119,7 +119,7 @@ func TestGetExecutionPayloadEnvelopeRPC_PreFork(t *testing.T) {
 	params.OverrideBeaconConfig(cfg)
 
 	vs := &Server{}
-	_, err := vs.GetExecutionPayloadEnvelope(t.Context(), &ethpb.ExecutionPayloadEnvelopeRequest{
+	_, err := vs.GetExecutionPayloadEnvelopeV2(t.Context(), &ethpb.ExecutionPayloadEnvelopeRequest{
 		Slot: 0, // epoch 0, before GloasForkEpoch 10
 	})
 	require.ErrorContains(t, "not supported before Gloas fork", err)
@@ -127,11 +127,15 @@ func TestGetExecutionPayloadEnvelopeRPC_PreFork(t *testing.T) {
 
 func TestPublishExecutionPayloadEnvelope_NilRequest(t *testing.T) {
 	vs := &Server{}
-	_, err := vs.PublishExecutionPayloadEnvelope(t.Context(), nil)
-	require.ErrorContains(t, "signed envelope cannot be nil", err)
+	_, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), nil)
+	require.ErrorContains(t, "must set contents or signed_envelope", err)
 
-	_, err = vs.PublishExecutionPayloadEnvelope(t.Context(), &ethpb.SignedExecutionPayloadEnvelope{})
-	require.ErrorContains(t, "signed envelope cannot be nil", err)
+	_, err = vs.PublishExecutionPayloadEnvelopeV2(t.Context(), &ethpb.GenericSignedExecutionPayloadEnvelope{
+		Envelope: &ethpb.GenericSignedExecutionPayloadEnvelope_Contents{
+			Contents: &ethpb.SignedExecutionPayloadEnvelopeContents{SignedExecutionPayloadEnvelope: &ethpb.SignedExecutionPayloadEnvelope{}},
+		},
+	})
+	require.ErrorContains(t, "signed envelope or payload cannot be nil", err)
 }
 
 func TestPublishExecutionPayloadEnvelope_PreFork(t *testing.T) {
@@ -141,25 +145,128 @@ func TestPublishExecutionPayloadEnvelope_PreFork(t *testing.T) {
 	params.OverrideBeaconConfig(cfg)
 
 	vs := &Server{}
-	_, err := vs.PublishExecutionPayloadEnvelope(t.Context(), &ethpb.SignedExecutionPayloadEnvelope{
-		Message: &ethpb.ExecutionPayloadEnvelope{
-			Slot: 0, // epoch 0, before GloasForkEpoch 10
+	_, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), &ethpb.GenericSignedExecutionPayloadEnvelope{
+		Envelope: &ethpb.GenericSignedExecutionPayloadEnvelope_Contents{
+			Contents: &ethpb.SignedExecutionPayloadEnvelopeContents{
+				SignedExecutionPayloadEnvelope: &ethpb.SignedExecutionPayloadEnvelope{
+					Message: &ethpb.ExecutionPayloadEnvelope{
+						Payload: &enginev1.ExecutionPayloadGloas{SlotNumber: 0}, // epoch 0, before GloasForkEpoch 10
+					},
+				},
+			},
 		},
 	})
 	require.ErrorContains(t, "not supported before Gloas fork", err)
 }
 
-func TestGetExecutionPayloadEnvelopeRPC_StateRootAlreadySet(t *testing.T) {
+func TestPublishExecutionPayloadEnvelope_StatelessContents_RejectsBadProofs(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+	require.NoError(t, kzg.Start())
+
+	blobCount := 2
+	rawBlobs := make([]kzg.Blob, blobCount)
+	for i := range rawBlobs {
+		rawBlobs[i] = kzg.Blob{uint8(i + 1)}
+	}
+	_, proofsPerBlob := util.GenerateCellsAndProofs(t, rawBlobs)
+
+	flatBlobs := make([][]byte, blobCount)
+	for i, b := range rawBlobs {
+		flatBlobs[i] = b[:]
+	}
+	flatProofs := make([][]byte, 0, blobCount*fieldparams.NumberOfColumns)
+	for _, proofs := range proofsPerBlob {
+		for _, p := range proofs {
+			flatProofs = append(flatProofs, p[:])
+		}
+	}
+	// Corrupt the first proof — verifyCellProofs must reject before any P2P/cache/receiver is touched.
+	flatProofs[0] = bytes.Repeat([]byte{0xff}, 48)
+
+	signed := &ethpb.SignedExecutionPayloadEnvelope{
+		Message: &ethpb.ExecutionPayloadEnvelope{
+			Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: 1},
+			ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
+			BeaconBlockRoot:       make([]byte, 32),
+			ParentBeaconBlockRoot: make([]byte, 32),
+		},
+		Signature: make([]byte, 96),
+	}
+
+	vs := &Server{}
+	_, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), &ethpb.GenericSignedExecutionPayloadEnvelope{
+		Envelope: &ethpb.GenericSignedExecutionPayloadEnvelope_Contents{
+			Contents: &ethpb.SignedExecutionPayloadEnvelopeContents{
+				SignedExecutionPayloadEnvelope: signed,
+				Blobs:                          flatBlobs,
+				KzgProofs:                      flatProofs,
+			},
+		},
+	})
+	require.ErrorContains(t, "kzg verification failed", err)
+}
+
+// Stateless (builder) publish must build partial columns from the supplied blobs when partial
+// columns are supported, mirroring the self-build arm — otherwise builder envelopes broadcast full
+// columns but zero partials.
+func TestSidecarsFromContents_BuildsPartialColumns(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+	require.NoError(t, kzg.Start())
+
+	blobCount := 2
+	rawBlobs := make([]kzg.Blob, blobCount)
+	for i := range rawBlobs {
+		rawBlobs[i] = kzg.Blob{uint8(i + 1)}
+	}
+	_, proofsPerBlob := util.GenerateCellsAndProofs(t, rawBlobs)
+
+	flatBlobs := make([][]byte, blobCount)
+	for i, b := range rawBlobs {
+		flatBlobs[i] = b[:]
+	}
+	flatProofs := make([][]byte, 0, blobCount*fieldparams.NumberOfColumns)
+	for _, proofs := range proofsPerBlob {
+		for _, p := range proofs {
+			flatProofs = append(flatProofs, p[:])
+		}
+	}
+
+	var blockRoot [32]byte
+
+	// Partial columns enabled: one fully-included partial per full sidecar, with a Gloas group id.
+	vs := &Server{ExecutionEngineCaller: &mockExecution.EngineClient{PartialColumnsSupportedFlag: true}}
+	sidecars, partials, err := vs.sidecarsFromContents(flatBlobs, flatProofs, 1, blockRoot)
+	require.NoError(t, err)
+	require.Equal(t, fieldparams.NumberOfColumns, len(sidecars))
+	require.Equal(t, len(sidecars), len(partials))
+	for i := range partials {
+		require.Equal(t, true, partials[i].IsComplete())
+		// Gloas partial-column group ids are versioned with a 0x01 prefix byte.
+		require.Equal(t, byte(0x01), partials[i].GroupID()[0])
+	}
+
+	// Partial columns disabled: full sidecars only, no partials.
+	vsOff := &Server{ExecutionEngineCaller: &mockExecution.EngineClient{PartialColumnsSupportedFlag: false}}
+	sidecarsOff, partialsOff, err := vsOff.sidecarsFromContents(flatBlobs, flatProofs, 1, blockRoot)
+	require.NoError(t, err)
+	require.Equal(t, fieldparams.NumberOfColumns, len(sidecarsOff))
+	require.Equal(t, 0, len(partialsOff))
+}
+
+func TestGetExecutionPayloadEnvelopeRPC_Success(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
 	cfg := params.BeaconConfig().Copy()
 	cfg.GloasForkEpoch = 0
 	params.OverrideBeaconConfig(cfg)
 
-	stateRoot := make([]byte, 32)
-	stateRoot[0] = 0xAB // Non-zero state root
-
 	envelope := &ethpb.ExecutionPayloadEnvelope{
-		Payload: &enginev1.ExecutionPayloadDeneb{
+		Payload: &enginev1.ExecutionPayloadGloas{
 			ParentHash:    make([]byte, 32),
 			FeeRecipient:  make([]byte, 20),
 			StateRoot:     make([]byte, 32),
@@ -168,66 +275,78 @@ func TestGetExecutionPayloadEnvelopeRPC_StateRootAlreadySet(t *testing.T) {
 			PrevRandao:    make([]byte, 32),
 			BaseFeePerGas: make([]byte, 32),
 			BlockHash:     make([]byte, 32),
+			SlotNumber:    1,
 		},
-		BuilderIndex:    primitives.BuilderIndex(0),
-		BeaconBlockRoot: make([]byte, 32),
-		Slot:            1,
-		StateRoot:       stateRoot,
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
+		BuilderIndex:          primitives.BuilderIndex(0),
+		BeaconBlockRoot:       make([]byte, 32),
+		ParentBeaconBlockRoot: make([]byte, 32),
 	}
 
-	vs := &Server{}
-	vs.setExecutionPayloadEnvelope(envelope)
+	vs := &Server{ExecutionPayloadEnvelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+	vs.ExecutionPayloadEnvelopeCache.Set(&cache.ExecutionPayloadContents{Envelope: envelope})
 
-	resp, err := vs.GetExecutionPayloadEnvelope(t.Context(), &ethpb.ExecutionPayloadEnvelopeRequest{
+	resp, err := vs.GetExecutionPayloadEnvelopeV2(t.Context(), &ethpb.ExecutionPayloadEnvelopeRequest{
 		Slot: 1,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, resp)
-	require.DeepEqual(t, envelope, resp.Envelope)
-	require.DeepEqual(t, stateRoot, resp.Envelope.StateRoot)
+	require.NotNil(t, resp.Envelope)
+	wantHTR, err := envelope.HashTreeRoot()
+	require.NoError(t, err)
+	gotHTR, err := resp.Envelope.HashTreeRoot()
+	require.NoError(t, err)
+	require.Equal(t, wantHTR, gotHTR)
 }
 
-func TestGetExecutionPayloadEnvelopeRPC_ZeroStateRootComputesRoot(t *testing.T) {
+// Stateful publish: bare signed_envelope arm must match the cached envelope by HTR.
+func TestPublishExecutionPayloadEnvelope_SignedEnvelopeArm(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
 	cfg := params.BeaconConfig().Copy()
 	cfg.GloasForkEpoch = 0
 	params.OverrideBeaconConfig(cfg)
 
-	envelope := &ethpb.ExecutionPayloadEnvelope{
-		Payload: &enginev1.ExecutionPayloadDeneb{
-			ParentHash:    make([]byte, 32),
-			FeeRecipient:  make([]byte, 20),
-			StateRoot:     make([]byte, 32),
-			ReceiptsRoot:  make([]byte, 32),
-			LogsBloom:     make([]byte, 256),
-			PrevRandao:    make([]byte, 32),
-			BaseFeePerGas: make([]byte, 32),
-			BlockHash:     make([]byte, 32),
-		},
-		BuilderIndex:    primitives.BuilderIndex(0),
-		BeaconBlockRoot: make([]byte, 32),
-		Slot:            1,
-		StateRoot:       make([]byte, 32), // Zero state root triggers computation
+	envelope := testEnvelope(1)
+	signed := &ethpb.SignedExecutionPayloadEnvelope{Message: envelope, Signature: make([]byte, 96)}
+	statefulReq := &ethpb.GenericSignedExecutionPayloadEnvelope{
+		Envelope: &ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelope{SignedEnvelope: signed},
 	}
 
-	// Set up a mock state gen with a Gloas state for the beacon block root.
-	sg := mockstategen.NewService()
-	st, err := util.NewBeaconStateGloas()
-	require.NoError(t, err)
-	sg.AddStateForRoot(st, [32]byte{}) // envelope.BeaconBlockRoot is all zeros
-
-	vs := &Server{
-		StateGen: sg,
-	}
-	vs.setExecutionPayloadEnvelope(envelope)
-
-	// The call should enter the lazy computation path. It will fail during
-	// ApplyExecutionPayload because the mock state doesn't satisfy all consistency
-	// checks, but that proves we entered the zero-state-root branch.
-	_, err = vs.GetExecutionPayloadEnvelope(t.Context(), &ethpb.ExecutionPayloadEnvelopeRequest{
-		Slot: 1,
+	t.Run("cache miss", func(t *testing.T) {
+		vs := &Server{ExecutionPayloadEnvelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+		_, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), statefulReq)
+		require.ErrorContains(t, "no cached blobs and KZG proofs", err)
+		require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	})
-	require.ErrorContains(t, "could not compute post-payload state root", err)
+
+	t.Run("cached envelope mismatch", func(t *testing.T) {
+		tampered := proto.Clone(envelope).(*ethpb.ExecutionPayloadEnvelope)
+		tampered.BuilderIndex = envelope.BuilderIndex + 1
+		vs := &Server{ExecutionPayloadEnvelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+		vs.ExecutionPayloadEnvelopeCache.Set(&cache.ExecutionPayloadContents{Envelope: tampered})
+		_, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), statefulReq)
+		require.ErrorContains(t, "does not match submitted envelope", err)
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
+	})
+
+	t.Run("success", func(t *testing.T) {
+		broadcaster := &mockp2p.MockBroadcaster{}
+		receiver := &mockExecutionPayloadEnvelopeReceiver{done: make(chan struct{})}
+		vs := &Server{
+			Ctx:                              t.Context(),
+			P2P:                              broadcaster,
+			ExecutionPayloadEnvelopeReceiver: receiver,
+			ExecutionPayloadEnvelopeCache:    cache.NewExecutionPayloadEnvelopeCache(),
+			OperationNotifier:                &mockChain.MockOperationNotifier{},
+		}
+		vs.ExecutionPayloadEnvelopeCache.Set(&cache.ExecutionPayloadContents{Envelope: envelope})
+		resp, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), statefulReq)
+		require.NoError(t, err)
+		require.NotNil(t, resp)
+		require.Equal(t, true, broadcaster.BroadcastCalled.Load())
+		waitForEnvelopeImport(t, receiver)
+		require.Equal(t, int32(1), receiver.calls.Load())
+	})
 }
 
 func TestPublishExecutionPayloadEnvelope_Success(t *testing.T) {
@@ -237,15 +356,84 @@ func TestPublishExecutionPayloadEnvelope_Success(t *testing.T) {
 	params.OverrideBeaconConfig(cfg)
 
 	broadcaster := &mockp2p.MockBroadcaster{}
-	receiver := &mockExecutionPayloadEnvelopeReceiver{}
+	receiver := &mockExecutionPayloadEnvelopeReceiver{done: make(chan struct{})}
+	notifier := &mockChain.MockOperationNotifier{}
+	events := make(chan *feed.Event, 1)
+	sub := notifier.OperationFeed().Subscribe(events)
+	defer sub.Unsubscribe()
 	vs := &Server{
+		Ctx:                              t.Context(),
 		P2P:                              broadcaster,
 		ExecutionPayloadEnvelopeReceiver: receiver,
+		OperationNotifier:                notifier,
+	}
+
+	blockHash := bytesutil.PadTo([]byte{0xaa}, 32)
+	blockRoot := bytesutil.PadTo([]byte{0xbb}, 32)
+	req := &ethpb.SignedExecutionPayloadEnvelope{
+		Message: &ethpb.ExecutionPayloadEnvelope{
+			Payload: &enginev1.ExecutionPayloadGloas{
+				ParentHash:    make([]byte, 32),
+				FeeRecipient:  make([]byte, 20),
+				StateRoot:     make([]byte, 32),
+				ReceiptsRoot:  make([]byte, 32),
+				LogsBloom:     make([]byte, 256),
+				PrevRandao:    make([]byte, 32),
+				BaseFeePerGas: make([]byte, 32),
+				BlockHash:     blockHash,
+				ExtraData:     make([]byte, 0),
+				SlotNumber:    1,
+			},
+			ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
+			BuilderIndex:          7,
+			BeaconBlockRoot:       blockRoot,
+			ParentBeaconBlockRoot: make([]byte, 32),
+		},
+		Signature: make([]byte, 96),
+	}
+
+	resp, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), &ethpb.GenericSignedExecutionPayloadEnvelope{
+		Envelope: &ethpb.GenericSignedExecutionPayloadEnvelope_Contents{
+			Contents: &ethpb.SignedExecutionPayloadEnvelopeContents{SignedExecutionPayloadEnvelope: req},
+		},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	require.Equal(t, true, broadcaster.BroadcastCalled.Load())
+	require.Equal(t, 1, len(broadcaster.BroadcastMessages))
+	waitForEnvelopeImport(t, receiver)
+	require.Equal(t, int32(1), receiver.calls.Load())
+
+	// An envelope published through the API fires execution_payload_gossip like one from gossip.
+	require.Equal(t, 1, len(events))
+	ev := <-events
+	require.Equal(t, feed.EventType(opfeed.ExecutionPayloadGossipReceived), ev.Type)
+	require.DeepEqual(t, &opfeed.ExecutionPayloadGossipReceivedData{
+		Slot:         1,
+		BuilderIndex: 7,
+		BlockHash:    bytesutil.ToBytes32(blockHash),
+		BlockRoot:    bytesutil.ToBytes32(blockRoot),
+	}, ev.Data)
+}
+
+func TestPublishExecutionPayloadEnvelope_ImportFailureDoesNotFailPublish(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	broadcaster := &mockp2p.MockBroadcaster{}
+	receiver := &mockExecutionPayloadEnvelopeReceiver{err: errors.New("import failed"), done: make(chan struct{})}
+	vs := &Server{
+		Ctx:                              t.Context(),
+		P2P:                              broadcaster,
+		ExecutionPayloadEnvelopeReceiver: receiver,
+		OperationNotifier:                &mockChain.MockOperationNotifier{},
 	}
 
 	req := &ethpb.SignedExecutionPayloadEnvelope{
 		Message: &ethpb.ExecutionPayloadEnvelope{
-			Payload: &enginev1.ExecutionPayloadDeneb{
+			Payload: &enginev1.ExecutionPayloadGloas{
 				ParentHash:    make([]byte, 32),
 				FeeRecipient:  make([]byte, 20),
 				StateRoot:     make([]byte, 32),
@@ -255,29 +443,150 @@ func TestPublishExecutionPayloadEnvelope_Success(t *testing.T) {
 				BaseFeePerGas: make([]byte, 32),
 				BlockHash:     make([]byte, 32),
 				ExtraData:     make([]byte, 0),
+				SlotNumber:    1,
 			},
-			ExecutionRequests: &enginev1.ExecutionRequests{},
-			Slot:              1,
-			BuilderIndex:      0,
-			BeaconBlockRoot:   make([]byte, 32),
-			StateRoot:         make([]byte, 32),
+			ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
+			BeaconBlockRoot:       make([]byte, 32),
+			ParentBeaconBlockRoot: make([]byte, 32),
 		},
 		Signature: make([]byte, 96),
 	}
 
-	resp, err := vs.PublishExecutionPayloadEnvelope(t.Context(), req)
+	resp, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), &ethpb.GenericSignedExecutionPayloadEnvelope{
+		Envelope: &ethpb.GenericSignedExecutionPayloadEnvelope_Contents{
+			Contents: &ethpb.SignedExecutionPayloadEnvelopeContents{SignedExecutionPayloadEnvelope: req},
+		},
+	})
+	// Background import failure must not fail the publish.
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 	require.Equal(t, true, broadcaster.BroadcastCalled.Load())
-	require.Equal(t, 1, len(broadcaster.BroadcastMessages))
-	require.Equal(t, 1, receiver.calls)
+	waitForEnvelopeImport(t, receiver)
+}
+
+// Contents-arm sidecar selection: precomputed columns are reused only for the cached envelope,
+// and a cache hit skips verification of the submitted blob data.
+func TestPublishExecutionPayloadEnvelope_ContentsArmCachedColumns(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	envelope := testEnvelope(1)
+	signed := &ethpb.SignedExecutionPayloadEnvelope{Message: envelope, Signature: make([]byte, 96)}
+
+	// Zero-valued cells and proofs suffice: no subtest path performs KZG operations on them.
+	columns, err := peerdas.DataColumnSidecarsGloas(
+		[][]kzg.Cell{make([]kzg.Cell, fieldparams.NumberOfColumns)},
+		[][]kzg.Proof{make([]kzg.Proof, fieldparams.NumberOfColumns)},
+		1, bytesutil.ToBytes32(envelope.BeaconBlockRoot),
+	)
+	require.NoError(t, err)
+
+	newServer := func(t *testing.T, cached *ethpb.ExecutionPayloadEnvelope) (*Server, *mockExecutionPayloadEnvelopeReceiver, *mockChain.ChainService) {
+		envReceiver := &mockExecutionPayloadEnvelopeReceiver{done: make(chan struct{})}
+		chain := &mockChain.ChainService{}
+		vs := &Server{
+			Ctx:                              t.Context(),
+			P2P:                              &mockp2p.MockBroadcaster{},
+			ExecutionPayloadEnvelopeReceiver: envReceiver,
+			DataColumnReceiver:               chain,
+			ExecutionPayloadEnvelopeCache:    cache.NewExecutionPayloadEnvelopeCache(),
+			OperationNotifier:                &mockChain.MockOperationNotifier{},
+		}
+		vs.ExecutionPayloadEnvelopeCache.Set(&cache.ExecutionPayloadContents{Envelope: cached, DataColumns: columns})
+		return vs, envReceiver, chain
+	}
+
+	contentsReq := func(blobs, kzgProofs [][]byte) *ethpb.GenericSignedExecutionPayloadEnvelope {
+		return &ethpb.GenericSignedExecutionPayloadEnvelope{
+			Envelope: &ethpb.GenericSignedExecutionPayloadEnvelope_Contents{
+				Contents: &ethpb.SignedExecutionPayloadEnvelopeContents{
+					SignedExecutionPayloadEnvelope: signed,
+					Blobs:                          blobs,
+					KzgProofs:                      kzgProofs,
+				},
+			},
+		}
+	}
+
+	t.Run("same-slot cached candidate with a different root is not used", func(t *testing.T) {
+		other := proto.Clone(envelope).(*ethpb.ExecutionPayloadEnvelope)
+		other.BuilderIndex = envelope.BuilderIndex + 1
+		vs, envReceiver, chain := newServer(t, other)
+
+		_, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), contentsReq(nil, nil))
+		require.NoError(t, err)
+		// Sidecars are received before the envelope import, so the count is final here.
+		waitForEnvelopeImport(t, envReceiver)
+		require.Equal(t, 0, len(chain.DataColumns))
+	})
+
+	t.Run("matching cached envelope reuses cached columns without verifying blob data", func(t *testing.T) {
+		vs, envReceiver, chain := newServer(t, envelope)
+
+		// Unverifiable proofs pass only because the cached columns are reused and never rebuilt.
+		blob := kzg.Blob{1}
+		badProofs := make([][]byte, fieldparams.NumberOfColumns)
+		for i := range badProofs {
+			badProofs[i] = bytes.Repeat([]byte{0xff}, 48)
+		}
+		_, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), contentsReq([][]byte{blob[:]}, badProofs))
+		require.NoError(t, err)
+		waitForEnvelopeImport(t, envReceiver)
+		require.Equal(t, fieldparams.NumberOfColumns, len(chain.DataColumns))
+	})
+}
+
+// testEnvelope returns a minimally populated execution payload envelope for the slot.
+func testEnvelope(slot primitives.Slot) *ethpb.ExecutionPayloadEnvelope {
+	return &ethpb.ExecutionPayloadEnvelope{
+		Payload: &enginev1.ExecutionPayloadGloas{
+			ParentHash:    make([]byte, 32),
+			FeeRecipient:  make([]byte, 20),
+			StateRoot:     make([]byte, 32),
+			ReceiptsRoot:  make([]byte, 32),
+			LogsBloom:     make([]byte, 256),
+			PrevRandao:    make([]byte, 32),
+			BaseFeePerGas: make([]byte, 32),
+			BlockHash:     make([]byte, 32),
+			ExtraData:     make([]byte, 0),
+			SlotNumber:    slot,
+		},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
+		BuilderIndex:          0,
+		BeaconBlockRoot:       make([]byte, 32),
+		ParentBeaconBlockRoot: make([]byte, 32),
+	}
 }
 
 type mockExecutionPayloadEnvelopeReceiver struct {
-	calls int
+	calls atomic.Int32
+	err   error
+	done  chan struct{}
 }
 
 func (m *mockExecutionPayloadEnvelopeReceiver) ReceiveExecutionPayloadEnvelope(_ context.Context, _ interfaces.ROSignedExecutionPayloadEnvelope) error {
-	m.calls++
-	return nil
+	m.calls.Add(1)
+	if m.done != nil {
+		close(m.done)
+	}
+	return m.err
+}
+
+func waitForEnvelopeImport(t *testing.T, m *mockExecutionPayloadEnvelopeReceiver) {
+	t.Helper()
+	select {
+	case <-m.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for background envelope import")
+	}
+}
+
+func TestExecutionPayloadEnvelopeV1_RejectsOlderValidatorClients(t *testing.T) {
+	vs := &Server{}
+	_, err := vs.GetExecutionPayloadEnvelope(t.Context(), &ethpb.ExecutionPayloadEnvelopeRequest{Slot: 1})
+	require.ErrorContains(t, "validator client is too old", err)
+	_, err = vs.PublishExecutionPayloadEnvelope(t.Context(), &ethpb.GenericSignedExecutionPayloadEnvelope{})
+	require.ErrorContains(t, "validator client is too old", err)
 }

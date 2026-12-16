@@ -34,13 +34,15 @@ type Store struct {
 	previousProposerBoostRoot     [fieldparams.RootLength]byte                  // previous block root that was boosted after being received in a timely manner.
 	previousProposerBoostScore    uint64                                        // previous proposer boosted root score.
 	finalizedDependentRoot        [fieldparams.RootLength]byte                  // dependent root at finalized checkpoint.
+	finalizedPayloadBlockHash     [fieldparams.RootLength]byte                  // cached payload hash at the finalized checkpoint. Refreshed before pruning at finalization since the node it resolves from is removed by prune.
 	committeeWeight               uint64                                        // tracks the total active validator balance divided by the number of slots per Epoch.
 	treeRootNode                  *Node                                         // the root node of the store tree.
+	treeRootParentHash            [fieldparams.RootLength]byte                  // payload hash the tree root's bid builds on (Gloas). Answers the full-parent walk when it falls off the tree.
 	headNode                      *Node                                         // last head Node
 	emptyNodeByRoot               map[[fieldparams.RootLength]byte]*PayloadNode // nodes indexed by roots.
 	fullNodeByRoot                map[[fieldparams.RootLength]byte]*PayloadNode // full nodes (the payload was present) indexed by beacon block root.
 	slashedIndices                map[primitives.ValidatorIndex]bool            // the list of equivocating validator indices
-	originRoot                    [fieldparams.RootLength]byte                  // The genesis block root
+	blockRootsBySlotProposer      map[proposerSlotKey][][32]byte                // up to two block roots observed for a (slot, proposer); pruned at finalization.
 	genesisTime                   time.Time
 	highestReceivedNode           *Node                                      // The highest slot node.
 	receivedBlocksLastEpoch       [fieldparams.SlotsPerEpoch]primitives.Slot // Using `highestReceivedSlot`. The slot of blocks received in the last epoch.
@@ -50,20 +52,24 @@ type Store struct {
 // Node defines the individual block which includes its block parent, ancestor and how much weight accounted for it.
 // This is used as an array based stateful DAG for efficient fork choice look up.
 type Node struct {
-	slot                        primitives.Slot              // slot of the block converted to the node.
-	root                        [fieldparams.RootLength]byte // root of the block converted to the node.
-	blockHash                   [fieldparams.RootLength]byte // payloadHash of the block converted to the node.
-	parent                      *PayloadNode                 // parent index of this node.
-	target                      *Node                        // target checkpoint for
-	bestDescendant              *Node                        // bestDescendant node of this node.
-	justifiedEpoch              primitives.Epoch             // justifiedEpoch of this node.
-	unrealizedJustifiedEpoch    primitives.Epoch             // the epoch that would be justified if the block would be advanced to the next epoch.
-	finalizedEpoch              primitives.Epoch             // finalizedEpoch of this node.
-	unrealizedFinalizedEpoch    primitives.Epoch             // the epoch that would be finalized if the block would be advanced to the next epoch.
-	balance                     uint64                       // the balance that voted for this node directly
-	weight                      uint64                       // weight of this node: the total balance including children
-	payloadAvailabilityVote     bitfield.Bitvector512        // PTC payload availability votes
-	payloadDataAvailabilityVote bitfield.Bitvector512        // PTC payload data availability votes
+	slot                        primitives.Slot                    // slot of the block converted to the node.
+	proposerIndex               primitives.ValidatorIndex          // proposer index of the block.
+	builderIndex                primitives.BuilderIndex            // builder index committed in the block's bid (Gloas only).
+	builderPubkey               *[fieldparams.BLSPubkeyLength]byte // pubkey of the bid's builder, nil for self-built or pre-Gloas blocks.
+	root                        [fieldparams.RootLength]byte       // root of the block converted to the node.
+	blockHash                   [fieldparams.RootLength]byte       // payloadHash of the block converted to the node.
+	parent                      *PayloadNode                       // parent index of this node.
+	target                      *Node                              // target checkpoint for
+	bestDescendant              *Node                              // bestDescendant node of this node.
+	justifiedEpoch              primitives.Epoch                   // justifiedEpoch of this node.
+	unrealizedJustified         forkchoicetypes.Checkpoint         // the checkpoint that would be justified if the block would be advanced to the next epoch.
+	finalizedEpoch              primitives.Epoch                   // finalizedEpoch of this node.
+	unrealizedFinalizedEpoch    primitives.Epoch                   // the epoch that would be finalized if the block would be advanced to the next epoch.
+	balance                     uint64                             // the balance that voted for this node directly
+	weight                      uint64                             // weight of this node: the total balance including children
+	payloadAvailabilityVote     bitfield.Bitvector512              // PTC payload availability votes
+	payloadDataAvailabilityVote bitfield.Bitvector512              // PTC payload data availability votes
+	payloadAttesters            bitfield.Bitvector512              // PTC members that have submitted a vote
 }
 
 // PayloadNode defines a full Forkchoice node after the Gloas fork, with the payload status either empty of full
@@ -72,10 +78,16 @@ type PayloadNode struct {
 	full           bool      // whether this node represents a payload present or not
 	weight         uint64    // weight of this node: the total balance including children
 	balance        uint64    // the balance that voted for this node directly
+	gasLimit       uint64    // execution payload gas limit (only set on full nodes).
 	bestDescendant *Node     // bestDescendant node of this payload node.
 	node           *Node     // the consensus part of this full forkchoice node
 	timestamp      time.Time // The timestamp when the node was inserted.
 	children       []*Node   // the list of direct children of this Node
+}
+
+type proposerSlotKey struct {
+	slot     primitives.Slot
+	proposer primitives.ValidatorIndex
 }
 
 // Vote defines an individual validator's vote.

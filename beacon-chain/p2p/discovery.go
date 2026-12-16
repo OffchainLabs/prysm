@@ -49,19 +49,16 @@ type (
 		LocalNode() *enode.LocalNode
 	}
 
-	quicProtocol uint16
-
 	listenerWrapper struct {
 		mu              sync.RWMutex
 		listener        *discover.UDPv5
-		listenerCreator func() (*discover.UDPv5, error)
+		listenerCreator func(*enode.LocalNode) (*discover.UDPv5, error)
+		closed          bool
 	}
 
 	connectivityDirection int
 	udpVersion            int
 )
-
-const quickProtocolEnrKey = "quic"
 
 const (
 	udp4 udpVersion = iota
@@ -73,11 +70,8 @@ const (
 	all
 )
 
-// quicProtocol is the "quic" key, which holds the QUIC port of the node.
-func (quicProtocol) ENRKey() string { return quickProtocolEnrKey }
-
-func newListener(listenerCreator func() (*discover.UDPv5, error)) (*listenerWrapper, error) {
-	rawListener, err := listenerCreator()
+func newListener(listenerCreator func(*enode.LocalNode) (*discover.UDPv5, error)) (*listenerWrapper, error) {
+	rawListener, err := listenerCreator(nil)
 	if err != nil {
 		return nil, errors.Wrap(err, "create new listener")
 	}
@@ -94,8 +88,9 @@ func (l *listenerWrapper) Self() *enode.Node {
 }
 
 func (l *listenerWrapper) Close() {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
 	l.listener.Close()
 }
 
@@ -140,10 +135,15 @@ func (l *listenerWrapper) RebootListener() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	if l.closed {
+		return errors.New("listener is closed")
+	}
+
 	// Close current listener
 	l.listener.Close()
 
-	newListener, err := l.listenerCreator()
+	// Reuse the local node: its DB keeps the ENR seq and holds a file lock.
+	newListener, err := l.listenerCreator(l.listener.LocalNode())
 	if err != nil {
 		return err
 	}
@@ -494,7 +494,8 @@ func (s *Service) missingPeerCount(targetCount uint) uint {
 func (s *Service) createListener(
 	ipAddr net.IP,
 	privKey *ecdsa.PrivateKey,
-) (*discover.UDPv5, error) {
+	localNode *enode.LocalNode,
+) (_ *discover.UDPv5, err error) {
 	// BindIP is used to specify the ip
 	// on which we will bind our listener on
 	// by default we will listen to all interfaces.
@@ -527,16 +528,30 @@ func (s *Service) createListener(
 	if err != nil {
 		return nil, errors.Wrap(err, "could not listen to UDP")
 	}
+	defer func() {
+		if err != nil {
+			if closeErr := conn.Close(); closeErr != nil {
+				log.WithError(closeErr).Debug("Could not close UDP connection")
+			}
+		}
+	}()
 
-	localNode, err := s.createLocalNode(
-		privKey,
-		ipAddr,
-		int(s.cfg.UDPPort),
-		int(s.cfg.TCPPort),
-		int(s.cfg.QUICPort),
-	)
-	if err != nil {
-		return nil, errors.Wrap(err, "create local node")
+	if localNode == nil {
+		localNode, err = s.createLocalNode(
+			privKey,
+			ipAddr,
+			int(s.cfg.UDPPort),
+			int(s.cfg.TCPPort),
+			int(s.cfg.QUICPort),
+		)
+		if err != nil {
+			return nil, errors.Wrap(err, "create local node")
+		}
+		defer func() {
+			if err != nil {
+				localNode.Database().Close()
+			}
+		}()
 	}
 
 	bootNodes := make([]*enode.Node, 0, len(s.cfg.Discv5BootStrapAddrs))
@@ -568,15 +583,21 @@ func (s *Service) createLocalNode(
 	privKey *ecdsa.PrivateKey,
 	ipAddr net.IP,
 	udpPort, tcpPort, quicPort int,
-) (*enode.LocalNode, error) {
+) (_ *enode.LocalNode, err error) {
 	db, err := enode.OpenDB(s.cfg.DiscoveryDir)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not open node's peer database")
 	}
+	defer func() {
+		if err != nil {
+			db.Close()
+		}
+	}()
 	localNode := enode.NewLocalNode(db, privKey)
 
 	ipEntry := enr.IP(ipAddr)
 	localNode.Set(ipEntry)
+	advertiseIPv6 := isIPv6(ipAddr)
 
 	udpEntry := enr.UDP(udpPort)
 	localNode.Set(udpEntry)
@@ -585,7 +606,7 @@ func (s *Service) createLocalNode(
 	localNode.Set(tcpEntry)
 
 	if features.Get().EnableQUIC {
-		quicEntry := quicProtocol(quicPort)
+		quicEntry := enr.QUIC(quicPort)
 		localNode.Set(quicEntry)
 	}
 
@@ -620,6 +641,7 @@ func (s *Service) createLocalNode(
 		} else {
 			localNode.SetFallbackIP(hostIP)
 			localNode.SetStaticIP(hostIP)
+			advertiseIPv6 = advertiseIPv6 || isIPv6(hostIP)
 		}
 	}
 
@@ -634,8 +656,17 @@ func (s *Service) createLocalNode(
 			// resolver.
 			firstIP := ips[0]
 			localNode.SetFallbackIP(firstIP)
+			advertiseIPv6 = advertiseIPv6 || isIPv6(firstIP)
 		}
 	}
+
+	if advertiseIPv6 {
+		localNode.Set(enr.TCP6(tcpPort))
+		if features.Get().EnableQUIC {
+			localNode.Set(enr.QUIC6(quicPort))
+		}
+	}
+
 	log.WithFields(logrus.Fields{
 		"seq": localNode.Seq(),
 		"id":  localNode.ID(),
@@ -647,8 +678,8 @@ func (s *Service) startDiscoveryV5(
 	addr net.IP,
 	privKey *ecdsa.PrivateKey,
 ) (*listenerWrapper, error) {
-	createListener := func() (*discover.UDPv5, error) {
-		return s.createListener(addr, privKey)
+	createListener := func(localNode *enode.LocalNode) (*discover.UDPv5, error) {
+		return s.createListener(addr, privKey, localNode)
 	}
 	wrappedListener, err := newListener(createListener)
 	if err != nil {
@@ -789,7 +820,8 @@ func PeersFromStringAddrs(addrs []string) ([]ma.Multiaddr, error) {
 		}
 		nodeAddrs, err := retrieveMultiAddrsFromNode(enodeAddr)
 		if err != nil {
-			return nil, errors.Wrapf(err, "Could not get multiaddr")
+			log.WithError(err).Errorf("Could not get multiaddr from peer %s", stringAddr)
+			continue
 		}
 		allAddrs = append(allAddrs, nodeAddrs...)
 	}
@@ -926,39 +958,45 @@ func retrieveMultiAddrsFromNode(node *enode.Node) ([]ma.Multiaddr, error) {
 }
 
 // getPort retrieves the port for a given node and protocol, as well as a boolean
-// indicating whether the port was found, and an error
+// indicating whether the port was found, and an error.
+// IPv6 endpoints prefer the "tcp6"/"udp6"/"quic6" keys and fall back to the IPv4 keys, as go-ethereum does.
 func getPort(node *enode.Node, protocol internetProtocol) (uint, bool, error) {
-	var (
-		port uint
-		err  error
-	)
+	var port uint
 
 	switch protocol {
 	case tcp:
-		var entry enr.TCP
-		err = node.Load(&entry)
-		port = uint(entry)
+		port = uint(node.TCP())
 	case udp:
-		var entry enr.UDP
-		err = node.Load(&entry)
-		port = uint(entry)
+		port = uint(node.UDP())
 	case quic:
-		var entry quicProtocol
-		err = node.Load(&entry)
-		port = uint(entry)
+		port = nodeQUICPort(node)
 	default:
 		return 0, false, errors.Errorf("invalid protocol: %v", protocol)
 	}
 
-	if enr.IsNotFound(err) {
-		return port, false, nil
-	}
-
-	if err != nil {
-		return 0, false, errors.Wrap(err, "could not get port")
+	// A zero port is not a usable endpoint; treat it as absent so callers do not build /tcp/0 dial addresses.
+	if port == 0 {
+		return 0, false, nil
 	}
 
 	return port, true, nil
+}
+
+// nodeQUICPort prefers "quic6" for IPv6 endpoints and falls back to "quic", as go-ethereum does for tcp6/udp6.
+func nodeQUICPort(node *enode.Node) uint {
+	if ip := node.IPAddr(); ip.Is6() && !ip.Is4In6() {
+		var port6 enr.QUIC6
+		if err := node.Load(&port6); err == nil {
+			return uint(port6)
+		}
+	}
+
+	var port enr.QUIC
+	if err := node.Load(&port); err != nil {
+		return 0
+	}
+
+	return uint(port)
 }
 
 func convertToUdpMultiAddr(node *enode.Node) ([]ma.Multiaddr, error) {
@@ -1001,6 +1039,10 @@ func peerIdsFromMultiAddrs(addrs []ma.Multiaddr) []peer.ID {
 			log.WithError(err).Errorf("Could not derive peer info from multiaddress %s", a.String())
 			continue
 		}
+		if len(info.Addrs) == 0 {
+			log.WithField("peerID", info.ID).Warn("Skipping peer with no transport address")
+			continue
+		}
 		peers = append(peers, info.ID)
 	}
 	return peers
@@ -1008,6 +1050,11 @@ func peerIdsFromMultiAddrs(addrs []ma.Multiaddr) []peer.ID {
 
 func multiAddrFromString(address string) (ma.Multiaddr, error) {
 	return ma.NewMultiaddr(address)
+}
+
+// isIPv6 reports whether ip is a usable IPv6 address.
+func isIPv6(ip net.IP) bool {
+	return ip.To4() == nil && ip.To16() != nil && !ip.IsUnspecified()
 }
 
 func udpVersionFromIP(ipAddr net.IP) udpVersion {

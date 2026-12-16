@@ -1,16 +1,16 @@
 package state_native
 
 import (
+	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/pkg/errors"
-	ssz "github.com/prysmaticlabs/fastssz"
 )
 
-var errAssertionFailed = errors.New("failed to convert interface to proto state")
+var errAssertionFailed = errors.New("failed to convert interface to state container")
 
 func (b *BeaconState) MarshalSSZ() ([]byte, error) {
-	proto := b.ToProto()
+	c := b.ToContainer()
 
-	s, ok := proto.(ssz.Marshaler)
+	s, ok := c.(ssz.Marshaler)
 	if !ok {
 		return nil, errAssertionFailed
 	}
