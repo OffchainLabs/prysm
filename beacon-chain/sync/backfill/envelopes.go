@@ -587,7 +587,7 @@ func (es *envelopeSync) finalize(ctx context.Context, db BeaconDB, lowRoot [32]b
 		if outcome == iface.EnvelopeSaveConflict {
 			// The stored envelope came from an already verified save path; keep it.
 			envelopeConflictsKept.Inc()
-			envelopeSkipLogger.WithField("slot", slot).WithField("blockRoot", bytesutil.Trunc(h.Message.BeaconBlockRoot)).
+			envelopeSkipLogger.WithField("slot", slot).WithField("blockRoot", bytesutil.ShortRoot(h.Message.BeaconBlockRoot)).
 				Warn("Backfilled envelope conflicts with stored envelope; kept existing")
 		}
 	}

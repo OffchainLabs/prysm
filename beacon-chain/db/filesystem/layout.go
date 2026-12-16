@@ -10,6 +10,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
@@ -68,7 +69,7 @@ func (n blobIdent) partFname(entropy string) string {
 
 func (n blobIdent) logFields() logrus.Fields {
 	return logrus.Fields{
-		"root":  fmt.Sprintf("%#x", n.root),
+		"root":  bytesutil.ShortRoot(n.root[:]),
 		"epoch": n.epoch,
 		"index": n.index,
 	}
@@ -298,7 +299,7 @@ func pruneOne(ident blobIdent, l fsLayout, sums map[primitives.Epoch]*pruneSumma
 	removed, err := l.remove(ident)
 	if err != nil {
 		s.failedRemovals = append(s.failedRemovals, l.dir(ident))
-		log.WithField("root", fmt.Sprintf("%#x", ident.root)).Error("Failed to delete blob directory for root")
+		log.WithField("root", bytesutil.ShortRoot(ident.root[:])).Error("Failed to delete blob directory for root")
 	}
 	s.blobsPruned += removed
 }

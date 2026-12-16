@@ -189,7 +189,7 @@ func (v *validator) SubmitPayloadAttestation(ctx context.Context, slot primitive
 		"slot":               slot,
 		"slotStartTime":      slotTime,
 		"timeSinceSlotStart": time.Since(slotTime),
-		"blockRoot":          fmt.Sprintf("%#x", bytesutil.Trunc(data.BeaconBlockRoot)),
+		"blockRoot":          bytesutil.ShortRoot(data.BeaconBlockRoot),
 		"payloadPresent":     data.PayloadPresent,
 		"blobDataAvailable":  data.BlobDataAvailable,
 		"validatorIndex":     duty.ValidatorIndex,

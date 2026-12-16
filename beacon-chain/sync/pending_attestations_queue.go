@@ -240,7 +240,7 @@ func (s *Service) processAttestations(ctx context.Context, attestations []any) {
 	durationAtts := time.Since(startAtts)
 
 	log.WithFields(logrus.Fields{
-		"blockRoot":                       fmt.Sprintf("%#x", blockRoot),
+		"blockRoot":                       bytesutil.ShortRoot(blockRoot),
 		"totalCount":                      len(attestations),
 		"aggregateAttAndProofCount":       aggregateAttAndProofCount,
 		"uniqueAggregateAttAndProofCount": len(validAggregates),
@@ -268,7 +268,7 @@ func (s *Service) processAttestationBucket(ctx context.Context, bucket *attestat
 
 	// Shared validations for the entire bucket.
 	if !s.cfg.chain.InForkchoice(bytesutil.ToBytes32(data.BeaconBlockRoot)) {
-		log.WithError(blockchain.ErrNotDescendantOfFinalized).WithField("root", fmt.Sprintf("%#x", data.BeaconBlockRoot)).Debug("Failed forkchoice check for bucket")
+		log.WithError(blockchain.ErrNotDescendantOfFinalized).WithField("root", bytesutil.ShortRoot(data.BeaconBlockRoot)).Debug("Failed forkchoice check for bucket")
 		return
 	}
 

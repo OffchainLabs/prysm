@@ -13,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache/depositsnapshot"
 	coreTime "github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/filesystem"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/iface"
 	testDB "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice"
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
@@ -37,31 +38,32 @@ import (
 	gethtypes "github.com/ethereum/go-ethereum/core/types"
 )
 
-func startChainService(t testing.TB,
+func startChainService(ctx context.Context, t testing.TB,
 	st state.BeaconState,
 	block interfaces.ReadOnlySignedBeaconBlock,
 	engineMock *engineMock,
 	clockSync *startup.ClockSynchronizer,
-) (*blockchain.Service, *stategen.State, forkchoice.ForkChoicer) {
-	ctx := context.Background()
-	db := testDB.SetupDB(t)
-	require.NoError(t, db.SaveBlock(ctx, block))
+	extraOpts ...blockchain.Option,
+) (*blockchain.Service, *stategen.State, forkchoice.ForkChoicer, iface.HeadAccessDatabase, *cache.ProposerPreferencesCache) {
+	beaconDB := testDB.SetupDB(t)
+	require.NoError(t, beaconDB.SaveBlock(ctx, block))
 	r, err := block.Block().HashTreeRoot()
 	require.NoError(t, err)
-	require.NoError(t, db.SaveGenesisBlockRoot(ctx, r))
+	require.NoError(t, beaconDB.SaveGenesisBlockRoot(ctx, r))
 
 	cp := &ethpb.Checkpoint{
 		Epoch: coreTime.CurrentEpoch(st),
 		Root:  r[:],
 	}
-	require.NoError(t, db.SaveState(ctx, st, r))
-	require.NoError(t, db.SaveJustifiedCheckpoint(ctx, cp))
-	require.NoError(t, db.SaveFinalizedCheckpoint(ctx, cp))
+	require.NoError(t, beaconDB.SaveState(ctx, st, r))
+	require.NoError(t, beaconDB.SaveJustifiedCheckpoint(ctx, cp))
+	require.NoError(t, beaconDB.SaveFinalizedCheckpoint(ctx, cp))
 	attPool, err := attestations.NewService(ctx, &attestations.Config{
 		Pool: attestations.NewPool(),
 	})
 	require.NoError(t, err)
 
+	ppc := cache.NewProposerPreferencesCache()
 	depositCache, err := depositsnapshot.New()
 	require.NoError(t, err)
 
@@ -69,11 +71,11 @@ func startChainService(t testing.TB,
 
 	fc := doublylinkedtree.New()
 	fc.SetGenesisTime(genesis)
-	sg := stategen.New(db, fc)
+	sg := stategen.New(beaconDB, fc)
 	opts := append([]blockchain.Option{},
 		blockchain.WithExecutionEngineCaller(engineMock),
 		blockchain.WithFinalizedStateAtStartUp(st),
-		blockchain.WithDatabase(db),
+		blockchain.WithDatabase(beaconDB),
 		blockchain.WithAttestationService(attPool),
 		blockchain.WithForkChoiceStore(fc),
 		blockchain.WithStateGen(sg),
@@ -83,7 +85,7 @@ func startChainService(t testing.TB,
 		blockchain.WithExitPool(voluntaryexits.NewPool()),
 		blockchain.WithBLSToExecPool(blstoexec.NewPool()),
 		blockchain.WithDepositCache(depositCache),
-		blockchain.WithProposerPreferencesCache(cache.NewProposerPreferencesCache()),
+		blockchain.WithProposerPreferencesCache(ppc),
 		blockchain.WithSubscribedValidatorsCache(cache.NewSubscribedValidatorsCache()),
 		blockchain.WithPayloadIDCache(cache.NewPayloadIDCache()),
 		blockchain.WithClockSynchronizer(clockSync),
@@ -93,12 +95,13 @@ func startChainService(t testing.TB,
 		blockchain.WithGenesisTime(genesis),
 		blockchain.WithP2PBroadcaster(&p2pTesting.TestP2P{}),
 	)
-	service, err := blockchain.NewService(t.Context(), opts...)
+	opts = append(opts, extraOpts...)
+	service, err := blockchain.NewService(ctx, opts...)
 	require.NoError(t, err)
 	// force start kzg context here until Deneb fork epoch is decided
 	require.NoError(t, kzg.Start())
 	require.NoError(t, service.StartFromSavedState(st))
-	return service, sg, fc
+	return service, sg, fc, beaconDB, ppc
 }
 
 type engineMock struct {
