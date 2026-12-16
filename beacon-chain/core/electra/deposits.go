@@ -3,7 +3,6 @@ package electra
 import (
 	"context"
 
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -13,12 +12,10 @@ import (
 	"github.com/OffchainLabs/prysm/v7/contracts/deposit"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
-	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
-	log "github.com/sirupsen/logrus"
 )
 
 // ProcessDeposits is one of the operations performed on each processed
@@ -38,7 +35,7 @@ func ProcessDeposits(
 	defer span.End()
 	// Attempt to verify all deposit signatures at once, if this fails then fall back to processing
 	// individual deposits with signature verification enabled.
-	allSignaturesVerified, err := blocks.BatchVerifyDepositsSignatures(ctx, deposits)
+	allSignaturesVerified, err := helpers.BatchVerifyDepositsSignatures(ctx, deposits)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not verify deposit signatures in batch")
 	}
@@ -83,7 +80,7 @@ func ProcessDeposits(
 //	  signature=deposit.data.signature,
 //	 )
 func ProcessDeposit(beaconState state.BeaconState, deposit *ethpb.Deposit, allSignaturesVerified bool) (state.BeaconState, error) {
-	if err := blocks.VerifyDeposit(beaconState, deposit); err != nil {
+	if err := helpers.VerifyDeposit(beaconState, deposit); err != nil {
 		if deposit == nil || deposit.Data == nil {
 			return nil, err
 		}
@@ -187,7 +184,7 @@ func verifyDepositDataSigningRoot(obj *ethpb.Deposit_Data, domain []byte) error 
 
 // ProcessPendingDeposits implements the spec definition below. This method mutates the state.
 // Iterating over `pending_deposits` queue this function runs the following checks before applying pending deposit:
-// 1. All Eth1 bridge deposits are processed before the first deposit request gets processed.
+// 1. All Eth1 bridge deposits are processed before the first deposit request gets processed (pre-Fulu only).
 // 2. Deposit position in the queue is finalized.
 // 3. Deposit does not exceed the `MAX_PENDING_DEPOSITS_PER_EPOCH` limit.
 // 4. Deposit does not exceed the activation churn limit.
@@ -278,16 +275,23 @@ func ProcessPendingDeposits(ctx context.Context, st state.BeaconState, activeBal
 	if err != nil {
 		return errors.Wrap(err, "could not get deposit balance to consume")
 	}
-	availableForProcessing := depBalToConsume + helpers.ActivationExitChurnLimit(activeBalance)
+	availableForProcessing := depBalToConsume + helpers.ActivationChurnLimitForVersion(st.Version(), activeBalance)
 
 	finalizedSlot, err := slots.EpochStart(st.FinalizedCheckpoint().Epoch)
 	if err != nil {
 		return errors.Wrap(err, "could not get finalized slot")
 	}
 
-	startIndex, err := st.DepositRequestsStartIndex()
-	if err != nil {
-		return errors.Wrap(err, "could not get starting pendingDeposit index")
+	// The former deposit mechanism is removed, so the Eth1 bridge gate in the
+	// loop below, and the start index it reads, only exist before Fulu.
+	var startIndex uint64
+	bridgeGateApplies := st.Version() < version.Fulu
+
+	if bridgeGateApplies {
+		startIndex, err = st.DepositRequestsStartIndex()
+		if err != nil {
+			return errors.Wrap(err, "could not get starting pendingDeposit index")
+		}
 	}
 
 	pendingDeposits, err := st.PendingDeposits()
@@ -296,7 +300,7 @@ func ProcessPendingDeposits(ctx context.Context, st state.BeaconState, activeBal
 	}
 	for _, pendingDeposit := range pendingDeposits {
 		// Do not process pendingDeposit requests if Eth1 bridge deposits are not yet applied.
-		if pendingDeposit.Slot > params.BeaconConfig().GenesisSlot && st.Eth1DepositIndex() < startIndex {
+		if bridgeGateApplies && pendingDeposit.Slot > params.BeaconConfig().GenesisSlot && st.Eth1DepositIndex() < startIndex {
 			break
 		}
 
@@ -378,16 +382,41 @@ func batchProcessNewPendingDeposits(ctx context.Context, state state.BeaconState
 		return nil
 	}
 
-	allSignaturesVerified, err := blocks.BatchVerifyPendingDepositsSignatures(ctx, pendingDeposits)
+	// From Heze, a deposit with BLS withdrawal credentials is either a top-up or skipped,
+	// so its signature is never used and is left out of the batch verification.
+	toVerify := pendingDeposits
+	if state.Version() >= version.Heze {
+		toVerify = make([]*ethpb.PendingDeposit, 0, len(pendingDeposits))
+		for _, pd := range pendingDeposits {
+			if !hasBLSWithdrawalPrefix(pd.WithdrawalCredentials) {
+				toVerify = append(toVerify, pd)
+			}
+		}
+	}
+
+	allSignaturesVerified, err := helpers.BatchVerifyPendingDepositsSignatures(ctx, toVerify)
 	if err != nil {
 		return errors.Wrap(err, "batch signature verification failed")
 	}
 
 	for _, pd := range pendingDeposits {
-		validSig := allSignaturesVerified
+		// An earlier deposit in the batch may have created the validator, making this a top-up.
+		pubkey := bytesutil.ToBytes48(pd.PublicKey)
+		if index, exists := state.ValidatorIndexByPubkey(pubkey); exists {
+			if err := helpers.IncreaseBalance(state, index, pd.Amount); err != nil {
+				return errors.Wrap(err, "could not increase balance")
+			}
+			continue
+		}
 
+		// Do not create validators with BLS withdrawal credentials. [New in Heze:EIP8365]
+		if state.Version() >= version.Heze && hasBLSWithdrawalPrefix(pd.WithdrawalCredentials) {
+			continue
+		}
+
+		validSig := allSignaturesVerified
 		if !allSignaturesVerified {
-			validSig, err = blocks.IsValidDepositSignature(&ethpb.Deposit_Data{
+			validSig, err = helpers.IsValidDepositSignature(&ethpb.Deposit_Data{
 				PublicKey:             bytesutil.SafeCopyBytes(pd.PublicKey),
 				WithdrawalCredentials: bytesutil.SafeCopyBytes(pd.WithdrawalCredentials),
 				Amount:                pd.Amount,
@@ -397,13 +426,7 @@ func batchProcessNewPendingDeposits(ctx context.Context, state state.BeaconState
 				return errors.Wrap(err, "individual deposit signature verification failed")
 			}
 		}
-
-		pubkey := bytesutil.ToBytes48(pd.PublicKey)
-		if index, exists := state.ValidatorIndexByPubkey(pubkey); exists {
-			if err := helpers.IncreaseBalance(state, index, pd.Amount); err != nil {
-				return errors.Wrap(err, "could not increase balance")
-			}
-		} else if validSig {
+		if validSig {
 			if err := AddValidatorToRegistry(state, pd.PublicKey, pd.WithdrawalCredentials, pd.Amount); err != nil {
 				return errors.Wrap(err, "failed to add validator to registry")
 			}
@@ -425,6 +448,10 @@ func batchProcessNewPendingDeposits(ctx context.Context, state state.BeaconState
 //	"""
 //	validator_pubkeys = [v.pubkey for v in state.validators]
 //	if deposit.pubkey not in validator_pubkeys:
+//	    # [New in Heze:EIP8365]
+//	    # Do not create validators with BLS withdrawal credentials
+//	    if deposit.withdrawal_credentials[:1] == BLS_WITHDRAWAL_PREFIX:
+//	        return
 //	    # Verify the deposit signature (proof of possession) which is not checked by the deposit contract
 //	    if is_valid_deposit_signature(
 //	        deposit.pubkey,
@@ -442,7 +469,11 @@ func ApplyPendingDeposit(ctx context.Context, st state.BeaconState, deposit *eth
 	defer span.End()
 	index, ok := st.ValidatorIndexByPubkey(bytesutil.ToBytes48(deposit.PublicKey))
 	if !ok {
-		verified, err := blocks.IsValidDepositSignature(&ethpb.Deposit_Data{
+		// Do not create validators with BLS withdrawal credentials. [New in Heze:EIP8365]
+		if st.Version() >= version.Heze && hasBLSWithdrawalPrefix(deposit.WithdrawalCredentials) {
+			return nil
+		}
+		verified, err := helpers.IsValidDepositSignature(&ethpb.Deposit_Data{
 			PublicKey:             bytesutil.SafeCopyBytes(deposit.PublicKey),
 			WithdrawalCredentials: bytesutil.SafeCopyBytes(deposit.WithdrawalCredentials),
 			Amount:                deposit.Amount,
@@ -460,6 +491,12 @@ func ApplyPendingDeposit(ctx context.Context, st state.BeaconState, deposit *eth
 		return nil
 	}
 	return helpers.IncreaseBalance(st, index, deposit.Amount)
+}
+
+// hasBLSWithdrawalPrefix reports whether the withdrawal credentials carry the BLS
+// (0x00) withdrawal prefix.
+func hasBLSWithdrawalPrefix(withdrawalCredentials []byte) bool {
+	return len(withdrawalCredentials) > 0 && withdrawalCredentials[0] == params.BeaconConfig().BLSWithdrawalPrefixByte
 }
 
 // AddValidatorToRegistry updates the beacon state with validator information
@@ -537,63 +574,4 @@ func GetValidatorFromDeposit(pubKey []byte, withdrawalCredentials []byte, amount
 	maxEffectiveBalance := helpers.ValidatorMaxEffectiveBalance(v)
 	validator.EffectiveBalance = min(amount-(amount%params.BeaconConfig().EffectiveBalanceIncrement), maxEffectiveBalance)
 	return validator, nil
-}
-
-// ProcessDepositRequests is a function as part of electra to process execution layer deposits
-func ProcessDepositRequests(ctx context.Context, beaconState state.BeaconState, requests []*enginev1.DepositRequest) (state.BeaconState, error) {
-	_, span := trace.StartSpan(ctx, "electra.ProcessDepositRequests")
-	defer span.End()
-
-	if len(requests) == 0 {
-		return beaconState, nil
-	}
-
-	var err error
-	for _, receipt := range requests {
-		beaconState, err = processDepositRequest(beaconState, receipt)
-		if err != nil {
-			return nil, errors.Wrap(err, "could not apply deposit request")
-		}
-	}
-	return beaconState, nil
-}
-
-// processDepositRequest processes the specific deposit request
-// def process_deposit_request(state: BeaconState, deposit_request: DepositRequest) -> None:
-//
-//	# Set deposit request start index
-//	if state.deposit_requests_start_index == UNSET_DEPOSIT_REQUESTS_START_INDEX:
-//	    state.deposit_requests_start_index = deposit_request.index
-//
-//	# Create pending deposit
-//	state.pending_deposits.append(PendingDeposit(
-//	    pubkey=deposit_request.pubkey,
-//	    withdrawal_credentials=deposit_request.withdrawal_credentials,
-//	    amount=deposit_request.amount,
-//	    signature=deposit_request.signature,
-//	    slot=state.slot,
-//	))
-func processDepositRequest(beaconState state.BeaconState, request *enginev1.DepositRequest) (state.BeaconState, error) {
-	requestsStartIndex, err := beaconState.DepositRequestsStartIndex()
-	if err != nil {
-		return nil, errors.Wrap(err, "could not get deposit requests start index")
-	}
-	if request == nil {
-		return nil, errors.New("nil deposit request")
-	}
-	if requestsStartIndex == params.BeaconConfig().UnsetDepositRequestsStartIndex {
-		if err := beaconState.SetDepositRequestsStartIndex(request.Index); err != nil {
-			return nil, errors.Wrap(err, "could not set deposit requests start index")
-		}
-	}
-	if err := beaconState.AppendPendingDeposit(&ethpb.PendingDeposit{
-		PublicKey:             bytesutil.SafeCopyBytes(request.Pubkey),
-		WithdrawalCredentials: bytesutil.SafeCopyBytes(request.WithdrawalCredentials),
-		Amount:                request.Amount,
-		Signature:             bytesutil.SafeCopyBytes(request.Signature),
-		Slot:                  beaconState.Slot(),
-	}); err != nil {
-		return nil, errors.Wrap(err, "could not append deposit request")
-	}
-	return beaconState, nil
 }

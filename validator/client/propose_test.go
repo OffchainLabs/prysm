@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
-	lruwrpr "github.com/OffchainLabs/prysm/v7/cache/lru"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/config/proposer"
@@ -28,7 +27,6 @@ import (
 	validatormock "github.com/OffchainLabs/prysm/v7/testing/validator-mock"
 	testing2 "github.com/OffchainLabs/prysm/v7/validator/db/testing"
 	"github.com/OffchainLabs/prysm/v7/validator/graffiti"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	logTest "github.com/sirupsen/logrus/hooks/test"
 	"go.uber.org/mock/gomock"
 )
@@ -90,17 +88,21 @@ func setupWithKey(t *testing.T, validatorKey bls.SecretKey, isSlashingProtection
 			return mockSignature{}, nil
 		},
 	}
-	aggregatedSlotCommitteeIDCache := lruwrpr.New(int(params.BeaconConfig().MaxCommitteesPerSlot))
-
 	validator := &validator{
-		db:                             valDB,
-		km:                             newMockKeymanager(t, keypair{pub: pubKey, pri: validatorKey}),
-		validatorClient:                m.validatorClient,
-		graffiti:                       []byte{},
-		submittedAtts:                  make(map[submittedAttKey]*submittedAtt),
-		submittedAggregates:            make(map[submittedAttKey]*submittedAtt),
-		aggregatedSlotCommitteeIDCache: aggregatedSlotCommitteeIDCache,
+		db:                        valDB,
+		km:                        newMockKeymanager(t, keypair{pub: pubKey, pri: validatorKey}),
+		validatorClient:           m.validatorClient,
+		graffiti:                  []byte{},
+		duties:                    &dutyStore{},
+		payloadAvailability:       newPayloadAvailability(),
+		submittedAtts:             make(map[submittedAttKey]*submittedAtt),
+		submittedAggregates:       make(map[submittedAttKey]*submittedAtt),
+		attestedSlotsByKeyByEpoch: make(map[primitives.Epoch]map[[fieldparams.BLSPubkeyLength]byte]primitives.Slot),
+		pubkeyToStatus: map[[fieldparams.BLSPubkeyLength]byte]*validatorStatus{
+			pubKey: {publicKey: validatorKey.PublicKey().Marshal(), index: 0},
+		},
 	}
+	validator.aggSelector = testLocalSelector(t, validator)
 
 	return validator, m, validatorKey, ctrl.Finish
 }
@@ -220,7 +222,11 @@ func TestProposeBlock_ProposeBlockFailed(t *testing.T) {
 			name: "phase0",
 			block: &ethpb.GenericBeaconBlock{
 				Block: &ethpb.GenericBeaconBlock_Phase0{
-					Phase0: util.NewBeaconBlock().Block,
+					Phase0: func() *ethpb.BeaconBlock {
+						blk := util.NewBeaconBlock()
+						blk.Block.Slot = 1
+						return blk.Block
+					}(),
 				},
 			},
 		},
@@ -228,7 +234,11 @@ func TestProposeBlock_ProposeBlockFailed(t *testing.T) {
 			name: "altair",
 			block: &ethpb.GenericBeaconBlock{
 				Block: &ethpb.GenericBeaconBlock_Altair{
-					Altair: util.NewBeaconBlockAltair().Block,
+					Altair: func() *ethpb.BeaconBlockAltair {
+						blk := util.NewBeaconBlockAltair()
+						blk.Block.Slot = 1
+						return blk.Block
+					}(),
 				},
 			},
 		},
@@ -236,13 +246,17 @@ func TestProposeBlock_ProposeBlockFailed(t *testing.T) {
 			name: "bellatrix",
 			block: &ethpb.GenericBeaconBlock{
 				Block: &ethpb.GenericBeaconBlock_Bellatrix{
-					Bellatrix: util.NewBeaconBlockBellatrix().Block,
+					Bellatrix: func() *ethpb.BeaconBlockBellatrix {
+						blk := util.NewBeaconBlockBellatrix()
+						blk.Block.Slot = 1
+						return blk.Block
+					}(),
 				},
 			},
 		},
 	}
 	for _, tt := range tests {
-		for _, isSlashingProtectionMinimal := range [...]bool{true, true} {
+		for _, isSlashingProtectionMinimal := range [...]bool{false, true} {
 			t.Run(fmt.Sprintf("%s/SlashingProtectionMinimal:%v", tt.name, isSlashingProtectionMinimal), func(t *testing.T) {
 				hook := logTest.NewGlobal()
 				validator, m, validatorKey, finish := setup(t, isSlashingProtectionMinimal)
@@ -455,6 +469,46 @@ func TestProposeBlock_BlocksDoubleProposal_After54KEpochs(t *testing.T) {
 	}
 }
 
+func TestProposeBlock_RefusesBlockForAnotherSlot(t *testing.T) {
+	const dutySlot = primitives.Slot(10)
+	tests := []struct {
+		name      string
+		blockSlot primitives.Slot
+	}{
+		{name: "past slot", blockSlot: dutySlot - 1},
+		{name: "far future slot", blockSlot: params.BeaconConfig().SlotsPerEpoch.Mul(uint64(params.BeaconConfig().WeakSubjectivityPeriod + 9))},
+	}
+	for _, tt := range tests {
+		for _, isSlashingProtectionMinimal := range [...]bool{false, true} {
+			t.Run(fmt.Sprintf("%s/SlashingProtectionMinimal:%v", tt.name, isSlashingProtectionMinimal), func(t *testing.T) {
+				hook := logTest.NewGlobal()
+				validator, m, validatorKey, finish := setup(t, isSlashingProtectionMinimal)
+				defer finish()
+				var pubKey [fieldparams.BLSPubkeyLength]byte
+				copy(pubKey[:], validatorKey.PublicKey().Marshal())
+
+				// DomainData for randao signing only: the block is never signed.
+				m.validatorClient.EXPECT().DomainData(
+					gomock.Any(), // ctx
+					gomock.Any(), // epoch
+				).Times(1).Return(&ethpb.DomainResponse{SignatureDomain: make([]byte, 32)}, nil /*err*/)
+
+				blk := util.NewBeaconBlock()
+				blk.Block.Slot = tt.blockSlot
+				m.validatorClient.EXPECT().BeaconBlock(
+					gomock.Any(), // ctx
+					gomock.AssignableToTypeOf(&ethpb.BlockRequest{}),
+				).Return(&ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Phase0{Phase0: blk.Block}}, nil /*err*/)
+
+				m.validatorClient.EXPECT().ProposeBeaconBlock(gomock.Any(), gomock.Any()).Times(0)
+
+				validator.ProposeBlock(t.Context(), dutySlot, pubKey)
+				require.LogsContain(t, hook, "Beacon node returned a block for another slot")
+			})
+		}
+	}
+}
+
 func TestProposeBlock_AllowsOrNotPastProposals(t *testing.T) {
 	slot := params.BeaconConfig().SlotsPerEpoch.Mul(uint64(params.BeaconConfig().WeakSubjectivityPeriod + 9))
 
@@ -560,6 +614,7 @@ func testProposeBlock(t *testing.T, graffiti []byte) {
 				Block: &ethpb.GenericBeaconBlock_Phase0{
 					Phase0: func() *ethpb.BeaconBlock {
 						blk := util.NewBeaconBlock()
+						blk.Block.Slot = 1
 						blk.Block.Body.Graffiti = graffiti
 						return blk.Block
 					}(),
@@ -572,6 +627,7 @@ func testProposeBlock(t *testing.T, graffiti []byte) {
 				Block: &ethpb.GenericBeaconBlock_Altair{
 					Altair: func() *ethpb.BeaconBlockAltair {
 						blk := util.NewBeaconBlockAltair()
+						blk.Block.Slot = 1
 						blk.Block.Body.Graffiti = graffiti
 						return blk.Block
 					}(),
@@ -584,6 +640,7 @@ func testProposeBlock(t *testing.T, graffiti []byte) {
 				Block: &ethpb.GenericBeaconBlock_Bellatrix{
 					Bellatrix: func() *ethpb.BeaconBlockBellatrix {
 						blk := util.NewBeaconBlockBellatrix()
+						blk.Block.Slot = 1
 						blk.Block.Body.Graffiti = graffiti
 						return blk.Block
 					}(),
@@ -596,6 +653,7 @@ func testProposeBlock(t *testing.T, graffiti []byte) {
 				Block: &ethpb.GenericBeaconBlock_BlindedBellatrix{
 					BlindedBellatrix: func() *ethpb.BlindedBeaconBlockBellatrix {
 						blk := util.NewBlindedBeaconBlockBellatrix()
+						blk.Block.Slot = 1
 						blk.Block.Body.Graffiti = graffiti
 						return blk.Block
 					}(),
@@ -608,6 +666,7 @@ func testProposeBlock(t *testing.T, graffiti []byte) {
 				Block: &ethpb.GenericBeaconBlock_Capella{
 					Capella: func() *ethpb.BeaconBlockCapella {
 						blk := util.NewBeaconBlockCapella()
+						blk.Block.Slot = 1
 						blk.Block.Body.Graffiti = graffiti
 						return blk.Block
 					}(),
@@ -620,6 +679,7 @@ func testProposeBlock(t *testing.T, graffiti []byte) {
 				Block: &ethpb.GenericBeaconBlock_BlindedCapella{
 					BlindedCapella: func() *ethpb.BlindedBeaconBlockCapella {
 						blk := util.NewBlindedBeaconBlockCapella()
+						blk.Block.Slot = 1
 						blk.Block.Body.Graffiti = graffiti
 						return blk.Block
 					}(),
@@ -633,6 +693,7 @@ func testProposeBlock(t *testing.T, graffiti []byte) {
 				Block: &ethpb.GenericBeaconBlock_Deneb{
 					Deneb: func() *ethpb.BeaconBlockContentsDeneb {
 						blk := util.NewBeaconBlockContentsDeneb()
+						blk.Block.Block.Slot = 1
 						blk.Block.Block.Body.Graffiti = graffiti
 						return &ethpb.BeaconBlockContentsDeneb{Block: blk.Block.Block, KzgProofs: blk.KzgProofs, Blobs: blk.Blobs}
 					}(),
@@ -646,6 +707,7 @@ func testProposeBlock(t *testing.T, graffiti []byte) {
 				Block: &ethpb.GenericBeaconBlock_BlindedDeneb{
 					BlindedDeneb: func() *ethpb.BlindedBeaconBlockDeneb {
 						blk := util.NewBlindedBeaconBlockDeneb()
+						blk.Message.Slot = 1
 						blk.Message.Body.Graffiti = graffiti
 						return blk.Message
 					}(),
@@ -659,6 +721,7 @@ func testProposeBlock(t *testing.T, graffiti []byte) {
 				Block: &ethpb.GenericBeaconBlock_Electra{
 					Electra: func() *ethpb.BeaconBlockContentsElectra {
 						blk := util.NewBeaconBlockContentsElectra()
+						blk.Block.Block.Slot = 1
 						blk.Block.Block.Body.Graffiti = graffiti
 						return &ethpb.BeaconBlockContentsElectra{Block: blk.Block.Block, KzgProofs: blk.KzgProofs, Blobs: blk.Blobs}
 					}(),
@@ -672,6 +735,7 @@ func testProposeBlock(t *testing.T, graffiti []byte) {
 				Block: &ethpb.GenericBeaconBlock_Fulu{
 					Fulu: func() *ethpb.BeaconBlockContentsFulu {
 						blk := util.NewBeaconBlockContentsFulu()
+						blk.Block.Block.Slot = 1
 						blk.Block.Block.Body.Graffiti = graffiti
 						return &ethpb.BeaconBlockContentsFulu{Block: blk.Block.Block, KzgProofs: blk.KzgProofs, Blobs: blk.Blobs}
 					}(),
@@ -1162,7 +1226,6 @@ func Test_validator_DeleteGraffiti(t *testing.T) {
 					},
 				},
 			},
-			wantErr: "attempted to delete graffiti without proposer settings, graffiti will default to flag options",
 		},
 		{
 			name: "delete with proposer settings but without the specific public key setting",
@@ -1178,11 +1241,9 @@ func Test_validator_DeleteGraffiti(t *testing.T) {
 					return config
 				}(),
 			},
-			wantErr: fmt.Sprintf("graffiti not found in proposer settings for pubkey:%s", hexutil.Encode(pubKey[:])),
 		},
 		{
-			name:    "delete without proposer settings",
-			wantErr: "attempted to delete graffiti without proposer settings, graffiti will default to flag options",
+			name: "delete without proposer settings",
 		},
 	}
 	for _, tt := range tests {
@@ -1196,6 +1257,10 @@ func Test_validator_DeleteGraffiti(t *testing.T) {
 				require.ErrorContains(t, tt.wantErr, err)
 			} else {
 				require.NoError(t, err)
+				if tt.proposerSettings == nil || tt.proposerSettings.ProposeConfig[pubKey] == nil {
+					require.DeepEqual(t, tt.proposerSettings, v.proposerSettings)
+					return
+				}
 				require.Equal(t, v.proposerSettings.ProposeConfig[pubKey].GraffitiConfig == nil, true)
 			}
 		})
@@ -1203,6 +1268,11 @@ func Test_validator_DeleteGraffiti(t *testing.T) {
 }
 
 func Test_validator_SetGraffiti(t *testing.T) {
+	// Fresh settings are stamped v2 only once the network schedules gloas.
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 100
+	params.OverrideBeaconConfig(cfg)
 	pubKey := [fieldparams.BLSPubkeyLength]byte{'a'}
 	tests := []struct {
 		name                 string
@@ -1261,7 +1331,8 @@ func Test_validator_SetGraffiti(t *testing.T) {
 						Graffiti: "specific graffiti",
 					},
 				}
-				return &proposer.Settings{ProposeConfig: config}
+				// API-created settings carry no v1 content and start at v2.
+				return &proposer.Settings{Version: proposer.SchemaV2, ProposeConfig: config}
 			}(),
 		},
 	}

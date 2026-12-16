@@ -205,30 +205,39 @@ prysm_image_deps()
 
 load("@io_bazel_rules_go//go:deps.bzl", "go_register_toolchains", "go_rules_dependencies")
 
-# Override golang.org/x/tools to use v0.38.0 instead of v0.30.0
+# Override golang.org/x/tools to use v0.44.0 instead of v0.30.0
 # This is necessary as this dependency is required by rules_go and they do not accept dependency
 # update PRs. Instead, they ask downstream projects to override the dependency. To generate the
 # patches or update this dependency again, check out the rules_go repo then run the releaser tool.
 # bazel run //go/tools/releaser -- upgrade-dep -mirror=false org_golang_x_tools
 # Copy the patches and http_archive updates from rules_go here.
+#
+# How to generate the patch:
+# 1. Check out the rules_go repo.
+# 2. Build gazelle: bazel build @bazel_gazelle//cmd/gazelle
+# 3. Set the PATH to include the built gazelle binary:
+#    PATH="$(dirname "$(bazel info bazel-bin)/external/bazel_gazelle/cmd/gazelle/gazelle_/gazelle"):$PATH"
+# 4. bazel run //go/tools/releaser -- upgrade-dep -mirror=false org_golang_x_tools@v0.44.0
+# 5. Copy-paste org_golang_x_tools-gazelle.patch from rules_go into third_party/org_golang_x_tools-gazelle.patch
 http_archive(
     name = "org_golang_x_tools",
     patch_args = ["-p1"],
+    patch_cmds = ["rm -rf gopls"],
+    patch_cmds_win = ["Remove-Item -Recurse -Force gopls"],
     patches = [
-        "//third_party:org_golang_x_tools-deletegopls.patch",
         "//third_party:org_golang_x_tools-gazelle.patch",
     ],
-    sha256 = "8509908cd7fc35aa09ff49d8494e4fd25bab9e6239fbf57e0d8344f6bec5802b",
-    strip_prefix = "tools-0.38.0",
+    sha256 = "5bbb5095f55570d9a0cb19c28143d7eadd7c65d2ab2a70dc89f37ee51660969c",
+    strip_prefix = "tools-0.44.0",
     urls = [
-        "https://github.com/golang/tools/archive/refs/tags/v0.38.0.zip",
+        "https://github.com/golang/tools/archive/refs/tags/v0.44.0.zip",
     ],
 )
 
 go_rules_dependencies()
 
 go_register_toolchains(
-    go_version = "1.25.1",
+    go_version = "1.26.10",
     nogo = "@//:nogo",
 )
 
@@ -273,16 +282,16 @@ filegroup(
     url = "https://github.com/ethereum/EIPs/archive/5480440fe51742ed23342b68cf106cefd427e39d.tar.gz",
 )
 
-consensus_spec_version = "v1.6.0"
+consensus_spec_version = "v1.7.0-beta.5"
 
 load("@prysm//tools:download_spectests.bzl", "consensus_spec_tests")
 
 consensus_spec_tests(
     name = "consensus_spec_tests",
     flavors = {
-        "general": "sha256-54hTaUNF9nLg+hRr3oHoq0yjZpW3MNiiUUuCQu6Rajk=",
-        "minimal": "sha256-1JHIGg3gVMjvcGYRHR5cwdDgOvX47oR/MWp6gyAeZfA=",
-        "mainnet": "sha256-292h3W2Ffts0YExgDTyxYe9Os7R0bZIXuAaMO8P6kl4=",
+        "general": "sha256-xPOV9x9gbCgJNQDjIGeZDkMMxzoid75vO/UJCtzOP2c=",
+        "minimal": "sha256-0nzr6frwncaIq9b9BGQ0tFoTaH47LHuuGP51CsWPO8U=",
+        "mainnet": "sha256-sRgD8vu/WgGRDAbTfnAB8y6M6cFtUu540stg3f5S13U=",
     },
     version = consensus_spec_version,
 )
@@ -298,9 +307,26 @@ filegroup(
     visibility = ["//visibility:public"],
 )
     """,
-    integrity = "sha256-VzBgrEokvYSMIIXVnSA5XS9I3m9oxpvToQGxC1N5lzw=",
+    integrity = "sha256-HQG44ebhYz9QpL/LVARJSXKLiCza3V98132mZDUGTFA=",
     strip_prefix = "consensus-specs-" + consensus_spec_version[1:],
     url = "https://github.com/ethereum/consensus-specs/archive/refs/tags/%s.tar.gz" % consensus_spec_version,
+)
+
+cryptography_spec_tests_version = "v0.1.0"
+
+http_archive(
+    name = "cryptography_spec_tests",
+    build_file_content = """
+filegroup(
+    name = "test_data",
+    srcs = glob([
+        "**/*.yaml",
+    ]),
+    visibility = ["//visibility:public"],
+)
+    """,
+    integrity = "sha256-7rSJPrVE93CBDZSZAH67C5MZQx6kEr1Uc24cJ02j0Dc=",
+    url = "https://github.com/ethereum/cryptography-specs/releases/download/%s/tests.zip" % cryptography_spec_tests_version,
 )
 
 bls_test_version = "v0.1.1"
@@ -363,9 +389,9 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 """,
-    integrity = "sha256-+UZgfvBcea0K0sbvAJZOz5ZNmxdWZYbohP38heUuc6w=",
-    strip_prefix = "sepolia-f9158732adb1a2a6440613ad2232eb50e7384c4f",
-    url = "https://github.com/eth-clients/sepolia/archive/f9158732adb1a2a6440613ad2232eb50e7384c4f.tar.gz",
+    integrity = "sha256-fyEgdjjBSoZFvX2h6ZngYkqFpVGSJk5dX7cFuXLGkdI=",
+    strip_prefix = "sepolia-237ad0dcfa4b93921fbfb178b2317b52d3c3e767",
+    url = "https://github.com/eth-clients/sepolia/archive/237ad0dcfa4b93921fbfb178b2317b52d3c3e767.tar.gz",
 )
 
 http_archive(
@@ -422,10 +448,6 @@ bls_dependencies()
 load("@prysm//testing/endtoend:deps.bzl", "e2e_deps")
 
 e2e_deps()
-
-load("@com_github_atlassian_bazel_tools//gometalinter:deps.bzl", "gometalinter_dependencies")
-
-gometalinter_dependencies()
 
 load("@bazel_gazelle//:deps.bzl", "gazelle_dependencies")
 

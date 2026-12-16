@@ -48,32 +48,28 @@ func ProcessRegistryUpdates(ctx context.Context, st state.BeaconState) error {
 	eligibleForEjection := make([]primitives.ValidatorIndex, 0)
 	eligibleForActivation := make([]primitives.ValidatorIndex, 0)
 
-	if err := st.ReadFromEveryValidator(func(idx int, val state.ReadOnlyValidator) error {
+	for idx, val := range st.ValidatorsReadOnlySeq() {
 		// Collect validators eligible to enter the activation queue.
 		if helpers.IsEligibleForActivationQueue(val, currentEpoch) {
-			eligibleForActivationQ = append(eligibleForActivationQ, primitives.ValidatorIndex(idx))
+			eligibleForActivationQ = append(eligibleForActivationQ, idx)
 		}
 
 		// Collect validators to eject.
 		if val.EffectiveBalance() <= ejectionBal && helpers.IsActiveValidatorUsingTrie(val, currentEpoch) {
-			eligibleForEjection = append(eligibleForEjection, primitives.ValidatorIndex(idx))
+			eligibleForEjection = append(eligibleForEjection, idx)
 		}
 
 		// Collect validators eligible for activation and not yet dequeued for activation.
 		if helpers.IsEligibleForActivationUsingROVal(st, val) {
-			eligibleForActivation = append(eligibleForActivation, primitives.ValidatorIndex(idx))
+			eligibleForActivation = append(eligibleForActivation, idx)
 		}
-
-		return nil
-	}); err != nil {
-		return fmt.Errorf("failed to read validators: %w", err)
 	}
 
 	// Handle validators eligible to join the activation queue.
 	for _, idx := range eligibleForActivationQ {
 		v, err := st.ValidatorAtIndex(idx)
 		if err != nil {
-			return err
+			return fmt.Errorf("get validator %d eligible for the activation queue: %w", idx, err)
 		}
 		v.ActivationEligibilityEpoch = currentEpoch + 1
 		if err := st.UpdateValidatorAtIndex(idx, v); err != nil {
@@ -84,8 +80,7 @@ func ProcessRegistryUpdates(ctx context.Context, st state.BeaconState) error {
 	// Handle validator ejections.
 	for _, idx := range eligibleForEjection {
 		var err error
-		// exit info is not used in electra
-		st, err = validators.InitiateValidatorExit(ctx, st, idx, &validators.ExitInfo{})
+		st, err = validators.InitiateValidatorExit(ctx, st, idx, nil /* post-Electra */)
 		if err != nil && !errors.Is(err, validators.ErrValidatorAlreadyExited) {
 			return fmt.Errorf("failed to initiate validator exit at index %d: %w", idx, err)
 		}
@@ -95,7 +90,7 @@ func ProcessRegistryUpdates(ctx context.Context, st state.BeaconState) error {
 	for _, idx := range eligibleForActivation {
 		v, err := st.ValidatorAtIndex(idx)
 		if err != nil {
-			return err
+			return fmt.Errorf("get validator %d eligible for activation: %w", idx, err)
 		}
 		v.ActivationEpoch = activationEpoch
 		if err := st.UpdateValidatorAtIndex(idx, v); err != nil {

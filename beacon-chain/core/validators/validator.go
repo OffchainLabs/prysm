@@ -6,6 +6,7 @@ package validators
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
@@ -13,7 +14,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/math"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
@@ -38,7 +38,7 @@ func ExitInformation(s state.BeaconState) *ExitInfo {
 	currentEpoch := slots.ToEpoch(s.Slot())
 	totalActiveBalance := uint64(0)
 
-	err := s.ReadFromEveryValidator(func(idx int, val state.ReadOnlyValidator) error {
+	for _, val := range s.ValidatorsReadOnlySeq() {
 		e := val.ExitEpoch()
 		if e != farFutureEpoch {
 			if e > exitInfo.HighestExitEpoch {
@@ -53,10 +53,7 @@ func ExitInformation(s state.BeaconState) *ExitInfo {
 		if helpers.IsActiveValidatorUsingTrie(val, currentEpoch) {
 			totalActiveBalance += val.EffectiveBalance()
 		}
-
-		return nil
-	})
-	_ = err
+	}
 
 	// Apply minimum balance as per spec
 	exitInfo.TotalActiveBalance = max(params.BeaconConfig().EffectiveBalanceIncrement, totalActiveBalance)
@@ -65,7 +62,7 @@ func ExitInformation(s state.BeaconState) *ExitInfo {
 
 // InitiateValidatorExit takes in validator index and updates
 // validator with correct voluntary exit parameters.
-// Note: As of Electra, the exitQueueEpoch and churn parameters are unused.
+// Note: preElectraExitInfo is used only before Electra. As of Electra, it can be nil.
 //
 // Spec pseudocode definition:
 //
@@ -88,88 +85,42 @@ func InitiateValidatorExit(
 	ctx context.Context,
 	s state.BeaconState,
 	idx primitives.ValidatorIndex,
-	exitInfo *ExitInfo,
+	preElectraExitInfo *ExitInfo,
 ) (state.BeaconState, error) {
 	validator, err := s.ValidatorAtIndex(idx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get validator %d: %w", idx, err)
 	}
 	if validator.ExitEpoch != params.BeaconConfig().FarFutureEpoch {
 		return s, ErrValidatorAlreadyExited
 	}
-	if exitInfo == nil {
-		return nil, errors.New("exit info is required to process validator exit")
-	}
 	// Compute exit queue epoch.
+	var exitQueueEpoch primitives.Epoch
 	if s.Version() < version.Electra {
-		if err = initiateValidatorExitPreElectra(ctx, s, exitInfo); err != nil {
-			return nil, err
+		if err = initiateValidatorExitPreElectra(ctx, s, preElectraExitInfo); err != nil {
+			return nil, fmt.Errorf("compute pre-Electra exit queue epoch: %w", err)
 		}
+		exitQueueEpoch = preElectraExitInfo.HighestExitEpoch
 	} else {
 		// [Modified in Electra:EIP7251]
 		// exit_queue_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
-		var err error
-		exitInfo.HighestExitEpoch, err = s.ExitEpochAndUpdateChurn(primitives.Gwei(validator.EffectiveBalance))
+		exitQueueEpoch, err = s.ExitEpochAndUpdateChurn(ctx, primitives.Gwei(validator.EffectiveBalance))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("compute exit queue epoch: %w", err)
 		}
 	}
-	validator.ExitEpoch = exitInfo.HighestExitEpoch
-	validator.WithdrawableEpoch, err = exitInfo.HighestExitEpoch.SafeAddEpoch(params.BeaconConfig().MinValidatorWithdrawabilityDelay)
+	validator.ExitEpoch = exitQueueEpoch
+	validator.WithdrawableEpoch, err = exitQueueEpoch.SafeAddEpoch(params.BeaconConfig().MinValidatorWithdrawabilityDelay)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("compute withdrawable epoch: %w", err)
 	}
 	if err := s.UpdateValidatorAtIndex(idx, validator); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("update validator %d: %w", idx, err)
 	}
 	return s, nil
 }
 
-// InitiateValidatorExitForTotalBal has the same functionality as InitiateValidatorExit,
-// the only difference being how total active balance is obtained. In InitiateValidatorExit
-// it is calculated inside the function and in InitiateValidatorExitForTotalBal it's a
-// function argument.
-func InitiateValidatorExitForTotalBal(
-	ctx context.Context,
-	s state.BeaconState,
-	idx primitives.ValidatorIndex,
-	exitInfo *ExitInfo,
-	totalActiveBalance primitives.Gwei,
-) (state.BeaconState, error) {
-	validator, err := s.ValidatorAtIndex(idx)
-	if err != nil {
-		return nil, err
-	}
-	if validator.ExitEpoch != params.BeaconConfig().FarFutureEpoch {
-		return s, ErrValidatorAlreadyExited
-	}
-
-	// Compute exit queue epoch.
-	if s.Version() < version.Electra {
-		if err = initiateValidatorExitPreElectra(ctx, s, exitInfo); err != nil {
-			return nil, err
-		}
-	} else {
-		// [Modified in Electra:EIP7251]
-		// exit_queue_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
-		var err error
-		exitInfo.HighestExitEpoch, err = s.ExitEpochAndUpdateChurnForTotalBal(totalActiveBalance, primitives.Gwei(validator.EffectiveBalance))
-		if err != nil {
-			return nil, err
-		}
-	}
-	validator.ExitEpoch = exitInfo.HighestExitEpoch
-	validator.WithdrawableEpoch, err = exitInfo.HighestExitEpoch.SafeAddEpoch(params.BeaconConfig().MinValidatorWithdrawabilityDelay)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.UpdateValidatorAtIndex(idx, validator); err != nil {
-		return nil, err
-	}
-	return s, nil
-}
-
-func initiateValidatorExitPreElectra(ctx context.Context, s state.BeaconState, exitInfo *ExitInfo) error {
+func initiateValidatorExitPreElectra(ctx context.Context, s state.BeaconState, preElectraExitInfo *ExitInfo) error {
 	// Relevant spec code from phase0:
 	//
 	//	exit_epochs = [v.exit_epoch for v in state.validators if v.exit_epoch != FAR_FUTURE_EPOCH]
@@ -178,26 +129,26 @@ func initiateValidatorExitPreElectra(ctx context.Context, s state.BeaconState, e
 	//	if exit_queue_churn >= get_validator_churn_limit(state):
 	//	    exit_queue_epoch += Epoch(1)
 	exitableEpoch := helpers.ActivationExitEpoch(time.CurrentEpoch(s))
-	if exitInfo == nil {
+	if preElectraExitInfo == nil {
 		return errors.New("exit info is required to process validator exit")
 	}
-	if exitableEpoch > exitInfo.HighestExitEpoch {
-		exitInfo.HighestExitEpoch = exitableEpoch
-		exitInfo.Churn = 0
+	if exitableEpoch > preElectraExitInfo.HighestExitEpoch {
+		preElectraExitInfo.HighestExitEpoch = exitableEpoch
+		preElectraExitInfo.Churn = 0
 	}
 	activeValidatorCount, err := helpers.ActiveValidatorCount(ctx, s, time.CurrentEpoch(s))
 	if err != nil {
 		return errors.Wrap(err, "could not get active validator count")
 	}
 	currentChurn := helpers.ValidatorExitChurnLimit(activeValidatorCount)
-	if exitInfo.Churn >= currentChurn {
-		exitInfo.HighestExitEpoch, err = exitInfo.HighestExitEpoch.SafeAdd(1)
+	if preElectraExitInfo.Churn >= currentChurn {
+		preElectraExitInfo.HighestExitEpoch, err = preElectraExitInfo.HighestExitEpoch.SafeAdd(1)
 		if err != nil {
-			return err
+			return fmt.Errorf("increment highest exit epoch: %w", err)
 		}
-		exitInfo.Churn = 1
+		preElectraExitInfo.Churn = 1
 	} else {
-		exitInfo.Churn = exitInfo.Churn + 1
+		preElectraExitInfo.Churn = preElectraExitInfo.Churn + 1
 	}
 	return nil
 }
@@ -236,27 +187,23 @@ func SlashValidator(
 	ctx context.Context,
 	s state.BeaconState,
 	slashedIdx primitives.ValidatorIndex,
-	exitInfo *ExitInfo,
+	preElectraExitInfo *ExitInfo,
 ) (state.BeaconState, error) {
-	var err error
-	if exitInfo == nil {
-		return nil, errors.New("exit info is required to slash validator")
-	}
-	s, err = InitiateValidatorExitForTotalBal(ctx, s, slashedIdx, exitInfo, primitives.Gwei(exitInfo.TotalActiveBalance))
+	s, err := InitiateValidatorExit(ctx, s, slashedIdx, preElectraExitInfo)
 	if err != nil && !errors.Is(err, ErrValidatorAlreadyExited) {
 		return nil, errors.Wrapf(err, "could not initiate validator %d exit", slashedIdx)
 	}
 	currentEpoch := slots.ToEpoch(s.Slot())
 	validator, err := s.ValidatorAtIndex(slashedIdx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get validator %d: %w", slashedIdx, err)
 	}
 	validator.Slashed = true
-	maxWithdrawableEpoch := primitives.MaxEpoch(validator.WithdrawableEpoch, currentEpoch+params.BeaconConfig().EpochsPerSlashingsVector)
+	maxWithdrawableEpoch := max(validator.WithdrawableEpoch, currentEpoch+params.BeaconConfig().EpochsPerSlashingsVector)
 	validator.WithdrawableEpoch = maxWithdrawableEpoch
 
 	if err := s.UpdateValidatorAtIndex(slashedIdx, validator); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("update validator %d: %w", slashedIdx, err)
 	}
 
 	// The slashing amount is represented by epochs per slashing vector. The validator's effective balance is then applied to that amount.
@@ -266,7 +213,7 @@ func SlashValidator(
 		uint64(currentEpoch%params.BeaconConfig().EpochsPerSlashingsVector),
 		currentSlashing+validator.EffectiveBalance,
 	); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("update slashings: %w", err)
 	}
 
 	slashingQuotient, proposerRewardQuotient, whistleblowerRewardQuotient, err := SlashingParamsPerVersion(s.Version())
@@ -279,7 +226,7 @@ func SlashValidator(
 		return nil, errors.Wrap(err, "failed to compute slashing slashingPenalty")
 	}
 	if err := helpers.DecreaseBalance(s, slashedIdx, slashingPenalty); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decrease balance of validator %d: %w", slashedIdx, err)
 	}
 
 	proposerIdx, err := helpers.BeaconProposerIndex(ctx, s)
@@ -296,70 +243,13 @@ func SlashValidator(
 		return nil, errors.Wrap(err, "failed to compute proposer reward")
 	}
 	if err := helpers.IncreaseBalance(s, proposerIdx, proposerReward); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("increase balance of proposer %d: %w", proposerIdx, err)
 	}
 	if err := helpers.IncreaseBalance(s, whistleBlowerIdx, whistleblowerReward-proposerReward); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("increase balance of whistleblower %d: %w", whistleBlowerIdx, err)
+	}
+	if err := s.ClearBuilderPendingPaymentsForProposer(slashedIdx); err != nil {
+		return nil, errors.Wrap(err, "could not clear builder pending payments")
 	}
 	return s, nil
-}
-
-// ActivatedValidatorIndices determines the indices activated during the given epoch.
-func ActivatedValidatorIndices(epoch primitives.Epoch, validators []*ethpb.Validator) []primitives.ValidatorIndex {
-	activations := make([]primitives.ValidatorIndex, 0)
-	for i := range validators {
-		val := validators[i]
-		if val.ActivationEpoch <= epoch && epoch < val.ExitEpoch {
-			activations = append(activations, primitives.ValidatorIndex(i))
-		}
-	}
-	return activations
-}
-
-// SlashedValidatorIndices determines the indices slashed during the given epoch.
-func SlashedValidatorIndices(epoch primitives.Epoch, validators []*ethpb.Validator) []primitives.ValidatorIndex {
-	slashed := make([]primitives.ValidatorIndex, 0)
-	for i := range validators {
-		val := validators[i]
-		maxWithdrawableEpoch := primitives.MaxEpoch(val.WithdrawableEpoch, epoch+params.BeaconConfig().EpochsPerSlashingsVector)
-		if val.WithdrawableEpoch == maxWithdrawableEpoch && val.Slashed {
-			slashed = append(slashed, primitives.ValidatorIndex(i))
-		}
-	}
-	return slashed
-}
-
-// ExitedValidatorIndices returns the indices of validators who exited during the specified epoch.
-//
-// A validator is considered to have exited during an epoch if their ExitEpoch equals the epoch and
-// excludes validators that have been ejected.
-// This function simplifies the exit determination by directly checking the validator's ExitEpoch,
-// avoiding the complexities and potential inaccuracies of calculating withdrawable epochs.
-func ExitedValidatorIndices(epoch primitives.Epoch, validators []*ethpb.Validator) ([]primitives.ValidatorIndex, error) {
-	exited := make([]primitives.ValidatorIndex, 0)
-	for i, val := range validators {
-		if val.ExitEpoch == epoch && val.EffectiveBalance > params.BeaconConfig().EjectionBalance {
-			exited = append(exited, primitives.ValidatorIndex(i))
-		}
-	}
-	return exited, nil
-}
-
-// EjectedValidatorIndices returns the indices of validators who were ejected during the specified epoch.
-//
-// A validator is considered ejected during an epoch if:
-// - Their ExitEpoch equals the epoch.
-// - Their EffectiveBalance is less than or equal to the EjectionBalance threshold.
-//
-// This function simplifies the ejection determination by directly checking the validator's ExitEpoch
-// and EffectiveBalance, avoiding the complexities and potential inaccuracies of calculating
-// withdrawable epochs.
-func EjectedValidatorIndices(epoch primitives.Epoch, validators []*ethpb.Validator) ([]primitives.ValidatorIndex, error) {
-	ejected := make([]primitives.ValidatorIndex, 0)
-	for i, val := range validators {
-		if val.ExitEpoch == epoch && val.EffectiveBalance <= params.BeaconConfig().EjectionBalance {
-			ejected = append(ejected, primitives.ValidatorIndex(i))
-		}
-	}
-	return ejected, nil
 }

@@ -21,6 +21,7 @@ import (
 )
 
 func TestStateByRoot_GenesisState(t *testing.T) {
+	before := readStateGenMetric(t, stategenLoadStateMilliseconds.WithLabelValues(loadStateSourceDB)).Histogram.GetSampleCount()
 	ctx := t.Context()
 	beaconDB := testDB.SetupDB(t)
 
@@ -34,7 +35,65 @@ func TestStateByRoot_GenesisState(t *testing.T) {
 	require.NoError(t, service.beaconDB.SaveGenesisBlockRoot(ctx, bRoot))
 	loadedState, err := service.StateByRoot(ctx, params.BeaconConfig().ZeroHash) // Zero hash is genesis state root.
 	require.NoError(t, err)
-	require.DeepSSZEqual(t, loadedState.ToProtoUnsafe(), beaconState.ToProtoUnsafe())
+	require.Equal(t, before+1, readStateGenMetric(t, stategenLoadStateMilliseconds.WithLabelValues(loadStateSourceDB)).Histogram.GetSampleCount())
+	require.DeepSSZEqual(t, loadedState.ToContainerUnsafe(), beaconState.ToContainerUnsafe())
+}
+
+func TestStateByRootInitialSyncGenesis(t *testing.T) {
+	beaconDB := testDB.SetupDB(t)
+	st, _ := util.DeterministicGenesisState(t, 32)
+	service := New(&initialSyncGenesisDB{NoHeadAccessDatabase: beaconDB, st: st}, doublylinkedtree.New())
+	got, err := service.StateByRootInitialSync(t.Context(), params.BeaconConfig().ZeroHash)
+	require.NoError(t, err)
+	require.Equal(t, st.Slot(), got.Slot())
+}
+
+type initialSyncGenesisDB struct {
+	db.NoHeadAccessDatabase
+	st state.BeaconState
+}
+
+func (d *initialSyncGenesisDB) GenesisState(context.Context) (state.BeaconState, error) {
+	return d.st, nil
+}
+
+func TestStateByRootInitialSyncCached(t *testing.T) {
+	beaconDB := testDB.SetupDB(t)
+	service := New(beaconDB, doublylinkedtree.New())
+	st, _ := util.DeterministicGenesisState(t, 32)
+	hotRoot := [32]byte{1}
+	boundaryRoot := [32]byte{2}
+
+	service.hotStateCache.put(hotRoot, st)
+	got, err := service.StateByRootInitialSync(t.Context(), hotRoot)
+	require.NoError(t, err)
+	require.Equal(t, st.Slot(), got.Slot())
+
+	require.NoError(t, service.epochBoundaryStateCache.put(boundaryRoot, st))
+	got, err = service.StateByRootInitialSync(t.Context(), boundaryRoot)
+	require.NoError(t, err)
+	require.Equal(t, st.Slot(), got.Slot())
+}
+
+func TestLoadStateByRootFromAncestor(t *testing.T) {
+	ctx := t.Context()
+	beaconDB := testDB.SetupDB(t)
+	service := New(beaconDB, doublylinkedtree.New())
+	st, _ := util.DeterministicGenesisState(t, 32)
+	require.NoError(t, st.SetSlot(1))
+	b := util.NewBeaconBlock()
+	b.Block.Slot = 1
+	root, err := b.Block.HashTreeRoot()
+	require.NoError(t, err)
+	util.SaveBlock(t, ctx, beaconDB, b)
+	require.NoError(t, beaconDB.SaveStateSummary(ctx, &ethpb.StateSummary{Slot: 1, Root: root[:]}))
+	service.finalizedInfo = &finalizedInfo{root: root, state: st}
+
+	before := readStateGenMetric(t, stategenLoadStateMilliseconds.WithLabelValues(loadStateSourceAncestor)).Histogram.GetSampleCount()
+	got, err := service.loadStateByRootFromDBOrReplay(ctx, root)
+	require.NoError(t, err)
+	require.Equal(t, st.Slot(), got.Slot())
+	require.Equal(t, before+1, readStateGenMetric(t, stategenLoadStateMilliseconds.WithLabelValues(loadStateSourceAncestor)).Histogram.GetSampleCount())
 }
 
 func TestStateByRoot_ColdState(t *testing.T) {
@@ -42,7 +101,6 @@ func TestStateByRoot_ColdState(t *testing.T) {
 	beaconDB := testDB.SetupDB(t)
 
 	service := New(beaconDB, doublylinkedtree.New())
-	service.finalizedInfo.slot = 2
 	service.slotsPerArchivedPoint = 1
 
 	b := util.NewBeaconBlock()
@@ -65,7 +123,7 @@ func TestStateByRoot_ColdState(t *testing.T) {
 	require.NoError(t, service.beaconDB.SaveGenesisBlockRoot(ctx, bRoot))
 	loadedState, err := service.StateByRoot(ctx, bRoot)
 	require.NoError(t, err)
-	require.DeepSSZEqual(t, loadedState.ToProtoUnsafe(), beaconState.ToProtoUnsafe())
+	require.DeepSSZEqual(t, loadedState.ToContainerUnsafe(), beaconState.ToContainerUnsafe())
 
 	bal, err := service.ActiveNonSlashedBalancesByRoot(ctx, bRoot)
 	require.NoError(t, err)
@@ -88,7 +146,7 @@ func TestStateByRootIfCachedNoCopy_HotState(t *testing.T) {
 	service.hotStateCache.put(r, beaconState)
 
 	loadedState := service.StateByRootIfCachedNoCopy(r)
-	require.DeepSSZEqual(t, loadedState.ToProtoUnsafe(), beaconState.ToProtoUnsafe())
+	require.DeepSSZEqual(t, loadedState.ToContainerUnsafe(), beaconState.ToContainerUnsafe())
 }
 
 func TestStateByRootIfCachedNoCopy_ColdState(t *testing.T) {
@@ -96,7 +154,6 @@ func TestStateByRootIfCachedNoCopy_ColdState(t *testing.T) {
 	beaconDB := testDB.SetupDB(t)
 
 	service := New(beaconDB, doublylinkedtree.New())
-	service.finalizedInfo.slot = 2
 	service.slotsPerArchivedPoint = 1
 
 	b := util.NewBeaconBlock()
@@ -185,6 +242,73 @@ type testSetupSlots struct {
 	lastblock primitives.Slot
 }
 
+type notFoundOnRootDB struct {
+	db.NoHeadAccessDatabase
+	target [32]byte
+}
+
+func (d *notFoundOnRootDB) HasState(ctx context.Context, blockRoot [32]byte) bool {
+	if blockRoot == d.target {
+		return true
+	}
+	return d.NoHeadAccessDatabase.HasState(ctx, blockRoot)
+}
+
+func (d *notFoundOnRootDB) State(ctx context.Context, blockRoot [32]byte) (state.BeaconState, error) {
+	if blockRoot == d.target {
+		return nil, db.ErrNotFoundState
+	}
+	return d.NoHeadAccessDatabase.State(ctx, blockRoot)
+}
+
+func TestStateByRoot_FallsBackToReplayOnNotFoundStateFromDirectRead(t *testing.T) {
+	before := readStateGenMetric(t, stategenLoadStateMilliseconds.WithLabelValues(loadStateSourceReplay)).Histogram.GetSampleCount()
+	ctx := t.Context()
+	beaconDB := testDB.SetupDB(t)
+
+	st9, _ := util.DeterministicGenesisState(t, 32)
+	st9, err := ReplayProcessSlots(ctx, st9, 9)
+	require.NoError(t, err)
+
+	hdr := st9.LatestBlockHeader()
+	hdrRoot, err := hdr.HashTreeRoot()
+	require.NoError(t, err)
+
+	st10 := st9.Copy()
+	blk10 := util.NewBeaconBlock()
+	blk10.Block.Slot = 10
+	blk10.Block.ParentRoot = hdrRoot[:]
+	idx10, err := helpers.BeaconProposerIndexAtSlot(ctx, st10, blk10.Block.Slot)
+	require.NoError(t, err)
+	blk10.Block.ProposerIndex = idx10
+	ib10, err := blt.NewSignedBeaconBlock(blk10)
+	require.NoError(t, err)
+
+	st10, err = executeStateTransitionStateGen(ctx, st10, ib10)
+	require.NoError(t, err)
+	st10Root, err := st10.HashTreeRoot(ctx)
+	require.NoError(t, err)
+	blk10.Block.StateRoot = st10Root[:]
+
+	util.SaveBlock(t, ctx, beaconDB, blk10)
+	require.NoError(t, beaconDB.SaveState(ctx, st9, hdrRoot))
+
+	ib10, err = blt.NewSignedBeaconBlock(blk10)
+	require.NoError(t, err)
+	rob10, err := blt.NewROBlock(ib10)
+	require.NoError(t, err)
+
+	service := New(&notFoundOnRootDB{NoHeadAccessDatabase: beaconDB, target: rob10.Root()}, doublylinkedtree.New())
+
+	got, err := service.StateByRoot(ctx, rob10.Root())
+	require.NoError(t, err)
+	require.Equal(t, before+1, readStateGenMetric(t, stategenLoadStateMilliseconds.WithLabelValues(loadStateSourceReplay)).Histogram.GetSampleCount())
+
+	gotRoot, err := got.HashTreeRoot(ctx)
+	require.NoError(t, err)
+	require.Equal(t, st10Root, gotRoot)
+}
+
 func TestLoadStateByRoot(t *testing.T) {
 	ctx := t.Context()
 	persistEpochBoundary := func(r testChain, slot primitives.Slot) {
@@ -199,7 +323,6 @@ func TestLoadStateByRoot(t *testing.T) {
 	persistFinalizedStruct := func(r testChain, slot primitives.Slot) {
 		st := r.state(t, slot)
 		r.srv.finalizedInfo.state = st
-		r.srv.finalizedInfo.slot = st.Slot()
 		r.srv.finalizedInfo.root = r.blockRoot(t, slot)
 	}
 
@@ -221,10 +344,11 @@ func TestLoadStateByRoot(t *testing.T) {
 	}
 
 	cases := []struct {
-		name         string
-		slots        testSetupSlots
-		persistState func(r testChain, s primitives.Slot)
-		loader       testLoader // ie loadStateByRoot; StateByRootInitialSync; StateByRoot
+		name               string
+		slots              testSetupSlots
+		persistState       func(r testChain, s primitives.Slot)
+		loader             testLoader // ie loadStateByRoot; StateByRootInitialSync; StateByRoot
+		wantReplayObserved bool
 	}{
 		// loadStateByRoot tests
 		{
@@ -307,10 +431,11 @@ func TestLoadStateByRoot(t *testing.T) {
 			slots:        testSetupSlots{stateAt: 9, lastblock: 10},
 		},
 		{
-			name:         "StateByRootInitSync - with replay - using db",
-			persistState: persistDB,
-			loader:       sbrInit(11),
-			slots:        testSetupSlots{stateAt: 9, lastblock: 11},
+			name:               "StateByRootInitSync - with replay - using db",
+			persistState:       persistDB,
+			loader:             sbrInit(11),
+			slots:              testSetupSlots{stateAt: 9, lastblock: 11},
+			wantReplayObserved: true,
 		},
 		{
 			name:         "StateByRootInitSync - using finalizedInfo struct field",
@@ -473,17 +598,21 @@ func TestLoadStateByRoot(t *testing.T) {
 				}
 			}
 			c.persistState(r, slots.stateAt)
+			beforeReplay := readStateGenMetric(t, replayBlockCount).Histogram.GetSampleCount()
 			// DeepSSZEqual spams full state diffs on failures, so try to fail faster with more specific assertions.
 			expect := r.state(t, slots.lastblock)
 			got, err := c.loader(r)
 			require.NoError(t, err)
+			if c.wantReplayObserved {
+				require.Equal(t, beforeReplay+1, readStateGenMetric(t, replayBlockCount).Histogram.GetSampleCount())
+			}
 			require.Equal(t, slots.lastblock, got.Slot())
 			lbrE, err := expect.LatestBlockHeader().HashTreeRoot()
 			require.NoError(t, err)
 			lbrG, err := got.LatestBlockHeader().HashTreeRoot()
 			require.NoError(t, err)
 			require.Equal(t, lbrE, lbrG)
-			require.DeepSSZEqual(t, expect.ToProtoUnsafe(), got.ToProtoUnsafe())
+			require.DeepSSZEqual(t, expect.ToContainerUnsafe(), got.ToContainerUnsafe())
 		})
 	}
 }
@@ -526,6 +655,47 @@ func TestLastAncestorState_CanGetUsingDB(t *testing.T) {
 	lastState, err := service.latestAncestor(ctx, r3)
 	require.NoError(t, err)
 	assert.Equal(t, b1State.Slot(), lastState.Slot(), "Did not get wanted state")
+}
+
+func TestLastAncestorState_FallsBackOnNotFoundStateFromDB(t *testing.T) {
+	ctx := t.Context()
+	beaconDB := testDB.SetupDB(t)
+
+	b0 := util.NewBeaconBlock()
+	b0.Block.ParentRoot = bytesutil.PadTo([]byte{'a'}, 32)
+	r0, err := b0.Block.HashTreeRoot()
+	require.NoError(t, err)
+	b1 := util.NewBeaconBlock()
+	b1.Block.Slot = 1
+	b1.Block.ParentRoot = bytesutil.PadTo(r0[:], 32)
+	r1, err := b1.Block.HashTreeRoot()
+	require.NoError(t, err)
+	b2 := util.NewBeaconBlock()
+	b2.Block.Slot = 2
+	b2.Block.ParentRoot = bytesutil.PadTo(r1[:], 32)
+	r2, err := b2.Block.HashTreeRoot()
+	require.NoError(t, err)
+	b3 := util.NewBeaconBlock()
+	b3.Block.Slot = 3
+	b3.Block.ParentRoot = bytesutil.PadTo(r2[:], 32)
+	r3, err := b3.Block.HashTreeRoot()
+	require.NoError(t, err)
+
+	b1State, err := util.NewBeaconState()
+	require.NoError(t, err)
+	require.NoError(t, b1State.SetSlot(1))
+
+	service := New(&notFoundOnRootDB{NoHeadAccessDatabase: beaconDB, target: r2}, doublylinkedtree.New())
+
+	util.SaveBlock(t, ctx, service.beaconDB, b0)
+	util.SaveBlock(t, ctx, service.beaconDB, b1)
+	util.SaveBlock(t, ctx, service.beaconDB, b2)
+	util.SaveBlock(t, ctx, service.beaconDB, b3)
+	require.NoError(t, service.beaconDB.SaveState(ctx, b1State, r1))
+
+	lastState, err := service.latestAncestor(ctx, r3)
+	require.NoError(t, err)
+	require.Equal(t, b1State.Slot(), lastState.Slot(), "Did not get wanted state")
 }
 
 func TestLastAncestorState_CanGetUsingCache(t *testing.T) {

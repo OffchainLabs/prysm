@@ -6,11 +6,10 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	prysmTime "github.com/OffchainLabs/prysm/v7/time"
 	"github.com/sirupsen/logrus"
 )
-
-var log = logrus.WithField("prefix", "slotutil")
 
 // CountdownToGenesis starts a ticker at the specified duration
 // logging the remaining minutes until the genesis chainstart event
@@ -25,7 +24,7 @@ func CountdownToGenesis(ctx context.Context, genesisTime time.Time, genesisValid
 	logFields := logrus.Fields{
 		"genesisValidators": fmt.Sprintf("%d", genesisValidatorCount),
 		"genesisTime":       fmt.Sprintf("%v", genesisTime),
-		"genesisStateRoot":  fmt.Sprintf("%x", genesisStateRoot),
+		"genesisStateRoot":  bytesutil.FullRoot(genesisStateRoot[:]),
 	}
 	secondTimerActivated := false
 	for {

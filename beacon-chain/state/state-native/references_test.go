@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"testing"
+	"time"
 
 	"github.com/OffchainLabs/go-bitfield"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -18,7 +19,7 @@ import (
 func TestStateReferenceSharing_Finalizer_Phase0(t *testing.T) {
 	// This test showcases the logic on the Slashings field with the GC finalizer.
 
-	s, err := InitializeFromProtoUnsafePhase0(&ethpb.BeaconState{Slashings: []uint64{10, 30, 40}})
+	s, err := NewUnsafe(&ethpb.BeaconState{Slashings: []uint64{10, 30, 40}})
 	require.NoError(t, err)
 	a, ok := s.(*BeaconState)
 	require.Equal(t, true, ok)
@@ -31,8 +32,10 @@ func TestStateReferenceSharing_Finalizer_Phase0(t *testing.T) {
 		_ = b
 	}()
 
-	runtime.GC() // Should run finalizer on object b
-	assert.Equal(t, uint(1), a.sharedFieldReferences[types.Slashings].Refs(), "Expected 1 shared reference to RANDAO mixes!")
+	require.Eventually(t, func() bool {
+		runtime.GC()
+		return a.sharedFieldReferences[types.Slashings].Refs() == 1
+	}, 5*time.Second, 10*time.Millisecond, "Expected 1 shared reference to RANDAO mixes!")
 
 	copied := a.Copy()
 	b, ok := copied.(*BeaconState)
@@ -47,7 +50,7 @@ func TestStateReferenceSharing_Finalizer_Phase0(t *testing.T) {
 func TestStateReferenceSharing_Finalizer_Altair(t *testing.T) {
 	// This test showcases the logic on the Slashings field with the GC finalizer.
 
-	s, err := InitializeFromProtoUnsafeAltair(&ethpb.BeaconStateAltair{Slashings: []uint64{10, 30, 40}})
+	s, err := NewUnsafe(&ethpb.BeaconStateAltair{Slashings: []uint64{10, 30, 40}})
 	require.NoError(t, err)
 	a, ok := s.(*BeaconState)
 	require.Equal(t, true, ok)
@@ -60,8 +63,10 @@ func TestStateReferenceSharing_Finalizer_Altair(t *testing.T) {
 		_ = b
 	}()
 
-	runtime.GC() // Should run finalizer on object b
-	assert.Equal(t, uint(1), a.sharedFieldReferences[types.Slashings].Refs(), "Expected 1 shared reference to RANDAO mixes!")
+	require.Eventually(t, func() bool {
+		runtime.GC()
+		return a.sharedFieldReferences[types.Slashings].Refs() == 1
+	}, 5*time.Second, 10*time.Millisecond, "Expected 1 shared reference to RANDAO mixes!")
 
 	copied := a.Copy()
 	b, ok := copied.(*BeaconState)
@@ -76,7 +81,7 @@ func TestStateReferenceSharing_Finalizer_Altair(t *testing.T) {
 func TestStateReferenceSharing_Finalizer_Bellatrix(t *testing.T) {
 	// This test showcases the logic on the Slashings field with the GC finalizer.
 
-	s, err := InitializeFromProtoUnsafeBellatrix(&ethpb.BeaconStateBellatrix{Slashings: []uint64{10, 30, 40}})
+	s, err := NewUnsafe(&ethpb.BeaconStateBellatrix{Slashings: []uint64{10, 30, 40}})
 	require.NoError(t, err)
 	a, ok := s.(*BeaconState)
 	require.Equal(t, true, ok)
@@ -89,8 +94,10 @@ func TestStateReferenceSharing_Finalizer_Bellatrix(t *testing.T) {
 		_ = b
 	}()
 
-	runtime.GC() // Should run finalizer on object b
-	assert.Equal(t, uint(1), a.sharedFieldReferences[types.Slashings].Refs(), "Expected 1 shared reference to RANDAO mixes!")
+	require.Eventually(t, func() bool {
+		runtime.GC()
+		return a.sharedFieldReferences[types.Slashings].Refs() == 1
+	}, 5*time.Second, 10*time.Millisecond, "Expected 1 shared reference to RANDAO mixes!")
 
 	copied := a.Copy()
 	b, ok := copied.(*BeaconState)
@@ -105,7 +112,7 @@ func TestStateReferenceSharing_Finalizer_Bellatrix(t *testing.T) {
 func TestStateReferenceSharing_Finalizer_Capella(t *testing.T) {
 	// This test showcases the logic on the Slashings field with the GC finalizer.
 
-	s, err := InitializeFromProtoUnsafeCapella(&ethpb.BeaconStateCapella{Slashings: []uint64{10, 30, 40}})
+	s, err := NewUnsafe(&ethpb.BeaconStateCapella{Slashings: []uint64{10, 30, 40}})
 	require.NoError(t, err)
 	a, ok := s.(*BeaconState)
 	require.Equal(t, true, ok)
@@ -118,8 +125,10 @@ func TestStateReferenceSharing_Finalizer_Capella(t *testing.T) {
 		_ = b
 	}()
 
-	runtime.GC() // Should run finalizer on object b
-	assert.Equal(t, uint(1), a.sharedFieldReferences[types.Slashings].Refs(), "Expected 1 shared reference to RANDAO mixes!")
+	require.Eventually(t, func() bool {
+		runtime.GC()
+		return a.sharedFieldReferences[types.Slashings].Refs() == 1
+	}, 5*time.Second, 10*time.Millisecond, "Expected 1 shared reference to RANDAO mixes!")
 
 	copied := a.Copy()
 	b, ok := copied.(*BeaconState)
@@ -134,7 +143,7 @@ func TestStateReferenceSharing_Finalizer_Capella(t *testing.T) {
 func TestStateReferenceSharing_Finalizer_Deneb(t *testing.T) {
 	// This test showcases the logic on the Slashings field with the GC finalizer.
 
-	s, err := InitializeFromProtoUnsafeDeneb(&ethpb.BeaconStateDeneb{Slashings: []uint64{10, 30, 40}})
+	s, err := NewUnsafe(&ethpb.BeaconStateDeneb{Slashings: []uint64{10, 30, 40}})
 	require.NoError(t, err)
 	a, ok := s.(*BeaconState)
 	require.Equal(t, true, ok)
@@ -147,8 +156,10 @@ func TestStateReferenceSharing_Finalizer_Deneb(t *testing.T) {
 		_ = b
 	}()
 
-	runtime.GC() // Should run finalizer on object b
-	assert.Equal(t, uint(1), a.sharedFieldReferences[types.Slashings].Refs(), "Expected 1 shared reference to RANDAO mixes!")
+	require.Eventually(t, func() bool {
+		runtime.GC()
+		return a.sharedFieldReferences[types.Slashings].Refs() == 1
+	}, 5*time.Second, 10*time.Millisecond, "Expected 1 shared reference to RANDAO mixes!")
 
 	copied := a.Copy()
 	b, ok := copied.(*BeaconState)
@@ -162,7 +173,7 @@ func TestStateReferenceSharing_Finalizer_Deneb(t *testing.T) {
 
 func TestStateReferenceCopy_NoUnexpectedSlashingsMutation_Phase0(t *testing.T) {
 	val1, val2 := uint64(10), uint64(20)
-	s, err := InitializeFromProtoUnsafePhase0(&ethpb.BeaconState{
+	s, err := NewUnsafe(&ethpb.BeaconState{
 		Slashings: []uint64{val1},
 	})
 	require.NoError(t, err)
@@ -204,7 +215,7 @@ func TestStateReferenceCopy_NoUnexpectedSlashingsMutation_Phase0(t *testing.T) {
 
 func TestStateReferenceCopy_NoUnexpectedSlashingMutation_Altair(t *testing.T) {
 	val1, val2 := uint64(10), uint64(20)
-	s, err := InitializeFromProtoUnsafeAltair(&ethpb.BeaconStateAltair{
+	s, err := NewUnsafe(&ethpb.BeaconStateAltair{
 		Slashings: []uint64{val1},
 	})
 	require.NoError(t, err)
@@ -246,7 +257,7 @@ func TestStateReferenceCopy_NoUnexpectedSlashingMutation_Altair(t *testing.T) {
 
 func TestStateReferenceCopy_NoUnexpectedSlashingMutation_Bellatrix(t *testing.T) {
 	val1, val2 := uint64(10), uint64(20)
-	s, err := InitializeFromProtoUnsafeBellatrix(&ethpb.BeaconStateBellatrix{
+	s, err := NewUnsafe(&ethpb.BeaconStateBellatrix{
 		Slashings: []uint64{val1},
 	})
 	require.NoError(t, err)
@@ -288,7 +299,7 @@ func TestStateReferenceCopy_NoUnexpectedSlashingMutation_Bellatrix(t *testing.T)
 
 func TestStateReferenceCopy_NoUnexpectedSlashingMutation_Capella(t *testing.T) {
 	val1, val2 := uint64(10), uint64(20)
-	s, err := InitializeFromProtoUnsafeCapella(&ethpb.BeaconStateCapella{
+	s, err := NewUnsafe(&ethpb.BeaconStateCapella{
 		Slashings: []uint64{val1},
 	})
 	require.NoError(t, err)
@@ -330,7 +341,7 @@ func TestStateReferenceCopy_NoUnexpectedSlashingMutation_Capella(t *testing.T) {
 
 func TestStateReferenceCopy_NoUnexpectedSlashingMutation_Deneb(t *testing.T) {
 	val1, val2 := uint64(10), uint64(20)
-	s, err := InitializeFromProtoUnsafeDeneb(&ethpb.BeaconStateDeneb{
+	s, err := NewUnsafe(&ethpb.BeaconStateDeneb{
 		Slashings: []uint64{val1},
 	})
 	require.NoError(t, err)
@@ -390,7 +401,7 @@ func TestStateReferenceCopy_NoUnexpectedAttestationsMutation(t *testing.T) {
 		}
 	}
 
-	s, err := InitializeFromProtoUnsafePhase0(&ethpb.BeaconState{})
+	s, err := NewUnsafe(&ethpb.BeaconState{})
 	require.NoError(t, err)
 	a, ok := s.(*BeaconState)
 	require.Equal(t, true, ok)
@@ -536,7 +547,7 @@ func TestStateReferenceCopy_NoUnexpectedAttestationsMutation(t *testing.T) {
 }
 
 func TestValidatorReferences_RemainsConsistent_Phase0(t *testing.T) {
-	s, err := InitializeFromProtoUnsafePhase0(&ethpb.BeaconState{
+	s, err := NewUnsafe(&ethpb.BeaconState{
 		Validators: []*ethpb.Validator{
 			{PublicKey: []byte{'A'}},
 			{PublicKey: []byte{'B'}},
@@ -564,14 +575,13 @@ func TestValidatorReferences_RemainsConsistent_Phase0(t *testing.T) {
 	}))
 
 	// Ensure reference is properly accounted for.
-	assert.NoError(t, a.ReadFromEveryValidator(func(idx int, val state.ReadOnlyValidator) error {
+	for _, val := range a.ValidatorsReadOnlySeq() {
 		assert.NotEqual(t, bytesutil.ToBytes48([]byte{'V'}), val.PublicKey())
-		return nil
-	}))
+	}
 }
 
 func TestValidatorReferences_RemainsConsistent_Altair(t *testing.T) {
-	s, err := InitializeFromProtoUnsafeAltair(&ethpb.BeaconStateAltair{
+	s, err := NewUnsafe(&ethpb.BeaconStateAltair{
 		Validators: []*ethpb.Validator{
 			{PublicKey: []byte{'A'}},
 			{PublicKey: []byte{'B'}},
@@ -599,14 +609,13 @@ func TestValidatorReferences_RemainsConsistent_Altair(t *testing.T) {
 	}))
 
 	// Ensure reference is properly accounted for.
-	assert.NoError(t, a.ReadFromEveryValidator(func(idx int, val state.ReadOnlyValidator) error {
+	for _, val := range a.ValidatorsReadOnlySeq() {
 		assert.NotEqual(t, bytesutil.ToBytes48([]byte{'V'}), val.PublicKey())
-		return nil
-	}))
+	}
 }
 
 func TestValidatorReferences_RemainsConsistent_Capella(t *testing.T) {
-	s, err := InitializeFromProtoUnsafeCapella(&ethpb.BeaconStateCapella{
+	s, err := NewUnsafe(&ethpb.BeaconStateCapella{
 		Validators: []*ethpb.Validator{
 			{PublicKey: []byte{'A'}},
 			{PublicKey: []byte{'B'}},
@@ -634,14 +643,13 @@ func TestValidatorReferences_RemainsConsistent_Capella(t *testing.T) {
 	}))
 
 	// Ensure reference is properly accounted for.
-	assert.NoError(t, a.ReadFromEveryValidator(func(idx int, val state.ReadOnlyValidator) error {
+	for _, val := range a.ValidatorsReadOnlySeq() {
 		assert.NotEqual(t, bytesutil.ToBytes48([]byte{'V'}), val.PublicKey())
-		return nil
-	}))
+	}
 }
 
 func TestValidatorReferences_RemainsConsistent_Deneb(t *testing.T) {
-	s, err := InitializeFromProtoUnsafeDeneb(&ethpb.BeaconStateDeneb{
+	s, err := NewUnsafe(&ethpb.BeaconStateDeneb{
 		Validators: []*ethpb.Validator{
 			{PublicKey: []byte{'A'}},
 			{PublicKey: []byte{'B'}},
@@ -669,14 +677,13 @@ func TestValidatorReferences_RemainsConsistent_Deneb(t *testing.T) {
 	}))
 
 	// Ensure reference is properly accounted for.
-	assert.NoError(t, a.ReadFromEveryValidator(func(idx int, val state.ReadOnlyValidator) error {
+	for _, val := range a.ValidatorsReadOnlySeq() {
 		assert.NotEqual(t, bytesutil.ToBytes48([]byte{'V'}), val.PublicKey())
-		return nil
-	}))
+	}
 }
 
 func TestValidatorReferences_RemainsConsistent_Bellatrix(t *testing.T) {
-	s, err := InitializeFromProtoUnsafeBellatrix(&ethpb.BeaconStateBellatrix{
+	s, err := NewUnsafe(&ethpb.BeaconStateBellatrix{
 		Validators: []*ethpb.Validator{
 			{PublicKey: []byte{'A'}},
 			{PublicKey: []byte{'B'}},
@@ -704,14 +711,13 @@ func TestValidatorReferences_RemainsConsistent_Bellatrix(t *testing.T) {
 	}))
 
 	// Ensure reference is properly accounted for.
-	assert.NoError(t, a.ReadFromEveryValidator(func(idx int, val state.ReadOnlyValidator) error {
+	for _, val := range a.ValidatorsReadOnlySeq() {
 		assert.NotEqual(t, bytesutil.ToBytes48([]byte{'V'}), val.PublicKey())
-		return nil
-	}))
+	}
 }
 
 func TestValidatorReferences_ApplyValidator_BalancesRead(t *testing.T) {
-	s, err := InitializeFromProtoUnsafeAltair(&ethpb.BeaconStateAltair{
+	s, err := NewUnsafe(&ethpb.BeaconStateAltair{
 		Validators: []*ethpb.Validator{
 			{PublicKey: []byte{'A'}},
 			{PublicKey: []byte{'B'}},

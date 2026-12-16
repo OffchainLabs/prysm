@@ -21,30 +21,28 @@ func TestExitEpochAndUpdateChurn_SpectestCase(t *testing.T) {
 	require.NoError(t, err)
 	serializedSSZ, err := snappy.Decode(nil /* dst */, serializedBytes)
 	require.NoError(t, err)
-	pb := &eth.BeaconStateElectra{}
-	require.NoError(t, pb.UnmarshalSSZ(serializedSSZ))
-	s, err := state_native.InitializeFromProtoElectra(pb)
+	container := &eth.BeaconStateElectra{}
+	require.NoError(t, container.UnmarshalSSZ(serializedSSZ))
+	s, err := state_native.New(container)
 	require.NoError(t, err)
 
 	val, err := s.ValidatorAtIndex(0)
 	require.NoError(t, err)
 
-	ee, err := s.ExitEpochAndUpdateChurn(primitives.Gwei(val.EffectiveBalance))
+	ee, err := s.ExitEpochAndUpdateChurn(t.Context(), primitives.Gwei(val.EffectiveBalance))
 	require.NoError(t, err)
 	require.Equal(t, primitives.Epoch(262), ee)
 
-	p := s.ToProto()
-	pb, ok := p.(*eth.BeaconStateElectra)
-	if !ok {
-		t.Fatal("wrong proto")
-	}
-	require.Equal(t, primitives.Gwei(127000000000), pb.ExitBalanceToConsume)
-	require.Equal(t, primitives.Epoch(262), pb.EarliestExitEpoch)
+	p := s.ToContainer()
+	container, ok := p.(*eth.BeaconStateElectra)
+	require.Equal(t, true, ok)
+	require.Equal(t, primitives.Gwei(127000000000), container.ExitBalanceToConsume)
+	require.Equal(t, primitives.Epoch(262), container.EarliestExitEpoch)
 
 	// Fails for versions older than electra
-	s, err = state_native.InitializeFromProtoDeneb(&eth.BeaconStateDeneb{})
+	s, err = state_native.New(&eth.BeaconStateDeneb{})
 	require.NoError(t, err)
-	_, err = s.ExitEpochAndUpdateChurn(10)
+	_, err = s.ExitEpochAndUpdateChurn(t.Context(), 10)
 	require.ErrorContains(t, "not supported", err)
 }
 
@@ -52,7 +50,7 @@ func TestExitEpochAndUpdateChurn(t *testing.T) {
 	slot := primitives.Slot(10_000_000)
 	epoch := slots.ToEpoch(slot)
 	t.Run("state earliest exit epoch is old", func(t *testing.T) {
-		st, err := state_native.InitializeFromProtoElectra(&eth.BeaconStateElectra{
+		st, err := state_native.New(&eth.BeaconStateElectra{
 			Slot: slot,
 			Validators: []*eth.Validator{
 				{
@@ -64,30 +62,28 @@ func TestExitEpochAndUpdateChurn(t *testing.T) {
 			ExitBalanceToConsume: primitives.Gwei(20_000_000),
 		})
 		require.NoError(t, err)
-		activeBal, err := helpers.TotalActiveBalance(st)
+		activeBal, err := helpers.TotalActiveBalance(t.Context(), st)
 		require.NoError(t, err)
 
 		exitBal := primitives.Gwei(10_000_000)
 
 		wantExitBalToConsume := helpers.ActivationExitChurnLimit(primitives.Gwei(activeBal)) - exitBal
 
-		ee, err := st.ExitEpochAndUpdateChurn(exitBal)
+		ee, err := st.ExitEpochAndUpdateChurn(t.Context(), exitBal)
 		require.NoError(t, err)
 
 		wantExitEpoch := helpers.ActivationExitEpoch(epoch)
 		require.Equal(t, wantExitEpoch, ee)
 
-		p := st.ToProto()
-		pb, ok := p.(*eth.BeaconStateElectra)
-		if !ok {
-			t.Fatal("wrong proto")
-		}
-		require.Equal(t, wantExitBalToConsume, pb.ExitBalanceToConsume)
-		require.Equal(t, wantExitEpoch, pb.EarliestExitEpoch)
+		p := st.ToContainer()
+		container, ok := p.(*eth.BeaconStateElectra)
+		require.Equal(t, true, ok)
+		require.Equal(t, wantExitBalToConsume, container.ExitBalanceToConsume)
+		require.Equal(t, wantExitEpoch, container.EarliestExitEpoch)
 	})
 
 	t.Run("state exit bal to consume is less than activation exit churn limit", func(t *testing.T) {
-		st, err := state_native.InitializeFromProtoElectra(&eth.BeaconStateElectra{
+		st, err := state_native.New(&eth.BeaconStateElectra{
 			Slot: slot,
 			Validators: []*eth.Validator{
 				{
@@ -99,7 +95,7 @@ func TestExitEpochAndUpdateChurn(t *testing.T) {
 			ExitBalanceToConsume: primitives.Gwei(20_000_000),
 		})
 		require.NoError(t, err)
-		activeBal, err := helpers.TotalActiveBalance(st)
+		activeBal, err := helpers.TotalActiveBalance(t.Context(), st)
 		require.NoError(t, err)
 
 		activationExitChurnLimit := helpers.ActivationExitChurnLimit(primitives.Gwei(activeBal))
@@ -107,23 +103,21 @@ func TestExitEpochAndUpdateChurn(t *testing.T) {
 
 		wantExitBalToConsume := primitives.Gwei(0)
 
-		ee, err := st.ExitEpochAndUpdateChurn(exitBal)
+		ee, err := st.ExitEpochAndUpdateChurn(t.Context(), exitBal)
 		require.NoError(t, err)
 
 		wantExitEpoch := helpers.ActivationExitEpoch(epoch) + 1
 		require.Equal(t, wantExitEpoch, ee)
 
-		p := st.ToProto()
-		pb, ok := p.(*eth.BeaconStateElectra)
-		if !ok {
-			t.Fatal("wrong proto")
-		}
-		require.Equal(t, wantExitBalToConsume, pb.ExitBalanceToConsume)
-		require.Equal(t, wantExitEpoch, pb.EarliestExitEpoch)
+		p := st.ToContainer()
+		container, ok := p.(*eth.BeaconStateElectra)
+		require.Equal(t, true, ok)
+		require.Equal(t, wantExitBalToConsume, container.ExitBalanceToConsume)
+		require.Equal(t, wantExitEpoch, container.EarliestExitEpoch)
 	})
 
 	t.Run("state earliest exit epoch is in the future and exit balance is less than state", func(t *testing.T) {
-		st, err := state_native.InitializeFromProtoElectra(&eth.BeaconStateElectra{
+		st, err := state_native.New(&eth.BeaconStateElectra{
 			Slot: slot,
 			Validators: []*eth.Validator{
 				{
@@ -140,23 +134,21 @@ func TestExitEpochAndUpdateChurn(t *testing.T) {
 
 		wantExitBalToConsume := primitives.Gwei(20_000_000) - exitBal
 
-		ee, err := st.ExitEpochAndUpdateChurn(exitBal)
+		ee, err := st.ExitEpochAndUpdateChurn(t.Context(), exitBal)
 		require.NoError(t, err)
 
 		wantExitEpoch := epoch + 10_000
 		require.Equal(t, wantExitEpoch, ee)
 
-		p := st.ToProto()
-		pb, ok := p.(*eth.BeaconStateElectra)
-		if !ok {
-			t.Fatal("wrong proto")
-		}
-		require.Equal(t, wantExitBalToConsume, pb.ExitBalanceToConsume)
-		require.Equal(t, wantExitEpoch, pb.EarliestExitEpoch)
+		p := st.ToContainer()
+		container, ok := p.(*eth.BeaconStateElectra)
+		require.Equal(t, true, ok)
+		require.Equal(t, wantExitBalToConsume, container.ExitBalanceToConsume)
+		require.Equal(t, wantExitEpoch, container.EarliestExitEpoch)
 	})
 
 	t.Run("state earliest exit epoch is in the future and exit balance exceeds state", func(t *testing.T) {
-		st, err := state_native.InitializeFromProtoElectra(&eth.BeaconStateElectra{
+		st, err := state_native.New(&eth.BeaconStateElectra{
 			Slot: slot,
 			Validators: []*eth.Validator{
 				{
@@ -170,30 +162,28 @@ func TestExitEpochAndUpdateChurn(t *testing.T) {
 		require.NoError(t, err)
 
 		exitBal := primitives.Gwei(40_000_000)
-		activeBal, err := helpers.TotalActiveBalance(st)
+		activeBal, err := helpers.TotalActiveBalance(t.Context(), st)
 		require.NoError(t, err)
 		activationExitChurnLimit := helpers.ActivationExitChurnLimit(primitives.Gwei(activeBal))
 		wantExitBalToConsume := activationExitChurnLimit - 20_000_000
 
-		ee, err := st.ExitEpochAndUpdateChurn(exitBal)
+		ee, err := st.ExitEpochAndUpdateChurn(t.Context(), exitBal)
 		require.NoError(t, err)
 
 		wantExitEpoch := epoch + 10_000 + 1
 		require.Equal(t, wantExitEpoch, ee)
 
-		p := st.ToProto()
-		pb, ok := p.(*eth.BeaconStateElectra)
-		if !ok {
-			t.Fatal("wrong proto")
-		}
-		require.Equal(t, wantExitBalToConsume, pb.ExitBalanceToConsume)
-		require.Equal(t, wantExitEpoch, pb.EarliestExitEpoch)
+		p := st.ToContainer()
+		container, ok := p.(*eth.BeaconStateElectra)
+		require.Equal(t, true, ok)
+		require.Equal(t, wantExitBalToConsume, container.ExitBalanceToConsume)
+		require.Equal(t, wantExitEpoch, container.EarliestExitEpoch)
 	})
 
 	t.Run("earlier than electra returns error", func(t *testing.T) {
-		st, err := state_native.InitializeFromProtoDeneb(&eth.BeaconStateDeneb{})
+		st, err := state_native.New(&eth.BeaconStateDeneb{})
 		require.NoError(t, err)
-		_, err = st.ExitEpochAndUpdateChurn(0)
+		_, err = st.ExitEpochAndUpdateChurn(t.Context(), 0)
 		require.ErrorContains(t, "is not supported", err)
 	})
 }

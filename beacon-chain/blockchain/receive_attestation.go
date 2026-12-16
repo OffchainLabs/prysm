@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
+	statefeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/features"
@@ -37,7 +39,7 @@ type AttestationReceiver interface {
 	InForkchoice([32]byte) bool
 }
 
-// AttestationTargetState returns the pre state of attestation.
+// AttestationTargetState returns a state valid for the target epoch's committees and signature domains, its slot may be one epoch behind the target.
 func (s *Service) AttestationTargetState(ctx context.Context, target *ethpb.Checkpoint) (state.ReadOnlyBeaconState, error) {
 	ss, err := slots.EpochStart(target.Epoch)
 	if err != nil {
@@ -89,11 +91,12 @@ func (s *Service) spawnProcessAttestationsRoutine() {
 			return
 		}
 
-		reorgInterval := time.Second*time.Duration(params.BeaconConfig().SecondsPerSlot) - reorgLateBlockCountAttestations
+		reorgInterval := params.BeaconConfig().SlotDuration() - reorgLateBlockCountAttestations
 		ticker := slots.NewSlotTickerWithIntervals(s.genesisTime, []time.Duration{0, reorgInterval})
 		for {
 			select {
 			case <-s.ctx.Done():
+				ticker.Done()
 				return
 			case slotInterval := <-ticker.C():
 				if slotInterval.Interval > 0 {
@@ -108,18 +111,51 @@ func (s *Service) spawnProcessAttestationsRoutine() {
 					s.cfg.ForkChoiceStore.Unlock()
 
 					s.UpdateHead(s.ctx, slotInterval.Slot)
+
+					// The spec requires running FCR at slot start, after attestations are applied.
+					if s.fcr != nil {
+						s.fcr.OnFastConfirmation(s.ctx, slotInterval.Slot)
+						s.notifyFastConfirmation(slotInterval.Slot)
+					}
 				}
 			}
 		}
 	}()
 }
 
+// notifyFastConfirmation emits a fast_confirmation event after every run of the fast
+// confirmation rule regardless of whether the confirmed block changed.
+func (s *Service) notifyFastConfirmation(currentSlot primitives.Slot) {
+	if s.fcr == nil {
+		return
+	}
+	root := s.fcr.ConfirmedRoot()
+
+	s.cfg.ForkChoiceStore.RLock()
+	slot, err := s.cfg.ForkChoiceStore.Slot(root)
+	s.cfg.ForkChoiceStore.RUnlock()
+	if err != nil {
+		return
+	}
+
+	s.cfg.StateNotifier.StateFeed().Send(&feed.Event{
+		Type: statefeed.FastConfirmation,
+		Data: &statefeed.FastConfirmationData{
+			Slot:        slot,
+			BlockRoot:   root,
+			CurrentSlot: currentSlot,
+		},
+	})
+}
+
 // UpdateHead updates the canonical head of the chain based on information from fork-choice attestations and votes.
-// The caller of this function MUST hold a lock in forkchoice
+// The caller of this function MUST NOT hold the forkchoice lock; it is acquired inside.
 func (s *Service) UpdateHead(ctx context.Context, proposingSlot primitives.Slot) {
 	ctx, span := trace.StartSpan(ctx, "beacon-chain.blockchain.UpdateHead")
 	defer span.End()
-
+	if !s.inRegularSync() {
+		return
+	}
 	start := time.Now()
 	s.cfg.ForkChoiceStore.Lock()
 	defer s.cfg.ForkChoiceStore.Unlock()
@@ -132,37 +168,55 @@ func (s *Service) UpdateHead(ctx context.Context, proposingSlot primitives.Slot)
 	processAttsElapsedTime.Observe(float64(time.Since(start).Milliseconds()))
 
 	start = time.Now()
-	// return early if we haven't changed head
-	newHeadRoot, err := s.cfg.ForkChoiceStore.Head(ctx)
+	newHeadRoot, headHash, full, err := s.cfg.ForkChoiceStore.FullHead(ctx)
 	if err != nil {
 		log.WithError(err).Error("Could not compute head from new attestations")
 		return
 	}
-	if !s.isNewHead(newHeadRoot) {
-		return
-	}
-	log.WithField("newHeadRoot", fmt.Sprintf("%#x", newHeadRoot)).Debug("Head changed due to attestations")
+	newAttHeadElapsedTime.Observe(float64(time.Since(start).Milliseconds()))
 	headState, headBlock, err := s.getStateAndBlock(ctx, newHeadRoot)
 	if err != nil {
-		log.WithError(err).Error("Could not get head block")
+		log.WithError(err).Error("Could not get head block and state")
 		return
 	}
-	newAttHeadElapsedTime.Observe(float64(time.Since(start).Milliseconds()))
-	fcuArgs := &fcuConfig{
-		headState:     headState,
-		headRoot:      newHeadRoot,
-		headBlock:     headBlock,
-		proposingSlot: proposingSlot,
+
+	var reason string
+	if full {
+		if buildFull, r := s.shouldBuildOnFullLocked(newHeadRoot, proposingSlot, s.proposingAt(headState, proposingSlot)); !buildFull {
+			full = false
+			headHash = s.cfg.ForkChoiceStore.ParentHash(newHeadRoot)
+			reason = r
+		}
 	}
-	if s.inRegularSync() {
-		fcuArgs.attributes = s.getPayloadAttribute(ctx, headState, proposingSlot, newHeadRoot[:])
-	}
-	if fcuArgs.attributes != nil && s.shouldOverrideFCU(newHeadRoot, proposingSlot) {
+	if !s.isNewHead(newHeadRoot, full) {
 		return
 	}
-	if err := s.forkchoiceUpdateWithExecution(s.ctx, fcuArgs); err != nil {
-		log.WithError(err).Error("Could not update forkchoice")
+	attr := s.getPayloadAttribute(ctx, headState, proposingSlot, newHeadRoot[:], full)
+	if !attr.IsEmpty() && s.shouldOverrideFCU(newHeadRoot, proposingSlot) {
+		return
 	}
+	fields := logrus.Fields{"newHeadRoot": bytesutil.ShortRoot(newHeadRoot[:]), "full": full}
+	if reason != "" {
+		fields["reason"] = reason
+	}
+	log.WithFields(fields).Debug("Head changed late in slot")
+	postGloas := slots.ToEpoch(proposingSlot) >= params.BeaconConfig().GloasForkEpoch
+	if postGloas {
+		go s.fcuFromReorgData(headBlock, newHeadRoot, headHash, full, attr, proposingSlot)
+	} else {
+		fcuArgs := &fcuConfig{
+			headState:     headState,
+			headRoot:      newHeadRoot,
+			headBlock:     headBlock,
+			proposingSlot: proposingSlot,
+			attributes:    attr,
+		}
+		go s.forkchoiceUpdateWithExecution(s.ctx, fcuArgs)
+	}
+	if err := s.saveHead(s.ctx, newHeadRoot, headBlock, headState, full); err != nil {
+		log.WithError(err).Error("Could not save head")
+	}
+	s.pruneAttsFromPool(s.ctx, headState, headBlock)
 }
 
 // This processes fork choice attestations from the pool to account for validator votes and fork choice.
@@ -208,20 +262,20 @@ func (s *Service) processAttestations(ctx context.Context, disparity time.Durati
 					"slot":             a.GetData().Slot,
 					"committeeCount":   a.CommitteeBitsVal().Count(),
 					"committeeIndices": a.CommitteeBitsVal().BitIndices(),
-					"beaconBlockRoot":  fmt.Sprintf("%#x", bytesutil.Trunc(a.GetData().BeaconBlockRoot)),
-					"targetRoot":       fmt.Sprintf("%#x", bytesutil.Trunc(a.GetData().Target.Root)),
+					"beaconBlockRoot":  bytesutil.ShortRoot(a.GetData().BeaconBlockRoot),
+					"targetRoot":       bytesutil.ShortRoot(a.GetData().Target.Root),
 					"aggregatedCount":  a.GetAggregationBits().Count(),
 				}
 			} else {
 				fields = logrus.Fields{
 					"slot":            a.GetData().Slot,
 					"committeeIndex":  a.GetData().CommitteeIndex,
-					"beaconBlockRoot": fmt.Sprintf("%#x", bytesutil.Trunc(a.GetData().BeaconBlockRoot)),
-					"targetRoot":      fmt.Sprintf("%#x", bytesutil.Trunc(a.GetData().Target.Root)),
+					"beaconBlockRoot": bytesutil.ShortRoot(a.GetData().BeaconBlockRoot),
+					"targetRoot":      bytesutil.ShortRoot(a.GetData().Target.Root),
 					"aggregatedCount": a.GetAggregationBits().Count(),
 				}
 			}
-			log.WithFields(fields).WithError(err).Warn("Could not process attestation for fork choice")
+			log.WithFields(fields).WithError(err).Warning("Could not process attestation for fork choice")
 		}
 	}
 }

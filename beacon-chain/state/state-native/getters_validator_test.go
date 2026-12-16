@@ -6,6 +6,8 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	statenative "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	testtmpl "github.com/OffchainLabs/prysm/v7/beacon-chain/state/testing"
+	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
@@ -16,7 +18,7 @@ import (
 
 func TestBeaconState_ValidatorAtIndexReadOnly_HandlesNilSlice_Phase0(t *testing.T) {
 	testtmpl.VerifyBeaconStateValidatorAtIndexReadOnlyHandlesNilSlice(t, func() (state.BeaconState, error) {
-		return statenative.InitializeFromProtoUnsafePhase0(&ethpb.BeaconState{
+		return statenative.NewUnsafe(&ethpb.BeaconState{
 			Validators: nil,
 		})
 	})
@@ -24,7 +26,7 @@ func TestBeaconState_ValidatorAtIndexReadOnly_HandlesNilSlice_Phase0(t *testing.
 
 func TestBeaconState_ValidatorAtIndexReadOnly_HandlesNilSlice_Altair(t *testing.T) {
 	testtmpl.VerifyBeaconStateValidatorAtIndexReadOnlyHandlesNilSlice(t, func() (state.BeaconState, error) {
-		return statenative.InitializeFromProtoUnsafeAltair(&ethpb.BeaconStateAltair{
+		return statenative.NewUnsafe(&ethpb.BeaconStateAltair{
 			Validators: nil,
 		})
 	})
@@ -32,7 +34,7 @@ func TestBeaconState_ValidatorAtIndexReadOnly_HandlesNilSlice_Altair(t *testing.
 
 func TestBeaconState_ValidatorAtIndexReadOnly_HandlesNilSlice_Bellatrix(t *testing.T) {
 	testtmpl.VerifyBeaconStateValidatorAtIndexReadOnlyHandlesNilSlice(t, func() (state.BeaconState, error) {
-		return statenative.InitializeFromProtoUnsafeBellatrix(&ethpb.BeaconStateBellatrix{
+		return statenative.NewUnsafe(&ethpb.BeaconStateBellatrix{
 			Validators: nil,
 		})
 	})
@@ -40,7 +42,7 @@ func TestBeaconState_ValidatorAtIndexReadOnly_HandlesNilSlice_Bellatrix(t *testi
 
 func TestBeaconState_ValidatorAtIndexReadOnly_HandlesNilSlice_Capella(t *testing.T) {
 	testtmpl.VerifyBeaconStateValidatorAtIndexReadOnlyHandlesNilSlice(t, func() (state.BeaconState, error) {
-		return statenative.InitializeFromProtoUnsafeCapella(&ethpb.BeaconStateCapella{
+		return statenative.NewUnsafe(&ethpb.BeaconStateCapella{
 			Validators: nil,
 		})
 	})
@@ -48,7 +50,7 @@ func TestBeaconState_ValidatorAtIndexReadOnly_HandlesNilSlice_Capella(t *testing
 
 func TestBeaconState_ValidatorAtIndexReadOnly_HandlesNilSlice_Deneb(t *testing.T) {
 	testtmpl.VerifyBeaconStateValidatorAtIndexReadOnlyHandlesNilSlice(t, func() (state.BeaconState, error) {
-		return statenative.InitializeFromProtoUnsafeDeneb(&ethpb.BeaconStateDeneb{
+		return statenative.NewUnsafe(&ethpb.BeaconStateDeneb{
 			Validators: nil,
 		})
 	})
@@ -69,8 +71,22 @@ func TestValidatorIndexes(t *testing.T) {
 	})
 }
 
+func TestEffectiveBalanceAtIndex(t *testing.T) {
+	dState, _ := util.DeterministicGenesisState(t, 10)
+	for i := range uint64(10) {
+		want, err := dState.ValidatorAtIndexReadOnly(primitives.ValidatorIndex(i))
+		require.NoError(t, err)
+		got, err := dState.EffectiveBalanceAtIndex(primitives.ValidatorIndex(i))
+		require.NoError(t, err)
+		require.Equal(t, want.EffectiveBalance(), got)
+	}
+
+	_, err := dState.EffectiveBalanceAtIndex(primitives.ValidatorIndex(10))
+	require.NotNil(t, err)
+}
+
 func TestPendingBalanceToWithdraw(t *testing.T) {
-	pb := &ethpb.BeaconStateElectra{
+	container := &ethpb.BeaconStateElectra{
 		PendingPartialWithdrawals: []*ethpb.PendingPartialWithdrawal{
 			{
 				Amount: 100,
@@ -83,7 +99,7 @@ func TestPendingBalanceToWithdraw(t *testing.T) {
 			},
 		},
 	}
-	state, err := statenative.InitializeFromProtoUnsafeElectra(pb)
+	state, err := statenative.NewUnsafe(container)
 	require.NoError(t, err)
 
 	ab, err := state.PendingBalanceToWithdraw(0)
@@ -107,7 +123,7 @@ func TestAggregateKeyFromIndices(t *testing.T) {
 }
 
 func TestHasPendingBalanceToWithdraw(t *testing.T) {
-	pb := &ethpb.BeaconStateElectra{
+	container := &ethpb.BeaconStateElectra{
 		PendingPartialWithdrawals: []*ethpb.PendingPartialWithdrawal{
 			{
 				Amount: 100,
@@ -127,7 +143,7 @@ func TestHasPendingBalanceToWithdraw(t *testing.T) {
 			},
 		},
 	}
-	state, err := statenative.InitializeFromProtoUnsafeElectra(pb)
+	state, err := statenative.NewUnsafe(container)
 	require.NoError(t, err)
 
 	ok, err := state.HasPendingBalanceToWithdraw(1)
@@ -142,4 +158,79 @@ func TestHasPendingBalanceToWithdraw(t *testing.T) {
 	ok, err = state.HasPendingBalanceToWithdraw(4)
 	require.NoError(t, err)
 	require.Equal(t, false, ok)
+}
+
+// BenchmarkValidatorsReadOnlySeq measures the per-validator cost of iterating the
+// registry through the ReadOnlyValidator wrapper.
+func BenchmarkValidatorsReadOnlySeq(b *testing.B) {
+	const n = 2_300_000 // ~ number of validators on mainnet at the time of writing
+
+	vals := make([]*ethpb.Validator, n)
+	for i := range vals {
+		pk := make([]byte, 48)
+		wc := make([]byte, 32)
+		pk[0] = byte(i)
+		vals[i] = &ethpb.Validator{
+			PublicKey:             pk,
+			WithdrawalCredentials: wc,
+			EffectiveBalance:      32_000_000_000,
+			ExitEpoch:             100,
+			ActivationEpoch:       1,
+		}
+	}
+	st, err := statenative.NewUnsafe(&ethpb.BeaconStateDeneb{Validators: vals})
+	require.NoError(b, err)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		for _, v := range st.ValidatorsReadOnlySeq() {
+			_ = v.EffectiveBalance()
+		}
+	}
+}
+
+// BenchmarkValidatorsReadOnly measures the cost of building the full slice of read-only
+// validator wrappers returned by ValidatorsReadOnly.
+func BenchmarkValidatorsReadOnly(b *testing.B) {
+	const n = 2_300_000 // ~ number of validators on mainnet at the time of writing
+
+	vals := make([]*ethpb.Validator, n)
+	for i := range vals {
+		pk := make([]byte, 48)
+		wc := make([]byte, 32)
+		pk[0] = byte(i)
+		vals[i] = &ethpb.Validator{
+			PublicKey:             pk,
+			WithdrawalCredentials: wc,
+			EffectiveBalance:      32_000_000_000,
+			ExitEpoch:             100,
+			ActivationEpoch:       1,
+		}
+	}
+	st, err := statenative.NewUnsafe(&ethpb.BeaconStateDeneb{Validators: vals})
+	require.NoError(b, err)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		ros := st.ValidatorsReadOnly()
+		require.Equal(b, n, len(ros))
+	}
+}
+
+// BenchmarkAggregateKeyFromIndices measures the cost of aggregating validator public
+// keys.
+func BenchmarkAggregateKeyFromIndices(b *testing.B) {
+	n := params.BeaconConfig().MaxValidatorsPerCommittee
+
+	st, _ := util.DeterministicGenesisState(b, n)
+	idxs := make([]uint64, n)
+	for i := range idxs {
+		idxs[i] = uint64(i)
+	}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		_, err := st.AggregateKeyFromIndices(idxs)
+		require.NoError(b, err)
+	}
 }

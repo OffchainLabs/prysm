@@ -101,8 +101,14 @@ func newRateLimiter(p2pProvider p2p.P2P) *limiter {
 	// DataColumnSidecarsByRangeV1
 	topicMap[addEncoding(p2p.RPCDataColumnSidecarsByRangeTopicV1)] = dataColumnSidecars
 
+	// ExecutionPayloadEnvelopesByRootV1
+	// Envelopes are 1:1 with blocks (one per slot), so block-level rate parameters apply.
+	envelopeCollector := leakybucket.NewCollector(allowedBlocksPerSecond, allowedBlocksBurst, blockBucketPeriod, false)
+	topicMap[addEncoding(p2p.RPCExecutionPayloadEnvelopesByRootTopicV1)] = envelopeCollector
+	topicMap[addEncoding(p2p.RPCExecutionPayloadEnvelopesByRangeTopicV1)] = envelopeCollector
+
 	// General topic for all rpc requests.
-	topicMap[rpcLimiterTopic] = leakybucket.NewCollector(5, defaultBurstLimit*2, leakyBucketPeriod, false /* deleteEmptyBuckets */)
+	topicMap[rpcLimiterTopic] = leakybucket.NewCollector(10, defaultBurstLimit*4, leakyBucketPeriod, false /* deleteEmptyBuckets */)
 
 	return &limiter{limiterMap: topicMap, p2p: p2pProvider}
 }
@@ -116,24 +122,21 @@ func (l *limiter) topicCollector(topic string) (*leakybucket.Collector, error) {
 
 // validates a request with the accompanying cost.
 func (l *limiter) validateRequest(stream network.Stream, amt uint64) error {
-	l.RLock()
-	defer l.RUnlock()
-
 	topic := string(stream.Protocol())
 	remotePeer := stream.Conn().RemotePeer()
 
-	collector, err := l.retrieveCollector(topic)
+	remaining, err := l.remaining(topic, remotePeer)
 	if err != nil {
 		return errors.Wrap(err, "retrieve collector")
 	}
 
-	remaining := collector.Remaining(remotePeer.String())
 	// Treat each request as a minimum of 1.
 	if amt == 0 {
 		amt = 1
 	}
 	if amt > uint64(remaining) {
 		l.downscorePeer(remotePeer, topic, "rateLimitExceeded")
+		SetStreamWriteDeadline(stream, defaultWriteDuration)
 		writeErrorResponseToStream(responseCodeInvalidRequest, p2ptypes.ErrRateLimited.Error(), stream, l.p2p)
 		return p2ptypes.ErrRateLimited
 	}
@@ -142,23 +145,32 @@ func (l *limiter) validateRequest(stream network.Stream, amt uint64) error {
 
 // This is used to validate all incoming rpc streams from external peers.
 func (l *limiter) validateRawRpcRequest(stream network.Stream, amt uint64) error {
-	l.RLock()
-	defer l.RUnlock()
-
 	remotePeer := stream.Conn().RemotePeer()
-	collector, err := l.retrieveCollector(rpcLimiterTopic)
+	remaining, err := l.remaining(rpcLimiterTopic, remotePeer)
 	if err != nil {
 		return err
 	}
-	key := stream.Conn().RemotePeer().String()
-	remaining := collector.Remaining(key)
 
 	if amt > uint64(remaining) {
 		l.downscorePeer(remotePeer, rpcLimiterTopic, "rawRateLimitExceeded")
+		SetStreamWriteDeadline(stream, defaultWriteDuration)
 		writeErrorResponseToStream(responseCodeInvalidRequest, p2ptypes.ErrRateLimited.Error(), stream, l.p2p)
 		return p2ptypes.ErrRateLimited
 	}
 	return nil
+}
+
+// remaining returns the peer's remaining capacity for the topic. It releases the lock before
+// returning, so callers do not hold it while replying to the peer.
+func (l *limiter) remaining(topic string, pid peer.ID) (int64, error) {
+	l.RLock()
+	defer l.RUnlock()
+
+	collector, err := l.retrieveCollector(topic)
+	if err != nil {
+		return 0, err
+	}
+	return collector.Remaining(pid.String()), nil
 }
 
 // adds the cost to our leaky bucket for the topic.
@@ -214,6 +226,17 @@ func (l *limiter) free() {
 		// Remove from map
 		delete(l.limiterMap, t)
 		tempMap[ptr] = true
+	}
+}
+
+// removePeer reclaims the per-peer leaky buckets on disconnect
+func (l *limiter) removePeer(pid peer.ID) {
+	l.Lock()
+	defer l.Unlock()
+
+	key := pid.String()
+	for _, collector := range l.limiterMap {
+		collector.Remove(key)
 	}
 }
 

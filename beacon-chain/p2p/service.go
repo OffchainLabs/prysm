@@ -11,6 +11,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/async"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/encoder"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/partialdatacolumnbroadcaster"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers/scorers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
@@ -77,6 +78,7 @@ type Service struct {
 	privKey                  *ecdsa.PrivateKey
 	metaData                 metadata.Metadata
 	pubsub                   *pubsub.PubSub
+	partialColumnBroadcaster partialdatacolumnbroadcaster.Broadcaster
 	joinedTopics             map[string]*pubsub.Topic
 	joinedTopicsLock         sync.RWMutex
 	subnetsLock              map[uint64]*sync.RWMutex
@@ -95,6 +97,7 @@ type Service struct {
 	custodyInfoLock          sync.RWMutex // Lock access to custodyInfo
 	custodyInfoSet           chan struct{}
 	allForkDigests           map[[4]byte]struct{}
+	dataColumnBroadcastLog   dataColumnBroadcastLogger
 }
 
 type custodyInfo struct {
@@ -145,6 +148,10 @@ func NewService(ctx context.Context, cfg *Config) (*Service, error) {
 		subnetsLock:           make(map[uint64]*sync.RWMutex),
 		peerDisconnectionTime: cache.New(1*time.Second, 1*time.Minute),
 		custodyInfoSet:        make(chan struct{}),
+	}
+
+	if cfg.PartialDataColumns {
+		s.partialColumnBroadcaster = partialdatacolumnbroadcaster.NewBroadcaster(ctx, log.Logger)
 	}
 
 	ipAddr := prysmnetwork.IPAddr()
@@ -314,6 +321,7 @@ func (s *Service) Stop() error {
 	if s.dv5Listener != nil {
 		s.dv5Listener.Close()
 	}
+
 	return nil
 }
 
@@ -348,6 +356,10 @@ func (*Service) Encoding() encoder.NetworkEncoding {
 // PubSub returns the p2p pubsub framework.
 func (s *Service) PubSub() *pubsub.PubSub {
 	return s.pubsub
+}
+
+func (s *Service) PartialColumnBroadcaster() partialdatacolumnbroadcaster.Broadcaster {
+	return s.partialColumnBroadcaster
 }
 
 // Host returns the currently running libp2p
@@ -392,11 +404,11 @@ func (s *Service) ENR() *enr.Record {
 
 // NodeID returns the local node's node ID for discovery.
 func (s *Service) NodeID() enode.ID {
-	if s.dv5Listener == nil {
+	if s.privKey == nil {
 		return enode.ID{}
 	}
 
-	return s.dv5Listener.Self().ID()
+	return enode.PubkeyToIDV4(&s.privKey.PublicKey)
 }
 
 // DiscoveryAddresses represents our enr addresses as multiaddresses.
@@ -477,6 +489,10 @@ func (s *Service) connectWithAllTrustedPeers(multiAddrs []multiaddr.Multiaddr) {
 		return
 	}
 	for _, info := range addrInfos {
+		if len(info.Addrs) == 0 {
+			log.WithField("peerID", info.ID).Warn("Skipping trusted peer with no transport address")
+			continue
+		}
 		// add peer into peer status
 		s.peers.Add(nil, info.ID, info.Addrs[0], network.DirUnknown)
 		// make each dial non-blocking
@@ -534,8 +550,8 @@ func (s *Service) connectToBootnodes() error {
 			return err
 		}
 		// do not dial bootnodes with their tcp ports not set
-		if err := bootNode.Record().Load(enr.WithEntry("tcp", new(enr.TCP))); err != nil {
-			if !enr.IsNotFound(err) {
+		if _, ok, err := getPort(bootNode, tcp); err != nil || !ok {
+			if err != nil {
 				log.WithError(err).Error("Could not retrieve tcp port")
 			}
 			continue

@@ -178,11 +178,11 @@ func TestDataColumnSidecarsByRootRPCHandler(t *testing.T) {
 			assert.Equal(t, root5, sidecars[3].BlockRoot())
 			assert.Equal(t, root5, sidecars[4].BlockRoot())
 
-			assert.Equal(t, uint64(4), sidecars[0].Index)
-			assert.Equal(t, uint64(6), sidecars[1].Index)
-			assert.Equal(t, uint64(7), sidecars[2].Index)
-			assert.Equal(t, uint64(8), sidecars[3].Index)
-			assert.Equal(t, uint64(9), sidecars[4].Index)
+			assert.Equal(t, uint64(4), sidecars[0].Index())
+			assert.Equal(t, uint64(6), sidecars[1].Index())
+			assert.Equal(t, uint64(7), sidecars[2].Index())
+			assert.Equal(t, uint64(8), sidecars[3].Index())
+			assert.Equal(t, uint64(9), sidecars[4].Index())
 		})
 
 		localP2P.Connect(remoteP2P)
@@ -196,7 +196,7 @@ func TestDataColumnSidecarsByRootRPCHandler(t *testing.T) {
 			},
 			{
 				BlockRoot: root3[:],
-				Columns:   []uint64{4, 5, 6},
+				Columns:   []uint64{4, 5, 6, 4}, // The duplicate index must be served once.
 			},
 			{
 				BlockRoot: root5[:],
@@ -227,12 +227,24 @@ func TestValidateDataColumnsByRootRequest(t *testing.T) {
 	params.OverrideBeaconConfig(cfg)
 
 	t.Run("invalid", func(t *testing.T) {
-		err := validateDataColumnsByRootRequest(max + 1)
+		err := validateDataColumnsByRootRequest(nil, max+1)
 		require.ErrorIs(t, err, types.ErrMaxDataColumnReqExceeded)
 	})
 
+	t.Run("column index too large", func(t *testing.T) {
+		idents := types.DataColumnsByRootIdentifiers{
+			{Columns: []uint64{1, 2}},
+			{Columns: []uint64{3, fieldparams.NumberOfColumns}},
+		}
+		err := validateDataColumnsByRootRequest(idents, 4)
+		require.ErrorIs(t, err, types.ErrInvalidRequest)
+	})
+
 	t.Run("valid", func(t *testing.T) {
-		err := validateDataColumnsByRootRequest(max)
+		idents := types.DataColumnsByRootIdentifiers{
+			{Columns: []uint64{0, fieldparams.NumberOfColumns - 1}},
+		}
+		err := validateDataColumnsByRootRequest(idents, max)
 		require.NoError(t, err)
 	})
 }

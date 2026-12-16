@@ -1,7 +1,6 @@
 package slasher
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"math"
@@ -254,20 +253,11 @@ func (m *MinSpanChunksSlice) CheckSlashable(
 				incomingAttWrapper.IndexedAttestation,
 			)
 		}
-		slashing := &ethpb.AttesterSlashingElectra{
-			Attestation_1: existing,
-			Attestation_2: incoming,
-		}
-
-		// Ensure the attestation with the lower data root is the first attestation.
-		if bytes.Compare(existingAttWrapper.DataRoot[:], incomingAttWrapper.DataRoot[:]) > 0 {
-			slashing = &ethpb.AttesterSlashingElectra{
-				Attestation_1: incoming,
-				Attestation_2: existing,
-			}
-		}
-
-		return slashing, nil
+		// The incoming attestation surrounds the existing one, so it must be the first attestation.
+		return &ethpb.AttesterSlashingElectra{
+			Attestation_1: incoming,
+			Attestation_2: existing,
+		}, nil
 	}
 
 	existing, ok := existingAttWrapper.IndexedAttestation.(*ethpb.IndexedAttestation)
@@ -287,20 +277,11 @@ func (m *MinSpanChunksSlice) CheckSlashable(
 		)
 	}
 
-	slashing := &ethpb.AttesterSlashing{
-		Attestation_1: existing,
-		Attestation_2: incoming,
-	}
-
-	// Ensure the attestation with the lower data root is the first attestation.
-	if bytes.Compare(existingAttWrapper.DataRoot[:], incomingAttWrapper.DataRoot[:]) > 0 {
-		slashing = &ethpb.AttesterSlashing{
-			Attestation_1: incoming,
-			Attestation_2: existing,
-		}
-	}
-
-	return slashing, nil
+	// The incoming attestation surrounds the existing one, so it must be the first attestation.
+	return &ethpb.AttesterSlashing{
+		Attestation_1: incoming,
+		Attestation_2: existing,
+	}, nil
 }
 
 // CheckSlashable takes in a validator index and an incoming attestation
@@ -387,20 +368,11 @@ func (m *MaxSpanChunksSlice) CheckSlashable(
 				incomingAttWrapper.IndexedAttestation,
 			)
 		}
-		slashing := &ethpb.AttesterSlashingElectra{
+		// The existing attestation surrounds the incoming one, so it must be the first attestation.
+		return &ethpb.AttesterSlashingElectra{
 			Attestation_1: existing,
 			Attestation_2: incoming,
-		}
-
-		// Ensure the attestation with the lower data root is the first attestation.
-		if bytes.Compare(existingAttWrapper.DataRoot[:], incomingAttWrapper.DataRoot[:]) > 0 {
-			slashing = &ethpb.AttesterSlashingElectra{
-				Attestation_1: incoming,
-				Attestation_2: existing,
-			}
-		}
-
-		return slashing, nil
+		}, nil
 	}
 
 	existing, ok := existingAttWrapper.IndexedAttestation.(*ethpb.IndexedAttestation)
@@ -420,20 +392,11 @@ func (m *MaxSpanChunksSlice) CheckSlashable(
 		)
 	}
 
-	slashing := &ethpb.AttesterSlashing{
+	// The existing attestation surrounds the incoming one, so it must be the first attestation.
+	return &ethpb.AttesterSlashing{
 		Attestation_1: existing,
 		Attestation_2: incoming,
-	}
-
-	// Ensure the attestation with the lower data root is the first attestation.
-	if bytes.Compare(existingAttWrapper.DataRoot[:], incomingAttWrapper.DataRoot[:]) > 0 {
-		slashing = &ethpb.AttesterSlashing{
-			Attestation_1: incoming,
-			Attestation_2: existing,
-		}
-	}
-
-	return slashing, nil
+	}, nil
 }
 
 // Update a min span chunk for a validator index starting at the current epoch, e_c, then updating

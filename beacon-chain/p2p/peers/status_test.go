@@ -58,7 +58,7 @@ func TestPeerExplicitAdd(t *testing.T) {
 
 	resAddress, err := p.Address(id)
 	require.NoError(t, err)
-	assert.Equal(t, address, resAddress, "Unexpected address")
+	assert.Equal(t, true, address.Equal(resAddress), "Unexpected address")
 
 	resDirection, err := p.Direction(id)
 	require.NoError(t, err)
@@ -72,7 +72,7 @@ func TestPeerExplicitAdd(t *testing.T) {
 
 	resAddress2, err := p.Address(id)
 	require.NoError(t, err)
-	assert.Equal(t, address2, resAddress2, "Unexpected address")
+	assert.Equal(t, true, address2.Equal(resAddress2), "Unexpected address")
 
 	resDirection2, err := p.Direction(id)
 	require.NoError(t, err)
@@ -1340,4 +1340,27 @@ func createPeer(t *testing.T, p *peers.Status, addr ma.Multiaddr,
 	p.Add(new(enr.Record), id, addr, dir)
 	p.SetConnectionState(id, state)
 	return id
+}
+
+func TestFilterByEarliestAvailableSlot(t *testing.T) {
+	const slot = primitives.Slot(100)
+
+	p := peers.NewStatus(t.Context(), &peers.StatusConfig{
+		PeerLimit:    30,
+		ScorerParams: &scorers.Config{},
+	})
+
+	below, equal, above, unknown := peer.ID("below"), peer.ID("equal"), peer.ID("above"), peer.ID("unknown")
+	p.SetChainState(below, &pb.StatusV2{EarliestAvailableSlot: slot - 1})
+	p.SetChainState(equal, &pb.StatusV2{EarliestAvailableSlot: slot})
+	p.SetChainState(above, &pb.StatusV2{EarliestAvailableSlot: slot + 1})
+
+	t.Run("no peers", func(t *testing.T) {
+		require.Equal(t, 0, len(p.FilterByEarliestAvailableSlot(nil, slot)))
+	})
+
+	t.Run("nominal", func(t *testing.T) {
+		actual := p.FilterByEarliestAvailableSlot([]peer.ID{above, equal, unknown, below}, slot)
+		require.DeepEqual(t, []peer.ID{equal, below}, actual)
+	})
 }

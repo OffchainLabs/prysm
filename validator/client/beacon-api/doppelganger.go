@@ -2,7 +2,6 @@ package beacon_api
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
 	"strconv"
 
@@ -21,7 +20,7 @@ type DoppelGangerInfo struct {
 
 func (c *beaconApiValidatorClient) checkDoppelGanger(ctx context.Context, in *ethpb.DoppelGangerRequest) (*ethpb.DoppelGangerResponse, error) {
 	// Check if there is any doppelganger validator for the last 2 epochs.
-	// - Check if the beacon node is synced
+	// - Check if a beacon node is synced, and use its head as the current head
 	// - If we are in Phase0, we consider there is no doppelganger.
 	// - If all validators we want to check doppelganger existence were live in local antislashing
 	//   database for the last 2 epochs, we consider there is no doppelganger.
@@ -61,47 +60,30 @@ func (c *beaconApiValidatorClient) checkDoppelGanger(ctx context.Context, in *et
 		}
 	}
 
-	// Check if the beacon node if synced.
-	isSyncing, err := c.isSyncing(ctx)
+	// Check if a beacon node is synced.
+	syncStatus, err := c.syncedNodeStatus(ctx)
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to get beacon node sync status")
 	}
 
-	if isSyncing {
+	if syncStatus.IsSyncing {
 		return nil, errors.New("beacon node not synced")
 	}
 
-	// Retrieve fork version -- Return early if we are in phase0.
-	forkResponse, err := c.fork(ctx)
-	if err != nil || forkResponse == nil || forkResponse.Data == nil {
-		return nil, errors.Wrapf(err, "failed to get fork")
-	}
-
-	forkVersionBytes, err := hexutil.Decode(forkResponse.Data.CurrentVersion)
+	// Retrieve the head slot of the synced beacon node.
+	headSlotUint64, err := strconv.ParseUint(syncStatus.HeadSlot, 10, 64)
 	if err != nil {
-		return nil, errors.Wrapf(err, "failed to decode fork version")
+		return nil, fmt.Errorf("failed to parse head slot: %w", err)
 	}
 
-	forkVersion := binary.LittleEndian.Uint32(forkVersionBytes)
+	headSlot := primitives.Slot(headSlotUint64)
 
-	if forkVersion == version.Phase0 {
+	// Return early if we are in phase0.
+	if slots.ToForkVersion(headSlot) == version.Phase0 {
 		log.Info("Skipping doppelganger check for Phase 0")
 		return buildResponse(stringPubKeys, stringPubKeyToDoppelGangerInfo), nil
 	}
 
-	// Retrieve current epoch.
-	headers, err := c.headers(ctx)
-	if err != nil || headers == nil || headers.Data == nil || len(headers.Data) == 0 ||
-		headers.Data[0].Header == nil || headers.Data[0].Header.Message == nil {
-		return nil, errors.Wrapf(err, "failed to get headers")
-	}
-
-	headSlotUint64, err := strconv.ParseUint(headers.Data[0].Header.Message.Slot, 10, 64)
-	if err != nil {
-		return nil, errors.Wrapf(err, "failed to parse head slot")
-	}
-
-	headSlot := primitives.Slot(headSlotUint64)
 	currentEpoch := slots.ToEpoch(headSlot)
 
 	// Extract input pubkeys we did not validate for the 2 last epochs.
@@ -132,6 +114,17 @@ func (c *beaconApiValidatorClient) checkDoppelGanger(ctx context.Context, in *et
 	}
 
 	validators := stateValidators.Data
+
+	// No not-recent key is onchain: the liveness endpoint rejects an empty index
+	// set, so omit them (as the per-key path below does) and return.
+	if len(validators) == 0 {
+		for _, spk := range notRecentStringPubKeys {
+			delete(stringPubKeyToDoppelGangerInfo, spk)
+		}
+		log.WithField("count", len(notRecentStringPubKeys)).Info("Doppelganger check skipped for validators not found on chain")
+		return buildResponse(stringPubKeys, stringPubKeyToDoppelGangerInfo), nil
+	}
+
 	stringPubKeyToIndex := make(map[string]string, len(validators))
 	indexes := make([]string, len(validators))
 
@@ -167,10 +160,15 @@ func (c *beaconApiValidatorClient) checkDoppelGanger(ctx context.Context, in *et
 	}
 
 	// Set `DuplicateExists` to `true` if needed.
+	var skipped int
 	for _, spk := range notRecentStringPubKeys {
 		index, ok := stringPubKeyToIndex[spk]
 		if !ok {
-			// if !ok, the validator corresponding to `stringPubKey` does not exist onchain.
+			// Not onchain, so liveness cannot be evaluated: omit the key from the
+			// response rather than report an unevaluated "no duplicate".
+			log.WithField("pubkey", spk).Debug("Skipping doppelganger check: validator not found on chain")
+			delete(stringPubKeyToDoppelGangerInfo, spk)
+			skipped++
 			continue
 		}
 
@@ -199,6 +197,10 @@ func (c *beaconApiValidatorClient) checkDoppelGanger(ctx context.Context, in *et
 		}
 	}
 
+	if skipped > 0 {
+		log.WithField("count", skipped).Info("Doppelganger check skipped for validators not found on chain")
+	}
+
 	return buildResponse(stringPubKeys, stringPubKeyToDoppelGangerInfo), nil
 }
 
@@ -206,10 +208,14 @@ func buildResponse(
 	stringPubKeys []string,
 	stringPubKeyToDoppelGangerHelper map[string]DoppelGangerInfo,
 ) *ethpb.DoppelGangerResponse {
-	responses := make([]*ethpb.DoppelGangerResponse_ValidatorResponse, len(stringPubKeys))
+	responses := make([]*ethpb.DoppelGangerResponse_ValidatorResponse, 0, len(stringPubKeys))
 
-	for i, spk := range stringPubKeys {
-		responses[i] = stringPubKeyToDoppelGangerHelper[spk].response
+	for _, spk := range stringPubKeys {
+		info, ok := stringPubKeyToDoppelGangerHelper[spk]
+		if !ok {
+			continue
+		}
+		responses = append(responses, info.response)
 	}
 
 	return &ethpb.DoppelGangerResponse{

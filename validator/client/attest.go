@@ -1,7 +1,6 @@
 package client
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -21,7 +20,6 @@ import (
 	validatorpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/validator-client"
 	prysmTime "github.com/OffchainLabs/prysm/v7/time"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	"github.com/OffchainLabs/prysm/v7/validator/client/iface"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 )
@@ -37,10 +35,10 @@ func (v *validator) SubmitAttestation(ctx context.Context, slot primitives.Slot,
 	defer span.End()
 	span.SetAttributes(trace.StringAttribute("validator", fmt.Sprintf("%#x", pubKey)))
 
-	v.waitOneThirdOrValidBlock(ctx, slot)
+	v.waitUntilAttestationDueOrValidBlock(ctx, slot)
 
 	var b strings.Builder
-	if err := b.WriteByte(byte(iface.RoleAttester)); err != nil {
+	if err := b.WriteByte(byte(roleAttester)); err != nil {
 		log.WithError(err).Error("Could not write role byte for lock key")
 		tracing.AnnotateError(span, err)
 		return
@@ -71,23 +69,32 @@ func (v *validator) SubmitAttestation(ctx context.Context, slot primitives.Slot,
 		return
 	}
 
-	committeeIndex := duty.CommitteeIndex
 	postElectra := slots.ToEpoch(slot) >= params.BeaconConfig().ElectraForkEpoch
-	if postElectra {
-		committeeIndex = 0
-	}
 
-	req := &ethpb.AttestationDataRequest{
-		Slot:           slot,
-		CommitteeIndex: committeeIndex,
-	}
-	data, err := v.validatorClient.AttestationData(ctx, req)
+	data, err := v.getAttestationData(ctx, slot, duty.CommitteeIndex)
 	if err != nil {
 		log.WithError(err).Error("Could not request attestation to sign at slot")
 		if v.emitAccountMetrics {
 			ValidatorAttestFailVec.WithLabelValues(fmtKey).Inc()
 		}
 		tracing.AnnotateError(span, err)
+		return
+	}
+
+	// The slashing protection database records the source and target epochs of the attestation.
+	// Refuse to sign data for another slot or target epoch, or with a source epoch after the target epoch.
+	if data.Slot != slot || data.Target == nil || data.Target.Epoch != slots.ToEpoch(slot) ||
+		data.Source == nil || data.Source.Epoch > data.Target.Epoch {
+		log.WithFields(logrus.Fields{
+			"dataSlot":    data.Slot,
+			"sourceEpoch": data.GetSource().GetEpoch(),
+			"targetEpoch": data.GetTarget().GetEpoch(),
+		}).Error("Beacon node returned unexpected attestation data, refusing to sign it")
+
+		if v.emitAccountMetrics {
+			ValidatorAttestFailVec.WithLabelValues(fmtKey).Inc()
+		}
+
 		return
 	}
 
@@ -200,19 +207,15 @@ func (v *validator) SubmitAttestation(ctx context.Context, slot primitives.Slot,
 
 // Given the validator public key, this gets the validator assignment.
 func (v *validator) duty(pubKey [fieldparams.BLSPubkeyLength]byte) (*ethpb.ValidatorDuty, error) {
-	v.dutiesLock.RLock()
-	defer v.dutiesLock.RUnlock()
-	if v.duties == nil {
+	snap := v.duties.snapshot()
+	if !snap.isInitialized() {
 		return nil, errors.New("no duties for validators")
 	}
-
-	for _, duty := range v.duties.CurrentEpochDuties {
-		if bytes.Equal(pubKey[:], duty.PublicKey) {
-			return duty, nil
-		}
+	d, ok := snap.currentDuty(pubKey)
+	if !ok {
+		return nil, fmt.Errorf("pubkey %#x not in duties", bytesutil.Trunc(pubKey[:]))
 	}
-
-	return nil, fmt.Errorf("pubkey %#x not in duties", bytesutil.Trunc(pubKey[:]))
+	return d, nil
 }
 
 // Given validator's public key, this function returns the signature of an attestation data and its signing root.
@@ -267,12 +270,18 @@ func (v *validator) setHighestSlot(slot primitives.Slot) {
 	}
 }
 
-// waitOneThirdOrValidBlock waits until (a) or (b) whichever comes first:
+// attestationDueComponent returns the slot-component basis points for the
+// attestation due time.
+func attestationDueComponent(slot primitives.Slot) primitives.BP {
+	return params.BeaconConfig().AttestationDueBPSAtSlot(slot)
+}
+
+// waitUntilAttestationDueOrValidBlock waits until (a) or (b) whichever comes first:
 //
 //	(a) the validator has received a valid block that is the same slot as input slot
-//	(b) one-third of the slot has transpired (SECONDS_PER_SLOT / 3 seconds after the start of slot)
-func (v *validator) waitOneThirdOrValidBlock(ctx context.Context, slot primitives.Slot) {
-	ctx, span := trace.StartSpan(ctx, "validator.waitOneThirdOrValidBlock")
+//	(b) the configured attestation due time has transpired (as basis points of the slot duration)
+func (v *validator) waitUntilAttestationDueOrValidBlock(ctx context.Context, slot primitives.Slot) {
+	ctx, span := trace.StartSpan(ctx, "validator.waitUntilAttestationDueOrValidBlock")
 	defer span.End()
 
 	// Don't need to wait if requested slot is the same as highest valid slot.
@@ -280,7 +289,7 @@ func (v *validator) waitOneThirdOrValidBlock(ctx context.Context, slot primitive
 		return
 	}
 
-	finalTime, err := v.slotComponentDeadline(slot, params.BeaconConfig().AttestationDueBPS)
+	finalTime, err := v.slotComponentDeadline(slot, attestationDueComponent(slot))
 	if err != nil {
 		log.WithError(err).WithField("slot", slot).Error("Slot overflows, unable to wait for attestation deadline")
 		return
@@ -321,11 +330,10 @@ func attestationLogFields(pubKey [fieldparams.BLSPubkeyLength]byte, indexedAtt e
 		"pubkey":         fmt.Sprintf("%#x", pubKey),
 		"slot":           indexedAtt.GetData().Slot,
 		"committeeIndex": indexedAtt.GetData().CommitteeIndex,
-		"blockRoot":      fmt.Sprintf("%#x", indexedAtt.GetData().BeaconBlockRoot),
+		"blockRoot":      bytesutil.ShortRoot(indexedAtt.GetData().BeaconBlockRoot),
 		"sourceEpoch":    indexedAtt.GetData().Source.Epoch,
-		"sourceRoot":     fmt.Sprintf("%#x", indexedAtt.GetData().Source.Root),
+		"sourceRoot":     bytesutil.ShortRoot(indexedAtt.GetData().Source.Root),
 		"targetEpoch":    indexedAtt.GetData().Target.Epoch,
-		"targetRoot":     fmt.Sprintf("%#x", indexedAtt.GetData().Target.Root),
-		"signature":      fmt.Sprintf("%#x", indexedAtt.GetSignature()),
+		"targetRoot":     bytesutil.ShortRoot(indexedAtt.GetData().Target.Root),
 	}
 }

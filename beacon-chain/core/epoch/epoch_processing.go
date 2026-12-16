@@ -59,27 +59,23 @@ func ProcessRegistryUpdates(ctx context.Context, st state.BeaconState) (state.Be
 	eligibleForActivation := make([]primitives.ValidatorIndex, 0)
 	eligibleForEjection := make([]primitives.ValidatorIndex, 0)
 
-	if err := st.ReadFromEveryValidator(func(idx int, val state.ReadOnlyValidator) error {
+	for idx, val := range st.ValidatorsReadOnlySeq() {
 		// Collect validators eligible to enter the activation queue.
 		if helpers.IsEligibleForActivationQueue(val, currentEpoch) {
-			eligibleForActivationQ = append(eligibleForActivationQ, primitives.ValidatorIndex(idx))
+			eligibleForActivationQ = append(eligibleForActivationQ, idx)
 		}
 
 		// Collect validators to eject.
 		isActive := helpers.IsActiveValidatorUsingTrie(val, currentEpoch)
 		belowEjectionBalance := val.EffectiveBalance() <= ejectionBal
 		if isActive && belowEjectionBalance {
-			eligibleForEjection = append(eligibleForEjection, primitives.ValidatorIndex(idx))
+			eligibleForEjection = append(eligibleForEjection, idx)
 		}
 
 		// Collect validators eligible for activation and not yet dequeued for activation.
 		if helpers.IsEligibleForActivationUsingROVal(st, val) {
-			eligibleForActivation = append(eligibleForActivation, primitives.ValidatorIndex(idx))
+			eligibleForActivation = append(eligibleForActivation, idx)
 		}
-
-		return nil
-	}); err != nil {
-		return st, fmt.Errorf("failed to read validators: %w", err)
 	}
 
 	// Process validators for activation eligibility.
@@ -87,23 +83,23 @@ func ProcessRegistryUpdates(ctx context.Context, st state.BeaconState) (state.Be
 	for _, idx := range eligibleForActivationQ {
 		v, err := st.ValidatorAtIndex(idx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("get validator %d eligible for the activation queue: %w", idx, err)
 		}
 		v.ActivationEligibilityEpoch = activationEligibilityEpoch
 		if err := st.UpdateValidatorAtIndex(idx, v); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("update validator %d eligible for the activation queue: %w", idx, err)
 		}
 	}
 
 	// Process validators eligible for ejection.
 	if len(eligibleForEjection) > 0 {
-		// It is safe to compute exitInfo once for all ejections in the epoch, as the ExitInfo pointer is
+		// It is safe to compute preElectraExitInfo once for all ejections in the epoch, as the ExitInfo pointer is
 		// updated within InitiateValidatorExit which is the only function that uses it.
-		exitInfo := validators.ExitInformation(st)
+		preElectraExitInfo := validators.ExitInformation(st)
 		for _, idx := range eligibleForEjection {
 			// Here is fine to do a quadratic loop since this should
 			// barely happen
-			st, err = validators.InitiateValidatorExit(ctx, st, idx, exitInfo)
+			st, err = validators.InitiateValidatorExit(ctx, st, idx, preElectraExitInfo)
 			if err != nil && !errors.Is(err, validators.ErrValidatorAlreadyExited) {
 				return nil, errors.Wrapf(err, "could not initiate exit for validator %d", idx)
 			}
@@ -135,11 +131,11 @@ func ProcessRegistryUpdates(ctx context.Context, st state.BeaconState) (state.Be
 	for _, index := range eligibleForActivation[:limit] {
 		validator, err := st.ValidatorAtIndex(index)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("get validator %d eligible for activation: %w", index, err)
 		}
 		validator.ActivationEpoch = activationExitEpoch
 		if err := st.UpdateValidatorAtIndex(index, validator); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("update validator %d eligible for activation: %w", index, err)
 		}
 	}
 	return st, nil
@@ -206,13 +202,13 @@ func ProcessRegistryUpdates(ctx context.Context, st state.BeaconState) (state.Be
 //	            penalty_numerator = validator.effective_balance // increment * adjusted_total_slashing_balance
 //	            penalty = penalty_numerator // total_balance * increment
 //	            decrease_balance(state, ValidatorIndex(index), penalty)
-func ProcessSlashings(st state.BeaconState) error {
+func ProcessSlashings(ctx context.Context, st state.BeaconState) error {
 	slashingMultiplier, err := st.ProportionalSlashingMultiplier()
 	if err != nil {
 		return errors.Wrap(err, "could not get proportional slashing multiplier")
 	}
 	currentEpoch := time.CurrentEpoch(st)
-	totalBalance, err := helpers.TotalActiveBalance(st)
+	totalBalance, err := helpers.TotalActiveBalance(ctx, st)
 	if err != nil {
 		return errors.Wrap(err, "could not get total active balance")
 	}
@@ -243,7 +239,7 @@ func ProcessSlashings(st state.BeaconState) error {
 
 	bals := st.Balances()
 	changed := false
-	err = st.ReadFromEveryValidator(func(idx int, val state.ReadOnlyValidator) error {
+	for idx, val := range st.ValidatorsReadOnlySeq() {
 		correctEpoch := (currentEpoch + exitLength/2) == val.WithdrawableEpoch()
 		if val.Slashed() && correctEpoch {
 			var penalty uint64
@@ -257,10 +253,6 @@ func ProcessSlashings(st state.BeaconState) error {
 			bals[idx] = helpers.DecreaseBalanceWithVal(bals[idx], penalty)
 			changed = true
 		}
-		return nil
-	})
-	if err != nil {
-		return err
 	}
 	if changed {
 		if err := st.SetBalances(bals); err != nil {

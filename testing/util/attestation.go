@@ -10,7 +10,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
-	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -60,6 +59,26 @@ func NewAttestationElectra() *ethpb.AttestationElectra {
 	}
 }
 
+// NewAttestationGloas creates a Gloas block attestation with minimum marshalable fields.
+func NewAttestationGloas() *ethpb.AttestationGloas {
+	cb := primitives.NewAttestationCommitteeBits()
+	cb.SetBitAt(0, true)
+	return &ethpb.AttestationGloas{
+		AggregationBits: bitfield.Bitlist{0b1101},
+		CommitteeBits:   cb,
+		Data: &ethpb.AttestationData{
+			BeaconBlockRoot: make([]byte, fieldparams.RootLength),
+			Source: &ethpb.Checkpoint{
+				Root: make([]byte, fieldparams.RootLength),
+			},
+			Target: &ethpb.Checkpoint{
+				Root: make([]byte, fieldparams.RootLength),
+			},
+		},
+		Signature: make([]byte, 96),
+	}
+}
+
 // GenerateAttestations creates attestations that are entirely valid, for all
 // the committees of the current state slot. This function expects attestations
 // requested to be cleanly divisible by committees per slot. If there is 1 committee
@@ -83,83 +102,7 @@ func GenerateAttestations(bState state.BeaconState, privs []bls.SecretKey, numTo
 	var err error
 	// Only calculate head state if its an attestation for the current slot or future slot.
 	if generateHeadState || slot == bState.Slot() {
-		var headState state.BeaconState
-		switch bState.Version() {
-		case version.Phase0:
-			pbState, err := state_native.ProtobufBeaconStatePhase0(bState.ToProto())
-			if err != nil {
-				return nil, err
-			}
-			genState, err := state_native.InitializeFromProtoUnsafePhase0(pbState)
-			if err != nil {
-				return nil, err
-			}
-			headState = genState
-		case version.Altair:
-			pbState, err := state_native.ProtobufBeaconStateAltair(bState.ToProto())
-			if err != nil {
-				return nil, err
-			}
-			genState, err := state_native.InitializeFromProtoUnsafeAltair(pbState)
-			if err != nil {
-				return nil, err
-			}
-			headState = genState
-		case version.Bellatrix:
-			pbState, err := state_native.ProtobufBeaconStateBellatrix(bState.ToProto())
-			if err != nil {
-				return nil, err
-			}
-			genState, err := state_native.InitializeFromProtoUnsafeBellatrix(pbState)
-			if err != nil {
-				return nil, err
-			}
-			headState = genState
-		case version.Capella:
-			pbState, err := state_native.ProtobufBeaconStateCapella(bState.ToProto())
-			if err != nil {
-				return nil, err
-			}
-			genState, err := state_native.InitializeFromProtoUnsafeCapella(pbState)
-			if err != nil {
-				return nil, err
-			}
-			headState = genState
-		case version.Deneb:
-			pbState, err := state_native.ProtobufBeaconStateDeneb(bState.ToProto())
-			if err != nil {
-				return nil, err
-			}
-			genState, err := state_native.InitializeFromProtoUnsafeDeneb(pbState)
-			if err != nil {
-				return nil, err
-			}
-			headState = genState
-		case version.Electra:
-			pbState, err := state_native.ProtobufBeaconStateElectra(bState.ToProto())
-			if err != nil {
-				return nil, err
-			}
-			genState, err := state_native.InitializeFromProtoUnsafeElectra(pbState)
-			if err != nil {
-				return nil, err
-			}
-			headState = genState
-		case version.Fulu:
-			pbState, err := state_native.ProtobufBeaconStateFulu(bState.ToProto())
-			if err != nil {
-				return nil, err
-			}
-			genState, err := state_native.InitializeFromProtoUnsafeFulu(pbState)
-			if err != nil {
-				return nil, err
-			}
-			headState = genState
-		default:
-			return nil, fmt.Errorf("state version %s isn't supported", version.String(bState.Version()))
-		}
-
-		headState, err = transition.ProcessSlots(context.Background(), headState, slot+1)
+		headState, err := transition.ProcessSlots(context.Background(), bState.Copy(), slot+1)
 		if err != nil {
 			return nil, err
 		}
@@ -264,7 +207,16 @@ func GenerateAttestations(bState state.BeaconState, privs []bls.SecretKey, numTo
 			}
 
 			var att ethpb.Att
-			if bState.Version() >= version.Electra {
+			if bState.Version() >= version.Gloas {
+				cb := primitives.NewAttestationCommitteeBits()
+				cb.SetBitAt(uint64(c), true)
+				att = &ethpb.AttestationGloas{
+					Data:            attData,
+					CommitteeBits:   cb,
+					AggregationBits: aggregationBits,
+					Signature:       bls.AggregateSignatures(sigs).Marshal(),
+				}
+			} else if bState.Version() >= version.Electra {
 				cb := primitives.NewAttestationCommitteeBits()
 				cb.SetBitAt(uint64(c), true)
 				att = &ethpb.AttestationElectra{
@@ -305,6 +257,25 @@ func HydrateAttestation(a *ethpb.Attestation) *ethpb.Attestation {
 // HydrateAttestationElectra hydrates an attestation object with correct field length sizes
 // to comply with fssz marshalling and unmarshalling rules.
 func HydrateAttestationElectra(a *ethpb.AttestationElectra) *ethpb.AttestationElectra {
+	if a.Signature == nil {
+		a.Signature = make([]byte, 96)
+	}
+	if a.AggregationBits == nil {
+		a.AggregationBits = make([]byte, 1)
+	}
+	if a.CommitteeBits == nil {
+		a.CommitteeBits = primitives.NewAttestationCommitteeBits()
+	}
+	if a.Data == nil {
+		a.Data = &ethpb.AttestationData{}
+	}
+	a.Data = HydrateAttestationData(a.Data)
+	return a
+}
+
+// HydrateAttestationGloas hydrates a Gloas attestation object with correct field length sizes
+// to comply with fssz marshalling and unmarshalling rules.
+func HydrateAttestationGloas(a *ethpb.AttestationGloas) *ethpb.AttestationGloas {
 	if a.Signature == nil {
 		a.Signature = make([]byte, 96)
 	}
@@ -406,6 +377,18 @@ func HydrateIndexedAttestation(a *ethpb.IndexedAttestation) *ethpb.IndexedAttest
 // HydrateIndexedAttestationElectra hydrates an indexed attestation with correct field length sizes
 // to comply with fssz marshalling and unmarshalling rules.
 func HydrateIndexedAttestationElectra(a *ethpb.IndexedAttestationElectra) *ethpb.IndexedAttestationElectra {
+	if a.Signature == nil {
+		a.Signature = make([]byte, 96)
+	}
+	if a.Data == nil {
+		a.Data = &ethpb.AttestationData{}
+	}
+	a.Data = HydrateAttestationData(a.Data)
+	return a
+}
+
+// HydrateIndexedAttestationGloas hydrates a Gloas indexed attestation with correct field length sizes.
+func HydrateIndexedAttestationGloas(a *ethpb.IndexedAttestationGloas) *ethpb.IndexedAttestationGloas {
 	if a.Signature == nil {
 		a.Signature = make([]byte, 96)
 	}

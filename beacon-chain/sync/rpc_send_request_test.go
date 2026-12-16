@@ -61,8 +61,11 @@ func TestSendRequest_SendBeaconBlocksByRangeRequest(t *testing.T) {
 		require.NoError(t, err)
 	}
 
+	var handlers sync.WaitGroup
 	knownBlocksProvider := func(p2pProvider p2p.P2P, processor BeaconBlockProcessor) func(stream network.Stream) {
 		return func(stream network.Stream) {
+			handlers.Add(1)
+			defer handlers.Done()
 			defer func() {
 				assert.NoError(t, stream.Close())
 			}()
@@ -174,22 +177,49 @@ func TestSendRequest_SendBeaconBlocksByRangeRequest(t *testing.T) {
 		assert.Equal(t, 128, len(blocks))
 
 		// Cap max returned roots.
+		// The stream handler reads the config, so it must be done before the config is changed or restored.
+		handlers.Wait()
+		params.SetupTestConfigCleanup(t)
+		t.Cleanup(handlers.Wait)
 		cfg := params.BeaconConfig().Copy()
-		maxRequestBlocks := cfg.MaxRequestBlocks
-		defer func() {
-			cfg.MaxRequestBlocks = maxRequestBlocks
-			params.OverrideBeaconConfig(cfg)
-		}()
-		blocks, err = SendBeaconBlocksByRangeRequest(ctx, startup.NewClock(time.Now(), [32]byte{}), p1, p2.PeerID(), req, func(block interfaces.ReadOnlySignedBeaconBlock) error {
-			// Since ssz checks the boundaries, and doesn't normally allow to send requests bigger than
-			// the max request size, we are updating max request size dynamically. Even when updated dynamically,
-			// no more than max request size of blocks is expected on return.
-			cfg.MaxRequestBlocks = 3
-			params.OverrideBeaconConfig(cfg)
-			return nil
+		cfg.MaxRequestBlocks = 3
+		params.OverrideBeaconConfig(cfg)
+		blocks, err = SendBeaconBlocksByRangeRequest(ctx, startup.NewClock(time.Now(), [32]byte{}), p1, p2.PeerID(), req, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 3, len(blocks))
+	})
+
+	t.Run("extra data after requested count", func(t *testing.T) {
+		p1 := p2ptest.NewTestP2P(t)
+		p2 := p2ptest.NewTestP2P(t)
+		p1.Connect(p2)
+		p2.SetStreamHandler(pcl, func(stream network.Stream) {
+			defer func() {
+				assert.NoError(t, stream.Close())
+			}()
+			req := &ethpb.BeaconBlocksByRangeRequest{}
+			assert.NoError(t, p2.Encoding().DecodeWithMaxLength(stream, req))
+			for i := req.StartSlot; i < req.StartSlot.Add(req.Count); i++ {
+				wsb, err := blocks.NewSignedBeaconBlock(knownBlocks[i])
+				require.NoError(t, err)
+				require.NoError(t, WriteBlockChunk(stream, startup.NewClock(time.Now(), [32]byte{}), p2.Encoding(), wsb))
+			}
+			// A lone success code byte is not a decodable block.
+			_, err := stream.Write([]byte{responseCodeSuccess})
+			assert.NoError(t, err)
 		})
-		assert.ErrorContains(t, ErrInvalidFetchedData.Error(), err)
-		assert.Equal(t, 0, len(blocks))
+
+		req := &ethpb.BeaconBlocksByRangeRequest{
+			StartSlot: 20,
+			Count:     4,
+			Step:      1,
+		}
+		blocks, err := SendBeaconBlocksByRangeRequest(ctx, startup.NewClock(time.Now(), [32]byte{}), p1, p2.PeerID(), req, nil)
+		require.NoError(t, err)
+		require.Equal(t, 4, len(blocks))
+		for i, blk := range blocks {
+			assert.Equal(t, primitives.Slot(20+i), blk.Block().Slot())
+		}
 	})
 
 	t.Run("process custom error", func(t *testing.T) {
@@ -483,6 +513,37 @@ func TestSendRequest_SendBeaconBlocksByRootRequest(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, 3, len(blocks))
 	})
+}
+
+func TestReadChunkedBlock_WrongContextBytes(t *testing.T) {
+	p1 := p2ptest.NewTestP2P(t)
+	p2 := p2ptest.NewTestP2P(t)
+	p1.Connect(p2)
+
+	// Fulu and Electra blocks share an encoding, so only the context bytes tell them apart.
+	b := util.NewBeaconBlockFulu()
+	b.Block.Slot = util.SlotAtEpoch(t, params.BeaconConfig().FuluForkEpoch)
+	wsb, err := blocks.NewSignedBeaconBlock(b)
+	require.NoError(t, err)
+	electra := params.ForkDigest(params.BeaconConfig().ElectraForkEpoch)
+
+	clock := startup.NewClock(time.Now(), [32]byte{})
+	p2.SetStreamHandler(p2p.RPCBlocksByRootTopicV2+p2.Encoding().ProtocolSuffix(), func(stream network.Stream) {
+		assert.NoError(t, WriteBlockChunk(stream, clock, p2.Encoding(), wsb))
+		_, err := stream.Write([]byte{responseCodeSuccess})
+		assert.NoError(t, err)
+		assert.NoError(t, writeContextToStream(electra[:], stream))
+		_, err = p2.Encoding().EncodeWithMaxLength(stream, wsb)
+		assert.NoError(t, err)
+		assert.NoError(t, stream.Close())
+	})
+
+	stream, err := p1.Send(t.Context(), &p2pTypes.BeaconBlockByRootsReq{{}}, p2p.RPCBlocksByRootTopicV2, p2.PeerID())
+	require.NoError(t, err)
+	_, err = ReadChunkedBlock(stream, clock, p1, true)
+	require.NoError(t, err)
+	_, err = ReadChunkedBlock(stream, clock, p1, false)
+	require.ErrorContains(t, "do not match fork digest", err)
 }
 
 func TestBlobValidatorFromRootReq(t *testing.T) {
@@ -1033,7 +1094,9 @@ func TestSendDataColumnSidecarsByRangeRequest(t *testing.T) {
 				assert.DeepSSZEqual(t, requestSent, requestReceived)
 
 				for _, sidecar := range expected {
-					err := WriteDataColumnSidecarChunk(stream, clock, p2.Encoding(), sidecar)
+					ro, err := blocks.NewRODataColumn(sidecar)
+					assert.NoError(t, err)
+					err = WriteDataColumnSidecarChunk(stream, clock, p2.Encoding(), ro)
 					assert.NoError(t, err)
 				}
 
@@ -1060,7 +1123,7 @@ func TestSendDataColumnSidecarsByRangeRequest(t *testing.T) {
 
 			require.Equal(t, len(expected), len(actual))
 			for i := range expected {
-				require.DeepSSZEqual(t, expected[i], actual[i].DataColumnSidecar)
+				require.DeepSSZEqual(t, expected[i], actual[i].DataColumnSidecar())
 			}
 		})
 	}
@@ -1190,6 +1253,52 @@ func TestIsSidecarIndexRequested(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestIsSidecarSizeValid(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	validator := isSidecarSizeValid()
+	const slot = 0
+	maxBlobs := params.BeaconConfig().MaxBlobsPerBlock(slot)
+
+	build := func(cells int, index uint64) blocks.RODataColumn {
+		column := make([][]byte, cells)
+		commitments := make([][]byte, cells)
+		proofs := make([][]byte, cells)
+		for i := range cells {
+			column[i] = make([]byte, 2048)
+			commitments[i] = make([]byte, 48)
+			proofs[i] = make([]byte, 48)
+		}
+		incl := make([][]byte, 4)
+		for i := range incl {
+			incl[i] = make([]byte, fieldparams.RootLength)
+		}
+		sc, err := blocks.NewRODataColumn(&ethpb.DataColumnSidecar{
+			Index:          index,
+			Column:         column,
+			KzgCommitments: commitments,
+			KzgProofs:      proofs,
+			SignedBlockHeader: &ethpb.SignedBeaconBlockHeader{
+				Header: &ethpb.BeaconBlockHeader{
+					Slot: slot, ParentRoot: make([]byte, fieldparams.RootLength),
+					StateRoot: make([]byte, fieldparams.RootLength), BodyRoot: make([]byte, fieldparams.RootLength),
+				},
+				Signature: make([]byte, fieldparams.BLSSignatureLength),
+			},
+			KzgCommitmentsInclusionProof: incl,
+		})
+		require.NoError(t, err)
+		return sc
+	}
+
+	require.NoError(t, validator(build(maxBlobs, 0)))
+
+	err := validator(build(fieldparams.MaxBlobCommitmentsPerBlock, 0))
+	require.ErrorIs(t, err, errSidecarTooManyCells)
+
+	err = validator(build(maxBlobs, fieldparams.NumberOfColumns))
+	require.ErrorIs(t, err, errSidecarIndexTooLarge)
 }
 
 func TestSendDataColumnSidecarsByRootRequest(t *testing.T) {
@@ -1346,7 +1455,7 @@ func TestSendDataColumnSidecarsByRootRequest(t *testing.T) {
 				}
 
 				for _, sidecar := range expected {
-					err := WriteDataColumnSidecarChunk(stream, clock, p2.Encoding(), sidecar.DataColumnSidecar)
+					err := WriteDataColumnSidecarChunk(stream, clock, p2.Encoding(), sidecar)
 					assert.NoError(t, err)
 				}
 
@@ -1372,7 +1481,7 @@ func TestSendDataColumnSidecarsByRootRequest(t *testing.T) {
 
 			require.Equal(t, len(expected), len(actual))
 			for i := range expected {
-				require.DeepSSZEqual(t, expected[i], actual[i])
+				require.DeepSSZEqual(t, expected[i].DataColumnSidecar(), actual[i].DataColumnSidecar())
 			}
 		})
 	}
@@ -1448,6 +1557,13 @@ func TestIsSidecarIndexRootRequested(t *testing.T) {
 }
 
 func TestReadChunkedDataColumnSidecar(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.FuluForkEpoch = 0
+	cfg.GloasForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+	gloasSlot := params.BeaconConfig().SlotsPerEpoch
+
 	t.Run("non nil status code", func(t *testing.T) {
 		const reason = "a dummy reason"
 
@@ -1625,7 +1741,7 @@ func TestReadChunkedDataColumnSidecar(t *testing.T) {
 
 			actual, err := readChunkedDataColumnSidecar(stream, p2, ContextByteVersions{[4]byte{1, 2, 3, 4}: version.Fulu})
 			require.NoError(t, err)
-			require.DeepSSZEqual(t, expected, actual.DataColumnSidecar)
+			require.DeepSSZEqual(t, expected, actual.DataColumnSidecar())
 		})
 
 		p1.Connect(p2)
@@ -1643,6 +1759,87 @@ func TestReadChunkedDataColumnSidecar(t *testing.T) {
 
 		// Sidecar.
 		_, err = p1.Encoding().EncodeWithMaxLength(stream, expected)
+		require.NoError(t, err)
+
+		if util.WaitTimeout(&wg, time.Minute) {
+			t.Fatal("Did not receive stream within 1 sec")
+		}
+	})
+
+	t.Run("nominal gloas", func(t *testing.T) {
+		p1, p2 := p2ptest.NewTestP2P(t), p2ptest.NewTestP2P(t)
+
+		expected := &ethpb.DataColumnSidecarGloas{
+			Index:           7,
+			Slot:            gloasSlot,
+			Column:          [][]byte{make([]byte, 2048)},
+			KzgProofs:       [][]byte{make([]byte, 48)},
+			BeaconBlockRoot: make([]byte, fieldparams.RootLength),
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		p2.SetStreamHandler(p2p.RPCDataColumnSidecarsByRootTopicV1, func(stream network.Stream) {
+			defer wg.Done()
+
+			actual, err := readChunkedDataColumnSidecar(stream, p2, ContextByteVersions{[4]byte{1, 2, 3, 4}: version.Gloas})
+			require.NoError(t, err)
+			require.Equal(t, true, actual.IsGloas())
+			require.Equal(t, uint64(7), actual.Index())
+		})
+
+		p1.Connect(p2)
+
+		stream, err := p1.BHost.NewStream(t.Context(), p2.PeerID(), p2p.RPCDataColumnSidecarsByRootTopicV1)
+		require.NoError(t, err)
+
+		_, err = stream.Write([]byte{responseCodeSuccess})
+		require.NoError(t, err)
+
+		err = writeContextToStream([]byte{1, 2, 3, 4}, stream)
+		require.NoError(t, err)
+
+		_, err = p1.Encoding().EncodeWithMaxLength(stream, expected)
+		require.NoError(t, err)
+
+		if util.WaitTimeout(&wg, time.Minute) {
+			t.Fatal("Did not receive stream within 1 sec")
+		}
+	})
+
+	t.Run("context bytes do not match sidecar slot", func(t *testing.T) {
+		p1, p2 := p2ptest.NewTestP2P(t), p2ptest.NewTestP2P(t)
+
+		// A Fulu-slot sidecar sent in the Gloas encoding under the Gloas context.
+		sidecar := &ethpb.DataColumnSidecarGloas{
+			Index:           7,
+			Slot:            0,
+			Column:          [][]byte{make([]byte, 2048)},
+			KzgProofs:       [][]byte{make([]byte, 48)},
+			BeaconBlockRoot: make([]byte, fieldparams.RootLength),
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		p2.SetStreamHandler(p2p.RPCDataColumnSidecarsByRootTopicV1, func(stream network.Stream) {
+			defer wg.Done()
+
+			_, err := readChunkedDataColumnSidecar(stream, p2, ContextByteVersions{[4]byte{1, 2, 3, 4}: version.Gloas})
+			require.ErrorContains(t, "context bytes version gloas does not match sidecar slot 0 fork fulu", err)
+		})
+
+		p1.Connect(p2)
+
+		stream, err := p1.BHost.NewStream(t.Context(), p2.PeerID(), p2p.RPCDataColumnSidecarsByRootTopicV1)
+		require.NoError(t, err)
+
+		_, err = stream.Write([]byte{responseCodeSuccess})
+		require.NoError(t, err)
+
+		err = writeContextToStream([]byte{1, 2, 3, 4}, stream)
+		require.NoError(t, err)
+
+		_, err = p1.Encoding().EncodeWithMaxLength(stream, sidecar)
 		require.NoError(t, err)
 
 		if util.WaitTimeout(&wg, time.Minute) {

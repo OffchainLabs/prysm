@@ -92,6 +92,10 @@ func (s *blobStorageSummaryCache) ensure(ident blobIdent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := s.cache[ident.root]
+	// The mask is sized by the blob limit of the root's epoch, so another epoch's index could overflow it.
+	if v.mask != nil && v.epoch != ident.epoch {
+		return errEpochMismatch
+	}
 	v.epoch = ident.epoch
 	if v.mask == nil {
 		v.mask = make(blobIndexMask, maxBlobsPerBlock)

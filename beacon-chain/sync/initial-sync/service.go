@@ -6,13 +6,12 @@ package initialsync
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
-	"github.com/OffchainLabs/prysm/v7/async/abool"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
 	blockfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/block"
 	statefeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/state"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/peerdas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/das"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db"
@@ -25,7 +24,9 @@ import (
 	"github.com/OffchainLabs/prysm/v7/cmd/beacon-chain/flags"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/container/slice"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -42,6 +43,7 @@ var _ runtime.Service = (*Service)(nil)
 // blockchainService defines the interface for interaction with block chain service.
 type blockchainService interface {
 	blockchain.BlockReceiver
+	blockchain.ExecutionPayloadEnvelopeReceiver
 	blockchain.ChainInfoFetcher
 }
 
@@ -64,8 +66,8 @@ type Service struct {
 	cfg                    *Config
 	ctx                    context.Context
 	cancel                 context.CancelFunc
-	synced                 *abool.AtomicBool
-	chainStarted           *abool.AtomicBool
+	synced                 *atomic.Bool
+	chainStarted           *atomic.Bool
 	counter                *ratecounter.RateCounter
 	genesisChan            chan time.Time
 	clock                  *startup.Clock
@@ -119,8 +121,8 @@ func NewService(ctx context.Context, cfg *Config, opts ...Option) *Service {
 		cfg:          cfg,
 		ctx:          ctx,
 		cancel:       cancel,
-		synced:       abool.New(),
-		chainStarted: abool.New(),
+		synced:       &atomic.Bool{},
+		chainStarted: &atomic.Bool{},
 		counter:      ratecounter.NewRateCounter(counterSeconds * time.Second),
 		genesisChan:  make(chan time.Time),
 		clock:        startup.NewClock(time.Unix(0, 0), [32]byte{}), // default clock to prevent panic
@@ -194,11 +196,12 @@ func (s *Service) Start() {
 		s.markSynced()
 		return
 	}
-	s.chainStarted.Set()
+	s.chainStarted.Store(true)
 	log.Info("Starting initial chain sync...")
 
-	// Are we already in sync, or close to it?
-	if slots.ToEpoch(s.cfg.Chain.HeadSlot()) == slots.ToEpoch(currentSlot) {
+	// Initial sync completion must be slot-precise. Being in the same epoch can still
+	// leave the node several slots behind the current head.
+	if s.cfg.Chain.HeadSlot() >= currentSlot {
 		log.Info("Already synced to the current chain head")
 		s.markSynced()
 		return
@@ -226,8 +229,6 @@ func (s *Service) Start() {
 
 // fetchOriginSidecars fetches origin sidecars
 func (s *Service) fetchOriginSidecars(peers []peer.ID) error {
-	const delay = 10 * time.Second // The delay between each attempt to fetch origin data column sidecars
-
 	blockRoot, err := s.cfg.DB.OriginCheckpointBlockRoot(s.ctx)
 	if errors.Is(err, db.ErrNotFoundOriginBlockRoot) {
 		return nil
@@ -241,7 +242,7 @@ func (s *Service) fetchOriginSidecars(peers []peer.ID) error {
 	if err != nil {
 		return errors.Wrap(err, "block")
 	}
-	if block.IsNil() {
+	if block == nil || block.IsNil() {
 		return errors.Errorf("origin block for root %#x not found in database", blockRoot)
 	}
 
@@ -259,8 +260,13 @@ func (s *Service) fetchOriginSidecars(peers []peer.ID) error {
 
 	blockVersion := roBlock.Version()
 
+	// Gloas DA is on the payload envelope; forward sync imports it if the origin's payload was revealed.
+	if blockVersion >= version.Gloas {
+		return nil
+	}
+
 	if blockVersion >= version.Fulu {
-		if err := s.fetchOriginDataColumnSidecars(roBlock, delay); err != nil {
+		if err := s.fetchOriginDataColumnSidecars(roBlock); err != nil {
 			return errors.Wrap(err, "fetch origin columns")
 		}
 		return nil
@@ -283,7 +289,7 @@ func (s *Service) Stop() error {
 
 // Status of initial sync.
 func (s *Service) Status() error {
-	if s.synced.IsNotSet() && s.chainStarted.IsSet() {
+	if !s.synced.Load() && s.chainStarted.Load() {
 		return errors.New("syncing")
 	}
 	return nil
@@ -291,17 +297,17 @@ func (s *Service) Status() error {
 
 // Syncing returns true if initial sync is still running.
 func (s *Service) Syncing() bool {
-	return s.synced.IsNotSet()
+	return !s.synced.Load()
 }
 
 // Initialized returns true if initial sync has been started.
 func (s *Service) Initialized() bool {
-	return s.chainStarted.IsSet()
+	return s.chainStarted.Load()
 }
 
 // Synced returns true if initial sync has been completed.
 func (s *Service) Synced() bool {
-	return s.synced.IsSet()
+	return s.synced.Load()
 }
 
 // Resync allows a node to start syncing again if it has fallen
@@ -313,17 +319,18 @@ func (s *Service) Resync() error {
 	}
 
 	// Set it to false since we are syncing again.
-	s.synced.UnSet()
-	defer func() { s.synced.Set() }() // Reset it at the end of the method.
+	s.synced.Store(false)
+	defer func() { s.synced.Store(true) }() // Reset it at the end of the method.
 
 	_, err = s.waitForMinimumPeers()
 	if err != nil {
 		return err
 	}
+	l := log
 	if err = s.roundRobinSync(); err != nil {
-		log = log.WithError(err)
+		l = log.WithError(err)
 	}
-	log.WithField("slot", s.cfg.Chain.HeadSlot()).Info("Resync attempt complete")
+	l.WithField("slot", s.cfg.Chain.HeadSlot()).Info("Resync attempt complete")
 	return nil
 }
 
@@ -342,13 +349,17 @@ func (s *Service) waitForMinimumPeers() ([]peer.ID, error) {
 			"suitable": len(peers),
 			"required": required,
 		}).Info("Waiting for enough suitable peers before syncing")
-		time.Sleep(handshakePollingInterval)
+		select {
+		case <-s.ctx.Done():
+			return nil, s.ctx.Err()
+		case <-time.After(handshakePollingInterval):
+		}
 	}
 }
 
 // markSynced marks node as synced and notifies feed listeners.
 func (s *Service) markSynced() {
-	s.synced.Set()
+	s.synced.Store(true)
 	close(s.cfg.InitialSyncComplete)
 }
 
@@ -359,8 +370,7 @@ func missingBlobRequest(blk blocks.ROBlock, store *filesystem.BlobStorage) (p2pt
 	}
 	cmts, err := blk.Block().Body().BlobKzgCommitments()
 	if err != nil {
-		log.WithField("root", r).Error("Error reading commitments from checkpoint sync origin block")
-		return nil, err
+		return nil, fmt.Errorf("could not read commitments from checkpoint sync origin block %#x: %w", r, err)
 	}
 	if len(cmts) == 0 {
 		return nil, nil
@@ -384,7 +394,7 @@ func (s *Service) fetchOriginBlobSidecars(pids []peer.ID, rob blocks.ROBlock) er
 		return err
 	}
 	if len(req) == 0 {
-		log.WithField("root", fmt.Sprintf("%#x", r)).Debug("All blobs for checkpoint block are present")
+		log.WithField("root", bytesutil.ShortRoot(r[:])).Debug("All blobs for checkpoint block are present")
 		return nil
 	}
 	shufflePeers(pids)
@@ -405,16 +415,16 @@ func (s *Service) fetchOriginBlobSidecars(pids []peer.ID, rob blocks.ROBlock) er
 		}
 
 		if err := avs.IsDataAvailable(s.ctx, current, rob); err != nil {
-			log.WithField("root", fmt.Sprintf("%#x", r)).WithField("peerID", pids[i]).Warn("Blobs from peer for origin block were unusable")
+			log.WithField("root", bytesutil.ShortRoot(r[:])).WithField("peerID", pids[i]).Warning("Blobs from peer for origin block were unusable")
 			continue
 		}
-		log.WithField("nBlobs", len(blobSidecars)).WithField("root", fmt.Sprintf("%#x", r)).Info("Successfully downloaded blobs for checkpoint sync block")
+		log.WithField("nBlobs", len(blobSidecars)).WithField("root", bytesutil.ShortRoot(r[:])).Info("Successfully downloaded blobs for checkpoint sync block")
 		return nil
 	}
 	return fmt.Errorf("no connected peer able to provide blobs for checkpoint sync block %#x", r)
 }
 
-func (s *Service) fetchOriginDataColumnSidecars(roBlock blocks.ROBlock, delay time.Duration) error {
+func (s *Service) fetchOriginDataColumnSidecars(roBlock blocks.ROBlock) error {
 	const (
 		errorMessage     = "Failed to fetch origin data column sidecars"
 		warningIteration = 10
@@ -447,7 +457,7 @@ func (s *Service) fetchOriginDataColumnSidecars(roBlock blocks.ROBlock, delay ti
 	root := roBlock.Root()
 
 	log := log.WithFields(logrus.Fields{
-		"blockRoot":       fmt.Sprintf("%#x", roBlock.Root()),
+		"blockRoot":       bytesutil.ShortRoot(roBlock.Root()),
 		"blobCount":       len(commitments),
 		"dataColumnCount": len(info.CustodyColumns),
 	})
@@ -500,8 +510,7 @@ func (s *Service) fetchOriginDataColumnSidecars(roBlock blocks.ROBlock, delay ti
 		// Some sidecars are still missing.
 		log := log.WithFields(logrus.Fields{
 			"attempt":        attempt,
-			"missingIndices": helpers.SortedPrettySliceFromMap(missingIndicesByRoot[root]),
-			"delay":          delay,
+			"missingIndices": slice.SortedPrettySliceFromMap(missingIndicesByRoot[root]),
 		})
 
 		logFunc := log.Debug

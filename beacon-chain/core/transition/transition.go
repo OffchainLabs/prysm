@@ -17,9 +17,12 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/epoch/precompute"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/execution"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/fulu"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/features"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
@@ -142,7 +145,34 @@ func ProcessSlot(ctx context.Context, state state.BeaconState) (state.BeaconStat
 	); err != nil {
 		return nil, err
 	}
+
+	// <spec fn="process_slot" fork="gloas" lines="11-13" hash="2b894194">
+	// state.block_roots[slot_index] = previous_block_root
+	// # [New in Gloas:EIP7732]
+	// # Unset the next payload availability
+	// </spec>
+	if state.Version() >= version.Gloas {
+		index := uint64((state.Slot() + 1) % params.BeaconConfig().SlotsPerHistoricalRoot)
+		if err := state.UpdateExecutionPayloadAvailabilityAtIndex(index, 0x0); err != nil {
+			return nil, err
+		}
+	}
+
 	return state, nil
+}
+
+// ProcessSlotsIfNeeded advances st to slot with at most one Copy; NextSlotState returns its own.
+func ProcessSlotsIfNeeded(ctx context.Context, st state.ReadOnlyBeaconState, parentRoot []byte, slot primitives.Slot) (state.ReadOnlyBeaconState, error) {
+	if slot <= st.Slot() {
+		return st, nil
+	}
+	if cached := NextSlotStateReadOnly(parentRoot, slot); cached != nil {
+		if cached.Slot() >= slot {
+			return cached, nil
+		}
+		return ProcessSlots(ctx, cached.Copy(), slot)
+	}
+	return ProcessSlots(ctx, st.Copy(), slot)
 }
 
 // ProcessSlotsUsingNextSlotCache processes slots by using next slot cache for higher efficiency.
@@ -301,9 +331,16 @@ func ProcessSlotsCore(ctx context.Context, span trace.Span, state state.BeaconSt
 
 // ProcessEpoch is a wrapper on fork specific epoch processing
 func ProcessEpoch(ctx context.Context, state state.BeaconState) (state.BeaconState, error) {
+	ctx, span := prysmTrace.StartSpan(ctx, "core.state.ProcessEpoch")
+	defer span.End()
+
 	var err error
 	if time.CanProcessEpoch(state) {
-		if state.Version() >= version.Fulu {
+		if state.Version() >= version.Gloas {
+			if err = processEpochGloas(ctx, state); err != nil {
+				return nil, errors.Wrap(err, fmt.Sprintf("could not process %s epoch", version.String(state.Version())))
+			}
+		} else if state.Version() >= version.Fulu {
 			if err = fulu.ProcessEpoch(ctx, state); err != nil {
 				return nil, errors.Wrap(err, fmt.Sprintf("could not process %s epoch", version.String(state.Version())))
 			}
@@ -333,58 +370,77 @@ func UpgradeState(ctx context.Context, state state.BeaconState) (state.BeaconSta
 	var err error
 
 	slot := state.Slot()
+	cfg := params.BeaconConfig()
 	upgraded := false
 
-	if time.CanUpgradeToAltair(slot) {
+	if time.CanUpgradeTo(slot, cfg.AltairForkEpoch) {
 		state, err = altair.UpgradeToAltair(ctx, state)
 		if err != nil {
 			tracing.AnnotateError(span, err)
-			return nil, err
+			return nil, fmt.Errorf("upgrade state to Altair: %w", err)
 		}
 		upgraded = true
 	}
 
-	if time.CanUpgradeToBellatrix(slot) {
+	if time.CanUpgradeTo(slot, cfg.BellatrixForkEpoch) {
 		state, err = execution.UpgradeToBellatrix(state)
 		if err != nil {
 			tracing.AnnotateError(span, err)
-			return nil, err
+			return nil, fmt.Errorf("upgrade state to Bellatrix: %w", err)
 		}
 		upgraded = true
 	}
 
-	if time.CanUpgradeToCapella(slot) {
+	if time.CanUpgradeTo(slot, cfg.CapellaForkEpoch) {
 		state, err = capella.UpgradeToCapella(state)
 		if err != nil {
 			tracing.AnnotateError(span, err)
-			return nil, err
+			return nil, fmt.Errorf("upgrade state to Capella: %w", err)
 		}
 		upgraded = true
 	}
 
-	if time.CanUpgradeToDeneb(slot) {
+	if time.CanUpgradeTo(slot, cfg.DenebForkEpoch) {
 		state, err = deneb.UpgradeToDeneb(state)
 		if err != nil {
 			tracing.AnnotateError(span, err)
-			return nil, err
+			return nil, fmt.Errorf("upgrade state to Deneb: %w", err)
 		}
 		upgraded = true
 	}
 
-	if time.CanUpgradeToElectra(slot) {
-		state, err = electra.UpgradeToElectra(state)
+	if time.CanUpgradeTo(slot, cfg.ElectraForkEpoch) {
+		state, err = electra.UpgradeToElectra(ctx, state)
 		if err != nil {
 			tracing.AnnotateError(span, err)
-			return nil, err
+			return nil, fmt.Errorf("upgrade state to Electra: %w", err)
 		}
 		upgraded = true
 	}
 
-	if time.CanUpgradeToFulu(slot) {
+	if time.CanUpgradeTo(slot, cfg.FuluForkEpoch) {
 		state, err = fulu.UpgradeToFulu(ctx, state)
 		if err != nil {
 			tracing.AnnotateError(span, err)
-			return nil, err
+			return nil, fmt.Errorf("upgrade state to Fulu: %w", err)
+		}
+		upgraded = true
+	}
+
+	if time.CanUpgradeTo(slot, cfg.GloasForkEpoch) {
+		state, err = gloas.UpgradeToGloas(ctx, state)
+		if err != nil {
+			tracing.AnnotateError(span, err)
+			return nil, fmt.Errorf("upgrade state to Gloas: %w", err)
+		}
+		upgraded = true
+	}
+
+	if time.CanUpgradeTo(slot, cfg.HezeForkEpoch) {
+		state, err = heze.UpgradeToHeze(state)
+		if err != nil {
+			tracing.AnnotateError(span, err)
+			return nil, fmt.Errorf("upgrade state to Heze: %w", err)
 		}
 		upgraded = true
 	}
@@ -442,6 +498,40 @@ func VerifyOperationLengths(_ context.Context, state state.BeaconState, b interf
 			params.BeaconConfig().MaxVoluntaryExits,
 		)
 	}
+
+	if body.Version() >= version.Capella {
+		changes, err := body.BLSToExecutionChanges()
+		if err != nil {
+			return nil, errors.Wrap(err, "could not get BLS to execution changes")
+		}
+		if uint64(len(changes)) > params.BeaconConfig().MaxBlsToExecutionChanges {
+			return nil, fmt.Errorf(
+				"number of BLS to execution changes (%d) in block body exceeds allowed threshold of %d",
+				len(changes),
+				params.BeaconConfig().MaxBlsToExecutionChanges,
+			)
+		}
+	}
+
+	if body.Version() >= version.Gloas {
+		payloadAtts, err := body.PayloadAttestations()
+		if err != nil {
+			return nil, errors.Wrap(err, "could not get payload attestations")
+		}
+		if len(payloadAtts) > fieldparams.MaxPayloadAttestations {
+			return nil, fmt.Errorf(
+				"number of payload attestations (%d) in block body exceeds allowed threshold of %d",
+				len(payloadAtts),
+				fieldparams.MaxPayloadAttestations,
+			)
+		}
+	}
+
+	// Heze removes the deposits field from the block body and the eth1 data from the state (EIP-8015).
+	if state.Version() >= version.Heze {
+		return state, nil
+	}
+
 	eth1Data := state.Eth1Data()
 	if eth1Data == nil {
 		return nil, errors.New("nil eth1data in state")

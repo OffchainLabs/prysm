@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,6 +169,111 @@ func TestGetBlock(t *testing.T) {
 	}
 }
 
+func TestBlockRoot(t *testing.T) {
+	beaconDB := testDB.SetupDB(t)
+	ctx := t.Context()
+
+	genBlk, blkContainers := testutil.FillDBWithBlocks(ctx, t, beaconDB)
+	canonicalRoots := make(map[[32]byte]bool)
+
+	for _, bContr := range blkContainers {
+		canonicalRoots[bytesutil.ToBytes32(bContr.BlockRoot)] = true
+	}
+	headBlock := blkContainers[len(blkContainers)-1]
+
+	wsb, err := blocks.NewSignedBeaconBlock(headBlock.Block.(*ethpb.BeaconBlockContainer_Phase0Block).Phase0Block)
+	require.NoError(t, err)
+
+	fetcher := &BeaconDbBlocker{
+		BeaconDB: beaconDB,
+		ChainInfoFetcher: &mockChain.ChainService{
+			DB:                         beaconDB,
+			Block:                      wsb,
+			Root:                       headBlock.BlockRoot,
+			FinalizedCheckPoint:        &ethpb.Checkpoint{Root: blkContainers[64].BlockRoot},
+			CurrentJustifiedCheckPoint: &ethpb.Checkpoint{Root: blkContainers[32].BlockRoot},
+			CanonicalRoots:             canonicalRoots,
+		},
+	}
+
+	genesisRoot, err := genBlk.Block.HashTreeRoot()
+	require.NoError(t, err)
+
+	tests := []struct {
+		name    string
+		blockID []byte
+		want    [32]byte
+		wantErr bool
+	}{
+		{
+			name:    "slot",
+			blockID: []byte("30"),
+			want:    bytesutil.ToBytes32(blkContainers[30].BlockRoot),
+		},
+		{
+			name:    "bad formatting",
+			blockID: []byte("3bad0"),
+			wantErr: true,
+		},
+		{
+			name:    "head",
+			blockID: []byte("head"),
+			want:    bytesutil.ToBytes32(headBlock.BlockRoot),
+		},
+		{
+			name:    "finalized",
+			blockID: []byte("finalized"),
+			want:    bytesutil.ToBytes32(blkContainers[64].BlockRoot),
+		},
+		{
+			name:    "justified",
+			blockID: []byte("justified"),
+			want:    bytesutil.ToBytes32(blkContainers[32].BlockRoot),
+		},
+		{
+			name:    "genesis",
+			blockID: []byte("genesis"),
+			want:    genesisRoot,
+		},
+		{
+			name:    "genesis root",
+			blockID: genesisRoot[:],
+			want:    genesisRoot,
+		},
+		{
+			name:    "root",
+			blockID: blkContainers[20].BlockRoot,
+			want:    bytesutil.ToBytes32(blkContainers[20].BlockRoot),
+		},
+		{
+			name:    "hex root",
+			blockID: []byte(hexutil.Encode(blkContainers[20].BlockRoot)),
+			want:    bytesutil.ToBytes32(blkContainers[20].BlockRoot),
+		},
+		{
+			name:    "non-existent root",
+			blockID: bytesutil.PadTo([]byte("hi there"), 32),
+			wantErr: true,
+		},
+		{
+			name:    "no block at slot",
+			blockID: []byte("105"),
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := fetcher.BlockRoot(ctx, tt.blockID)
+			if tt.wantErr {
+				assert.NotEqual(t, err, nil, "no error has been returned")
+				return
+			}
+			require.NoError(t, err)
+			assert.DeepEqual(t, tt.want, result)
+		})
+	}
+}
+
 func TestBlobsErrorHandling(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
 	cfg := params.BeaconConfig().Copy()
@@ -176,6 +282,23 @@ func TestBlobsErrorHandling(t *testing.T) {
 
 	ctx := t.Context()
 	db := testDB.SetupDB(t)
+
+	t.Run("legacy sidecars reject Gloas and later", func(t *testing.T) {
+		gloas := util.NewBeaconBlockGloas()
+		gloas.Block.Slot = util.SlotAtEpoch(t, cfg.DenebForkEpoch)
+		heze := util.NewBeaconBlockHeze()
+		heze.Block.Slot = gloas.Block.Slot
+
+		for _, block := range []any{gloas, heze} {
+			signedBlock, err := blocks.NewSignedBeaconBlock(block)
+			require.NoError(t, err)
+			blocker := &BeaconDbBlocker{ChainInfoFetcher: &mockChain.ChainService{Block: signedBlock}}
+			_, rpcErr := blocker.BlobSidecars(ctx, "head")
+			require.NotNil(t, rpcErr)
+			require.Equal(t, core.ErrorReason(core.BadRequest), rpcErr.Reason)
+			require.StringContains(t, "/eth/v1/beacon/blobs/{block_id}", rpcErr.Err.Error())
+		}
+	})
 
 	t.Run("non-existent block by root returns 404", func(t *testing.T) {
 		blocker := &BeaconDbBlocker{
@@ -772,7 +895,7 @@ func TestBlobs_CommitmentOrdering(t *testing.T) {
 		require.NotNil(t, rpcErr)
 		require.Equal(t, core.ErrorReason(core.NotFound), rpcErr.Reason)
 		require.StringContains(t, "versioned hash(es) not found in block", rpcErr.Err.Error())
-		require.StringContains(t, "requested 1 hashes, found 0", rpcErr.Err.Error())
+		require.StringContains(t, "requested 1 unique hashes, found 0", rpcErr.Err.Error())
 		require.StringContains(t, "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", rpcErr.Err.Error())
 	})
 
@@ -792,10 +915,90 @@ func TestBlobs_CommitmentOrdering(t *testing.T) {
 		require.NotNil(t, rpcErr)
 		require.Equal(t, core.ErrorReason(core.NotFound), rpcErr.Reason)
 		require.StringContains(t, "versioned hash(es) not found in block", rpcErr.Err.Error())
-		require.StringContains(t, "requested 3 hashes, found 1", rpcErr.Err.Error())
+		require.StringContains(t, "requested 3 unique hashes, found 1", rpcErr.Err.Error())
 		// Check that both missing hashes are reported
 		require.StringContains(t, "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", rpcErr.Err.Error())
 		require.StringContains(t, "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", rpcErr.Err.Error())
+	})
+}
+
+// TestResolveBlobsContext_DuplicateCommitments covers versioned-hash filtering with repeated commitments and repeated request hashes.
+func TestResolveBlobsContext_DuplicateCommitments(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.DenebForkEpoch = 1
+	cfg.FuluForkEpoch = primitives.Epoch(math.MaxUint64)
+	params.OverrideBeaconConfig(cfg)
+
+	db := testDB.SetupDB(t)
+	ctx := t.Context()
+
+	// Deneb block with commitments [A, B, A, C]: A repeats at indices 0 and 2.
+	commitmentA := bytesutil.PadTo([]byte("commitment-a"), 48)
+	commitmentB := bytesutil.PadTo([]byte("commitment-b"), 48)
+	commitmentC := bytesutil.PadTo([]byte("commitment-c"), 48)
+	blk := util.NewBeaconBlockDeneb()
+	blk.Block.Slot = util.SlotAtEpoch(t, cfg.DenebForkEpoch)
+	blk.Block.Body.BlobKzgCommitments = [][]byte{commitmentA, commitmentB, commitmentA, commitmentC}
+	util.SaveBlock(t, ctx, db, blk)
+	root, err := blk.Block.HashTreeRoot()
+	require.NoError(t, err)
+	blockID := hexutil.Encode(root[:])
+
+	blocker := &BeaconDbBlocker{BeaconDB: db}
+
+	hashA := primitives.ConvertKzgCommitmentToVersionedHash(commitmentA)
+	hashB := primitives.ConvertKzgCommitmentToVersionedHash(commitmentB)
+	hashC := primitives.ConvertKzgCommitmentToVersionedHash(commitmentC)
+	missingHash := make([]byte, 32)
+	for i := range missingHash {
+		missingHash[i] = 0xFF
+	}
+
+	// Pre-Fulu and post-Fulu paths both consume bctx.indices, so this covers both.
+	t.Run("hash matching duplicate commitments resolves first index only", func(t *testing.T) {
+		bctx, rpcErr := blocker.resolveBlobsContext(ctx, blockID, options.WithVersionedHashes([][]byte{hashA[:]}))
+		require.IsNil(t, rpcErr)
+		require.Equal(t, fmt.Sprint([]int{0}), fmt.Sprint(bctx.indices))
+	})
+
+	t.Run("repeated request hashes resolve without error", func(t *testing.T) {
+		requestedHashes := [][]byte{hashA[:], hashA[:], hashA[:]}
+		bctx, rpcErr := blocker.resolveBlobsContext(ctx, blockID, options.WithVersionedHashes(requestedHashes))
+		require.IsNil(t, rpcErr)
+		require.Equal(t, fmt.Sprint([]int{0}), fmt.Sprint(bctx.indices))
+	})
+
+	t.Run("duplicate mixed with other hashes keeps first-occurrence order", func(t *testing.T) {
+		requestedHashes := [][]byte{hashC[:], hashA[:], hashB[:]}
+		bctx, rpcErr := blocker.resolveBlobsContext(ctx, blockID, options.WithVersionedHashes(requestedHashes))
+		require.IsNil(t, rpcErr)
+		require.Equal(t, fmt.Sprint([]int{0, 1, 3}), fmt.Sprint(bctx.indices))
+	})
+
+	t.Run("no versioned hashes keeps repeated commitments", func(t *testing.T) {
+		bctx, rpcErr := blocker.resolveBlobsContext(ctx, blockID)
+		require.IsNil(t, rpcErr)
+		require.Equal(t, 0, len(bctx.indices))
+		require.Equal(t, 4, len(bctx.commitments))
+	})
+
+	t.Run("duplicate matches do not mask a missing hash", func(t *testing.T) {
+		requestedHashes := [][]byte{hashA[:], missingHash}
+		_, rpcErr := blocker.resolveBlobsContext(ctx, blockID, options.WithVersionedHashes(requestedHashes))
+		require.NotNil(t, rpcErr)
+		require.Equal(t, core.ErrorReason(core.NotFound), rpcErr.Reason)
+		require.StringContains(t, "requested 2 unique hashes, found 1", rpcErr.Err.Error())
+		require.StringContains(t, hexutil.Encode(missingHash), rpcErr.Err.Error())
+	})
+
+	t.Run("repeated missing hash is reported once", func(t *testing.T) {
+		requestedHashes := [][]byte{missingHash, missingHash}
+		_, rpcErr := blocker.resolveBlobsContext(ctx, blockID, options.WithVersionedHashes(requestedHashes))
+		require.NotNil(t, rpcErr)
+		require.Equal(t, core.ErrorReason(core.NotFound), rpcErr.Reason)
+		require.StringContains(t, "requested 1 unique hashes, found 0", rpcErr.Err.Error())
+		require.Equal(t, 1, strings.Count(rpcErr.Err.Error(), hexutil.Encode(missingHash)))
 	})
 }
 
@@ -920,12 +1123,12 @@ func TestGetDataColumns(t *testing.T) {
 		// Create a map of expected indices for easier verification
 		expectedIndices := make(map[uint64]bool)
 		for _, expected := range verifiedRoDataColumnSidecars {
-			expectedIndices[expected.RODataColumn.DataColumnSidecar.Index] = true
+			expectedIndices[expected.RODataColumn.Index()] = true
 		}
 
 		// Verify we got data columns with the expected indices
 		for _, actual := range retrievedDataColumns {
-			require.Equal(t, true, expectedIndices[actual.RODataColumn.DataColumnSidecar.Index])
+			require.Equal(t, true, expectedIndices[actual.RODataColumn.Index()])
 		}
 	})
 
@@ -1015,7 +1218,7 @@ func TestGetDataColumns(t *testing.T) {
 		require.Equal(t, 3, len(retrievedDataColumns))
 
 		for i, dataColumn := range retrievedDataColumns {
-			require.Equal(t, uint64(indices[i]), dataColumn.RODataColumn.DataColumnSidecar.Index)
+			require.Equal(t, uint64(indices[i]), dataColumn.RODataColumn.Index())
 		}
 	})
 

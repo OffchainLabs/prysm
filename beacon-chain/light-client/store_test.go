@@ -2,11 +2,15 @@ package light_client
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/async/event"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/iface"
 	testDB "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	p2pTesting "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -19,6 +23,22 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
+
+type failingLightClientUpdateDB struct {
+	iface.HeadAccessDatabase
+	failPeriod uint64
+	fail       bool
+	saveError  error
+	saved      []uint64
+}
+
+func (d *failingLightClientUpdateDB) SaveLightClientUpdate(ctx context.Context, period uint64, update interfaces.LightClientUpdate) error {
+	if d.fail && period == d.failPeriod {
+		return d.saveError
+	}
+	d.saved = append(d.saved, period)
+	return d.HeadAccessDatabase.SaveLightClientUpdate(ctx, period, update)
+}
 
 func TestLightClientStore(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
@@ -75,7 +95,6 @@ func TestLightClientStore_SetLastFinalityUpdate(t *testing.T) {
 	p2p := p2pTesting.NewTestP2P(t)
 	lcStore := NewLightClientStore(p2p, new(event.Feed), testDB.SetupDB(t))
 
-	timeForGoroutinesToFinish := 20 * time.Microsecond
 	// update 0 with basic data and no supermajority following an empty lastFinalityUpdate - should save and broadcast
 	l0 := util.NewTestLightClient(t, version.Altair)
 	update0, err := NewLightClientFinalityUpdateFromBeaconState(l0.Ctx, l0.State, l0.Block, l0.AttestedState, l0.AttestedBlock, l0.FinalizedBlock)
@@ -87,8 +106,9 @@ func TestLightClientStore_SetLastFinalityUpdate(t *testing.T) {
 
 	lcStore.SetLastFinalityUpdate(update0, true)
 	require.Equal(t, update0, lcStore.LastFinalityUpdate(), "lastFinalityUpdate should match the set value")
-	time.Sleep(timeForGoroutinesToFinish) // give some time for the broadcast goroutine to finish
-	require.Equal(t, true, p2p.BroadcastCalled.Load(), "Broadcast should have been called after setting a new last finality update when previous is nil")
+	require.Eventually(t, func() bool {
+		return p2p.BroadcastCalled.Load()
+	}, time.Second, 10*time.Millisecond, "Broadcast should have been called after setting a new last finality update when previous is nil")
 	p2p.BroadcastCalled.Store(false) // Reset for next test
 
 	// update 1 with same finality slot, increased attested slot, and no supermajority - should save but not broadcast
@@ -102,7 +122,7 @@ func TestLightClientStore_SetLastFinalityUpdate(t *testing.T) {
 
 	lcStore.SetLastFinalityUpdate(update1, true)
 	require.Equal(t, update1, lcStore.LastFinalityUpdate(), "lastFinalityUpdate should match the set value")
-	time.Sleep(timeForGoroutinesToFinish) // give some time for the broadcast goroutine to finish
+	time.Sleep(50 * time.Millisecond) // Wait briefly to verify broadcast is not called
 	require.Equal(t, false, p2p.BroadcastCalled.Load(), "Broadcast should not have been called after setting a new last finality update without supermajority")
 	p2p.BroadcastCalled.Store(false) // Reset for next test
 
@@ -117,8 +137,9 @@ func TestLightClientStore_SetLastFinalityUpdate(t *testing.T) {
 
 	lcStore.SetLastFinalityUpdate(update2, true)
 	require.Equal(t, update2, lcStore.LastFinalityUpdate(), "lastFinalityUpdate should match the set value")
-	time.Sleep(timeForGoroutinesToFinish) // give some time for the broadcast goroutine to finish
-	require.Equal(t, true, p2p.BroadcastCalled.Load(), "Broadcast should have been called after setting a new last finality update with supermajority")
+	require.Eventually(t, func() bool {
+		return p2p.BroadcastCalled.Load()
+	}, time.Second, 10*time.Millisecond, "Broadcast should have been called after setting a new last finality update with supermajority")
 	p2p.BroadcastCalled.Store(false) // Reset for next test
 
 	// update 3 with same finality slot, increased attested slot, and supermajority - should save but not broadcast
@@ -132,7 +153,7 @@ func TestLightClientStore_SetLastFinalityUpdate(t *testing.T) {
 
 	lcStore.SetLastFinalityUpdate(update3, true)
 	require.Equal(t, update3, lcStore.LastFinalityUpdate(), "lastFinalityUpdate should match the set value")
-	time.Sleep(timeForGoroutinesToFinish) // give some time for the broadcast goroutine to finish
+	time.Sleep(50 * time.Millisecond) // Wait briefly to verify broadcast is not called
 	require.Equal(t, false, p2p.BroadcastCalled.Load(), "Broadcast should not have been when previous was already broadcast")
 
 	// update 4 with increased finality slot, increased attested slot, and supermajority - should save and broadcast
@@ -146,8 +167,9 @@ func TestLightClientStore_SetLastFinalityUpdate(t *testing.T) {
 
 	lcStore.SetLastFinalityUpdate(update4, true)
 	require.Equal(t, update4, lcStore.LastFinalityUpdate(), "lastFinalityUpdate should match the set value")
-	time.Sleep(timeForGoroutinesToFinish) // give some time for the broadcast goroutine to finish
-	require.Equal(t, true, p2p.BroadcastCalled.Load(), "Broadcast should have been called after a new finality update with increased finality slot")
+	require.Eventually(t, func() bool {
+		return p2p.BroadcastCalled.Load()
+	}, time.Second, 10*time.Millisecond, "Broadcast should have been called after a new finality update with increased finality slot")
 	p2p.BroadcastCalled.Store(false) // Reset for next test
 
 	// update 5 with the same new finality slot, increased attested slot, and supermajority - should save but not broadcast
@@ -161,7 +183,7 @@ func TestLightClientStore_SetLastFinalityUpdate(t *testing.T) {
 
 	lcStore.SetLastFinalityUpdate(update5, true)
 	require.Equal(t, update5, lcStore.LastFinalityUpdate(), "lastFinalityUpdate should match the set value")
-	time.Sleep(timeForGoroutinesToFinish) // give some time for the broadcast goroutine to finish
+	time.Sleep(50 * time.Millisecond) // Wait briefly to verify broadcast is not called
 	require.Equal(t, false, p2p.BroadcastCalled.Load(), "Broadcast should not have been called when previous was already broadcast with supermajority")
 
 	// update 6 with the same new finality slot, increased attested slot, and no supermajority - should save but not broadcast
@@ -175,7 +197,7 @@ func TestLightClientStore_SetLastFinalityUpdate(t *testing.T) {
 
 	lcStore.SetLastFinalityUpdate(update6, true)
 	require.Equal(t, update6, lcStore.LastFinalityUpdate(), "lastFinalityUpdate should match the set value")
-	time.Sleep(timeForGoroutinesToFinish) // give some time for the broadcast goroutine to finish
+	time.Sleep(50 * time.Millisecond) // Wait briefly to verify broadcast is not called
 	require.Equal(t, false, p2p.BroadcastCalled.Load(), "Broadcast should not have been called when previous was already broadcast with supermajority")
 }
 
@@ -352,6 +374,100 @@ func TestLightClientStore_SaveLCData(t *testing.T) {
 		require.DeepEqual(t, update, s.cache.items[attstedBlkRoot].bestUpdate, "Expected to find the update in the non-finality cache")
 		require.DeepEqual(t, finalityUpdate, s.cache.items[attstedBlkRoot].bestFinalityUpdate, "Expected to find the finality update in the non-finality cache")
 	})
+}
+
+func TestLightClientStore_SaveLCData_SignatureSlotInNextPeriod(t *testing.T) {
+	db := testDB.SetupDB(t)
+	s := NewLightClientStore(&p2pTesting.FakeP2P{}, new(event.Feed), db)
+	require.NotNil(t, s)
+
+	l := util.NewTestLightClient(t, version.Altair)
+	slotsPerPeriod := uint64(params.BeaconConfig().EpochsPerSyncCommitteePeriod) * uint64(params.BeaconConfig().SlotsPerEpoch)
+	// The update of l2 would be better, but its signature slot is in the next period.
+	l2 := util.NewTestLightClient(t, version.Altair, util.WithIncreasedAttestedSlot(1), util.WithSupermajority(0), util.WithIncreasedSignatureSlot(slotsPerPeriod))
+
+	period := slots.SyncCommitteePeriod(slots.ToEpoch(l.AttestedBlock.Block().Slot()))
+	require.Equal(t, period, slots.SyncCommitteePeriod(slots.ToEpoch(l2.AttestedBlock.Block().Slot())))
+	require.Equal(t, period+1, slots.SyncCommitteePeriod(slots.ToEpoch(l2.Block.Block().Slot())))
+
+	update, err := NewLightClientUpdateFromBeaconState(l.Ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock)
+	require.NoError(t, err)
+	finalityUpdate, err := NewLightClientFinalityUpdateFromBeaconState(l.Ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock)
+	require.NoError(t, err)
+	item := &cacheItem{
+		period:             period,
+		bestUpdate:         update,
+		bestFinalityUpdate: finalityUpdate,
+	}
+	s.cache.items[l2.AttestedBlock.Block().ParentRoot()] = item
+
+	blkRoot, err := l2.Block.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, s.SaveLCData(l2.Ctx, l2.State, l2.Block, l2.AttestedState, l2.AttestedBlock, l2.FinalizedBlock, blkRoot), "Failed to save light client data")
+
+	attestedBlkRoot, err := l2.AttestedBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.Equal(t, l.Block.Block().Slot(), s.cache.items[attestedBlkRoot].bestUpdate.SignatureSlot(), "Expected to keep the update whose signature slot is in its attested period")
+}
+
+func TestLightClientStore_SaveLCData_FirstUpdateOfPeriodSignedInNextPeriod(t *testing.T) {
+	db := testDB.SetupDB(t)
+	s := NewLightClientStore(&p2pTesting.FakeP2P{}, new(event.Feed), db)
+	require.NotNil(t, s)
+
+	slotsPerPeriod := uint64(params.BeaconConfig().EpochsPerSyncCommitteePeriod) * uint64(params.BeaconConfig().SlotsPerEpoch)
+	// The first update of the period has its signature slot in the next period.
+	l := util.NewTestLightClient(t, version.Altair, util.WithIncreasedSignatureSlot(slotsPerPeriod))
+	period := slots.SyncCommitteePeriod(slots.ToEpoch(l.AttestedBlock.Block().Slot()))
+	require.Equal(t, period+1, slots.SyncCommitteePeriod(slots.ToEpoch(l.Block.Block().Slot())))
+
+	// The parent item belongs to another period, so the update is the first of its period.
+	s.cache.items[l.AttestedBlock.Block().ParentRoot()] = &cacheItem{period: period + 1}
+
+	blkRoot, err := l.Block.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, s.SaveLCData(l.Ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock, blkRoot), "Failed to save light client data")
+
+	attestedBlkRoot, err := l.AttestedBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.Equal(t, true, s.cache.items[attestedBlkRoot].bestUpdate == nil, "Expected no best update for the period")
+}
+
+func TestLightClientStore_SaveLCData_NoUpdateInPeriod(t *testing.T) {
+	ctx := context.Background()
+	db := testDB.SetupDB(t)
+	s := NewLightClientStore(&p2pTesting.FakeP2P{}, new(event.Feed), db)
+	require.NotNil(t, s)
+
+	slotsPerPeriod := uint64(params.BeaconConfig().EpochsPerSyncCommitteePeriod) * uint64(params.BeaconConfig().SlotsPerEpoch)
+	// The only update of the period has its signature slot in the next period, so the period has no best update.
+	l := util.NewTestLightClient(t, version.Altair, util.WithIncreasedSignatureSlot(slotsPerPeriod))
+	period := slots.SyncCommitteePeriod(slots.ToEpoch(l.AttestedBlock.Block().Slot()))
+
+	blkRoot, err := l.Block.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, s.SaveLCData(ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock, blkRoot), "Failed to save light client data")
+	attestedBlkRoot, err := l.AttestedBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.Equal(t, true, s.cache.items[attestedBlkRoot].bestUpdate == nil, "Expected no best update for the period")
+
+	headBlock := util.NewBeaconBlock()
+	headBlock.Block.Slot = l.Block.Block().Slot()
+	headBlock.Block.ParentRoot = attestedBlkRoot[:]
+	signedHeadBlock, err := blocks.NewSignedBeaconBlock(headBlock)
+	require.NoError(t, err)
+
+	updates, err := s.LightClientUpdates(ctx, period, period, signedHeadBlock)
+	require.NoError(t, err)
+	require.Equal(t, 0, len(updates), "Expected no update for the period")
+
+	require.NoError(t, db.SaveBlock(ctx, signedHeadBlock))
+	headRoot, err := signedHeadBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, s.MigrateToCold(ctx, headRoot))
+	update, err := db.LightClientUpdate(ctx, period)
+	require.NoError(t, err)
+	require.Equal(t, true, update == nil, "Expected no update to be saved for the period")
 }
 
 func TestLightClientStore_MigrateToCold(t *testing.T) {
@@ -632,6 +748,129 @@ func TestLightClientStore_MigrateToCold(t *testing.T) {
 		require.NotNil(t, u)
 		require.DeepEqual(t, lastUpdatePeriod1, u)
 	})
+
+	for _, tc := range []struct {
+		name            string
+		increments      []uint64
+		expectedPeriods int
+		failIndex       int
+		failTwice       bool
+		newRoot         bool
+	}{
+		{name: "failed save retains cache for retry", increments: []uint64{1, 2}, expectedPeriods: 1, failTwice: true},
+		{name: "later period failure retains cache and prevents gaps", increments: []uint64{1, 34, 67, 68}, expectedPeriods: 3, failIndex: 1, newRoot: true},
+		{name: "saves periods in ascending order", increments: []uint64{1, 34, 67, 100, 133, 134}, expectedPeriods: 5, failIndex: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			params.SetupTestConfigCleanup(t)
+			cfg := params.BeaconConfig().Copy()
+			cfg.EpochsPerSyncCommitteePeriod = 1
+			params.OverrideBeaconConfig(cfg)
+
+			ctx := context.Background()
+			beaconDB := testDB.SetupDB(t)
+			_, _ = saveInitialFinalizedCheckpointData(t, ctx, beaconDB)
+			saveError := errors.New("injected light client update save failure")
+			failingDB := &failingLightClientUpdateDB{HeadAccessDatabase: beaconDB, saveError: saveError}
+			s := NewLightClientStore(&p2pTesting.FakeP2P{}, new(event.Feed), failingDB)
+
+			var finalizedRoot, finalizedParentRoot, lastAttestedRoot [32]byte
+			var headBlock interfaces.ReadOnlySignedBeaconBlock
+			for _, increase := range tc.increments {
+				l := util.NewTestLightClient(t, version.Altair, util.WithIncreasedAttestedSlot(increase), util.WithAttestedParentRoot(lastAttestedRoot))
+				require.NoError(t, beaconDB.SaveBlock(ctx, l.Block))
+				require.NoError(t, s.SaveLCData(ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock, [32]byte{1}))
+				headBlock = l.Block
+				var err error
+				finalizedRoot, err = l.Block.Block().HashTreeRoot()
+				require.NoError(t, err)
+				finalizedParentRoot = l.Block.Block().ParentRoot()
+				lastAttestedRoot, err = l.AttestedBlock.Block().HashTreeRoot()
+				require.NoError(t, err)
+			}
+
+			require.NotNil(t, s.cache.items[finalizedParentRoot])
+			updates := make(map[uint64]interfaces.LightClientUpdate)
+			for item := s.cache.items[finalizedParentRoot]; item != nil; item = item.parent {
+				if _, ok := updates[item.period]; !ok {
+					updates[item.period] = item.bestUpdate
+				}
+			}
+			periods := slices.Sorted(maps.Keys(updates))
+			require.Equal(t, tc.expectedPeriods, len(periods))
+			failingDB.failPeriod = periods[tc.failIndex]
+			failingDB.fail = true
+
+			items := make(map[[32]byte]*cacheItem, len(s.cache.items))
+			parents := make(map[[32]byte]*cacheItem, len(s.cache.items))
+			for root, item := range s.cache.items {
+				items[root] = item
+				parents[root] = item.parent
+			}
+
+			err := s.MigrateToCold(ctx, finalizedRoot)
+			require.ErrorIs(t, err, saveError)
+			require.ErrorContains(t, "period", err)
+			require.Equal(t, len(items), len(s.cache.items))
+			for root, item := range items {
+				require.Equal(t, true, s.cache.items[root] == item)
+				require.Equal(t, true, item.parent == parents[root])
+			}
+			require.Equal(t, tc.failIndex, len(failingDB.saved))
+			for i, period := range failingDB.saved {
+				require.Equal(t, periods[i], period)
+			}
+			for _, period := range periods[:tc.failIndex] {
+				update, err := beaconDB.LightClientUpdate(ctx, period)
+				require.NoError(t, err)
+				require.DeepEqual(t, updates[period], update)
+			}
+			for _, period := range periods[tc.failIndex:] {
+				update, err := beaconDB.LightClientUpdate(ctx, period)
+				require.NoError(t, err)
+				require.IsNil(t, update)
+			}
+			cached, err := s.LightClientUpdates(ctx, failingDB.failPeriod, failingDB.failPeriod, headBlock)
+			require.NoError(t, err)
+			require.Equal(t, 1, len(cached))
+			require.DeepEqual(t, updates[failingDB.failPeriod], cached[0])
+
+			if tc.failTwice {
+				require.ErrorIs(t, s.MigrateToCold(ctx, finalizedRoot), saveError)
+				require.Equal(t, len(items), len(s.cache.items))
+				for root, item := range items {
+					require.Equal(t, true, s.cache.items[root] == item)
+					require.Equal(t, true, item.parent == parents[root])
+				}
+			}
+
+			if tc.newRoot {
+				l := util.NewTestLightClient(t, version.Altair, util.WithIncreasedAttestedSlot(69), util.WithAttestedParentRoot(lastAttestedRoot))
+				require.NoError(t, beaconDB.SaveBlock(ctx, l.Block))
+				require.NoError(t, s.SaveLCData(ctx, l.State, l.Block, l.AttestedState, l.AttestedBlock, l.FinalizedBlock, [32]byte{1}))
+				newAttestedRoot, err := l.AttestedBlock.Block().HashTreeRoot()
+				require.NoError(t, err)
+				require.Equal(t, true, s.cache.items[newAttestedRoot].parent == items[lastAttestedRoot])
+				finalizedRoot, err = l.Block.Block().HashTreeRoot()
+				require.NoError(t, err)
+				clear(updates)
+				for item := s.cache.items[l.Block.Block().ParentRoot()]; item != nil; item = item.parent {
+					if _, ok := updates[item.period]; !ok {
+						updates[item.period] = item.bestUpdate
+					}
+				}
+			}
+
+			failingDB.fail = false
+			require.NoError(t, s.MigrateToCold(ctx, finalizedRoot))
+			require.Equal(t, 0, len(s.cache.items))
+			for period, want := range updates {
+				got, err := beaconDB.LightClientUpdate(ctx, period)
+				require.NoError(t, err)
+				require.DeepEqual(t, want, got)
+			}
+		})
+	}
 }
 
 func saveInitialFinalizedCheckpointData(t *testing.T, ctx context.Context, beaconDB db.Database) ([32]byte, interfaces.SignedBeaconBlock) {

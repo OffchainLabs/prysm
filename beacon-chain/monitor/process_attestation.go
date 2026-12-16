@@ -33,7 +33,7 @@ func (s *Service) canUpdateAttestedValidator(idx primitives.ValidatorIndex, slot
 }
 
 // attestingIndices returns the indices of validators that participated in the given aggregated attestation.
-func attestingIndices(ctx context.Context, state state.BeaconState, att ethpb.Att) ([]uint64, error) {
+func attestingIndices(ctx context.Context, state state.ReadOnlyBeaconState, att ethpb.Att) ([]uint64, error) {
 	committeeBits := att.CommitteeBitsVal().BitIndices()
 	committees := make([][]primitives.ValidatorIndex, len(committeeBits))
 	var err error
@@ -52,14 +52,14 @@ func logMessageTimelyFlagsForIndex(idx primitives.ValidatorIndex, data *ethpb.At
 	return logrus.Fields{
 		"validatorIndex": idx,
 		"slot":           data.Slot,
-		"source":         fmt.Sprintf("%#x", bytesutil.Trunc(data.Source.Root)),
-		"target":         fmt.Sprintf("%#x", bytesutil.Trunc(data.Target.Root)),
-		"head":           fmt.Sprintf("%#x", bytesutil.Trunc(data.BeaconBlockRoot)),
+		"source":         bytesutil.ShortRoot(data.Source.Root),
+		"target":         bytesutil.ShortRoot(data.Target.Root),
+		"head":           bytesutil.ShortRoot(data.BeaconBlockRoot),
 	}
 }
 
 // processAttestations logs the event for the tracked validators' attestations inclusion in block
-func (s *Service) processAttestations(ctx context.Context, state state.BeaconState, blk interfaces.ReadOnlyBeaconBlock) {
+func (s *Service) processAttestations(ctx context.Context, state state.ReadOnlyBeaconState, blk interfaces.ReadOnlyBeaconBlock) {
 	if blk == nil || blk.Body() == nil {
 		return
 	}
@@ -69,7 +69,7 @@ func (s *Service) processAttestations(ctx context.Context, state state.BeaconSta
 }
 
 // processIncludedAttestation logs in the event for the tracked validators' and their latest attestation gets processed.
-func (s *Service) processIncludedAttestation(ctx context.Context, state state.BeaconState, att ethpb.Att) {
+func (s *Service) processIncludedAttestation(ctx context.Context, state state.ReadOnlyBeaconState, att ethpb.Att) {
 	attestingIndices, err := attestingIndices(ctx, state, att)
 	if err != nil {
 		log.WithError(err).Error("Could not get attesting indices")
@@ -99,7 +99,7 @@ func (s *Service) processIncludedAttestation(ctx context.Context, state state.Be
 			inclusionSlotGauge.WithLabelValues(fmt.Sprintf("%d", idx)).Set(float64(latestPerf.inclusionSlot))
 			aggregatedPerf.totalDistance += uint64(latestPerf.inclusionSlot - latestPerf.attestedSlot)
 
-			if state.Version() == version.Altair {
+			if state.Version() >= version.Altair {
 				targetIdx := params.BeaconConfig().TimelyTargetFlagIndex
 				sourceIdx := params.BeaconConfig().TimelySourceFlagIndex
 				headIdx := params.BeaconConfig().TimelyHeadFlagIndex
@@ -190,7 +190,7 @@ func (s *Service) processUnaggregatedAttestation(ctx context.Context, att ethpb.
 	root := bytesutil.ToBytes32(att.GetData().BeaconBlockRoot)
 	st := s.config.StateGen.StateByRootIfCachedNoCopy(root)
 	if st == nil {
-		log.WithField("beaconBlockRoot", fmt.Sprintf("%#x", bytesutil.Trunc(root[:]))).Debug(
+		log.WithField("beaconBlockRoot", bytesutil.ShortRoot(root[:])).Debug(
 			"Skipping unaggregated attestation due to state not found in cache")
 		return
 	}
@@ -215,12 +215,9 @@ func (s *Service) processAggregatedAttestation(ctx context.Context, att ethpb.Ag
 		log.WithFields(logrus.Fields{
 			"aggregatorIndex": att.GetAggregatorIndex(),
 			"slot":            att.AggregateVal().GetData().Slot,
-			"beaconBlockRoot": fmt.Sprintf("%#x", bytesutil.Trunc(
-				att.AggregateVal().GetData().BeaconBlockRoot)),
-			"sourceRoot": fmt.Sprintf("%#x", bytesutil.Trunc(
-				att.AggregateVal().GetData().Source.Root)),
-			"targetRoot": fmt.Sprintf("%#x", bytesutil.Trunc(
-				att.AggregateVal().GetData().Target.Root)),
+			"beaconBlockRoot": bytesutil.ShortRoot(att.AggregateVal().GetData().BeaconBlockRoot),
+			"sourceRoot":      bytesutil.ShortRoot(att.AggregateVal().GetData().Source.Root),
+			"targetRoot":      bytesutil.ShortRoot(att.AggregateVal().GetData().Target.Root),
 		}).Info("Processed attestation aggregation")
 		aggregatedPerf := s.aggregatedPerformance[att.GetAggregatorIndex()]
 		aggregatedPerf.totalAggregations++
@@ -232,7 +229,7 @@ func (s *Service) processAggregatedAttestation(ctx context.Context, att ethpb.Ag
 	copy(root[:], att.AggregateVal().GetData().BeaconBlockRoot)
 	st := s.config.StateGen.StateByRootIfCachedNoCopy(root)
 	if st == nil {
-		log.WithField("beaconBlockRoot", fmt.Sprintf("%#x", bytesutil.Trunc(root[:]))).Debug(
+		log.WithField("beaconBlockRoot", bytesutil.ShortRoot(root[:])).Debug(
 			"Skipping aggregated attestation due to state not found in cache")
 		return
 	}
@@ -244,7 +241,7 @@ func (s *Service) processAggregatedAttestation(ctx context.Context, att ethpb.Ag
 	for _, idx := range attestingIndices {
 		if s.canUpdateAttestedValidator(primitives.ValidatorIndex(idx), att.AggregateVal().GetData().Slot) {
 			logFields := logMessageTimelyFlagsForIndex(primitives.ValidatorIndex(idx), att.AggregateVal().GetData())
-			log.WithFields(logFields).Info("Processed aggregated attestation")
+			log.WithFields(logFields).Debug("Processed aggregated attestation")
 		}
 	}
 }

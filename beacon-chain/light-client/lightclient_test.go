@@ -13,9 +13,9 @@ import (
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	consensustypes "github.com/OffchainLabs/prysm/v7/consensus-types"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
-	"github.com/OffchainLabs/prysm/v7/encoding/ssz"
 	v11 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	pb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/proto/prysm/wrappers"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/pkg/errors"
@@ -30,13 +30,10 @@ func TestLightClient_NewLightClientOptimisticUpdateFromBeaconState(t *testing.T)
 	cfg.DenebForkEpoch = 4
 	cfg.ElectraForkEpoch = 5
 	cfg.FuluForkEpoch = 6
+	cfg.GloasForkEpoch = 7
 	params.OverrideBeaconConfig(cfg)
 
 	for _, testVersion := range version.All()[1:] {
-		if testVersion == version.Gloas {
-			// TODO(16027): Unskip light client tests for Gloas
-			continue
-		}
 		t.Run(version.String(testVersion), func(t *testing.T) {
 			l := util.NewTestLightClient(t, testVersion)
 
@@ -135,7 +132,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				transactions, err := payloadInterface.Transactions()
 				require.NoError(t, err)
-				transactionsRootArray, err := ssz.TransactionsRoot(transactions)
+				transactionsRootArray, err := wrappers.TransactionsRoot(transactions)
 				require.NoError(t, err)
 				transactionsRoot = transactionsRootArray[:]
 			} else {
@@ -145,7 +142,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				withdrawals, err := payloadInterface.Withdrawals()
 				require.NoError(t, err)
-				withdrawalsRootArray, err := ssz.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
+				withdrawalsRootArray, err := wrappers.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
 				require.NoError(t, err)
 				withdrawalsRoot = withdrawalsRootArray[:]
 			} else {
@@ -243,7 +240,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				transactions, err := payloadInterface.Transactions()
 				require.NoError(t, err)
-				transactionsRootArray, err := ssz.TransactionsRoot(transactions)
+				transactionsRootArray, err := wrappers.TransactionsRoot(transactions)
 				require.NoError(t, err)
 				transactionsRoot = transactionsRootArray[:]
 			} else {
@@ -253,7 +250,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				withdrawals, err := payloadInterface.Withdrawals()
 				require.NoError(t, err)
-				withdrawalsRootArray, err := ssz.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
+				withdrawalsRootArray, err := wrappers.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
 				require.NoError(t, err)
 				withdrawalsRoot = withdrawalsRootArray[:]
 			} else {
@@ -318,7 +315,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				transactions, err := payloadInterface.Transactions()
 				require.NoError(t, err)
-				transactionsRootArray, err := ssz.TransactionsRoot(transactions)
+				transactionsRootArray, err := wrappers.TransactionsRoot(transactions)
 				require.NoError(t, err)
 				transactionsRoot = transactionsRootArray[:]
 			} else {
@@ -328,7 +325,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				withdrawals, err := payloadInterface.Withdrawals()
 				require.NoError(t, err)
-				withdrawalsRootArray, err := ssz.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
+				withdrawalsRootArray, err := wrappers.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
 				require.NoError(t, err)
 				withdrawalsRoot = withdrawalsRootArray[:]
 			} else {
@@ -395,7 +392,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				transactions, err := payloadInterface.Transactions()
 				require.NoError(t, err)
-				transactionsRootArray, err := ssz.TransactionsRoot(transactions)
+				transactionsRootArray, err := wrappers.TransactionsRoot(transactions)
 				require.NoError(t, err)
 				transactionsRoot = transactionsRootArray[:]
 			} else {
@@ -405,7 +402,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				withdrawals, err := payloadInterface.Withdrawals()
 				require.NoError(t, err)
-				withdrawalsRootArray, err := ssz.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
+				withdrawalsRootArray, err := wrappers.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
 				require.NoError(t, err)
 				withdrawalsRoot = withdrawalsRootArray[:]
 			} else {
@@ -469,7 +466,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				transactions, err := payloadInterface.Transactions()
 				require.NoError(t, err)
-				transactionsRootArray, err := ssz.TransactionsRoot(transactions)
+				transactionsRootArray, err := wrappers.TransactionsRoot(transactions)
 				require.NoError(t, err)
 				transactionsRoot = transactionsRootArray[:]
 			} else {
@@ -479,7 +476,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				withdrawals, err := payloadInterface.Withdrawals()
 				require.NoError(t, err)
-				withdrawalsRootArray, err := ssz.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
+				withdrawalsRootArray, err := wrappers.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
 				require.NoError(t, err)
 				withdrawalsRoot = withdrawalsRootArray[:]
 			} else {
@@ -546,7 +543,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				transactions, err := payloadInterface.Transactions()
 				require.NoError(t, err)
-				transactionsRootArray, err := ssz.TransactionsRoot(transactions)
+				transactionsRootArray, err := wrappers.TransactionsRoot(transactions)
 				require.NoError(t, err)
 				transactionsRoot = transactionsRootArray[:]
 			} else {
@@ -556,7 +553,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				withdrawals, err := payloadInterface.Withdrawals()
 				require.NoError(t, err)
-				withdrawalsRootArray, err := ssz.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
+				withdrawalsRootArray, err := wrappers.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
 				require.NoError(t, err)
 				withdrawalsRoot = withdrawalsRootArray[:]
 			} else {
@@ -620,7 +617,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				transactions, err := payloadInterface.Transactions()
 				require.NoError(t, err)
-				transactionsRootArray, err := ssz.TransactionsRoot(transactions)
+				transactionsRootArray, err := wrappers.TransactionsRoot(transactions)
 				require.NoError(t, err)
 				transactionsRoot = transactionsRootArray[:]
 			} else {
@@ -630,7 +627,7 @@ func TestLightClient_NewLightClientFinalityUpdateFromBeaconState(t *testing.T) {
 			if errors.Is(err, consensustypes.ErrUnsupportedField) {
 				withdrawals, err := payloadInterface.Withdrawals()
 				require.NoError(t, err)
-				withdrawalsRootArray, err := ssz.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
+				withdrawalsRootArray, err := wrappers.WithdrawalSliceRoot(withdrawals, fieldparams.MaxWithdrawalsPerPayload)
 				require.NoError(t, err)
 				withdrawalsRoot = withdrawalsRootArray[:]
 			} else {

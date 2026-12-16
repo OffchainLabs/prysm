@@ -13,7 +13,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/crypto/rand"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -59,7 +58,7 @@ func (s *Service) validateBlob(ctx context.Context, pid peer.ID, msg *pubsub.Mes
 	}
 
 	// [REJECT] The sidecar is for the correct subnet -- i.e. compute_subnet_for_blob_sidecar(sidecar.index) == subnet_id.
-	want := fmt.Sprintf("blob_sidecar_%d", computeSubnetForBlobSidecar(blob.Index, blob.Slot()))
+	want := fmt.Sprintf("/blob_sidecar_%d/", computeSubnetForBlobSidecar(blob.Index, blob.Slot()))
 	if !strings.Contains(*msg.Topic, want) {
 		log.WithFields(blobFields(blob)).Debug("Sidecar index does not match topic")
 		return pubsub.ValidationReject, fmt.Errorf("wrong topic name: %s", *msg.Topic)
@@ -84,11 +83,7 @@ func (s *Service) validateBlob(ctx context.Context, pid peer.ID, msg *pubsub.Mes
 	}
 
 	if err := vf.SidecarParentSeen(s.hasBadBlock); err != nil {
-		go func() {
-			if err := s.sendBatchRootRequest(context.Background(), [][32]byte{blob.ParentRoot()}, rand.NewGenerator()); err != nil {
-				log.WithError(err).WithFields(blobFields(blob)).Debug("Failed to send batch root request")
-			}
-		}()
+		go s.requestBlocksAccountable(s.ctx, pid, [][32]byte{blob.ParentRoot()}, map[[32]byte]primitives.Slot{blob.ParentRoot(): blob.Slot()})
 		missingParentBlobSidecarCount.Inc()
 		return pubsub.ValidationIgnore, err
 	}
@@ -164,7 +159,7 @@ func blobFields(b blocks.ROBlob) logrus.Fields {
 	return logrus.Fields{
 		"slot":          b.Slot(),
 		"proposerIndex": b.ProposerIndex(),
-		"blockRoot":     fmt.Sprintf("%#x", b.BlockRoot()),
+		"blockRoot":     bytesutil.ShortRoot(b.BlockRoot()),
 		"kzgCommitment": fmt.Sprintf("%#x", b.KzgCommitment),
 		"index":         b.Index,
 	}

@@ -7,6 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OffchainLabs/methodical-ssz/ssz"
+	libp2pcore "github.com/libp2p/go-libp2p/core"
+	"github.com/libp2p/go-libp2p/core/network"
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
+
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	p2ptypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/config/features"
@@ -14,11 +20,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
-	libp2pcore "github.com/libp2p/go-libp2p/core"
-	"github.com/libp2p/go-libp2p/core/network"
-	"github.com/pkg/errors"
-	ssz "github.com/prysmaticlabs/fastssz"
-	"github.com/sirupsen/logrus"
 )
 
 var (
@@ -38,6 +39,38 @@ type rpcHandler func(context.Context, any, libp2pcore.Stream) error
 
 // rpcHandlerByTopicFromFork returns the RPC handlers for a given fork index.
 func (s *Service) rpcHandlerByTopicFromFork(forkIndex int) (map[string]rpcHandler, error) {
+	handlers, err := s.baseRPCHandlersByTopicFromFork(forkIndex)
+	if err != nil {
+		return nil, err
+	}
+	if forkIndex >= version.Altair && features.Get().EnableLightClient {
+		handlers[p2p.RPCLightClientBootstrapTopicV1] = s.lightClientBootstrapRPCHandler
+		handlers[p2p.RPCLightClientUpdatesByRangeTopicV1] = s.lightClientUpdatesByRangeRPCHandler
+		handlers[p2p.RPCLightClientFinalityUpdateTopicV1] = s.lightClientFinalityUpdateRPCHandler
+		handlers[p2p.RPCLightClientOptimisticUpdateTopicV1] = s.lightClientOptimisticUpdateRPCHandler
+	}
+	return handlers, nil
+}
+
+func (s *Service) baseRPCHandlersByTopicFromFork(forkIndex int) (map[string]rpcHandler, error) {
+	// Gloas: https://github.com/ethereum/consensus-specs/blob/master/specs/gloas/p2p-interface.md#messages
+	if forkIndex >= version.Gloas {
+		return map[string]rpcHandler{
+			p2p.RPCStatusTopicV2:                           s.statusRPCHandler,
+			p2p.RPCGoodByeTopicV1:                          s.goodbyeRPCHandler,
+			p2p.RPCBlocksByRangeTopicV2:                    s.beaconBlocksByRangeRPCHandler,
+			p2p.RPCBlocksByRootTopicV2:                     s.beaconBlocksRootRPCHandler,
+			p2p.RPCPingTopicV1:                             s.pingHandler,
+			p2p.RPCMetaDataTopicV3:                         s.metaDataHandler,
+			p2p.RPCBlobSidecarsByRootTopicV1:               s.blobSidecarByRootRPCHandler,
+			p2p.RPCBlobSidecarsByRangeTopicV1:              s.blobSidecarsByRangeRPCHandler,
+			p2p.RPCDataColumnSidecarsByRootTopicV1:         s.dataColumnSidecarByRootRPCHandler,
+			p2p.RPCDataColumnSidecarsByRangeTopicV1:        s.dataColumnSidecarsByRangeRPCHandler,
+			p2p.RPCExecutionPayloadEnvelopesByRootTopicV1:  s.executionPayloadEnvelopesByRootRPCHandler,  // Added in Gloas
+			p2p.RPCExecutionPayloadEnvelopesByRangeTopicV1: s.executionPayloadEnvelopesByRangeRPCHandler, // Added in Gloas
+		}, nil
+	}
+
 	// Fulu: https://github.com/ethereum/consensus-specs/blob/master/specs/fulu/p2p-interface.md#messages
 	if forkIndex >= version.Fulu {
 		return map[string]rpcHandler{
@@ -86,23 +119,14 @@ func (s *Service) rpcHandlerByTopicFromFork(forkIndex int) (map[string]rpcHandle
 	// Bellatrix: https://github.com/ethereum/consensus-specs/blob/master/specs/bellatrix/p2p-interface.md#messages
 	// Altair: https://github.com/ethereum/consensus-specs/blob/master/specs/altair/p2p-interface.md#messages
 	if forkIndex >= version.Altair {
-		handler := map[string]rpcHandler{
+		return map[string]rpcHandler{
 			p2p.RPCStatusTopicV1:        s.statusRPCHandler,
 			p2p.RPCGoodByeTopicV1:       s.goodbyeRPCHandler,
 			p2p.RPCBlocksByRangeTopicV2: s.beaconBlocksByRangeRPCHandler, // Updated in Altair and modified in Bellatrix and Capella
 			p2p.RPCBlocksByRootTopicV2:  s.beaconBlocksRootRPCHandler,    // Updated in Altair and modified in Bellatrix and Capella
 			p2p.RPCPingTopicV1:          s.pingHandler,
 			p2p.RPCMetaDataTopicV2:      s.metaDataHandler, // Updated in Altair
-		}
-
-		if features.Get().EnableLightClient {
-			handler[p2p.RPCLightClientBootstrapTopicV1] = s.lightClientBootstrapRPCHandler
-			handler[p2p.RPCLightClientUpdatesByRangeTopicV1] = s.lightClientUpdatesByRangeRPCHandler
-			handler[p2p.RPCLightClientFinalityUpdateTopicV1] = s.lightClientFinalityUpdateRPCHandler
-			handler[p2p.RPCLightClientOptimisticUpdateTopicV1] = s.lightClientOptimisticUpdateRPCHandler
-		}
-
-		return handler, nil
+		}, nil
 	}
 
 	// PhaseO: https://github.com/ethereum/consensus-specs/blob/master/specs/phase0/p2p-interface.md#messages
@@ -262,7 +286,7 @@ func (s *Service) registerRPC(baseTopic string, handle rpcHandler) {
 		// Given we have an input argument that can be pointer or the actual object, this gives us
 		// a way to check for its reflect.Kind and based on the result, we can decode
 		// accordingly.
-		if t.Kind() == reflect.Ptr {
+		if t.Kind() == reflect.Pointer {
 			msg, ok := reflect.New(t.Elem()).Interface().(ssz.Unmarshaler)
 			if !ok {
 				log.Errorf("message of %T does not support marshaller interface", msg)

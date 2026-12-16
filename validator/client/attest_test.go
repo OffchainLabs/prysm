@@ -23,6 +23,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	logTest "github.com/sirupsen/logrus/hooks/test"
 	"go.uber.org/mock/gomock"
 	"gopkg.in/d4l3k/messagediff.v1"
@@ -33,7 +34,7 @@ func TestRequestAttestation_ValidatorDutiesRequestFailure(t *testing.T) {
 		t.Run(fmt.Sprintf("SlashingProtectionMinimal:%v", isSlashingProtectionMinimal), func(t *testing.T) {
 			hook := logTest.NewGlobal()
 			validator, _, validatorKey, finish := setup(t, isSlashingProtectionMinimal)
-			validator.duties = &ethpb.ValidatorDutiesContainer{CurrentEpochDuties: []*ethpb.ValidatorDuty{}}
+			validator.duties = testDutyStore()
 			defer finish()
 
 			var pubKey [fieldparams.BLSPubkeyLength]byte
@@ -53,12 +54,11 @@ func TestAttestToBlockHead_SubmitAttestation_EmptyCommittee(t *testing.T) {
 			defer finish()
 			var pubKey [fieldparams.BLSPubkeyLength]byte
 			copy(pubKey[:], validatorKey.PublicKey().Marshal())
-			validator.duties = &ethpb.ValidatorDutiesContainer{CurrentEpochDuties: []*ethpb.ValidatorDuty{
-				{
-					PublicKey:      validatorKey.PublicKey().Marshal(),
-					CommitteeIndex: 0,
-					ValidatorIndex: 0,
-				}}}
+			validator.duties = testDutyStore(&ethpb.ValidatorDuty{
+				PublicKey:      validatorKey.PublicKey().Marshal(),
+				CommitteeIndex: 0,
+				ValidatorIndex: 0,
+			})
 			validator.SubmitAttestation(t.Context(), 0, pubKey)
 			require.LogsContain(t, hook, "Empty committee")
 		})
@@ -72,17 +72,17 @@ func TestAttestToBlockHead_SubmitAttestation_RequestFailure(t *testing.T) {
 
 			validator, m, validatorKey, finish := setup(t, isSlashingProtectionMinimal)
 			defer finish()
-			validator.duties = &ethpb.ValidatorDutiesContainer{CurrentEpochDuties: []*ethpb.ValidatorDuty{
-				{
-					PublicKey:       validatorKey.PublicKey().Marshal(),
-					CommitteeIndex:  5,
-					CommitteeLength: 111,
-					ValidatorIndex:  0,
-				}}}
+			validator.duties = testDutyStore(&ethpb.ValidatorDuty{
+				PublicKey:       validatorKey.PublicKey().Marshal(),
+				CommitteeIndex:  5,
+				CommitteeLength: 111,
+				ValidatorIndex:  0,
+			})
 			m.validatorClient.EXPECT().AttestationData(
 				gomock.Any(), // ctx
 				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
 			).Return(&ethpb.AttestationData{
+				Slot:            30,
 				BeaconBlockRoot: make([]byte, fieldparams.RootLength),
 				Target:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength)},
 				Source:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength)},
@@ -100,6 +100,37 @@ func TestAttestToBlockHead_SubmitAttestation_RequestFailure(t *testing.T) {
 			copy(pubKey[:], validatorKey.PublicKey().Marshal())
 			validator.SubmitAttestation(t.Context(), 30, pubKey)
 			require.LogsContain(t, hook, "Could not submit attestation to beacon node")
+		})
+	}
+}
+
+func TestAttestationDueComponent(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+
+	const gloasForkEpoch = primitives.Epoch(10)
+	cfg.GloasForkEpoch = gloasForkEpoch
+	cfg.AttestationDueBPS = 3333
+	cfg.AttestationDueBPSGloas = 5000
+	params.OverrideBeaconConfig(cfg)
+
+	slotsPerEpoch := cfg.SlotsPerEpoch
+	gloasFirstSlot := slotsPerEpoch.Mul(uint64(gloasForkEpoch))
+
+	tests := []struct {
+		name string
+		slot primitives.Slot
+		want primitives.BP
+	}{
+		{name: "genesis is pre-Gloas", slot: 0, want: cfg.AttestationDueBPS},
+		{name: "last pre-Gloas slot", slot: gloasFirstSlot - 1, want: cfg.AttestationDueBPS},
+		{name: "first Gloas slot", slot: gloasFirstSlot, want: cfg.AttestationDueBPSGloas},
+		{name: "well past the Gloas fork", slot: gloasFirstSlot + slotsPerEpoch.Mul(5), want: cfg.AttestationDueBPSGloas},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, attestationDueComponent(tt.slot))
 		})
 	}
 }
@@ -145,14 +176,12 @@ func TestSubmitAttestation_ElectraCommitteeIndex(t *testing.T) {
 				committee := []primitives.ValidatorIndex{0, 3, 4, 2, validatorIndex, 6, 8, 9, 10}
 				var pubKey [fieldparams.BLSPubkeyLength]byte
 				copy(pubKey[:], validatorKey.PublicKey().Marshal())
-				validator.duties = &ethpb.ValidatorDutiesContainer{CurrentEpochDuties: []*ethpb.ValidatorDuty{
-					{
-						PublicKey:       validatorKey.PublicKey().Marshal(),
-						CommitteeIndex:  tt.assignedCommitteeIndex,
-						CommitteeLength: uint64(len(committee)),
-						ValidatorIndex:  validatorIndex,
-					},
-				}}
+				validator.duties = testDutyStore(&ethpb.ValidatorDuty{
+					PublicKey:       validatorKey.PublicKey().Marshal(),
+					CommitteeIndex:  tt.assignedCommitteeIndex,
+					CommitteeLength: uint64(len(committee)),
+					ValidatorIndex:  validatorIndex,
+				})
 
 				var capturedRequest *ethpb.AttestationDataRequest
 				// Capture the actual request to verify committee index
@@ -162,8 +191,9 @@ func TestSubmitAttestation_ElectraCommitteeIndex(t *testing.T) {
 				).Do(func(_ context.Context, req *ethpb.AttestationDataRequest) {
 					capturedRequest = req
 				}).Return(&ethpb.AttestationData{
+					Slot:            tt.attestationSlot,
 					BeaconBlockRoot: make([]byte, fieldparams.RootLength),
-					Target:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength)},
+					Target:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength), Epoch: slots.ToEpoch(tt.attestationSlot)},
 					Source:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength)},
 				}, nil)
 
@@ -207,15 +237,13 @@ func TestAttestToBlockHead_AttestsCorrectly(t *testing.T) {
 			committee := []primitives.ValidatorIndex{0, 3, 4, 2, validatorIndex, 6, 8, 9, 10}
 			var pubKey [fieldparams.BLSPubkeyLength]byte
 			copy(pubKey[:], validatorKey.PublicKey().Marshal())
-			validator.duties = &ethpb.ValidatorDutiesContainer{CurrentEpochDuties: []*ethpb.ValidatorDuty{
-				{
-					PublicKey:               validatorKey.PublicKey().Marshal(),
-					CommitteeIndex:          5,
-					CommitteeLength:         uint64(len(committee)),
-					ValidatorCommitteeIndex: 4,
-					ValidatorIndex:          validatorIndex,
-				},
-			}}
+			validator.duties = testDutyStore(&ethpb.ValidatorDuty{
+				PublicKey:               validatorKey.PublicKey().Marshal(),
+				CommitteeIndex:          5,
+				CommitteeLength:         uint64(len(committee)),
+				ValidatorCommitteeIndex: 4,
+				ValidatorIndex:          validatorIndex,
+			})
 
 			beaconBlockRoot := bytesutil.ToBytes32([]byte("A"))
 			targetRoot := bytesutil.ToBytes32([]byte("B"))
@@ -224,9 +252,10 @@ func TestAttestToBlockHead_AttestsCorrectly(t *testing.T) {
 				gomock.Any(), // ctx
 				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
 			).Return(&ethpb.AttestationData{
+				Slot:            30,
 				BeaconBlockRoot: beaconBlockRoot[:],
 				Target:          &ethpb.Checkpoint{Root: targetRoot[:]},
-				Source:          &ethpb.Checkpoint{Root: sourceRoot[:], Epoch: 3},
+				Source:          &ethpb.Checkpoint{Root: sourceRoot[:]},
 			}, nil)
 
 			m.validatorClient.EXPECT().DomainData(
@@ -248,9 +277,10 @@ func TestAttestToBlockHead_AttestsCorrectly(t *testing.T) {
 			aggregationBitfield.SetBitAt(4, true)
 			expectedAttestation := &ethpb.Attestation{
 				Data: &ethpb.AttestationData{
+					Slot:            30,
 					BeaconBlockRoot: beaconBlockRoot[:],
 					Target:          &ethpb.Checkpoint{Root: targetRoot[:]},
-					Source:          &ethpb.Checkpoint{Root: sourceRoot[:], Epoch: 3},
+					Source:          &ethpb.Checkpoint{Root: sourceRoot[:]},
 				},
 				AggregationBits: aggregationBitfield,
 				Signature:       make([]byte, 96),
@@ -288,14 +318,12 @@ func TestAttestToBlockHead_AttestsCorrectly(t *testing.T) {
 			committee := []primitives.ValidatorIndex{0, 3, 4, 2, validatorIndex, 6, 8, 9, 10}
 			var pubKey [fieldparams.BLSPubkeyLength]byte
 			copy(pubKey[:], validatorKey.PublicKey().Marshal())
-			validator.duties = &ethpb.ValidatorDutiesContainer{CurrentEpochDuties: []*ethpb.ValidatorDuty{
-				{
-					PublicKey:       validatorKey.PublicKey().Marshal(),
-					CommitteeIndex:  5,
-					CommitteeLength: uint64(len(committee)),
-					ValidatorIndex:  validatorIndex,
-				},
-			}}
+			validator.duties = testDutyStore(&ethpb.ValidatorDuty{
+				PublicKey:       validatorKey.PublicKey().Marshal(),
+				CommitteeIndex:  5,
+				CommitteeLength: uint64(len(committee)),
+				ValidatorIndex:  validatorIndex,
+			})
 
 			beaconBlockRoot := bytesutil.ToBytes32([]byte("A"))
 			targetRoot := bytesutil.ToBytes32([]byte("B"))
@@ -304,9 +332,10 @@ func TestAttestToBlockHead_AttestsCorrectly(t *testing.T) {
 				gomock.Any(), // ctx
 				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
 			).Return(&ethpb.AttestationData{
+				Slot:            params.BeaconConfig().SlotsPerEpoch.Mul(electraForkEpoch),
 				BeaconBlockRoot: beaconBlockRoot[:],
-				Target:          &ethpb.Checkpoint{Root: targetRoot[:]},
-				Source:          &ethpb.Checkpoint{Root: sourceRoot[:], Epoch: 3},
+				Target:          &ethpb.Checkpoint{Root: targetRoot[:], Epoch: primitives.Epoch(electraForkEpoch)},
+				Source:          &ethpb.Checkpoint{Root: sourceRoot[:]},
 			}, nil)
 
 			m.validatorClient.EXPECT().DomainData(
@@ -330,9 +359,10 @@ func TestAttestToBlockHead_AttestsCorrectly(t *testing.T) {
 			committeeBits.SetBitAt(5, true)
 			expectedAttestation := &ethpb.SingleAttestation{
 				Data: &ethpb.AttestationData{
+					Slot:            params.BeaconConfig().SlotsPerEpoch.Mul(electraForkEpoch),
 					BeaconBlockRoot: beaconBlockRoot[:],
-					Target:          &ethpb.Checkpoint{Root: targetRoot[:]},
-					Source:          &ethpb.Checkpoint{Root: sourceRoot[:], Epoch: 3},
+					Target:          &ethpb.Checkpoint{Root: targetRoot[:], Epoch: primitives.Epoch(electraForkEpoch)},
+					Source:          &ethpb.Checkpoint{Root: sourceRoot[:]},
 				},
 				AttesterIndex: validatorIndex,
 				CommitteeId:   5,
@@ -368,14 +398,12 @@ func TestAttestToBlockHead_BlocksDoubleAtt(t *testing.T) {
 			committee := []primitives.ValidatorIndex{0, 3, 4, 2, validatorIndex, 6, 8, 9, 10}
 			var pubKey [fieldparams.BLSPubkeyLength]byte
 			copy(pubKey[:], validatorKey.PublicKey().Marshal())
-			validator.duties = &ethpb.ValidatorDutiesContainer{CurrentEpochDuties: []*ethpb.ValidatorDuty{
-				{
-					PublicKey:       validatorKey.PublicKey().Marshal(),
-					CommitteeIndex:  5,
-					CommitteeLength: uint64(len(committee)),
-					ValidatorIndex:  validatorIndex,
-				},
-			}}
+			validator.duties = testDutyStore(&ethpb.ValidatorDuty{
+				PublicKey:       validatorKey.PublicKey().Marshal(),
+				CommitteeIndex:  5,
+				CommitteeLength: uint64(len(committee)),
+				ValidatorIndex:  validatorIndex,
+			})
 			beaconBlockRoot := bytesutil.ToBytes32([]byte("A"))
 			targetRoot := bytesutil.ToBytes32([]byte("B"))
 			sourceRoot := bytesutil.ToBytes32([]byte("C"))
@@ -385,18 +413,21 @@ func TestAttestToBlockHead_BlocksDoubleAtt(t *testing.T) {
 				gomock.Any(), // ctx
 				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
 			).Return(&ethpb.AttestationData{
+				Slot:            params.BeaconConfig().SlotsPerEpoch.Mul(4),
 				BeaconBlockRoot: beaconBlockRoot[:],
 				Target:          &ethpb.Checkpoint{Root: targetRoot[:], Epoch: 4},
 				Source:          &ethpb.Checkpoint{Root: sourceRoot[:], Epoch: 3},
 			}, nil)
-			m.validatorClient.EXPECT().AttestationData(
-				gomock.Any(), // ctx
-				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
-			).Return(&ethpb.AttestationData{
+			doubleVote := &ethpb.AttestationData{
+				Slot:            params.BeaconConfig().SlotsPerEpoch.Mul(4),
 				BeaconBlockRoot: beaconBlockRoot2[:],
 				Target:          &ethpb.Checkpoint{Root: targetRoot[:], Epoch: 4},
 				Source:          &ethpb.Checkpoint{Root: sourceRoot[:], Epoch: 3},
-			}, nil)
+			}
+			m.validatorClient.EXPECT().AttestationData(
+				gomock.Any(), // ctx
+				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
+			).Return(doubleVote, nil)
 			m.validatorClient.EXPECT().DomainData(
 				gomock.Any(), // ctx
 				gomock.Any(), // epoch
@@ -407,9 +438,10 @@ func TestAttestToBlockHead_BlocksDoubleAtt(t *testing.T) {
 				gomock.AssignableToTypeOf(&ethpb.Attestation{}),
 			).Return(&ethpb.AttestResponse{AttestationDataRoot: make([]byte, 32)}, nil /* error */)
 
-			validator.SubmitAttestation(t.Context(), 30, pubKey)
-			validator.SubmitAttestation(t.Context(), 30, pubKey)
+			validator.SubmitAttestation(t.Context(), params.BeaconConfig().SlotsPerEpoch.Mul(4), pubKey)
+			validator.SubmitAttestation(t.Context(), params.BeaconConfig().SlotsPerEpoch.Mul(4), pubKey)
 			require.LogsContain(t, hook, "Failed attestation slashing protection")
+			requireSignatureNotLogged(t, hook, validator, pubKey, doubleVote)
 		})
 	}
 }
@@ -424,14 +456,12 @@ func TestAttestToBlockHead_BlocksSurroundAtt(t *testing.T) {
 			committee := []primitives.ValidatorIndex{0, 3, 4, 2, validatorIndex, 6, 8, 9, 10}
 			var pubKey [fieldparams.BLSPubkeyLength]byte
 			copy(pubKey[:], validatorKey.PublicKey().Marshal())
-			validator.duties = &ethpb.ValidatorDutiesContainer{CurrentEpochDuties: []*ethpb.ValidatorDuty{
-				{
-					PublicKey:       validatorKey.PublicKey().Marshal(),
-					CommitteeIndex:  5,
-					CommitteeLength: uint64(len(committee)),
-					ValidatorIndex:  validatorIndex,
-				},
-			}}
+			validator.duties = testDutyStore(&ethpb.ValidatorDuty{
+				PublicKey:       validatorKey.PublicKey().Marshal(),
+				CommitteeIndex:  5,
+				CommitteeLength: uint64(len(committee)),
+				ValidatorIndex:  validatorIndex,
+			})
 			beaconBlockRoot := bytesutil.ToBytes32([]byte("A"))
 			targetRoot := bytesutil.ToBytes32([]byte("B"))
 			sourceRoot := bytesutil.ToBytes32([]byte("C"))
@@ -440,18 +470,21 @@ func TestAttestToBlockHead_BlocksSurroundAtt(t *testing.T) {
 				gomock.Any(), // ctx
 				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
 			).Return(&ethpb.AttestationData{
+				Slot:            params.BeaconConfig().SlotsPerEpoch.Mul(2),
 				BeaconBlockRoot: beaconBlockRoot[:],
 				Target:          &ethpb.Checkpoint{Root: targetRoot[:], Epoch: 2},
 				Source:          &ethpb.Checkpoint{Root: sourceRoot[:], Epoch: 1},
 			}, nil)
-			m.validatorClient.EXPECT().AttestationData(
-				gomock.Any(), // ctx
-				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
-			).Return(&ethpb.AttestationData{
+			surroundingVote := &ethpb.AttestationData{
+				Slot:            params.BeaconConfig().SlotsPerEpoch.Mul(3),
 				BeaconBlockRoot: beaconBlockRoot[:],
 				Target:          &ethpb.Checkpoint{Root: targetRoot[:], Epoch: 3},
 				Source:          &ethpb.Checkpoint{Root: sourceRoot[:], Epoch: 0},
-			}, nil)
+			}
+			m.validatorClient.EXPECT().AttestationData(
+				gomock.Any(), // ctx
+				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
+			).Return(surroundingVote, nil)
 
 			m.validatorClient.EXPECT().DomainData(
 				gomock.Any(), // ctx
@@ -463,9 +496,10 @@ func TestAttestToBlockHead_BlocksSurroundAtt(t *testing.T) {
 				gomock.AssignableToTypeOf(&ethpb.Attestation{}),
 			).Return(&ethpb.AttestResponse{}, nil /* error */)
 
-			validator.SubmitAttestation(t.Context(), 30, pubKey)
-			validator.SubmitAttestation(t.Context(), 30, pubKey)
+			validator.SubmitAttestation(t.Context(), params.BeaconConfig().SlotsPerEpoch.Mul(2), pubKey)
+			validator.SubmitAttestation(t.Context(), params.BeaconConfig().SlotsPerEpoch.Mul(3), pubKey)
 			require.LogsContain(t, hook, "Failed attestation slashing protection")
+			requireSignatureNotLogged(t, hook, validator, pubKey, surroundingVote)
 		})
 	}
 }
@@ -480,14 +514,12 @@ func TestAttestToBlockHead_BlocksSurroundedAtt(t *testing.T) {
 			var pubKey [fieldparams.BLSPubkeyLength]byte
 			copy(pubKey[:], validatorKey.PublicKey().Marshal())
 			committee := []primitives.ValidatorIndex{0, 3, 4, 2, validatorIndex, 6, 8, 9, 10}
-			validator.duties = &ethpb.ValidatorDutiesContainer{CurrentEpochDuties: []*ethpb.ValidatorDuty{
-				{
-					PublicKey:       validatorKey.PublicKey().Marshal(),
-					CommitteeIndex:  5,
-					CommitteeLength: uint64(len(committee)),
-					ValidatorIndex:  validatorIndex,
-				},
-			}}
+			validator.duties = testDutyStore(&ethpb.ValidatorDuty{
+				PublicKey:       validatorKey.PublicKey().Marshal(),
+				CommitteeIndex:  5,
+				CommitteeLength: uint64(len(committee)),
+				ValidatorIndex:  validatorIndex,
+			})
 			beaconBlockRoot := bytesutil.ToBytes32([]byte("A"))
 			targetRoot := bytesutil.ToBytes32([]byte("B"))
 			sourceRoot := bytesutil.ToBytes32([]byte("C"))
@@ -496,6 +528,7 @@ func TestAttestToBlockHead_BlocksSurroundedAtt(t *testing.T) {
 				gomock.Any(), // ctx
 				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
 			).Return(&ethpb.AttestationData{
+				Slot:            params.BeaconConfig().SlotsPerEpoch.Mul(3),
 				BeaconBlockRoot: beaconBlockRoot[:],
 				Target:          &ethpb.Checkpoint{Root: targetRoot[:], Epoch: 3},
 				Source:          &ethpb.Checkpoint{Root: sourceRoot[:], Epoch: 0},
@@ -511,21 +544,88 @@ func TestAttestToBlockHead_BlocksSurroundedAtt(t *testing.T) {
 				gomock.AssignableToTypeOf(&ethpb.Attestation{}),
 			).Return(&ethpb.AttestResponse{}, nil /* error */)
 
-			validator.SubmitAttestation(t.Context(), 30, pubKey)
+			validator.SubmitAttestation(t.Context(), params.BeaconConfig().SlotsPerEpoch.Mul(3), pubKey)
 			require.LogsDoNotContain(t, hook, failedAttLocalProtectionErr)
 
-			m.validatorClient.EXPECT().AttestationData(
-				gomock.Any(), // ctx
-				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
-			).Return(&ethpb.AttestationData{
+			surroundedVote := &ethpb.AttestationData{
+				Slot:            params.BeaconConfig().SlotsPerEpoch.Mul(2),
 				BeaconBlockRoot: bytesutil.PadTo([]byte("A"), 32),
 				Target:          &ethpb.Checkpoint{Root: bytesutil.PadTo([]byte("B"), 32), Epoch: 2},
 				Source:          &ethpb.Checkpoint{Root: bytesutil.PadTo([]byte("C"), 32), Epoch: 1},
-			}, nil)
+			}
+			m.validatorClient.EXPECT().AttestationData(
+				gomock.Any(), // ctx
+				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
+			).Return(surroundedVote, nil)
 
-			validator.SubmitAttestation(t.Context(), 30, pubKey)
+			validator.SubmitAttestation(t.Context(), params.BeaconConfig().SlotsPerEpoch.Mul(2), pubKey)
 			require.LogsContain(t, hook, "Failed attestation slashing protection")
+			requireSignatureNotLogged(t, hook, validator, pubKey, surroundedVote)
 		})
+	}
+}
+
+// requireSignatureNotLogged checks that the details of an attestation refused by slashing
+// protection are logged without the signature the validator produced for it.
+func requireSignatureNotLogged(t *testing.T, hook *logTest.Hook, v *validator, pubKey [fieldparams.BLSPubkeyLength]byte, data *ethpb.AttestationData) {
+	t.Helper()
+	root, err := signing.ComputeSigningRoot(data, make([]byte, 32))
+	require.NoError(t, err)
+	sig, err := v.km.Sign(t.Context(), &validatorpb.SignRequest{
+		PublicKey:   pubKey[:],
+		SigningRoot: root[:],
+	})
+	require.NoError(t, err)
+	require.LogsContain(t, hook, "Attempted slashable attestation details")
+	require.LogsDoNotContain(t, hook, fmt.Sprintf("%#x", sig.Marshal()))
+}
+
+func TestAttestToBlockHead_RefusesUnexpectedData(t *testing.T) {
+	const dutySlot = primitives.Slot(70)
+	dutyEpoch := slots.ToEpoch(dutySlot)
+	tests := []struct {
+		name        string
+		dataSlot    primitives.Slot
+		sourceEpoch primitives.Epoch
+		targetEpoch primitives.Epoch
+	}{
+		{name: "other slot", dataSlot: dutySlot - 1, targetEpoch: dutyEpoch},
+		{name: "past target epoch", dataSlot: dutySlot, targetEpoch: dutyEpoch - 1},
+		{name: "far future target epoch", dataSlot: dutySlot, targetEpoch: dutyEpoch + params.BeaconConfig().SlashingProtectionPruningEpochs*2},
+		{name: "source epoch after target epoch", dataSlot: dutySlot, sourceEpoch: dutyEpoch + 1, targetEpoch: dutyEpoch},
+	}
+	for _, tt := range tests {
+		for _, isSlashingProtectionMinimal := range [...]bool{false, true} {
+			t.Run(fmt.Sprintf("%s/SlashingProtectionMinimal:%v", tt.name, isSlashingProtectionMinimal), func(t *testing.T) {
+				hook := logTest.NewGlobal()
+				validator, m, validatorKey, finish := setup(t, isSlashingProtectionMinimal)
+				defer finish()
+				var pubKey [fieldparams.BLSPubkeyLength]byte
+				copy(pubKey[:], validatorKey.PublicKey().Marshal())
+				validator.duties = testDutyStore(&ethpb.ValidatorDuty{
+					PublicKey:       validatorKey.PublicKey().Marshal(),
+					CommitteeIndex:  5,
+					CommitteeLength: 9,
+					ValidatorIndex:  7,
+				})
+
+				m.validatorClient.EXPECT().AttestationData(
+					gomock.Any(), // ctx
+					gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
+				).Return(&ethpb.AttestationData{
+					Slot:            tt.dataSlot,
+					BeaconBlockRoot: make([]byte, fieldparams.RootLength),
+					Target:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength), Epoch: tt.targetEpoch},
+					Source:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength), Epoch: tt.sourceEpoch},
+				}, nil)
+
+				m.validatorClient.EXPECT().DomainData(gomock.Any(), gomock.Any()).Times(0)
+				m.validatorClient.EXPECT().ProposeAttestation(gomock.Any(), gomock.Any()).Times(0)
+
+				validator.SubmitAttestation(t.Context(), dutySlot, pubKey)
+				require.LogsContain(t, hook, "Beacon node returned unexpected attestation data")
+			})
+		}
 	}
 }
 
@@ -575,13 +675,12 @@ func TestAttestToBlockHead_DoesAttestAfterDelay(t *testing.T) {
 			committee := []primitives.ValidatorIndex{0, 3, 4, 2, validatorIndex, 6, 8, 9, 10}
 			var pubKey [fieldparams.BLSPubkeyLength]byte
 			copy(pubKey[:], validatorKey.PublicKey().Marshal())
-			validator.duties = &ethpb.ValidatorDutiesContainer{CurrentEpochDuties: []*ethpb.ValidatorDuty{
-				{
-					PublicKey:       validatorKey.PublicKey().Marshal(),
-					CommitteeIndex:  5,
-					CommitteeLength: uint64(len(committee)),
-					ValidatorIndex:  validatorIndex,
-				}}}
+			validator.duties = testDutyStore(&ethpb.ValidatorDuty{
+				PublicKey:       validatorKey.PublicKey().Marshal(),
+				CommitteeIndex:  5,
+				CommitteeLength: uint64(len(committee)),
+				ValidatorIndex:  validatorIndex,
+			})
 
 			m.validatorClient.EXPECT().AttestationData(
 				gomock.Any(), // ctx
@@ -589,7 +688,7 @@ func TestAttestToBlockHead_DoesAttestAfterDelay(t *testing.T) {
 			).Return(&ethpb.AttestationData{
 				BeaconBlockRoot: bytesutil.PadTo([]byte("A"), 32),
 				Target:          &ethpb.Checkpoint{Root: bytesutil.PadTo([]byte("B"), 32)},
-				Source:          &ethpb.Checkpoint{Root: bytesutil.PadTo([]byte("C"), 32), Epoch: 3},
+				Source:          &ethpb.Checkpoint{Root: bytesutil.PadTo([]byte("C"), 32)},
 			}, nil).Do(func(arg0, arg1 any) {
 				wg.Done()
 			})
@@ -618,19 +717,19 @@ func TestAttestToBlockHead_CorrectBitfieldLength(t *testing.T) {
 			committee := []primitives.ValidatorIndex{0, 3, 4, 2, validatorIndex, 6, 8, 9, 10}
 			var pubKey [fieldparams.BLSPubkeyLength]byte
 			copy(pubKey[:], validatorKey.PublicKey().Marshal())
-			validator.duties = &ethpb.ValidatorDutiesContainer{CurrentEpochDuties: []*ethpb.ValidatorDuty{
-				{
-					PublicKey:       validatorKey.PublicKey().Marshal(),
-					CommitteeIndex:  5,
-					CommitteeLength: uint64(len(committee)),
-					ValidatorIndex:  validatorIndex,
-				}}}
+			validator.duties = testDutyStore(&ethpb.ValidatorDuty{
+				PublicKey:       validatorKey.PublicKey().Marshal(),
+				CommitteeIndex:  5,
+				CommitteeLength: uint64(len(committee)),
+				ValidatorIndex:  validatorIndex,
+			})
 			m.validatorClient.EXPECT().AttestationData(
 				gomock.Any(), // ctx
 				gomock.AssignableToTypeOf(&ethpb.AttestationDataRequest{}),
 			).Return(&ethpb.AttestationData{
+				Slot:            30,
 				Target:          &ethpb.Checkpoint{Root: bytesutil.PadTo([]byte("B"), 32)},
-				Source:          &ethpb.Checkpoint{Root: bytesutil.PadTo([]byte("C"), 32), Epoch: 3},
+				Source:          &ethpb.Checkpoint{Root: bytesutil.PadTo([]byte("C"), 32)},
 				BeaconBlockRoot: make([]byte, fieldparams.RootLength),
 			}, nil)
 
@@ -706,7 +805,7 @@ func TestServer_WaitToSlotOneThird_CanWait(t *testing.T) {
 
 	timeToSleep := params.BeaconConfig().SecondsPerSlot / 3
 	oneThird := currentTime.Add(time.Duration(timeToSleep) * time.Second)
-	v.waitOneThirdOrValidBlock(t.Context(), currentSlot)
+	v.waitUntilAttestationDueOrValidBlock(t.Context(), currentSlot)
 
 	if oneThird.Sub(time.Now()) > 10*time.Millisecond { // Allow for small diff due to execution time.
 		t.Errorf("Wanted %s time for slot one third but got %s", oneThird, currentTime)
@@ -724,7 +823,7 @@ func TestServer_WaitToSlotOneThird_SameReqSlot(t *testing.T) {
 		highestValidSlot: currentSlot,
 	}
 
-	v.waitOneThirdOrValidBlock(t.Context(), currentSlot)
+	v.waitUntilAttestationDueOrValidBlock(t.Context(), currentSlot)
 
 	if currentTime.Sub(time.Now()) > 10*time.Millisecond { // Allow for small diff due to execution time.
 		t.Errorf("Wanted %s time for slot one third but got %s", time.Now(), currentTime)
@@ -750,7 +849,7 @@ func TestServer_WaitToSlotOneThird_ReceiveBlockSlot(t *testing.T) {
 		v.slotFeed.Send(currentSlot)
 	})
 
-	v.waitOneThirdOrValidBlock(t.Context(), currentSlot)
+	v.waitUntilAttestationDueOrValidBlock(t.Context(), currentSlot)
 
 	if currentTime.Sub(time.Now()) > 10*time.Millisecond { // Allow for small diff due to execution time.
 		t.Errorf("Wanted %s time for slot one third but got %s", time.Now(), currentTime)

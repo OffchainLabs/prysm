@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/async"
@@ -24,21 +25,24 @@ import (
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 	"github.com/spf13/afero"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
-	version                  = 0x01
-	versionOffset            = 0                           // bytes
-	versionSize              = 1                           // bytes
-	sidecarByteLenOffset     = versionOffset + versionSize // (Offset of the encoded size of the SSZ encoded data column sidecar)
-	sidecarByteLenSize       = 4                           // bytes (Size of the encoded size of the SSZ encoded data column sidecar)
-	mandatoryNumberOfColumns = 128                         // 2**7
-	indicesOffset            = sidecarByteLenOffset + sidecarByteLenSize
-	nonZeroOffset            = mandatoryNumberOfColumns
-	headerSize               = versionSize + sidecarByteLenSize + mandatoryNumberOfColumns
-	dataColumnsFileExtension = "sszs"
-	prunePeriod              = 1 * time.Minute
+	version                   = 0x01
+	versionOffset             = 0                           // bytes
+	versionSize               = 1                           // bytes
+	sidecarByteLenOffset      = versionOffset + versionSize // (Offset of the encoded size of the SSZ encoded data column sidecar)
+	sidecarByteLenSize        = 4                           // bytes (Size of the encoded size of the SSZ encoded data column sidecar)
+	mandatoryNumberOfColumns  = 128                         // 2**7
+	indicesOffset             = sidecarByteLenOffset + sidecarByteLenSize
+	nonZeroOffset             = mandatoryNumberOfColumns
+	headerSize                = versionSize + sidecarByteLenSize + mandatoryNumberOfColumns
+	dataColumnsFileExtension  = "sszs"
+	prunePeriod               = 1 * time.Minute
+	warmCacheEpochConcurrency = 16 // Maximum number of epoch directories walked at the same time.
 )
 
 var (
@@ -51,6 +55,7 @@ var (
 	errWrongSszEncodedDataColumnSidecarSize = errors.New("wrong SSZ encoded data column sidecar size")
 	errDataColumnSidecarsFromDifferentSlots = errors.New("data column sidecars from different slots")
 	errNoDataColumnBasePath                 = errors.New("DataColumnStorage base path not specified in init")
+	errDataColumnStorageClosed              = errors.New("data column storage is closed")
 )
 
 type (
@@ -62,6 +67,8 @@ type (
 		cache           *dataColumnStorageSummaryCache
 		dataColumnFeed  *event.Feed
 		pruneMu         sync.RWMutex
+		cacheSnapshot   bool // Persist the cache across graceful restarts.
+		warmed, closed  bool
 
 		mu      sync.Mutex // protects muChans
 		muChans map[[fieldparams.RootLength]byte]*muChan
@@ -133,6 +140,15 @@ func WithDataColumnFs(fs afero.Fs) DataColumnStorageOption {
 	}
 }
 
+// WithDataColumnCacheSnapshot enables writing the cache to disk at Close, and loading it at the next WarmCache
+// instead of walking the whole data column filesystem.
+func WithDataColumnCacheSnapshot(enabled bool) DataColumnStorageOption {
+	return func(b *DataColumnStorage) error {
+		b.cacheSnapshot = enabled
+		return nil
+	}
+}
+
 // NewDataColumnStorage creates a new instance of the DataColumnStorage object. Note that the implementation of DataColumnStorage may
 // attempt to hold a file lock to guarantee exclusive control of the data column storage directory, so this should only be
 // initialized once per beacon node.
@@ -175,6 +191,8 @@ func NewDataColumnStorage(ctx context.Context, opts ...DataColumnStorageOption) 
 }
 
 // WarmCache warms the cache of the data column filesystem.
+// If the cache snapshot is enabled, it loads the snapshot written at the previous graceful shutdown if any,
+// and walks the whole data column filesystem otherwise.
 // It holds the database (read) lock for all the time it is running.
 func (dcs *DataColumnStorage) WarmCache() {
 	start := time.Now()
@@ -183,75 +201,201 @@ func (dcs *DataColumnStorage) WarmCache() {
 	dcs.pruneMu.Lock()
 	defer dcs.pruneMu.Unlock()
 
-	highestStoredEpoch := primitives.Epoch(0)
-
-	// Walk the data column filesystem to warm up the cache.
-	if err := afero.Walk(dcs.fs, ".", func(path string, info os.FileInfo, fileErr error) (err error) {
-		if fileErr != nil {
-			return fileErr
-		}
-
-		// If not a leaf, skip.
-		if info.IsDir() {
-			return nil
-		}
-
-		// Extract metadata from the file path.
-		fileMetadata, err := extractFileMetadata(path)
-		if err != nil {
-			log.WithError(err).Error("Error encountered while extracting file metadata")
-			return nil
-		}
-
-		// Open the data column filesystem file.
-		f, err := dcs.fs.Open(path)
-		if err != nil {
-			log.WithError(err).Error("Error encountered while opening data column filesystem file")
-			return nil
-		}
-
-		// Close the file.
-		defer func() {
-			// Overwrite the existing error only if it is nil, since the close error is less important.
-			closeErr := f.Close()
-			if closeErr != nil && err == nil {
-				err = closeErr
-			}
-		}()
-
-		// Read the metadata of the file.
-		metadata, err := dcs.metadata(f)
-		if err != nil {
-			log.WithError(err).Error("Error encountered while reading metadata from data column filesystem file")
-			return nil
-		}
-
-		// Check the indices.
-		indices := metadata.indices.all()
-		if len(indices) == 0 {
-			return nil
-		}
-
-		// Build the ident.
-		dataColumnsIdent := DataColumnsIdent{Root: fileMetadata.blockRoot, Epoch: fileMetadata.epoch, Indices: indices}
-
-		// Update the highest stored epoch.
-		highestStoredEpoch = max(highestStoredEpoch, fileMetadata.epoch)
-
-		// Set the ident in the cache.
-		if err := dcs.cache.set(dataColumnsIdent); err != nil {
-			log.WithError(err).Error("Error encountered while ensuring data column filesystem cache")
-		}
-
-		return nil
-	}); err != nil {
-		log.WithError(err).Error("Error encountered while walking data column filesystem.")
+	if !dcs.cacheSnapshot {
+		dcs.removeSnapshot()
+		dcs.walkFilesystem()
+		log.WithField("elapsed", time.Since(start)).Info("Data column filesystem cache warm-up complete")
+		return
 	}
 
-	// Prune the cache and the filesystem.
-	dcs.prune()
+	if dcs.consumeSnapshot() {
+		dcs.prune()
+		dcs.warmed = true
+		log.WithField("elapsed", time.Since(start)).Info("Data column filesystem cache warm-up complete (loaded from snapshot)")
+		return
+	}
+
+	// A cache missing some listed directories must not be persisted in a snapshot.
+	dcs.warmed = dcs.walkFilesystem()
 
 	log.WithField("elapsed", time.Since(start)).Info("Data column filesystem cache warm-up complete")
+}
+
+// walkFilesystem populates the cache by reading the metadata of every data column file, then prunes.
+// It returns false if some directories could not be listed or some files could not be processed.
+func (dcs *DataColumnStorage) walkFilesystem() bool {
+	var (
+		eg         errgroup.Group
+		incomplete atomic.Bool
+	)
+	eg.SetLimit(warmCacheEpochConcurrency)
+
+	// List all period directories
+	periodFileInfos, err := afero.ReadDir(dcs.fs, ".")
+	if err != nil {
+		log.WithError(err).Error("Error reading top directory during warm cache")
+		return false
+	}
+
+	// Iterate through periods
+	for _, periodFileInfo := range periodFileInfos {
+		if !periodFileInfo.IsDir() {
+			continue
+		}
+
+		periodPath := periodFileInfo.Name()
+
+		// List all epoch directories in this period
+		epochFileInfos, err := afero.ReadDir(dcs.fs, periodPath)
+		if err != nil {
+			log.WithError(err).WithField("period", periodPath).Error("Error reading period directory during warm cache")
+			incomplete.Store(true)
+			continue
+		}
+
+		// Iterate through epochs
+		for _, epochFileInfo := range epochFileInfos {
+			if !epochFileInfo.IsDir() {
+				continue
+			}
+
+			epochPath := path.Join(periodPath, epochFileInfo.Name())
+
+			eg.Go(func() error {
+				// List all .sszs files in this epoch
+				files, err := listEpochFiles(dcs.fs, epochPath)
+				if err != nil {
+					log.WithError(err).WithField("epoch", epochPath).Error("Error listing epoch files during warm cache")
+					incomplete.Store(true)
+					return nil
+				}
+
+				for _, filePath := range files {
+					if err := dcs.processFile(filePath); err != nil {
+						log.WithError(err).WithField("file", filePath).Error("Error processing file during warm cache")
+						incomplete.Store(true)
+					}
+				}
+
+				return nil
+			})
+		}
+	}
+
+	_ = eg.Wait()
+
+	// Prune the cache and the filesystem
+	dcs.prune()
+
+	return !incomplete.Load()
+}
+
+// Close writes the cache snapshot if enabled, so the next startup does not need to walk the whole data column filesystem.
+// If the cache snapshot is enabled, no data column sidecars can be saved, removed or pruned after Close.
+func (dcs *DataColumnStorage) Close() error {
+	if !dcs.cacheSnapshot {
+		return nil
+	}
+
+	dcs.pruneMu.Lock()
+	defer dcs.pruneMu.Unlock()
+
+	if dcs.closed {
+		return nil
+	}
+
+	dcs.closed = true
+
+	// An unwarmed cache does not reflect the filesystem.
+	if !dcs.warmed {
+		return nil
+	}
+
+	start := time.Now()
+
+	// The snapshot must not claim data column sidecars that are not durably written.
+	if dcs.base != "" {
+		if err := syncFilesystem(dcs.base); err != nil {
+			return errors.Wrap(err, "sync filesystem")
+		}
+	}
+
+	if err := dcs.writeSnapshot(); err != nil {
+		return errors.Wrap(err, "write snapshot")
+	}
+
+	log.WithFields(logrus.Fields{
+		"elapsed": time.Since(start),
+		"path":    filepath.Join(dcs.base, snapshotFileName),
+	}).Info("Data column filesystem cache snapshot written")
+	return nil
+}
+
+// listEpochFiles lists all .sszs files in an epoch directory.
+func listEpochFiles(fs afero.Fs, epochPath string) ([]string, error) {
+	fileInfos, err := afero.ReadDir(fs, epochPath)
+	if err != nil {
+		return nil, errors.Wrap(err, "read epoch directory")
+	}
+
+	files := make([]string, 0, len(fileInfos))
+	for _, fileInfo := range fileInfos {
+		if fileInfo.IsDir() {
+			continue
+		}
+
+		fileName := fileInfo.Name()
+		if strings.HasSuffix(fileName, "."+dataColumnsFileExtension) {
+			files = append(files, path.Join(epochPath, fileName))
+		}
+	}
+
+	return files, nil
+}
+
+// processFile processes a single .sszs file.
+func (dcs *DataColumnStorage) processFile(filePath string) error {
+	// Extract metadata from the file path
+	fileMetadata, err := extractFileMetadata(filePath)
+	if err != nil {
+		return fmt.Errorf("extract file metadata: %w", err)
+	}
+
+	// Open the file (each goroutine gets its own FD)
+	f, err := dcs.fs.Open(filePath)
+	if err != nil {
+		return fmt.Errorf("open file: %w", err)
+	}
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			log.WithError(closeErr).WithField("file", filePath).Error("Error closing file during warm cache")
+		}
+	}()
+
+	// Read metadata
+	metadata, err := dcs.metadata(f)
+	if err != nil {
+		return fmt.Errorf("read metadata: %w", err)
+	}
+
+	// Extract indices
+	indices := metadata.indices.all()
+	if len(indices) == 0 {
+		return nil // No indices, skip
+	}
+
+	// Build ident and set in cache (thread-safe)
+	dataColumnsIdent := DataColumnsIdent{
+		Root:    fileMetadata.blockRoot,
+		Epoch:   fileMetadata.epoch,
+		Indices: indices,
+	}
+
+	if err := dcs.cache.set(dataColumnsIdent); err != nil {
+		return fmt.Errorf("cache set: %w", err)
+	}
+
+	return nil
 }
 
 // Summary returns the DataColumnStorageSummary.
@@ -279,7 +423,7 @@ func (dcs *DataColumnStorage) Save(dataColumnSidecars []blocks.VerifiedRODataCol
 	// Group data column sidecars by root.
 	for _, dataColumnSidecar := range dataColumnSidecars {
 		// Check if the data column index is too large.
-		if dataColumnSidecar.Index >= mandatoryNumberOfColumns {
+		if dataColumnSidecar.Index() >= mandatoryNumberOfColumns {
 			return errDataColumnIndexTooLarge
 		}
 
@@ -306,7 +450,7 @@ func (dcs *DataColumnStorage) Save(dataColumnSidecars []blocks.VerifiedRODataCol
 		// Get all indices.
 		indices := make([]uint64, 0, len(dataColumnSidecars))
 		for _, dataColumnSidecar := range dataColumnSidecars {
-			indices = append(indices, dataColumnSidecar.Index)
+			indices = append(indices, dataColumnSidecar.Index())
 		}
 
 		// Compute the data columns ident.
@@ -352,6 +496,10 @@ func (dcs *DataColumnStorage) saveFilesystem(root [fieldparams.RootLength]byte, 
 	dcs.pruneMu.RLock()
 	defer dcs.pruneMu.RUnlock()
 
+	if dcs.closed {
+		return errDataColumnStorageClosed
+	}
+
 	fileMu, toStore := dcs.fileMutexChan(root)
 	toStore <- dataColumnSidecars
 
@@ -388,6 +536,11 @@ func (dcs *DataColumnStorage) Get(root [fieldparams.RootLength]byte, indices []u
 	dcs.pruneMu.RLock()
 	defer dcs.pruneMu.RUnlock()
 
+	// Exit before creating a file mutex for a root with nothing stored.
+	if _, ok := dcs.cache.get(root); !ok {
+		return nil, nil
+	}
+
 	fileMu, _ := dcs.fileMutexChan(root)
 	fileMu.RLock()
 	defer fileMu.RUnlock()
@@ -422,6 +575,11 @@ func (dcs *DataColumnStorage) Get(root [fieldparams.RootLength]byte, indices []u
 	if err != nil {
 		return nil, errors.Wrap(err, "data column sidecars file path open")
 	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			log.WithError(closeErr).WithField("file", filePath).Error("Error closing file during Get")
+		}
+	}()
 
 	// Read file metadata.
 	metadata, err := dcs.metadata(file)
@@ -451,7 +609,7 @@ func (dcs *DataColumnStorage) Get(root [fieldparams.RootLength]byte, indices []u
 			return nil, errors.Wrap(err, "seek")
 		}
 
-		verifiedRODataColumn, err := verification.VerifiedRODataColumnFromDisk(file, root, metadata.sszEncodedDataColumnSidecarSize)
+		verifiedRODataColumn, err := verification.VerifiedRODataColumnFromDisk(file, root, metadata.sszEncodedDataColumnSidecarSize, summary.epoch)
 		if err != nil {
 			return nil, errors.Wrap(err, "verified RO data column from disk")
 		}
@@ -469,6 +627,10 @@ func (dcs *DataColumnStorage) Get(root [fieldparams.RootLength]byte, indices []u
 func (dcs *DataColumnStorage) Remove(blockRoot [fieldparams.RootLength]byte) error {
 	dcs.pruneMu.RLock()
 	defer dcs.pruneMu.RUnlock()
+
+	if dcs.closed {
+		return errDataColumnStorageClosed
+	}
 
 	fileMu, _ := dcs.fileMutexChan(blockRoot)
 	fileMu.Lock()
@@ -515,6 +677,11 @@ func (dcs *DataColumnStorage) Clear() error {
 
 // prune clean the cache, the filesystem and mutexes.
 func (dcs *DataColumnStorage) prune() {
+	// The cache snapshot written at Close must still reflect the filesystem.
+	if dcs.closed {
+		return
+	}
+
 	startTime := time.Now()
 	defer func() {
 		dataColumnPruneLatency.Observe(float64(time.Since(startTime).Milliseconds()))
@@ -547,6 +714,11 @@ func (dcs *DataColumnStorage) prune() {
 	}
 
 	for _, periodFileInfo := range periodFileInfos {
+		// Skip non directories, such as the cache snapshot.
+		if !periodFileInfo.IsDir() {
+			continue
+		}
+
 		periodStr := periodFileInfo.Name()
 		period, err := strconv.ParseUint(periodStr, 10, 64)
 		if err != nil {
@@ -638,7 +810,7 @@ func (dcs *DataColumnStorage) saveDataColumnSidecarsExistingFile(filePath string
 
 		for _, dataColumnSidecar := range dataColumnSidecars {
 			// Extract the data columns index.
-			dataColumnIndex := dataColumnSidecar.Index
+			dataColumnIndex := dataColumnSidecar.Index()
 
 			ok, _, err := metadata.indices.get(dataColumnIndex)
 			if err != nil {
@@ -735,7 +907,7 @@ func (dcs *DataColumnStorage) saveDataColumnSidecarsNewFile(filePath string, inp
 
 		for _, dataColumnSidecar := range dataColumnSidecars {
 			// Extract the data column index.
-			dataColumnIndex := dataColumnSidecar.Index
+			dataColumnIndex := dataColumnSidecar.Index()
 
 			// Skip if the data column is already stored.
 			ok, _, err := indices.get(dataColumnIndex)
@@ -1006,8 +1178,8 @@ func filePath(root [fieldparams.RootLength]byte, epoch primitives.Epoch) string 
 // extractFileMetadata extracts the metadata from a file path.
 // If the path is not a leaf, it returns nil.
 func extractFileMetadata(path string) (*fileMetadata, error) {
-	// Use filepath.Separator to handle both Windows (\) and Unix (/) path separators
-	parts := strings.Split(path, string(filepath.Separator))
+	// Normalize native Windows separators while preserving the Unix-style paths produced by WarmCache.
+	parts := strings.Split(filepath.ToSlash(path), "/")
 	if len(parts) != 3 {
 		return nil, errors.Errorf("unexpected file %s", path)
 	}

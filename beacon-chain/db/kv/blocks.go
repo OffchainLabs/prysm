@@ -6,6 +6,11 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/OffchainLabs/methodical-ssz/ssz"
+	"github.com/golang/snappy"
+	"github.com/pkg/errors"
+	bolt "go.etcd.io/bbolt"
+
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/filters"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
@@ -17,11 +22,6 @@ import (
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/golang/snappy"
-	"github.com/pkg/errors"
-	ssz "github.com/prysmaticlabs/fastssz"
-	bolt "go.etcd.io/bbolt"
 )
 
 // Used to represent errors for inconsistent slot ranges.
@@ -233,10 +233,13 @@ func (s *Store) Blocks(ctx context.Context, f *filters.QueryFilter) ([]interface
 // from each of these blocks to each of their children. Since we don't have the blocks themselves,
 // we don't know their parent root to efficiently clean the index going the other direction.
 func (s *Store) cleanupMissingBlockIndices(ctx context.Context, badBlocks []slotRoot) {
+	if len(badBlocks) == 0 {
+		return
+	}
 	errs := make([]error, 0)
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		for _, sr := range badBlocks {
-			log.WithField("root", fmt.Sprintf("%#x", sr.root)).WithField("slot", sr.slot).Warn("Cleaning up indices for missing block")
+			log.WithField("root", bytesutil.ShortRoot(sr.root[:])).WithField("slot", sr.slot).Warning("Cleaning up indices for missing block")
 			if err := s.deleteSlotIndexEntry(tx, sr.slot, sr.root); err != nil {
 				errs = append(errs, errors.Wrapf(err, "failed to clean up slot index entry for root %#x and slot %d", sr.root, sr.slot))
 			}
@@ -477,14 +480,10 @@ func (s *Store) DeleteHistoricalDataBeforeSlot(ctx context.Context, cutoffSlot p
 		return 0, err
 	}
 
-	// Return early if there's nothing to delete.
-	if len(slotRoots) == 0 {
-		return 0, nil
-	}
-
 	// Perform all deletions in a single transaction for atomicity
 	var numSlotsDeleted int
 	err = s.db.Update(func(tx *bolt.Tx) error {
+		blocksBkt := tx.Bucket(blocksBucket)
 		for _, sr := range slotRoots {
 			// Return if context is cancelled or deadline is exceeded.
 			if ctx.Err() != nil {
@@ -517,6 +516,10 @@ func (s *Store) DeleteHistoricalDataBeforeSlot(ctx context.Context, cutoffSlot p
 				return errors.Wrap(err, "could not delete validators")
 			}
 
+			// TODO: execution payload envelopes (Gloas+) are keyed by execution payload
+			// block hash, not beacon block root, so they cannot be pruned in this loop.
+			// A separate pruning mechanism is needed (e.g. secondary index or cursor scan).
+
 			numSlotsDeleted++
 		}
 
@@ -537,6 +540,13 @@ func (s *Store) DeleteHistoricalDataBeforeSlot(ctx context.Context, cutoffSlot p
 			s.blockCache.Del(string(sr.root[:]))
 			// Delete state summary from cache
 			s.stateSummaryCache.delete(sr.root)
+		}
+
+		originRoot := blocksBkt.Get(originCheckpointBlockRootKey)
+		if originRoot != nil && blocksBkt.Get(originRoot) == nil {
+			if err = blocksBkt.Delete(originCheckpointBlockRootKey); err != nil {
+				return errors.Wrap(err, "could not delete origin checkpoint block root")
+			}
 		}
 
 		return nil
@@ -675,13 +685,12 @@ func blockIndices(slot primitives.Slot, parentRoot [32]byte) map[string][]byte {
 func (s *Store) SaveHeadBlockRoot(ctx context.Context, blockRoot [32]byte) error {
 	ctx, span := trace.StartSpan(ctx, "BeaconDB.SaveHeadBlockRoot")
 	defer span.End()
-	hasStateSummary := s.HasStateSummary(ctx, blockRoot)
-	return s.db.Update(func(tx *bolt.Tx) error {
-		hasStateInDB := tx.Bucket(stateBucket).Get(blockRoot[:]) != nil
-		if !(hasStateInDB || hasStateSummary) {
-			return errors.New("no state or state summary found with head block root")
-		}
 
+	if !s.HasStateSummary(ctx, blockRoot) && !s.HasState(ctx, blockRoot) {
+		return errors.New("no state or state summary found with head block root")
+	}
+
+	return s.db.Update(func(tx *bolt.Tx) error {
 		bucket := tx.Bucket(blocksBucket)
 		return bucket.Put(headBlockRootKey, blockRoot[:])
 	})
@@ -804,96 +813,42 @@ func (s *Store) HighestRootsBelowSlot(ctx context.Context, slot primitives.Slot)
 	return fs, roots, nil
 }
 
-// FeeRecipientByValidatorID returns the fee recipient for a validator id.
-// `ErrNotFoundFeeRecipient` is returned if the validator id is not found.
-func (s *Store) FeeRecipientByValidatorID(ctx context.Context, id primitives.ValidatorIndex) (common.Address, error) {
-	ctx, span := trace.StartSpan(ctx, "BeaconDB.FeeRecipientByValidatorID")
+// LowestRootsAtOrAboveSlot returns roots from the database slot index at or above the input slot.
+// The returned slot is the slot where the roots were found. This is the mirror of HighestRootsBelowSlot.
+// If no block exists at or above the given slot, an empty root slice is returned.
+func (s *Store) LowestRootsAtOrAboveSlot(ctx context.Context, slot primitives.Slot) (fs primitives.Slot, roots [][32]byte, err error) {
+	ctx, span := trace.StartSpan(ctx, "BeaconDB.LowestRootsAtOrAboveSlot")
 	defer span.End()
-	var addr []byte
-	err := s.db.View(func(tx *bolt.Tx) error {
-		bkt := tx.Bucket(feeRecipientBucket)
-		addr = bkt.Get(bytesutil.Uint64ToBytesBigEndian(uint64(id)))
-		// IF the fee recipient is not found in the standard fee recipient bucket, then
-		// check the registration bucket. The fee recipient may be there.
-		// This is to resolve imcompatility until we fully migrate to the registration bucket.
-		if addr == nil {
-			bkt = tx.Bucket(registrationBucket)
-			enc := bkt.Get(bytesutil.Uint64ToBytesBigEndian(uint64(id)))
-			if enc == nil {
-				return errors.Wrapf(ErrNotFoundFeeRecipient, "validator id %d", id)
+
+	sk := bytesutil.Uint64ToBytesBigEndian(uint64(slot))
+	err = s.db.View(func(tx *bolt.Tx) error {
+		bkt := tx.Bucket(blockSlotIndicesBucket)
+		c := bkt.Cursor()
+		// Seek positions the cursor at the smallest key >= sk.
+		// If no key >= sk exists, sl is nil and we return empty.
+		for sl, r := c.Seek(sk); sl != nil; sl, r = c.Next() {
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
-			reg := &ethpb.ValidatorRegistrationV1{}
-			if err := decode(ctx, enc, reg); err != nil {
-				return err
+			if r == nil {
+				continue
 			}
-			addr = reg.FeeRecipient
-		}
-		return nil
-	})
-	return common.BytesToAddress(addr), err
-}
-
-// SaveFeeRecipientsByValidatorIDs saves the fee recipients for validator ids.
-// Error is returned if `ids` and `recipients` are not the same length.
-func (s *Store) SaveFeeRecipientsByValidatorIDs(ctx context.Context, ids []primitives.ValidatorIndex, feeRecipients []common.Address) error {
-	_, span := trace.StartSpan(ctx, "BeaconDB.SaveFeeRecipientByValidatorID")
-	defer span.End()
-
-	if len(ids) != len(feeRecipients) {
-		return errors.New("validatorIDs and feeRecipients must be the same length")
-	}
-
-	return s.db.Update(func(tx *bolt.Tx) error {
-		bkt := tx.Bucket(feeRecipientBucket)
-		for i, id := range ids {
-			if err := bkt.Put(bytesutil.Uint64ToBytesBigEndian(uint64(id)), feeRecipients[i].Bytes()); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-// RegistrationByValidatorID returns the validator registration object for a validator id.
-// `ErrNotFoundFeeRecipient` is returned if the validator id is not found.
-func (s *Store) RegistrationByValidatorID(ctx context.Context, id primitives.ValidatorIndex) (*ethpb.ValidatorRegistrationV1, error) {
-	ctx, span := trace.StartSpan(ctx, "BeaconDB.RegistrationByValidatorID")
-	defer span.End()
-	reg := &ethpb.ValidatorRegistrationV1{}
-	err := s.db.View(func(tx *bolt.Tx) error {
-		bkt := tx.Bucket(registrationBucket)
-		enc := bkt.Get(bytesutil.Uint64ToBytesBigEndian(uint64(id)))
-		if enc == nil {
-			return errors.Wrapf(ErrNotFoundFeeRecipient, "validator id %d", id)
-		}
-		return decode(ctx, enc, reg)
-	})
-	return reg, err
-}
-
-// SaveRegistrationsByValidatorIDs saves the validator registrations for validator ids.
-// Error is returned if `ids` and `registrations` are not the same length.
-func (s *Store) SaveRegistrationsByValidatorIDs(ctx context.Context, ids []primitives.ValidatorIndex, regs []*ethpb.ValidatorRegistrationV1) error {
-	ctx, span := trace.StartSpan(ctx, "BeaconDB.SaveRegistrationsByValidatorIDs")
-	defer span.End()
-
-	if len(ids) != len(regs) {
-		return errors.New("ids and registrations must be the same length")
-	}
-
-	return s.db.Update(func(tx *bolt.Tx) error {
-		bkt := tx.Bucket(registrationBucket)
-		for i, id := range ids {
-			enc, err := encode(ctx, regs[i])
+			fs = bytesutil.BytesToSlotBigEndian(sl)
+			roots, err = splitRoots(r)
 			if err != nil {
-				return err
+				return errors.Wrapf(err, "error parsing packed roots %#x", r)
 			}
-			if err := bkt.Put(bytesutil.Uint64ToBytesBigEndian(uint64(id)), enc); err != nil {
-				return err
-			}
+			return nil
 		}
+		// No block found at or above slot — fall back to the head block root.
+		headRoot := tx.Bucket(blocksBucket).Get(headBlockRootKey)
+		if headRoot == nil {
+			return nil
+		}
+		roots = [][32]byte{bytesutil.ToBytes32(headRoot)}
 		return nil
 	})
+	return fs, roots, err
 }
 
 // EarliestStoredSlot returns the earliest slot in the database.
@@ -1247,6 +1202,17 @@ func unmarshalBlock(_ context.Context, enc []byte) (interfaces.ReadOnlySignedBea
 		if err := rawBlock.UnmarshalSSZ(enc[len(fuluBlindKey):]); err != nil {
 			return nil, errors.Wrap(err, "could not unmarshal blinded Fulu block")
 		}
+	case hasGloasKey(enc):
+		// post Gloas we save the full beacon block as EIP-7732 separates beacon block and payload
+		rawBlock = &ethpb.SignedBeaconBlockGloas{}
+		if err := rawBlock.UnmarshalSSZ(enc[len(gloasKey):]); err != nil {
+			return nil, errors.Wrap(err, "could not unmarshal Gloas block")
+		}
+	case hasHezeKey(enc):
+		rawBlock = &ethpb.SignedBeaconBlockHeze{}
+		if err := rawBlock.UnmarshalSSZ(enc[len(hezeKey):]); err != nil {
+			return nil, errors.Wrap(err, "could not unmarshal Heze block")
+		}
 	default:
 		// Marshal block bytes to phase 0 beacon block.
 		rawBlock = &ethpb.SignedBeaconBlock{}
@@ -1276,6 +1242,15 @@ func encodeBlock(blk interfaces.ReadOnlySignedBeaconBlock) ([]byte, error) {
 
 func keyForBlock(blk interfaces.ReadOnlySignedBeaconBlock) ([]byte, error) {
 	v := blk.Version()
+
+	if v >= version.Heze {
+		return hezeKey, nil
+	}
+
+	if v >= version.Gloas {
+		// Gloas blocks are never blinded (no execution payload in block body).
+		return gloasKey, nil
+	}
 
 	if v >= version.Fulu {
 		if blk.IsBlinded() {

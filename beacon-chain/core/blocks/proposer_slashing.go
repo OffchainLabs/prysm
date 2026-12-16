@@ -10,6 +10,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/validators"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
@@ -49,16 +50,18 @@ func ProcessProposerSlashings(
 	ctx context.Context,
 	beaconState state.BeaconState,
 	slashings []*ethpb.ProposerSlashing,
-	exitInfo *validators.ExitInfo,
+	preElectraExitInfo *validators.ExitInfo,
 ) (state.BeaconState, error) {
-	if exitInfo == nil && len(slashings) > 0 {
-		return nil, errors.New("exit info required to process proposer slashings")
-	}
+	ctx, span := trace.StartSpan(ctx, "blocks.ProcessProposerSlashings")
+	defer span.End()
+
+	span.SetAttributes(trace.Int64Attribute("count", int64(len(slashings))))
+
 	var err error
-	for _, slashing := range slashings {
-		beaconState, err = ProcessProposerSlashing(ctx, beaconState, slashing, exitInfo)
+	for i, slashing := range slashings {
+		beaconState, err = ProcessProposerSlashing(ctx, beaconState, slashing, preElectraExitInfo)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("process proposer slashing %d: %w", i, err)
 		}
 	}
 	return beaconState, nil
@@ -71,16 +74,13 @@ func ProcessProposerSlashingsNoVerify(
 	ctx context.Context,
 	beaconState state.BeaconState,
 	slashings []*ethpb.ProposerSlashing,
-	exitInfo *validators.ExitInfo,
+	preElectraExitInfo *validators.ExitInfo,
 ) (state.BeaconState, error) {
-	if exitInfo == nil && len(slashings) > 0 {
-		return nil, errors.New("exit info required to process proposer slashings")
-	}
 	var err error
-	for _, slashing := range slashings {
-		beaconState, err = ProcessProposerSlashingNoVerify(ctx, beaconState, slashing, exitInfo)
+	for i, slashing := range slashings {
+		beaconState, err = ProcessProposerSlashingNoVerify(ctx, beaconState, slashing, preElectraExitInfo)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("process proposer slashing %d: %w", i, err)
 		}
 	}
 	return beaconState, nil
@@ -91,7 +91,7 @@ func ProcessProposerSlashing(
 	ctx context.Context,
 	beaconState state.BeaconState,
 	slashing *ethpb.ProposerSlashing,
-	exitInfo *validators.ExitInfo,
+	preElectraExitInfo *validators.ExitInfo,
 ) (state.BeaconState, error) {
 	if slashing == nil {
 		return nil, errors.New("nil proposer slashings in block body")
@@ -99,7 +99,7 @@ func ProcessProposerSlashing(
 	if err := VerifyProposerSlashing(beaconState, slashing); err != nil {
 		return nil, errors.Wrap(err, "could not verify proposer slashing")
 	}
-	return processProposerSlashing(ctx, beaconState, slashing, exitInfo)
+	return processProposerSlashing(ctx, beaconState, slashing, preElectraExitInfo)
 }
 
 // ProcessProposerSlashingNoVerify processes individual proposer slashing without verifying it.
@@ -109,25 +109,21 @@ func ProcessProposerSlashingNoVerify(
 	ctx context.Context,
 	beaconState state.BeaconState,
 	slashing *ethpb.ProposerSlashing,
-	exitInfo *validators.ExitInfo,
+	preElectraExitInfo *validators.ExitInfo,
 ) (state.BeaconState, error) {
 	if slashing == nil {
 		return nil, errors.New("nil proposer slashings in block body")
 	}
-	return processProposerSlashing(ctx, beaconState, slashing, exitInfo)
+	return processProposerSlashing(ctx, beaconState, slashing, preElectraExitInfo)
 }
 
 func processProposerSlashing(
 	ctx context.Context,
 	beaconState state.BeaconState,
 	slashing *ethpb.ProposerSlashing,
-	exitInfo *validators.ExitInfo,
+	preElectraExitInfo *validators.ExitInfo,
 ) (state.BeaconState, error) {
-	if exitInfo == nil {
-		return nil, errors.New("exit info is required to process proposer slashing")
-	}
-	var err error
-	beaconState, err = validators.SlashValidator(ctx, beaconState, slashing.Header_1.Header.ProposerIndex, exitInfo)
+	beaconState, err := validators.SlashValidator(ctx, beaconState, slashing.Header_1.Header.ProposerIndex, preElectraExitInfo)
 	if err != nil {
 		return nil, errors.Wrapf(err, "could not slash proposer index %d", slashing.Header_1.Header.ProposerIndex)
 	}

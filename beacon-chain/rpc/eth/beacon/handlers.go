@@ -3,23 +3,31 @@ package beacon
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/OffchainLabs/methodical-ssz/ssz"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
+	"google.golang.org/grpc/metadata"
 
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/kzg"
+	coreblocks "github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
 	corehelpers "github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/filters"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/shared"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/prysm/v1alpha1/validator"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
@@ -31,14 +39,11 @@ import (
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/pkg/errors"
-	ssz "github.com/prysmaticlabs/fastssz"
-	"github.com/sirupsen/logrus"
 )
 
 const (
 	broadcastValidationQueryParam               = "broadcast_validation"
+	broadcastValidationGossip                   = "gossip"
 	broadcastValidationConsensus                = "consensus"
 	broadcastValidationConsensusAndEquivocation = "consensus_and_equivocation"
 )
@@ -79,7 +84,11 @@ func versionHeaderFromRequest(body []byte) (string, error) {
 		return "", errors.Wrap(err, "unable to peek slot from block")
 	}
 	ce := slots.ToEpoch(sp.Block.Slot)
-	if ce >= params.BeaconConfig().FuluForkEpoch {
+	if ce >= params.BeaconConfig().HezeForkEpoch {
+		return version.String(version.Heze), nil
+	} else if ce >= params.BeaconConfig().GloasForkEpoch {
+		return version.String(version.Gloas), nil
+	} else if ce >= params.BeaconConfig().FuluForkEpoch {
 		return version.String(version.Fulu), nil
 	} else if ce >= params.BeaconConfig().ElectraForkEpoch {
 		return version.String(version.Electra), nil
@@ -188,6 +197,11 @@ func (s *Server) GetBlindedBlock(w http.ResponseWriter, r *http.Request) {
 	}
 	blk, err := s.Blocker.Block(ctx, []byte(blockId))
 	if !shared.WriteBlockFetchError(w, blk, err) {
+		return
+	}
+
+	if blk.Version() >= version.Gloas {
+		httputil.HandleError(w, "Blinded blocks are not supported from Gloas onwards", http.StatusBadRequest)
 		return
 	}
 
@@ -305,11 +319,20 @@ func (s *Server) GetBlockAttestationsV2(w http.ResponseWriter, r *http.Request) 
 
 	v := blk.Block().Version()
 	attStructs := make([]any, len(consensusAtts))
-	if v >= version.Electra {
+	if v >= version.Gloas {
+		for index, att := range consensusAtts {
+			a, ok := att.(*eth.AttestationGloas)
+			if !ok {
+				httputil.HandleError(w, fmt.Sprintf("unable to convert consensus Gloas attestation of type %T", att), http.StatusInternalServerError)
+				return
+			}
+			attStructs[index] = structs.AttGloasFromConsensus(a)
+		}
+	} else if v >= version.Electra {
 		for index, att := range consensusAtts {
 			a, ok := att.(*eth.AttestationElectra)
 			if !ok {
-				httputil.HandleError(w, fmt.Sprintf("unable to convert consensus attestations electra of type %T", att), http.StatusInternalServerError)
+				httputil.HandleError(w, fmt.Sprintf("unable to convert consensus Electra attestation of type %T", att), http.StatusInternalServerError)
 				return
 			}
 			attStruct := structs.AttElectraFromConsensus(a)
@@ -603,6 +626,17 @@ func (s *Server) PublishBlockV2(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// builderUrlContext forwards the echoed builder url to the proposal server as
+// request metadata, mirroring how a gRPC validator client sends it.
+func builderUrlContext(ctx context.Context, r *http.Request) context.Context {
+	burl := r.Header.Get(api.BuilderUrlHeader)
+	if burl == "" {
+		return ctx
+	}
+	md, _ := metadata.FromIncomingContext(ctx)
+	return metadata.NewIncomingContext(ctx, metadata.Join(md, metadata.Pairs(api.BuilderUrlHeader, burl)))
+}
+
 // publishBlockSSZ handles publishing an SSZ-encoded block to the beacon node.
 func (s *Server) publishBlockSSZ(ctx context.Context, w http.ResponseWriter, r *http.Request, versionRequired bool) {
 	body, err := readRequestBody(r)
@@ -623,6 +657,8 @@ func (s *Server) publishBlockSSZ(ctx context.Context, w http.ResponseWriter, r *
 		httputil.HandleError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// The VC echoes the builder url from block production so the winning builder gets the signed block.
+	ctx = builderUrlContext(ctx, r)
 
 	// Validate and optionally broadcast sidecars on equivocation.
 	if err := s.validateBroadcast(ctx, r, genericBlock); err != nil {
@@ -644,6 +680,8 @@ func (s *Server) publishBlockSSZ(ctx context.Context, w http.ResponseWriter, r *
 }
 
 var sszDecoders = map[string]blockDecoder{
+	version.String(version.Heze):      decodeHezeSSZ,
+	version.String(version.Gloas):     decodeGloasSSZ,
 	version.String(version.Fulu):      decodeFuluSSZ,
 	version.String(version.Electra):   decodeElectraSSZ,
 	version.String(version.Deneb):     decodeDenebSSZ,
@@ -659,6 +697,30 @@ func decodeSSZToGenericBlock(versionHeader string, body []byte) (*eth.GenericSig
 		return decoder(body)
 	}
 	return nil, errors.New("body does not represent a valid block type")
+}
+
+func decodeHezeSSZ(body []byte) (*eth.GenericSignedBeaconBlock, error) {
+	hezeBlock := &eth.SignedBeaconBlockHeze{}
+	if err := hezeBlock.UnmarshalSSZ(body); err != nil {
+		return nil, decodingError(
+			version.String(version.Heze), err,
+		)
+	}
+	return &eth.GenericSignedBeaconBlock{
+		Block: &eth.GenericSignedBeaconBlock_Heze{Heze: hezeBlock},
+	}, nil
+}
+
+func decodeGloasSSZ(body []byte) (*eth.GenericSignedBeaconBlock, error) {
+	gloasBlock := &eth.SignedBeaconBlockGloas{}
+	if err := gloasBlock.UnmarshalSSZ(body); err != nil {
+		return nil, decodingError(
+			version.String(version.Gloas), err,
+		)
+	}
+	return &eth.GenericSignedBeaconBlock{
+		Block: &eth.GenericSignedBeaconBlock_Gloas{Gloas: gloasBlock},
+	}, nil
 }
 
 func decodeFuluSSZ(body []byte) (*eth.GenericSignedBeaconBlock, error) {
@@ -777,6 +839,8 @@ func (s *Server) publishBlock(ctx context.Context, w http.ResponseWriter, r *htt
 		httputil.HandleError(w, decodeErr.Error(), http.StatusBadRequest)
 		return
 	}
+	// The VC echoes the builder url from block production so the winning builder gets the signed block.
+	ctx = builderUrlContext(ctx, r)
 
 	// Validate and optionally broadcast sidecars on equivocation.
 	if err := s.validateBroadcast(ctx, r, genericBlock); err != nil {
@@ -799,6 +863,8 @@ func (s *Server) publishBlock(ctx context.Context, w http.ResponseWriter, r *htt
 }
 
 var jsonDecoders = map[string]blockDecoder{
+	version.String(version.Heze):      decodeHezeJSON,
+	version.String(version.Gloas):     decodeGloasJSON,
 	version.String(version.Fulu):      decodeFuluJSON,
 	version.String(version.Electra):   decodeElectraJSON,
 	version.String(version.Deneb):     decodeDenebJSON,
@@ -814,6 +880,20 @@ func decodeJSONToGenericBlock(versionHeader string, body []byte) (*eth.GenericSi
 		return decoder(body)
 	}
 	return nil, fmt.Errorf("body does not represent a valid block type")
+}
+
+func decodeHezeJSON(body []byte) (*eth.GenericSignedBeaconBlock, error) {
+	return decodeGenericJSON[*structs.SignedBeaconBlockHeze](
+		body,
+		version.String(version.Heze),
+	)
+}
+
+func decodeGloasJSON(body []byte) (*eth.GenericSignedBeaconBlock, error) {
+	return decodeGenericJSON[*structs.SignedBeaconBlockGloas](
+		body,
+		version.String(version.Gloas),
+	)
 }
 
 func decodeFuluJSON(body []byte) (*eth.GenericSignedBeaconBlock, error) {
@@ -895,6 +975,11 @@ func unmarshalStrict(data []byte, v any) error {
 
 func (s *Server) validateBroadcast(ctx context.Context, r *http.Request, blk *eth.GenericSignedBeaconBlock) error {
 	switch r.URL.Query().Get(broadcastValidationQueryParam) {
+	// "" (spec default gossip) stays a no-op to keep the proposal hot path unchanged.
+	case broadcastValidationGossip:
+		if err := s.validateGossip(ctx, blk); err != nil {
+			return errors.Wrap(err, "gossip validation failed")
+		}
 	case broadcastValidationConsensus:
 		if err := s.validateConsensus(ctx, blk); err != nil {
 			return errors.Wrap(err, "consensus validation failed")
@@ -916,20 +1001,26 @@ func (s *Server) validateBroadcast(ctx context.Context, r *http.Request, blk *et
 	return nil
 }
 
-func (s *Server) validateConsensus(ctx context.Context, b *eth.GenericSignedBeaconBlock) error {
+// validateGossip runs the REJECT-class gossip checks: known parent, valid proposer signature.
+func (s *Server) validateGossip(ctx context.Context, b *eth.GenericSignedBeaconBlock) error {
 	blk, err := blocks.NewSignedBeaconBlock(b.Block)
 	if err != nil {
 		return errors.Wrapf(err, "could not create signed beacon block")
+	}
+	_, err = s.verifyBlockSignature(ctx, blk)
+	return err
+}
+
+// verifyBlockSignature returns the parent state advanced to the block's slot.
+func (s *Server) verifyBlockSignature(ctx context.Context, blk interfaces.SignedBeaconBlock) (state.BeaconState, error) {
+	if err := blocks.BeaconBlockIsNil(blk); err != nil {
+		return nil, errors.Wrap(err, "could not validate block")
 	}
 
 	parentBlockRoot := blk.Block().ParentRoot()
 	parentBlock, err := s.Blocker.Block(ctx, parentBlockRoot[:])
 	if err != nil {
-		return errors.Wrap(err, "could not get parent block")
-	}
-
-	if err := blocks.BeaconBlockIsNil(blk); err != nil {
-		return errors.Wrap(err, "could not validate block")
+		return nil, errors.Wrap(err, "could not get parent block")
 	}
 
 	parentStateRoot := parentBlock.Block().StateRoot()
@@ -939,26 +1030,44 @@ func (s *Server) validateConsensus(ctx context.Context, b *eth.GenericSignedBeac
 		// The state is not advanced in the NSC, check first if the parent post-state is head
 		headRoot, err := s.HeadFetcher.HeadRoot(ctx)
 		if err != nil {
-			return errors.Wrap(err, "could not get head root")
+			return nil, errors.Wrap(err, "could not get head root")
 		}
 		if bytes.Equal(headRoot, parentBlockRoot[:]) {
 			parentState, err = s.HeadFetcher.HeadState(ctx)
 			if err != nil {
-				return errors.Wrap(err, "could not get head state")
+				return nil, errors.Wrap(err, "could not get head state")
 			}
 			parentState, err = transition.ProcessSlots(ctx, parentState, blk.Block().Slot())
 			if err != nil {
-				return errors.Wrap(err, "could not process slots to get parent state")
+				return nil, errors.Wrap(err, "could not process slots to get parent state")
 			}
 		} else {
 			parentState, err = s.Stater.State(ctx, parentStateRoot[:])
 			if err != nil {
-				return errors.Wrap(err, "could not get parent state")
+				return nil, errors.Wrap(err, "could not get parent state")
 			}
 		}
 	}
-	_, err = transition.ExecuteStateTransition(ctx, parentState, blk)
+	blockRoot, err := blk.Block().HashTreeRoot()
 	if err != nil {
+		return nil, errors.Wrap(err, "could not hash block")
+	}
+	if err := coreblocks.VerifyBlockSignatureUsingCurrentFork(parentState, blk, blockRoot); err != nil {
+		return nil, errors.Wrap(err, "could not verify block signature")
+	}
+	return parentState, nil
+}
+
+func (s *Server) validateConsensus(ctx context.Context, b *eth.GenericSignedBeaconBlock) error {
+	blk, err := blocks.NewSignedBeaconBlock(b.Block)
+	if err != nil {
+		return errors.Wrapf(err, "could not create signed beacon block")
+	}
+	parentState, err := s.verifyBlockSignature(ctx, blk)
+	if err != nil {
+		return err
+	}
+	if _, err := transition.ExecuteStateTransition(ctx, parentState, blk); err != nil {
 		return errors.Wrap(err, "could not execute state transition")
 	}
 
@@ -1036,112 +1145,27 @@ func (s *Server) GetBlockRoot(w http.ResponseWriter, r *http.Request) {
 	ctx, span := trace.StartSpan(r.Context(), "beacon.GetBlockRoot")
 	defer span.End()
 
-	var err error
-	var root []byte
 	blockID := r.PathValue("block_id")
 	if blockID == "" {
 		httputil.HandleError(w, "block_id is required in URL params", http.StatusBadRequest)
 		return
 	}
-	switch blockID {
-	case "head":
-		root, err = s.ChainInfoFetcher.HeadRoot(ctx)
-		if err != nil {
-			httputil.HandleError(w, "Could not retrieve head root: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if root == nil {
-			httputil.HandleError(w, "No head root was found", http.StatusNotFound)
-			return
-		}
-	case "finalized":
-		finalized := s.ChainInfoFetcher.FinalizedCheckpt()
-		root = finalized.Root
-	case "genesis":
-		blk, err := s.BeaconDB.GenesisBlock(ctx)
-		if err != nil {
-			httputil.HandleError(w, "Could not retrieve genesis block: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if err := blocks.BeaconBlockIsNil(blk); err != nil {
-			httputil.HandleError(w, "Could not find genesis block: "+err.Error(), http.StatusNotFound)
-			return
-		}
-		blkRoot, err := blk.Block().HashTreeRoot()
-		if err != nil {
-			httputil.HandleError(w, "Could not hash genesis block: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-		root = blkRoot[:]
-	default:
-		isHex := strings.HasPrefix(blockID, "0x")
-		if isHex {
-			blockIDBytes, err := hexutil.Decode(blockID)
-			if err != nil {
-				httputil.HandleError(w, "Could not decode block ID into bytes: "+err.Error(), http.StatusBadRequest)
-				return
-			}
-			if len(blockIDBytes) != fieldparams.RootLength {
-				httputil.HandleError(w, fmt.Sprintf("Block ID has length %d instead of %d", len(blockIDBytes), fieldparams.RootLength), http.StatusBadRequest)
-				return
-			}
-			blockID32 := bytesutil.ToBytes32(blockIDBytes)
-			blk, err := s.BeaconDB.Block(ctx, blockID32)
-			if err != nil {
-				httputil.HandleError(w, fmt.Sprintf("Could not retrieve block for block root %#x: %v", blockID, err), http.StatusInternalServerError)
-				return
-			}
-			if err := blocks.BeaconBlockIsNil(blk); err != nil {
-				httputil.HandleError(w, "Could not find block: "+err.Error(), http.StatusNotFound)
-				return
-			}
-			root = blockIDBytes
-		} else {
-			slot, err := strconv.ParseUint(blockID, 10, 64)
-			if err != nil {
-				httputil.HandleError(w, "Could not parse block ID: "+err.Error(), http.StatusBadRequest)
-				return
-			}
-			hasRoots, roots, err := s.BeaconDB.BlockRootsBySlot(ctx, primitives.Slot(slot))
-			if err != nil {
-				httputil.HandleError(w, fmt.Sprintf("Could not retrieve blocks for slot %d: %v", slot, err), http.StatusInternalServerError)
-				return
-			}
-
-			if !hasRoots {
-				httputil.HandleError(w, "Could not find any blocks with given slot", http.StatusNotFound)
-				return
-			}
-			root = roots[0][:]
-			if len(roots) == 1 {
-				break
-			}
-			for _, blockRoot := range roots {
-				canonical, err := s.ChainInfoFetcher.IsCanonical(ctx, blockRoot)
-				if err != nil {
-					httputil.HandleError(w, "Could not determine if block root is canonical: "+err.Error(), http.StatusInternalServerError)
-					return
-				}
-				if canonical {
-					root = blockRoot[:]
-					break
-				}
-			}
-		}
+	root, err := s.Blocker.BlockRoot(ctx, []byte(blockID))
+	if !shared.WriteBlockRootFetchError(w, err) {
+		return
 	}
 
-	b32Root := bytesutil.ToBytes32(root)
-	isOptimistic, err := s.OptimisticModeFetcher.IsOptimisticForRoot(ctx, b32Root)
+	isOptimistic, err := s.OptimisticModeFetcher.IsOptimisticForRoot(ctx, root)
 	if err != nil {
 		httputil.HandleError(w, "Could not check if block is optimistic: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	response := &structs.BlockRootResponse{
 		Data: &structs.BlockRoot{
-			Root: hexutil.Encode(root),
+			Root: hexutil.Encode(root[:]),
 		},
 		ExecutionOptimistic: isOptimistic,
-		Finalized:           s.FinalizationFetcher.IsFinalized(ctx, b32Root),
+		Finalized:           s.FinalizationFetcher.IsFinalized(ctx, root),
 	}
 	httputil.WriteJson(w, response)
 }
@@ -1167,9 +1191,9 @@ func (s *Server) GetStateFork(w http.ResponseWriter, r *http.Request) {
 		helpers.HandleIsOptimisticError(w, err)
 		return
 	}
-	blockRoot, err := st.LatestBlockHeader().HashTreeRoot()
+	blockRoot, err := helpers.BlockRootFromState(ctx, st)
 	if err != nil {
-		httputil.HandleError(w, errors.Wrap(err, "Could not calculate root of latest block header: ").Error(), http.StatusInternalServerError)
+		httputil.HandleError(w, errors.Wrap(err, "Could not calculate block root").Error(), http.StatusInternalServerError)
 		return
 	}
 	isFinalized := s.FinalizationFetcher.IsFinalized(ctx, blockRoot)
@@ -1216,9 +1240,14 @@ func (s *Server) GetCommittees(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	epoch := slots.ToEpoch(st.Slot())
+	stateEpoch := slots.ToEpoch(st.Slot())
+	epoch := stateEpoch
 	if rawEpoch != "" {
 		epoch = primitives.Epoch(e)
+	}
+	if epoch > stateEpoch+1 {
+		httputil.HandleError(w, fmt.Sprintf("Epoch %d is more than one epoch after the state epoch %d", epoch, stateEpoch), http.StatusBadRequest)
+		return
 	}
 	activeCount, err := corehelpers.ActiveValidatorCount(ctx, st, epoch)
 	if err != nil {
@@ -1279,9 +1308,9 @@ func (s *Server) GetCommittees(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	blockRoot, err := st.LatestBlockHeader().HashTreeRoot()
+	blockRoot, err := helpers.BlockRootFromState(ctx, st)
 	if err != nil {
-		httputil.HandleError(w, "Could not calculate root of latest block header: "+err.Error(), http.StatusInternalServerError)
+		httputil.HandleError(w, "Could not calculate block root: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	isFinalized := s.FinalizationFetcher.IsFinalized(ctx, blockRoot)
@@ -1311,6 +1340,18 @@ func (s *Server) GetBlockHeaders(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			httputil.HandleError(w, errors.Wrapf(err, "Could not retrieve blocks for parent root %s", parentRoot).Error(), http.StatusInternalServerError)
 			return
+		}
+		// When both filters are given, a header must match the slot as well as the parent root.
+		if rawSlot != "" {
+			filteredBlks := make([]interfaces.ReadOnlySignedBeaconBlock, 0, len(blks))
+			filteredRoots := make([][32]byte, 0, len(blkRoots))
+			for i, blk := range blks {
+				if blk.Block().Slot() == primitives.Slot(slot) {
+					filteredBlks = append(filteredBlks, blk)
+					filteredRoots = append(filteredRoots, blkRoots[i])
+				}
+			}
+			blks, blkRoots = filteredBlks, filteredRoots
 		}
 	} else {
 		if rawSlot == "" {
@@ -1397,27 +1438,27 @@ func (s *Server) GetBlockHeader(w http.ResponseWriter, r *http.Request) {
 	}
 	blockHeader, err := blk.Header()
 	if err != nil {
-		httputil.HandleError(w, "Could not get block header: %s"+err.Error(), http.StatusInternalServerError)
+		httputil.HandleError(w, "Could not get block header: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	headerRoot, err := blockHeader.Header.HashTreeRoot()
 	if err != nil {
-		httputil.HandleError(w, "Could not hash block header: %s"+err.Error(), http.StatusInternalServerError)
+		httputil.HandleError(w, "Could not hash block header: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	blkRoot, err := blk.Block().HashTreeRoot()
 	if err != nil {
-		httputil.HandleError(w, "Could not hash block: %s"+err.Error(), http.StatusInternalServerError)
+		httputil.HandleError(w, "Could not hash block: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	canonical, err := s.ChainInfoFetcher.IsCanonical(ctx, blkRoot)
 	if err != nil {
-		httputil.HandleError(w, "Could not determine if block root is canonical: %s"+err.Error(), http.StatusInternalServerError)
+		httputil.HandleError(w, "Could not determine if block root is canonical: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	isOptimistic, err := s.OptimisticModeFetcher.IsOptimisticForRoot(ctx, blkRoot)
 	if err != nil {
-		httputil.HandleError(w, "Could not check if block is optimistic: %s"+err.Error(), http.StatusInternalServerError)
+		httputil.HandleError(w, "Could not check if block is optimistic: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
@@ -1458,9 +1499,9 @@ func (s *Server) GetFinalityCheckpoints(w http.ResponseWriter, r *http.Request) 
 		helpers.HandleIsOptimisticError(w, err)
 		return
 	}
-	blockRoot, err := st.LatestBlockHeader().HashTreeRoot()
+	blockRoot, err := helpers.BlockRootFromState(ctx, st)
 	if err != nil {
-		httputil.HandleError(w, "Could not calculate root of latest block header: "+err.Error(), http.StatusInternalServerError)
+		httputil.HandleError(w, "Could not calculate block root: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	isFinalized := s.FinalizationFetcher.IsFinalized(ctx, blockRoot)
@@ -1592,9 +1633,9 @@ func (s *Server) GetPendingConsolidations(w http.ResponseWriter, r *http.Request
 			helpers.HandleIsOptimisticError(w, err)
 			return
 		}
-		blockRoot, err := st.LatestBlockHeader().HashTreeRoot()
+		blockRoot, err := helpers.BlockRootFromState(ctx, st)
 		if err != nil {
-			httputil.HandleError(w, "Could not calculate root of latest block header: "+err.Error(), http.StatusInternalServerError)
+			httputil.HandleError(w, "Could not calculate block root: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		isFinalized := s.FinalizationFetcher.IsFinalized(ctx, blockRoot)
@@ -1648,9 +1689,9 @@ func (s *Server) GetPendingDeposits(w http.ResponseWriter, r *http.Request) {
 			helpers.HandleIsOptimisticError(w, err)
 			return
 		}
-		blockRoot, err := st.LatestBlockHeader().HashTreeRoot()
+		blockRoot, err := helpers.BlockRootFromState(ctx, st)
 		if err != nil {
-			httputil.HandleError(w, "Could not calculate root of latest block header: "+err.Error(), http.StatusInternalServerError)
+			httputil.HandleError(w, "Could not calculate block root: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		isFinalized := s.FinalizationFetcher.IsFinalized(ctx, blockRoot)
@@ -1704,9 +1745,9 @@ func (s *Server) GetPendingPartialWithdrawals(w http.ResponseWriter, r *http.Req
 			helpers.HandleIsOptimisticError(w, err)
 			return
 		}
-		blockRoot, err := st.LatestBlockHeader().HashTreeRoot()
+		blockRoot, err := helpers.BlockRootFromState(ctx, st)
 		if err != nil {
-			httputil.HandleError(w, "Could not calculate root of latest block header: "+err.Error(), http.StatusInternalServerError)
+			httputil.HandleError(w, "Could not calculate block root: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		isFinalized := s.FinalizationFetcher.IsFinalized(ctx, blockRoot)
@@ -1748,7 +1789,7 @@ func (s *Server) GetProposerLookahead(w http.ResponseWriter, r *http.Request) {
 		sszLen := (*primitives.ValidatorIndex)(nil).SizeSSZ()
 		sszData := make([]byte, len(pl)*sszLen)
 		for i, idx := range pl {
-			copy(sszData[i*sszLen:(i+1)*sszLen], ssz.MarshalUint64([]byte{}, uint64(idx)))
+			copy(sszData[i*sszLen:(i+1)*sszLen], primitives.MarshalUint64([]byte{}, uint64(idx)))
 		}
 		httputil.WriteSsz(w, sszData)
 	} else {
@@ -1757,9 +1798,9 @@ func (s *Server) GetProposerLookahead(w http.ResponseWriter, r *http.Request) {
 			helpers.HandleIsOptimisticError(w, err)
 			return
 		}
-		blockRoot, err := st.LatestBlockHeader().HashTreeRoot()
+		blockRoot, err := helpers.BlockRootFromState(ctx, st)
 		if err != nil {
-			httputil.HandleError(w, "Could not calculate root of latest block header: "+err.Error(), http.StatusInternalServerError)
+			httputil.HandleError(w, "Could not calculate block root: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		isFinalized := s.FinalizationFetcher.IsFinalized(ctx, blockRoot)
@@ -1775,6 +1816,248 @@ func (s *Server) GetProposerLookahead(w http.ResponseWriter, r *http.Request) {
 		}
 		httputil.WriteJson(w, resp)
 	}
+}
+
+// GetBuilderPendingWithdrawals returns builder pending withdrawals for state with given 'stateId'.
+// Should return 400 if the state retrieved is prior to Gloas.
+// Supports both JSON and SSZ responses based on Accept header.
+func (s *Server) GetBuilderPendingWithdrawals(w http.ResponseWriter, r *http.Request) {
+	ctx, span := trace.StartSpan(r.Context(), "beacon.GetBuilderPendingWithdrawals")
+	defer span.End()
+
+	stateId := r.PathValue("state_id")
+	if stateId == "" {
+		httputil.HandleError(w, "state_id is required in URL params", http.StatusBadRequest)
+		return
+	}
+	st, err := s.Stater.State(ctx, []byte(stateId))
+	if err != nil {
+		shared.WriteStateFetchError(w, err)
+		return
+	}
+	if st.Version() < version.Gloas {
+		httputil.HandleError(w, "state_id is prior to gloas", http.StatusBadRequest)
+		return
+	}
+	items, err := st.BuilderPendingWithdrawals()
+	if err != nil {
+		httputil.HandleError(w, "Could not get builder pending withdrawals: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set(api.VersionHeader, version.String(st.Version()))
+	if httputil.RespondWithSsz(r) {
+		sszData, err := serializeItems(items)
+		if err != nil {
+			httputil.HandleError(w, "Failed to serialize builder pending withdrawals: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		httputil.WriteSsz(w, sszData)
+	} else {
+		isOptimistic, err := helpers.IsOptimistic(ctx, []byte(stateId), s.OptimisticModeFetcher, s.Stater, s.ChainInfoFetcher, s.BeaconDB)
+		if err != nil {
+			helpers.HandleIsOptimisticError(w, err)
+			return
+		}
+		blockRoot, err := helpers.BlockRootFromState(ctx, st)
+		if err != nil {
+			httputil.HandleError(w, "Could not calculate block root: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		isFinalized := s.FinalizationFetcher.IsFinalized(ctx, blockRoot)
+		resp := structs.GetBuilderPendingWithdrawalsResponse{
+			Version:             version.String(st.Version()),
+			ExecutionOptimistic: isOptimistic,
+			Finalized:           isFinalized,
+			Data:                structs.BuilderPendingWithdrawalsFromConsensus(items),
+		}
+		httputil.WriteJson(w, resp)
+	}
+}
+
+// GetBuilderPendingPayments returns builder pending payments for state with given 'stateId'.
+// Should return 400 if the state retrieved is prior to Gloas.
+// Supports both JSON and SSZ responses based on Accept header.
+func (s *Server) GetBuilderPendingPayments(w http.ResponseWriter, r *http.Request) {
+	ctx, span := trace.StartSpan(r.Context(), "beacon.GetBuilderPendingPayments")
+	defer span.End()
+
+	stateId := r.PathValue("state_id")
+	if stateId == "" {
+		httputil.HandleError(w, "state_id is required in URL params", http.StatusBadRequest)
+		return
+	}
+	st, err := s.Stater.State(ctx, []byte(stateId))
+	if err != nil {
+		shared.WriteStateFetchError(w, err)
+		return
+	}
+	if st.Version() < version.Gloas {
+		httputil.HandleError(w, "state_id is prior to gloas", http.StatusBadRequest)
+		return
+	}
+	items, err := st.BuilderPendingPayments()
+	if err != nil {
+		httputil.HandleError(w, "Could not get builder pending payments: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set(api.VersionHeader, version.String(st.Version()))
+	if httputil.RespondWithSsz(r) {
+		sszData, err := serializeItems(items)
+		if err != nil {
+			httputil.HandleError(w, "Failed to serialize builder pending payments: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		httputil.WriteSsz(w, sszData)
+	} else {
+		isOptimistic, err := helpers.IsOptimistic(ctx, []byte(stateId), s.OptimisticModeFetcher, s.Stater, s.ChainInfoFetcher, s.BeaconDB)
+		if err != nil {
+			helpers.HandleIsOptimisticError(w, err)
+			return
+		}
+		blockRoot, err := helpers.BlockRootFromState(ctx, st)
+		if err != nil {
+			httputil.HandleError(w, "Could not calculate block root: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		isFinalized := s.FinalizationFetcher.IsFinalized(ctx, blockRoot)
+		resp := structs.GetBuilderPendingPaymentsResponse{
+			Version:             version.String(st.Version()),
+			ExecutionOptimistic: isOptimistic,
+			Finalized:           isFinalized,
+			Data:                structs.BuilderPendingPaymentsFromConsensus(items),
+		}
+		httputil.WriteJson(w, resp)
+	}
+}
+
+// GetStatePTC returns the payload timeliness committee for the requested slot from the state
+// with the given 'stateId'. The slot defaults to the state's slot and must be within the state's
+// PTC window. Should return 400 if the state or the requested slot is prior to Gloas.
+// Supports both JSON and SSZ responses based on Accept header.
+func (s *Server) GetStatePTC(w http.ResponseWriter, r *http.Request) {
+	ctx, span := trace.StartSpan(r.Context(), "beacon.GetStatePTC")
+	defer span.End()
+
+	stateId := r.PathValue("state_id")
+	if stateId == "" {
+		httputil.HandleError(w, "state_id is required in URL params", http.StatusBadRequest)
+		return
+	}
+	rawSlot, slotUint, ok := shared.UintFromQuery(w, r, "slot", false)
+	if !ok {
+		return
+	}
+	st, err := s.Stater.State(ctx, []byte(stateId))
+	if err != nil {
+		shared.WriteStateFetchError(w, err)
+		return
+	}
+	if st.Version() < version.Gloas {
+		httputil.HandleError(w, "state_id is prior to gloas", http.StatusBadRequest)
+		return
+	}
+	slot := st.Slot()
+	if rawSlot != "" {
+		slot = primitives.Slot(slotUint)
+	}
+	if params.GetNetworkScheduleEntry(slots.ToEpoch(slot)).VersionEnum < version.Gloas {
+		httputil.HandleError(w, "slot is prior to gloas", http.StatusBadRequest)
+		return
+	}
+	committee, err := st.PayloadCommitteeReadOnly(slot)
+	if err != nil {
+		if errors.Is(err, state.ErrNoPayloadCommitteeAvailable) {
+			httputil.HandleError(w, "Slot is outside the PTC window of the state: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		httputil.HandleError(w, "Could not get payload timeliness committee: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if httputil.RespondWithSsz(r) {
+		// The SSZ response is Container{slot: Slot, validators: Vector[ValidatorIndex, PTC_SIZE]};
+		// all fields are fixed-size, so it serializes to slot || validators.
+		sszData := make([]byte, 8+len(committee)*8)
+		binary.LittleEndian.PutUint64(sszData, uint64(slot))
+		for i, v := range committee {
+			binary.LittleEndian.PutUint64(sszData[8+i*8:], uint64(v))
+		}
+		httputil.WriteSsz(w, sszData)
+		return
+	}
+	isOptimistic, err := helpers.IsOptimistic(ctx, []byte(stateId), s.OptimisticModeFetcher, s.Stater, s.ChainInfoFetcher, s.BeaconDB)
+	if err != nil {
+		helpers.HandleIsOptimisticError(w, err)
+		return
+	}
+	blockRoot, err := helpers.BlockRootFromState(ctx, st)
+	if err != nil {
+		httputil.HandleError(w, "Could not calculate block root: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	isFinalized := s.FinalizationFetcher.IsFinalized(ctx, blockRoot)
+	validators := make([]string, len(committee))
+	for i, v := range committee {
+		validators[i] = strconv.FormatUint(uint64(v), 10)
+	}
+	httputil.WriteJson(w, &structs.GetStatePTCResponse{
+		ExecutionOptimistic: isOptimistic,
+		Finalized:           isFinalized,
+		Data: &structs.StatePTC{
+			Slot:       strconv.FormatUint(uint64(slot), 10),
+			Validators: validators,
+		},
+	})
+}
+
+// GetProposerPreferences returns the signed proposer preferences known by the node, filtered by the optional slot and dependent_root query params.
+// Supports both JSON and SSZ responses based on Accept header.
+func (s *Server) GetProposerPreferences(w http.ResponseWriter, r *http.Request) {
+	_, span := trace.StartSpan(r.Context(), "beacon.GetProposerPreferences")
+	defer span.End()
+
+	rawSlot, slot, ok := shared.UintFromQuery(w, r, "slot", false)
+	if !ok {
+		return
+	}
+	_, root, ok := shared.HexFromQuery(w, r, "dependent_root", fieldparams.RootLength, false)
+	if !ok {
+		return
+	}
+	var slotFilter *primitives.Slot
+	if rawSlot != "" {
+		sl := primitives.Slot(slot)
+		slotFilter = &sl
+	}
+	var rootFilter *[32]byte
+	if root != nil {
+		dr := bytesutil.ToBytes32(root)
+		rootFilter = &dr
+	}
+	prefs := s.ProposerPreferencesCache.Signed(slotFilter, rootFilter)
+
+	versionSlot := s.TimeFetcher.CurrentSlot()
+	if slotFilter != nil {
+		versionSlot = *slotFilter
+	}
+	if len(prefs) > 0 {
+		versionSlot = prefs[0].Message.ProposalSlot
+	}
+	v := version.String(slots.ToForkVersion(versionSlot))
+	w.Header().Set(api.VersionHeader, v)
+	if httputil.RespondWithSsz(r) {
+		sszData, err := serializeItems(prefs)
+		if err != nil {
+			httputil.HandleError(w, "Failed to serialize proposer preferences: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		httputil.WriteSsz(w, sszData)
+		return
+	}
+	data := make([]*structs.SignedProposerPreferences, len(prefs))
+	for i, p := range prefs {
+		data[i] = structs.SignedProposerPreferencesFromConsensus(p)
+	}
+	httputil.WriteJson(w, &structs.GetProposerPreferencesResponse{Version: v, Data: data})
 }
 
 // SerializeItems serializes a slice of items, each of which implements the MarshalSSZ method,
