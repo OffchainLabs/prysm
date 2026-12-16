@@ -17,7 +17,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/sync"
-	"github.com/OffchainLabs/prysm/v7/io/logs"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -36,8 +35,6 @@ import (
 // providing RPC endpoints for verifying a beacon node's sync status, genesis and
 // version information, and services the node implements and runs.
 type Server struct {
-	LogsStreamer          logs.Streamer
-	StreamLogsBufferSize  int
 	SyncChecker           sync.Checker
 	Server                *grpc.Server
 	BeaconDB              db.ReadOnlyDatabase
@@ -299,43 +296,4 @@ func (ns *Server) GetETH1ConnectionStatus(_ context.Context, _ *empty.Empty) (*e
 		CurrentConnectionError: currErr,
 		Addresses:              []string{ns.POWChainInfoFetcher.ExecutionClientEndpoint()},
 	}, nil
-}
-
-// Deprecated: The gRPC API will remain the default and fully supported through v8 (expected in 2026) but will be eventually removed in favor of REST API.
-//
-// StreamBeaconLogs from the beacon node via a gRPC server-side stream.
-// DEPRECATED: This endpoint doesn't appear to be used and have been marked for deprecation.
-func (ns *Server) StreamBeaconLogs(_ *empty.Empty, stream ethpb.Health_StreamBeaconLogsServer) error {
-	ch := make(chan []byte, ns.StreamLogsBufferSize)
-	sub := ns.LogsStreamer.SubscribeLogs(ch)
-	defer func() {
-		sub.Unsubscribe()
-		close(ch)
-	}()
-
-	recentLogs := ns.LogsStreamer.GetLastFewLogs()
-	logStrings := make([]string, len(recentLogs))
-	for i, log := range recentLogs {
-		logStrings[i] = string(log)
-	}
-	if err := stream.Send(&ethpb.LogsResponse{
-		Logs: logStrings,
-	}); err != nil {
-		return status.Errorf(codes.Unavailable, "Could not send over stream: %v", err)
-	}
-	for {
-		select {
-		case log := <-ch:
-			resp := &ethpb.LogsResponse{
-				Logs: []string{string(log)},
-			}
-			if err := stream.Send(resp); err != nil {
-				return status.Errorf(codes.Unavailable, "Could not send over stream: %v", err)
-			}
-		case err := <-sub.Err():
-			return status.Errorf(codes.Canceled, "Subscriber error, closing: %v", err)
-		case <-stream.Context().Done():
-			return status.Error(codes.Canceled, "Context canceled")
-		}
-	}
 }
