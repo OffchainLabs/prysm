@@ -48,6 +48,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/ssz/detect"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
+	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/spectest/shared/common/forkchoice"
 	"github.com/OffchainLabs/prysm/v7/testing/spectest/utils"
@@ -312,8 +313,9 @@ func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string)
 				h.sync.SetGossipClock(h.clockAt(nowMs, true))
 			}
 			res, err := h.validate(bctx, msg, nowMs)
-			if got := results[res]; got != want {
-				t.Errorf("message %d %s: got %s, want %s (%s): %v", i, msg.Message, got, want, msg.Reason, err)
+			assert.Equal(h.t, want, results[res], "message %d %s (%s): %v", i, msg.Message, msg.Reason, err)
+			if res == pubsub.ValidationAccept {
+				assert.NoError(h.t, err, "message %d %s: subscriber", i, msg.Message)
 			}
 		})
 	}

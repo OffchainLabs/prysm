@@ -39,6 +39,7 @@ go_library(
         "//encoding/ssz/detect:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
         "//runtime/version:go_default_library",
+        "//testing/assert:go_default_library",
         "//testing/require:go_default_library",
         "//testing/spectest/shared/common/forkchoice:go_default_library",
         "//testing/spectest/utils:go_default_library",
