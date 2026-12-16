@@ -59,7 +59,7 @@ func (s *Service) QueuePendingBlock(b interfaces.ReadOnlySignedBeaconBlock, root
 func (s *Service) ValidateGossip(ctx context.Context, name string, msg *pubsub.Message) (pubsub.ValidationResult, error) {
 	validate, handle, err := s.gossipHandlers(name)
 	if err != nil {
-		return pubsub.ValidationIgnore, err
+		return pubsub.ValidationIgnore, fmt.Errorf("gossip handler not found: %s", name)
 	}
 	res, err := validate(ctx, peer.ID("spectest"), msg)
 	if res != pubsub.ValidationAccept {
