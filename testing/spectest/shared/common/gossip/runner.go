@@ -249,7 +249,7 @@ func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string)
 	b := forkchoice.NewBuilderWithContext(ctx, t, st, anchor, blockchain.WithStateNotifier(n))
 	chain := b.Service()
 	s := sync.NewService(ctx,
-		sync.WithP2P(&noPeers{FakeP2P: p2ptest.NewFuzzTestP2P(), peers: peers.NewStatus(ctx, &peers.StatusConfig{ScorerParams: &scorers.Config{}})}),
+		sync.WithP2P(&noPeers{FakeP2P: p2ptest.NewFuzzTestP2P(), peers: peers.NewStatus(t.Context(), &peers.StatusConfig{ScorerParams: &scorers.Config{}})}),
 		sync.WithChainService(chain),
 		sync.WithDatabase(b.DB()),
 		sync.WithStateGen(b.StateGen()),
