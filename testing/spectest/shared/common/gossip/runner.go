@@ -155,6 +155,7 @@ var skipCases = map[string]string{
 }
 
 // realSignatureCases expect a signature failure but lack bls_setting 1, so TestFolders keeps them with fake crypto.
+// Remove this skip when the spec tests include ethereum/consensus-specs#6012 (#18079).
 var realSignatureCases = map[string]bool{
 	"gossip_execution_payload_bid__reject_invalid_signature":       true,
 	"gossip_execution_payload_envelope__reject_invalid_signature":  true,
