@@ -26,6 +26,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -393,7 +394,7 @@ func (s *Service) fetchOriginBlobSidecars(pids []peer.ID, rob blocks.ROBlock) er
 		return err
 	}
 	if len(req) == 0 {
-		log.WithField("root", fmt.Sprintf("%#x", r)).Debug("All blobs for checkpoint block are present")
+		log.WithField("root", bytesutil.ShortRoot(r[:])).Debug("All blobs for checkpoint block are present")
 		return nil
 	}
 	shufflePeers(pids)
@@ -414,10 +415,10 @@ func (s *Service) fetchOriginBlobSidecars(pids []peer.ID, rob blocks.ROBlock) er
 		}
 
 		if err := avs.IsDataAvailable(s.ctx, current, rob); err != nil {
-			log.WithField("root", fmt.Sprintf("%#x", r)).WithField("peerID", pids[i]).Warn("Blobs from peer for origin block were unusable")
+			log.WithField("root", bytesutil.ShortRoot(r[:])).WithField("peerID", pids[i]).Warning("Blobs from peer for origin block were unusable")
 			continue
 		}
-		log.WithField("nBlobs", len(blobSidecars)).WithField("root", fmt.Sprintf("%#x", r)).Info("Successfully downloaded blobs for checkpoint sync block")
+		log.WithField("nBlobs", len(blobSidecars)).WithField("root", bytesutil.ShortRoot(r[:])).Info("Successfully downloaded blobs for checkpoint sync block")
 		return nil
 	}
 	return fmt.Errorf("no connected peer able to provide blobs for checkpoint sync block %#x", r)
@@ -456,7 +457,7 @@ func (s *Service) fetchOriginDataColumnSidecars(roBlock blocks.ROBlock) error {
 	root := roBlock.Root()
 
 	log := log.WithFields(logrus.Fields{
-		"blockRoot":       fmt.Sprintf("%#x", roBlock.Root()),
+		"blockRoot":       bytesutil.ShortRoot(roBlock.Root()),
 		"blobCount":       len(commitments),
 		"dataColumnCount": len(info.CustodyColumns),
 	})

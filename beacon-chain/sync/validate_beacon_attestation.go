@@ -112,8 +112,7 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 		}
 		// Reject an attestation if it references an invalid block.
 		if s.hasBadBlock(bytesutil.ToBytes32(data.BeaconBlockRoot)) ||
-			s.hasBadBlock(bytesutil.ToBytes32(data.Target.Root)) ||
-			s.hasBadBlock(bytesutil.ToBytes32(data.Source.Root)) {
+			s.hasBadBlock(bytesutil.ToBytes32(data.Target.Root)) {
 			attBadBlockCount.Inc()
 			return pubsub.ValidationReject, wrapAttestationError(errors.New("attestation data references bad block root"), att)
 		}

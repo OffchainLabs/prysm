@@ -73,6 +73,22 @@ func newMultiHandler(handlers []*handler) (*multiHandler, error) {
 	return &multiHandler{handlers: handlers}, nil
 }
 
+// EndpointHandlers returns one handler per endpoint of h, in configuration order.
+// A handler that is not a multi-endpoint handler is returned as is.
+func EndpointHandlers(h Handler) []Handler {
+	m, ok := h.(*multiHandler)
+	if !ok || len(m.handlers) == 1 {
+		return []Handler{h}
+	}
+
+	handlers := make([]Handler, 0, len(m.handlers))
+	for _, endpoint := range m.handlers {
+		handlers = append(handlers, &multiHandler{handlers: []*handler{endpoint}})
+	}
+
+	return handlers
+}
+
 // Host returns every endpoint the handler queries, comma-separated
 func (m *multiHandler) Host() string {
 	// Safe when `multiHandler` is constructed with `newMultiHandler`.

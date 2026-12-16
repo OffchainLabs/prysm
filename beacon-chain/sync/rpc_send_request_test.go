@@ -1487,6 +1487,17 @@ func TestSendDataColumnSidecarsByRootRequest(t *testing.T) {
 	}
 }
 
+func TestReadDataColumnSidecars(t *testing.T) {
+	t.Run("context done", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		actual, err := readDataColumnSidecars(DataColumnSidecarsParams{Ctx: ctx}, nil, "", 1)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, 0, len(actual))
+	})
+}
+
 func TestIsSidecarIndexRootRequested(t *testing.T) {
 	testCases := []struct {
 		name            string

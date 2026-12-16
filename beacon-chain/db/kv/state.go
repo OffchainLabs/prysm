@@ -1106,7 +1106,7 @@ func (s *Store) getStateUsingStateDiff(ctx context.Context, blockRoot [32]byte) 
 	if blk == nil || blk.IsNil() {
 		// Existing databases may have state summaries without corresponding blocks.
 		// In that case we return the slot-derived state but mark the verification gap.
-		log.WithField("blockRoot", fmt.Sprintf("%#x", blockRoot)).Warn("Block not found for state-diff root verification; returning unverified state")
+		log.WithField("blockRoot", bytesutil.ShortRoot(blockRoot[:])).Warning("Block not found for state-diff root verification; returning unverified state")
 		return st, nil
 	}
 	verifyStart := time.Now()

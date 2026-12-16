@@ -521,9 +521,13 @@ func SendDataColumnSidecarsByRangeRequest(
 		isSidecarSizeValid(),
 	}, vfs...)
 
-	// Read the data column sidecars from the stream.
-	roDataColumns := make([]blocks.RODataColumn, 0, totalCount)
-	for range totalCount {
+	return readDataColumnSidecars(p, stream, pid, totalCount, vfs...)
+}
+
+// readDataColumnSidecars reads at most count sidecars from the stream, then expects EOF.
+func readDataColumnSidecars(p DataColumnSidecarsParams, stream network.Stream, pid peer.ID, count uint64, vfs ...DataColumnResponseValidation) ([]blocks.RODataColumn, error) {
+	roDataColumns := make([]blocks.RODataColumn, 0, count)
+	for range count {
 		// Avoid reading extra chunks if the context is done.
 		if err := p.Ctx.Err(); err != nil {
 			return nil, err
@@ -558,7 +562,7 @@ func SendDataColumnSidecarsByRangeRequest(
 			downscorePeer(p.P2P, pid, "tooManyResponseDataColumnSidecars")
 		}
 
-		return nil, errors.Wrapf(errMaxResponseDataColumnSidecarsExceeded, "requestedCount=%d", totalCount)
+		return nil, errors.Wrapf(errMaxResponseDataColumnSidecarsExceeded, "requestedCount=%d", count)
 	}
 
 	return roDataColumns, nil
@@ -685,44 +689,7 @@ func SendDataColumnSidecarsByRootRequest(p DataColumnSidecarsParams, peer goPeer
 	}
 	defer closeStream(stream, log)
 
-	// Read the data column sidecars from the stream.
-	roDataColumns := make([]blocks.RODataColumn, 0, count)
-
-	// Read the data column sidecars from the stream.
-	for range count {
-		roDataColumn, err := readChunkedDataColumnSidecar(stream, p.P2P, p.CtxMap, isSidecarIndexRootRequested(identifiers), isSidecarSizeValid())
-		if errors.Is(err, io.EOF) {
-			if p.DownscorePeerOnRPCFault && len(roDataColumns) == 0 {
-				downscorePeer(p.P2P, peer, "noReturnedSidecar")
-			}
-
-			return roDataColumns, nil
-		}
-		if err != nil {
-			if p.DownscorePeerOnRPCFault {
-				downscorePeer(p.P2P, peer, "readChunkedDataColumnSidecarError")
-			}
-
-			return nil, errors.Wrap(err, "read chunked data column sidecar")
-		}
-
-		if roDataColumn == nil {
-			return nil, errors.Wrap(err, "nil data column sidecar, should never happen")
-		}
-
-		roDataColumns = append(roDataColumns, *roDataColumn)
-	}
-
-	// All requested sidecars were delivered by the peer. Expecting EOF.
-	if _, err := readChunkedDataColumnSidecar(stream, p.P2P, p.CtxMap); !errors.Is(err, io.EOF) {
-		if p.DownscorePeerOnRPCFault {
-			downscorePeer(p.P2P, peer, "tooManyResponseDataColumnSidecars")
-		}
-
-		return nil, errors.Wrapf(errMaxResponseDataColumnSidecarsExceeded, "requestedCount=%d", count)
-	}
-
-	return roDataColumns, nil
+	return readDataColumnSidecars(p, stream, peer, count, isSidecarIndexRootRequested(identifiers), isSidecarSizeValid())
 }
 
 func isSidecarIndexRootRequested(request p2ptypes.DataColumnsByRootIdentifiers) DataColumnResponseValidation {

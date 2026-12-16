@@ -18,6 +18,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -60,7 +61,7 @@ func (s *Service) beaconBlockSubscriber(ctx context.Context, msg proto.Message) 
 		defer cancel()
 		if err := s.processSidecarsFromExecutionFromBlock(sidecarCtx, roBlock); err != nil {
 			log.WithError(err).WithFields(logrus.Fields{
-				"root": fmt.Sprintf("%#x", root),
+				"root": bytesutil.ShortRoot(root[:]),
 				"slot": block.Slot(),
 			}).Error("Failed to process sidecars from execution from block")
 		}
@@ -227,7 +228,7 @@ func (s *Service) processDataColumnSidecarsFromExecution(ctx context.Context, so
 		}
 
 		log := log.WithFields(logrus.Fields{
-			"root":          fmt.Sprintf("%#x", source.Root()),
+			"root":          bytesutil.ShortRoot(source.Root()),
 			"slot":          source.Slot(),
 			"proposerIndex": proposerIndex,
 			"type":          source.Type(),
@@ -331,7 +332,7 @@ func (s *Service) processDataColumnSidecarsFromExecution(ctx context.Context, so
 				dataColumnsRecoveredFromELTotal.Inc()
 
 				log.WithFields(logrus.Fields{
-					"root":          fmt.Sprintf("%#x", source.Root()),
+					"root":          bytesutil.ShortRoot(source.Root()),
 					"slot":          source.Slot(),
 					"proposerIndex": proposerIndex,
 					"iteration":     iteration,
@@ -388,7 +389,7 @@ func (s *Service) publishHasBlobsPartialColumns(ctx context.Context, source peer
 	}
 
 	log.WithFields(logrus.Fields{
-		"root":           fmt.Sprintf("%#x", source.Root()),
+		"root":           bytesutil.ShortRoot(source.Root()),
 		"slot":           source.Slot(),
 		"count":          len(partialColumns),
 		"requestedBlobs": requestedBlobs,
