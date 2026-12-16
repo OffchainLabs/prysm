@@ -360,6 +360,10 @@ func (s *Service) handleBlockProcessingError(ctx context.Context, err error, b i
 // getBestPeers returns the list of best peers based on finalized checkpoint epoch.
 func (s *Service) getBestPeers() []core.PeerID {
 	_, bestPeers := s.cfg.p2p.Peers().BestFinalized(s.cfg.chain.FinalizedCheckpt().Epoch)
+	// Peer statuses lag our own finalization, so right after it moves every peer looks behind.
+	if len(bestPeers) == 0 {
+		bestPeers = s.cfg.p2p.Peers().Connected()
+	}
 	if len(bestPeers) > maxPeerRequest {
 		bestPeers = bestPeers[:maxPeerRequest]
 	}
