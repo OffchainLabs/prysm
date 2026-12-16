@@ -141,7 +141,7 @@ func (s *State) saveStateByRoot(ctx context.Context, blockRoot [32]byte, st stat
 			if s.hotStateCache.has([32]byte(bRoot)) {
 				log.WithFields(logrus.Fields{
 					"slot": epochStart,
-					"root": fmt.Sprintf("%#x", bRoot),
+					"root": bytesutil.ShortRoot(bRoot),
 				}).Debug("Recovering state for epoch boundary cache")
 
 				hState := s.hotStateCache.get([32]byte(bRoot))

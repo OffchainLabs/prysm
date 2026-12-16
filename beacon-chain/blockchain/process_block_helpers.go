@@ -68,16 +68,16 @@ func (s *Service) getFCUArgsEarlyBlock(cfg *postBlockProcessConfig) (*fcuConfig,
 func (s *Service) logNonCanonicalBlockReceived(blockRoot [32]byte, headRoot [32]byte) {
 	receivedWeight, err := s.cfg.ForkChoiceStore.ConsensusNodeWeight(blockRoot)
 	if err != nil {
-		log.WithField("root", fmt.Sprintf("%#x", blockRoot)).Warn("Could not determine node weight")
+		log.WithField("root", bytesutil.ShortRoot(blockRoot[:])).Warning("Could not determine node weight")
 	}
 	headWeight, err := s.cfg.ForkChoiceStore.ConsensusNodeWeight(headRoot)
 	if err != nil {
-		log.WithField("root", fmt.Sprintf("%#x", headRoot)).Warn("Could not determine node weight")
+		log.WithField("root", bytesutil.ShortRoot(headRoot[:])).Warning("Could not determine node weight")
 	}
 	fields := logrus.Fields{
-		"receivedRoot":   fmt.Sprintf("%#x", blockRoot),
+		"receivedRoot":   bytesutil.ShortRoot(blockRoot[:]),
 		"receivedWeight": receivedWeight,
-		"headRoot":       fmt.Sprintf("%#x", headRoot),
+		"headRoot":       bytesutil.ShortRoot(headRoot[:]),
 		"headWeight":     headWeight,
 	}
 	headEmpty, headFull, err := s.cfg.ForkChoiceStore.PayloadWeights(headRoot)
@@ -163,7 +163,7 @@ func (s *Service) processLightClientUpdates(cfg *postBlockProcessConfig) {
 	finalizedBlock, err := s.getBlock(cfg.ctx, [32]byte(finalizedRoot))
 	if err != nil {
 		if errors.Is(err, errBlockNotFoundInCacheOrDB) {
-			log.Debugf("Skipping saving light client update because finalized block is nil for root %#x", finalizedRoot)
+			log.WithField("finalizedRoot", bytesutil.ShortRoot(finalizedRoot)).Debug("Skipping saving light client update because finalized block is nil")
 			return
 		}
 		log.WithError(err).Error("processLightClientUpdates: Could not get finalized block")
@@ -307,7 +307,7 @@ func (s *Service) checkpointWithStoredRoot(ctx context.Context, cp *ethpb.Checkp
 	fRoot := s.ensureRootNotZeros(s.cfg.ForkChoiceStore.FinalizedCheckpoint().Root)
 	log.WithFields(logrus.Fields{
 		"epoch": cp.Epoch,
-		"root":  fmt.Sprintf("%#x", cp.Root),
+		"root":  bytesutil.ShortRoot(cp.Root),
 	}).Debug("Checkpoint root predates the origin, substituting the forkchoice root")
 	return &ethpb.Checkpoint{Epoch: cp.Epoch, Root: fRoot[:]}
 }

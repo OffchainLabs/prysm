@@ -7,6 +7,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/filters"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -18,6 +19,9 @@ type weakSubjectivityDB interface {
 	HasBlock(ctx context.Context, blockRoot [32]byte) bool
 	IsFinalizedBlock(ctx context.Context, blockRoot [32]byte) bool
 	BlockRoots(ctx context.Context, f *filters.QueryFilter) ([][32]byte, error)
+	Block(ctx context.Context, blockRoot [32]byte) (interfaces.ReadOnlySignedBeaconBlock, error)
+	FinalizedChildBlock(ctx context.Context, blockRoot [32]byte) (interfaces.ReadOnlySignedBeaconBlock, error)
+	FinalizedCheckpoint(ctx context.Context) (*ethpb.Checkpoint, error)
 }
 
 type WeakSubjectivityVerifier struct {
@@ -86,10 +90,43 @@ func (v *WeakSubjectivityVerifier) VerifyWeakSubjectivity(ctx context.Context, f
 	if err != nil {
 		return errors.Wrap(err, "error while retrieving block roots to verify weak subjectivity")
 	}
-	if slices.Contains(roots, v.root) {
+	found := slices.Contains(roots, v.root)
+	if !found {
+		found, err = v.isBlockBeforeEmptyEpochStart(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	if found {
 		log.Info("Weak subjectivity check has passed!!")
 		v.verified = true
 		return nil
 	}
 	return errors.Wrap(errWSBlockNotFoundInEpoch, fmt.Sprintf("root=%#x, epoch=%d", v.root, v.epoch))
+}
+
+// isBlockBeforeEmptyEpochStart reports whether the weak subjectivity root is the last canonical block before
+// the epoch's first slot with no canonical block at that slot, which makes it the epoch's checkpoint block.
+func (v *WeakSubjectivityVerifier) isBlockBeforeEmptyEpochStart(ctx context.Context) (bool, error) {
+	blk, err := v.db.Block(ctx, v.root)
+	if err != nil {
+		return false, errors.Wrap(err, "could not get weak subjectivity block")
+	}
+	if blk == nil || blk.IsNil() || blk.Block().Slot() >= v.slot {
+		return false, nil
+	}
+	child, err := v.db.FinalizedChildBlock(ctx, v.root)
+	if err != nil {
+		return false, errors.Wrap(err, "could not get the finalized child of the weak subjectivity block")
+	}
+	if child != nil && !child.IsNil() {
+		return child.Block().Slot() > v.slot, nil
+	}
+	// Genesis and blocks missing from the finalized index have no finalized child either, so without
+	// one the root only qualifies as the tip of the finalized chain.
+	finalized, err := v.db.FinalizedCheckpoint(ctx)
+	if err != nil {
+		return false, errors.Wrap(err, "could not get the finalized checkpoint")
+	}
+	return finalized != nil && bytesutil.ToBytes32(finalized.Root) == v.root, nil
 }

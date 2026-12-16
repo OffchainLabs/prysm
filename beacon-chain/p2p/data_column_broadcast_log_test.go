@@ -50,7 +50,7 @@ func TestDataColumnBroadcastLoggerRecord(t *testing.T) {
 		entries := hook.AllEntries()
 		require.Equal(t, 1, len(entries))
 		require.Equal(t, dataColumnBroadcastLogMessage, entries[0].Message)
-		require.Equal(t, "0x01000000...", entries[0].Data["root"])
+		require.Equal(t, "0x010000000000...", entries[0].Data["root"])
 		require.Equal(t, 3, entries[0].Data["count"])
 		require.Equal(t, "1,3,5", entries[0].Data["indices"])
 		require.Equal(t, "[min: 100ms, avg: 200ms, max: 300ms]", entries[0].Data["sinceStartTime"])

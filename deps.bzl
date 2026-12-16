@@ -3206,8 +3206,8 @@ def prysm_deps():
         importpath = "github.com/supranational/blst",
         patch_args = ["-p1"],
         patches = ["//third_party:com_github_supranational_blst.patch"],
-        sum = "h1:bTDadT+3fK497EvLdWRQEjiGnUtzJ7jjIUMF0jqwYhE=",
-        version = "v0.3.16",
+        sum = "h1:OyduggShfN3CWEDdrqChEUZyt1iIsVAFApTKSzqoxAo=",
+        version = "v0.3.17",
     )
     go_repository(
         name = "com_github_syndtr_goleveldb",

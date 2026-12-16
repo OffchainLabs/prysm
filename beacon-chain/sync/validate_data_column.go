@@ -3,7 +3,6 @@ package sync
 import (
 	"context"
 	stderrors "errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -357,7 +356,7 @@ func (s *Service) processDataColumnLogs() {
 
 					log.WithFields(logrus.Fields{
 						"slot":           columns[0].slot,
-						"root":           fmt.Sprintf("%#x", root),
+						"root":           bytesutil.ShortRoot(root[:]),
 						"count":          totalReceived,
 						"indices":        slice.PrettySlice(indices),
 						"validationTime": prysmTime.PrettyMinMaxAverage(minValidationTime, maxValidationTime, avgValidationTime),

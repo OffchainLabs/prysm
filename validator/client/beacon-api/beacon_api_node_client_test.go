@@ -1,10 +1,15 @@
 package beacon_api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/OffchainLabs/prysm/v7/api/fallback"
+	"github.com/OffchainLabs/prysm/v7/api/rest"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
@@ -301,39 +306,64 @@ func TestGetVersion(t *testing.T) {
 	}
 }
 
-func TestIsReady(t *testing.T) {
-	const healthEndpoint = "/eth/v1/node/health"
+func TestReadyStatus(t *testing.T) {
+	const (
+		healthEndpoint  = "/eth/v1/node/health"
+		syncingEndpoint = "/eth/v1/node/syncing"
+	)
 
 	testCases := []struct {
 		name           string
 		statusCode     int
 		err            error
-		expectedResult bool
+		syncing        *structs.SyncStatusResponseData // nil means /eth/v1/node/syncing is not queried
+		syncingErr     error
+		expectedStatus fallback.NodeStatus
 	}{
 		{
-			name:           "returns true for 200 OK (fully synced)",
+			name:           "ready for 200 OK",
 			statusCode:     http.StatusOK,
-			expectedResult: true,
+			expectedStatus: fallback.NodeReady,
 		},
 		{
-			name:           "returns false for 206 Partial Content (syncing)",
+			name:           "syncing for 206 Partial Content while syncing",
 			statusCode:     http.StatusPartialContent,
-			expectedResult: false,
+			syncing:        &structs.SyncStatusResponseData{IsSyncing: true, IsOptimistic: true},
+			expectedStatus: fallback.NodeSyncing,
 		},
 		{
-			name:           "returns false for 503 Service Unavailable",
+			name:           "optimistic for 206 Partial Content while synced but optimistic",
+			statusCode:     http.StatusPartialContent,
+			syncing:        &structs.SyncStatusResponseData{IsSyncing: false, IsOptimistic: true},
+			expectedStatus: fallback.NodeOptimistic,
+		},
+		{
+			name:           "not ready for 206 Partial Content when sync status fails",
+			statusCode:     http.StatusPartialContent,
+			syncing:        &structs.SyncStatusResponseData{},
+			syncingErr:     errors.New("request failed"),
+			expectedStatus: fallback.NodeNotReady,
+		},
+		{
+			name:           "not ready for 206 Partial Content when neither syncing nor optimistic",
+			statusCode:     http.StatusPartialContent,
+			syncing:        &structs.SyncStatusResponseData{},
+			expectedStatus: fallback.NodeNotReady,
+		},
+		{
+			name:           "unavailable for 503 Service Unavailable",
 			statusCode:     http.StatusServiceUnavailable,
-			expectedResult: false,
+			expectedStatus: fallback.NodeUnavailable,
 		},
 		{
-			name:           "returns false for 500 Internal Server Error",
+			name:           "unavailable for 500 Internal Server Error",
 			statusCode:     http.StatusInternalServerError,
-			expectedResult: false,
+			expectedStatus: fallback.NodeUnavailable,
 		},
 		{
-			name:           "returns false on error",
+			name:           "unavailable on error",
 			err:            errors.New("request failed"),
-			expectedResult: false,
+			expectedStatus: fallback.NodeUnavailable,
 		},
 	}
 
@@ -349,11 +379,84 @@ func TestIsReady(t *testing.T) {
 				healthEndpoint,
 			).Return(tc.statusCode, tc.err)
 			handler.EXPECT().Host().Return("http://localhost:3500").AnyTimes()
+			if tc.syncing != nil {
+				handler.EXPECT().Get(
+					gomock.Any(),
+					syncingEndpoint,
+					&structs.SyncStatusResponse{},
+				).SetArg(
+					2,
+					structs.SyncStatusResponse{Data: tc.syncing},
+				).Return(tc.syncingErr)
+			}
 
 			nodeClient := &beaconApiNodeClient{handler: handler}
-			result := nodeClient.IsReady(ctx)
-
-			assert.Equal(t, tc.expectedResult, result)
+			assert.Equal(t, tc.expectedStatus, nodeClient.ReadyStatus(ctx))
 		})
 	}
+
+	// Real multi-host handler.
+	t.Run("multi host: one node ready", func(t *testing.T) {
+		nodeClient := newHealthNodeClient(t, healthNode(t, http.StatusPartialContent, &structs.SyncStatusResponseData{IsSyncing: true}), healthNode(t, http.StatusOK, nil))
+		assert.Equal(t, fallback.NodeReady, nodeClient.ReadyStatus(t.Context()))
+	})
+
+	t.Run("multi host: no node ready reports the first node", func(t *testing.T) {
+		nodeClient := newHealthNodeClient(t, healthNode(t, http.StatusServiceUnavailable, nil), healthNode(t, http.StatusPartialContent, &structs.SyncStatusResponseData{IsSyncing: true}))
+		assert.Equal(t, fallback.NodeUnavailable, nodeClient.ReadyStatus(t.Context()))
+	})
+}
+
+func TestHealthStatuses(t *testing.T) {
+	t.Run("one ready node ends the check", func(t *testing.T) {
+		ready := healthNode(t, http.StatusOK, nil)
+		nodeClient := newHealthNodeClient(t, healthNode(t, http.StatusServiceUnavailable, nil), ready)
+
+		statuses := nodeClient.healthStatuses(t.Context())
+		require.Equal(t, 1, len(statuses))
+		assert.DeepEqual(t, fallback.HostStatus{Host: ready, Status: fallback.NodeReady}, statuses[0])
+	})
+
+	t.Run("each node reports its own status", func(t *testing.T) {
+		syncing := healthNode(t, http.StatusPartialContent, &structs.SyncStatusResponseData{IsSyncing: true})
+		optimistic := healthNode(t, http.StatusPartialContent, &structs.SyncStatusResponseData{IsOptimistic: true})
+		unavailable := healthNode(t, http.StatusServiceUnavailable, nil)
+		nodeClient := newHealthNodeClient(t, syncing, optimistic, unavailable)
+
+		expected := []fallback.HostStatus{
+			{Host: syncing, Status: fallback.NodeSyncing},
+			{Host: optimistic, Status: fallback.NodeOptimistic},
+			{Host: unavailable, Status: fallback.NodeUnavailable},
+		}
+		assert.DeepEqual(t, expected, nodeClient.healthStatuses(t.Context()))
+	})
+}
+
+// healthNode starts a beacon node answering /eth/v1/node/health with statusCode
+// and /eth/v1/node/syncing with syncing, and returns its URL.
+func healthNode(t *testing.T, statusCode int, syncing *structs.SyncStatusResponseData) string {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/eth/v1/node/health":
+			w.WriteHeader(statusCode)
+		case "/eth/v1/node/syncing":
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(structs.SyncStatusResponse{Data: syncing}); err != nil {
+				t.Errorf("encode: %v", err)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	return server.URL
+}
+
+// newHealthNodeClient returns a node client querying every given beacon node.
+func newHealthNodeClient(t *testing.T, hosts ...string) *beaconApiNodeClient {
+	provider, err := rest.NewRestConnectionProvider(strings.Join(hosts, ","))
+	require.NoError(t, err)
+
+	return &beaconApiNodeClient{handler: provider.Handler()}
 }

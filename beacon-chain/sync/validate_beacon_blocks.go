@@ -624,7 +624,7 @@ func (s *Service) setBadPayload(ctx context.Context, root [32]byte) {
 	if ctx.Err() != nil {
 		return
 	}
-	log.WithField("root", fmt.Sprintf("%#x", root)).Debug("Inserting in invalid payload cache")
+	log.WithField("root", bytesutil.ShortRoot(root[:])).Debug("Inserting in invalid payload cache")
 	s.badPayloadCache.Add(string(root[:]), true)
 }
 
@@ -635,7 +635,7 @@ func (s *Service) setBadBlock(ctx context.Context, root [32]byte) {
 	if ctx.Err() != nil { // Do not mark block as bad if it was due to context error.
 		return
 	}
-	log.WithField("root", fmt.Sprintf("%#x", root)).Debug("Inserting in invalid block cache")
+	log.WithField("root", bytesutil.ShortRoot(root[:])).Debug("Inserting in invalid block cache")
 	s.badBlockCache.Add(string(root[:]), true)
 }
 

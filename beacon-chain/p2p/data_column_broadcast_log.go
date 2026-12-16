@@ -1,8 +1,6 @@
 package p2p
 
 import (
-	"encoding/hex"
-	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -10,6 +8,7 @@ import (
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	prysmTime "github.com/OffchainLabs/prysm/v7/time"
 	"github.com/sirupsen/logrus"
 )
@@ -94,7 +93,7 @@ func (l *dataColumnBroadcastLogger) flush(root [fieldparams.RootLength]byte, inf
 
 	log.WithFields(logrus.Fields{
 		"slot":           info.slot,
-		"root":           fmt.Sprintf("0x%s...", hex.EncodeToString(root[:])[:8]),
+		"root":           bytesutil.ShortRoot(root[:]),
 		"count":          count,
 		"indices":        slice.PrettySlice(info.indices),
 		"sinceStartTime": prysmTime.PrettyMinMaxAverage(info.minSinceStartTime, info.maxSinceStartTime, avgSinceStartTime),

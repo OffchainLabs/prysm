@@ -3,7 +3,6 @@ package blockchain
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"slices"
 
 	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
@@ -70,11 +69,11 @@ func (s *Service) setupForkchoiceTree(st state.BeaconState) error {
 		return nil
 	}
 	if err := blocks.BeaconBlockIsNil(blk); err != nil {
-		log.WithError(err).WithField("headRoot", fmt.Sprintf("%#x", headRoot)).Error("Head block is nil, starting with finalized block as head")
+		log.WithError(err).WithField("headRoot", bytesutil.ShortRoot(headRoot[:])).Error("Head block is nil, starting with finalized block as head")
 		return nil
 	}
 	if slots.ToEpoch(blk.Block().Slot()) < cp.Epoch {
-		log.WithField("headRoot", fmt.Sprintf("%#x", headRoot)).Error("Head block is older than finalized block, starting with finalized block as head")
+		log.WithField("headRoot", bytesutil.ShortRoot(headRoot[:])).Error("Head block is older than finalized block, starting with finalized block as head")
 		return nil
 	}
 	chain, err := s.buildForkchoiceChain(s.ctx, blk)

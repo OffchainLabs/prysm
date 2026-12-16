@@ -94,7 +94,7 @@ func (f *ForkChoice) ProcessAttestation(ctx context.Context, validatorIndices []
 		if en, ok := f.store.emptyNodeByRoot[blockRoot]; ok && en.node != nil && en.node.slot == slot {
 			log.WithFields(logrus.Fields{
 				"slot":            slot,
-				"beaconBlockRoot": fmt.Sprintf("%#x", bytesutil.Trunc(blockRoot[:])),
+				"beaconBlockRoot": bytesutil.ShortRoot(blockRoot[:]),
 			}).Debug("Skipping same-slot payload-present attestation")
 			return
 		}
@@ -359,18 +359,18 @@ func (f *ForkChoice) updateBalances() error {
 				if pending {
 					if pn.node.balance < oldBalance {
 						if pn.node.slot == 0 {
-							log.WithField("nodeRoot", fmt.Sprintf("%#x", bytesutil.Trunc(vote.currentRoot[:]))).
+							log.WithField("nodeRoot", bytesutil.ShortRoot(vote.currentRoot[:])).
 								Debug("Genesis node pending balance underflow, clamping to zero")
 						} else {
 							log.WithFields(logrus.Fields{
-								"nodeRoot":                   fmt.Sprintf("%#x", bytesutil.Trunc(vote.currentRoot[:])),
+								"nodeRoot":                   bytesutil.ShortRoot(vote.currentRoot[:]),
 								"oldBalance":                 oldBalance,
 								"nodeBalance":                pn.node.balance,
 								"nodeWeight":                 pn.node.weight,
-								"proposerBoostRoot":          fmt.Sprintf("%#x", bytesutil.Trunc(f.store.proposerBoostRoot[:])),
-								"previousProposerBoostRoot":  fmt.Sprintf("%#x", bytesutil.Trunc(f.store.previousProposerBoostRoot[:])),
+								"proposerBoostRoot":          bytesutil.ShortRoot(f.store.proposerBoostRoot[:]),
+								"previousProposerBoostRoot":  bytesutil.ShortRoot(f.store.previousProposerBoostRoot[:]),
 								"previousProposerBoostScore": f.store.previousProposerBoostScore,
-							}).Warning("node with invalid balance, setting it to zero")
+							}).Warning("Node with invalid balance, setting it to zero")
 						}
 						pn.node.balance = 0
 					} else {
@@ -379,14 +379,14 @@ func (f *ForkChoice) updateBalances() error {
 				} else {
 					if pn.balance < oldBalance {
 						log.WithFields(logrus.Fields{
-							"nodeRoot":                   fmt.Sprintf("%#x", bytesutil.Trunc(vote.currentRoot[:])),
+							"nodeRoot":                   bytesutil.ShortRoot(vote.currentRoot[:]),
 							"oldBalance":                 oldBalance,
 							"nodeBalance":                pn.balance,
 							"nodeWeight":                 pn.weight,
-							"proposerBoostRoot":          fmt.Sprintf("%#x", bytesutil.Trunc(f.store.proposerBoostRoot[:])),
-							"previousProposerBoostRoot":  fmt.Sprintf("%#x", bytesutil.Trunc(f.store.previousProposerBoostRoot[:])),
+							"proposerBoostRoot":          bytesutil.ShortRoot(f.store.proposerBoostRoot[:]),
+							"previousProposerBoostRoot":  bytesutil.ShortRoot(f.store.previousProposerBoostRoot[:]),
 							"previousProposerBoostScore": f.store.previousProposerBoostScore,
-						}).Warning("node with invalid balance, setting it to zero")
+						}).Warning("Node with invalid balance, setting it to zero")
 						pn.balance = 0
 					} else {
 						pn.balance -= oldBalance
@@ -420,7 +420,7 @@ func (f *ForkChoice) SetOptimisticToValid(ctx context.Context, root [fieldparams
 	if fn == nil {
 		fn = f.store.emptyNodeByRoot[root]
 		if fn == nil {
-			return errors.Wrapf(ErrNilNode, "could not set node to valid, no node found for root: %#x", bytesutil.Trunc(root[:]))
+			return fmt.Errorf("could not set node to valid, no node found for root: %s: %w", bytesutil.FullRoot(root[:]), ErrNilNode)
 		}
 	}
 	return f.store.setNodeAndParentValidated(ctx, fn)
@@ -802,7 +802,7 @@ func (f *ForkChoice) updateJustifiedBalances(ctx context.Context, root [32]byte)
 		if f.store.treeRootNode == nil || f.store.treeRootNode.root == root {
 			return errors.Wrap(err, "could not get justified balances")
 		}
-		log.WithError(err).WithField("root", fmt.Sprintf("%#x", root)).Warn("Falling back to forkchoice root for justified balances")
+		log.WithError(err).WithField("root", bytesutil.ShortRoot(root[:])).Warning("Falling back to forkchoice root for justified balances")
 		balances, err = f.balancesByRoot(ctx, f.store.treeRootNode.root)
 		if err != nil {
 			return errors.Wrap(err, "could not get justified balances")
