@@ -5,6 +5,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/async"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
@@ -44,6 +45,7 @@ func (s *Service) processPendingPayloadEnvelope(ctx context.Context, root [32]by
 			log.WithError(err).Debug("Could not get pending execution payload envelope")
 			continue
 		}
+		linked := cltel.Resume(ctx, cltel.Envelope(env))
 		// The chain ignores envelopes for an imported payload without verifying them, so do not relay those.
 		if s.hasSeenPayloadEnvelope(root, env.BuilderIndex()) || s.cfg.chain.HasFullNode(root) {
 			continue
@@ -53,7 +55,7 @@ func (s *Service) processPendingPayloadEnvelope(ctx context.Context, root [32]by
 			continue
 		}
 
-		receiveCtx, cancel := context.WithTimeout(ctx, params.BeaconConfig().SlotDuration())
+		receiveCtx, cancel := context.WithTimeout(linked, params.BeaconConfig().SlotDuration())
 		err = s.cfg.chain.ReceiveExecutionPayloadEnvelope(receiveCtx, e)
 		cancel()
 		if err != nil {
@@ -61,7 +63,7 @@ func (s *Service) processPendingPayloadEnvelope(ctx context.Context, root [32]by
 			continue
 		}
 		s.setSeenPayloadEnvelope(root, env.BuilderIndex())
-		if err := s.cfg.p2p.Broadcast(ctx, e.Proto()); err != nil {
+		if err := s.cfg.p2p.Broadcast(cltel.Republished(ctx, cltel.Envelope(env)), e.Proto()); err != nil {
 			log.WithError(err).Warn("Could not broadcast pending payload envelope")
 		}
 	}
@@ -95,6 +97,11 @@ func (s *Service) prunePendingPayloadEnvelopes() {
 	for root, inner := range s.pendingPayloadEnvelopes {
 		for _, signed := range inner {
 			if env, err := signed.Envelope(); err == nil && slots.ToEpoch(env.Slot()) < finalizedEpoch {
+				for _, pruned := range inner {
+					if env, err := pruned.Envelope(); err == nil {
+						cltel.Released(cltel.Envelope(env))
+					}
+				}
 				delete(s.pendingPayloadEnvelopes, root)
 			}
 			break // only need one envelope per root; admission enforces current-slot

@@ -16,6 +16,7 @@ import (
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -291,7 +292,7 @@ func (s *Server) submitPayloadAttestationPQ(ctx context.Context, msg *eth.Payloa
 	if err := pq.VerifyPayloadAttestationMessage(st, msg); err != nil {
 		return errors.Wrap(err, "incorrect payload attestation signature")
 	}
-	if err := s.Broadcaster.Broadcast(ctx, msg); err != nil {
+	if err := s.Broadcaster.Broadcast(cltel.VoteHandoff(ctx, cltel.PTCVote(msg), false), msg); err != nil {
 		return errors.Wrap(err, "could not broadcast payload attestation")
 	}
 	// Fork choice reads only the index and data, so a BLS shaped copy carries them.

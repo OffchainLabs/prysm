@@ -6,6 +6,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -53,7 +54,7 @@ func (vs *Server) ProposeAttestationPQ(ctx context.Context, att *ethpb.SingleAtt
 		return nil, status.Errorf(codes.Internal, "Could not get active validator count: %v", err)
 	}
 	subnet := helpers.ComputeSubnetFromCommitteeAndSlot(count, att.CommitteeId, att.Data.Slot)
-	if err := vs.P2P.BroadcastAttestation(ctx, subnet, att); err != nil {
+	if err := vs.P2P.BroadcastAttestation(cltel.VoteHandoff(ctx, cltel.AttestationVote(att), false), subnet, att); err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not broadcast attestation: %v", err)
 	}
 	vs.PQAttPool.Save(att.Copy())

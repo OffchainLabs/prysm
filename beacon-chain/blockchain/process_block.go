@@ -256,7 +256,9 @@ func (s *Service) onBlockBatch(ctx context.Context, blks []consensusblocks.ROBlo
 			header:  h,
 		}
 
-		set, preState, err = transition.ExecuteStateTransitionNoVerifyAnySig(ctx, preState, b)
+		verifyCtx, verification := orbitVerification(ctx, b, true)
+		set, preState, err = transition.ExecuteStateTransitionNoVerifyAnySig(verifyCtx, preState, b)
+		verification.Done(ctx.Err())
 		if err != nil {
 			return invalidBlock{error: err}
 		}

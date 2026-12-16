@@ -21,6 +21,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -451,7 +452,9 @@ func (s *Service) subscribeWithBase(topic string, validator wrappedVal, handle s
 	}
 
 	s.subHandler.addTopic(sub.Topic(), sub)
+	cltel.SubnetMembership(topic, true)
 
+	clKind := cltel.KindOfTopic(topic)
 	// Pipeline decodes the incoming subscription data, runs the validation, and handles the
 	// message.
 	pipeline := func(msg *pubsub.Message) {
@@ -479,6 +482,7 @@ func (s *Service) subscribeWithBase(topic string, validator wrappedVal, handle s
 			return
 		}
 
+		ctx = cltel.Accepted(ctx, clKind, topic, msg.ID)
 		if err := handle(ctx, msg.ValidatorData.(proto.Message)); err != nil {
 			tracing.AnnotateError(span, err)
 			log.WithError(err).Error("Could not handle p2p pubsub")
@@ -518,12 +522,23 @@ func (s *Service) subscribeWithBase(topic string, validator wrappedVal, handle s
 // Wrap the pubsub validator with a metric monitoring function. This function increments the
 // appropriate counter if the particular message fails to validate.
 func (s *Service) wrapAndReportValidation(topic string, v wrappedVal) (string, pubsub.ValidatorEx) {
+	clKind, voteKind := cltel.KindOfTopic(topic), cltel.VoteKindOfTopic(topic)
 	return topic, func(ctx context.Context, pid peer.ID, msg *pubsub.Message) (res pubsub.ValidationResult) {
 		defer messagehandler.HandlePanic(ctx, msg)
 		// Default: ignore any message that panics.
 		res = pubsub.ValidationIgnore // nolint:wastedassign
 		ctx, cancel := context.WithTimeout(ctx, pubsubMessageTimeout)
 		defer cancel()
+		var attempt *cltel.Attempt
+		if (cltel.Enabled() || cltel.VotesEnabled()) && pid == s.cfg.p2p.PeerID() {
+			// Gossipsub validates a local publish inside the publish call, which is where the message ID is known.
+			cltel.PublishValidated(msg.Data, msg.ID)
+		} else if clKind != "" {
+			attempt = cltel.Receive(clKind, topic, msg.ID)
+			defer func() { attempt.End(clValidationOutcome(res), ctx.Err()) }()
+		} else if voteKind != "" {
+			ctx = cltel.Delivered(ctx, voteKind, topic, msg.ID)
+		}
 		messageReceivedCounter.WithLabelValues(topic).Inc()
 		if msg.Topic == nil {
 			messageFailedValidationCounter.WithLabelValues(topic).Inc()
@@ -552,7 +567,8 @@ func (s *Service) wrapAndReportValidation(topic string, v wrappedVal) (string, p
 				return pubsub.ValidationIgnore
 			}
 		}
-		b, err := v(ctx, pid, msg)
+		b, err := v(cltel.WithAttempt(ctx, attempt), pid, msg)
+		attempt.Returned()
 		// We do not penalize peers if we are hitting pubsub timeouts
 		// trying to process those messages.
 		if b == pubsub.ValidationReject && ctx.Err() != nil {
@@ -595,6 +611,7 @@ func (s *Service) pruneNotWanted(t *subnetTracker, wantedSubnets map[uint64]bool
 	for _, subnet := range t.unwanted(wantedSubnets) {
 		t.cancelSubscription(subnet)
 		topic := t.fullTopic(subnet, suffix)
+		cltel.SubnetMembership(topic, false)
 		if t.partial != nil {
 			if err := t.partial.broadcaster.Unsubscribe(s.ctx, topic); err != nil {
 				log.WithError(err).Error("Failed to unsubscribe from partial column")
@@ -749,6 +766,7 @@ func (s *Service) unSubscribeFromTopic(topic string) {
 	sub := s.subHandler.subForTopic(topic)
 	if sub != nil {
 		sub.Cancel()
+		cltel.SubnetMembership(topic, false)
 	}
 	s.subHandler.removeTopic(topic)
 	if err := s.cfg.p2p.LeaveTopic(topic); err != nil {

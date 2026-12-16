@@ -25,6 +25,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/hash"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -51,6 +52,7 @@ func (s *Service) Broadcast(ctx context.Context, msg proto.Message) error {
 	if err != nil {
 		err := errors.Wrap(err, "could not retrieve fork digest")
 		tracing.AnnotateError(span, err)
+		cltel.Unclaimed(ctx).Refused()
 		return err
 	}
 
@@ -124,6 +126,7 @@ func (s *Service) BroadcastSyncCommitteeMessage(ctx context.Context, subnet uint
 	if err != nil {
 		err := errors.Wrap(err, "could not retrieve fork digest")
 		tracing.AnnotateError(span, err)
+		cltel.Unclaimed(ctx).Refused()
 		return err
 	}
 
@@ -136,7 +139,9 @@ func (s *Service) BroadcastSyncCommitteeMessage(ctx context.Context, subnet uint
 func (s *Service) internalBroadcastAttestation(ctx context.Context, subnet uint64, att ethpb.Att, forkDigest [fieldparams.VersionLength]byte) {
 	_, span := trace.StartSpan(ctx, "p2p.internalBroadcastAttestation")
 	defer span.End()
-	ctx = trace.NewContext(context.Background(), span) // clear parent context / deadline.
+	publication := cltel.Unclaimed(ctx)
+	publication.Routed(attestationToTopic(subnet, forkDigest))
+	ctx = cltel.WithPublication(trace.NewContext(context.Background(), span), publication) // clear parent context / deadline.
 
 	oneEpoch := params.EpochsDuration(1, params.BeaconConfig())
 	ctx, cancel := context.WithTimeout(ctx, oneEpoch)
@@ -178,6 +183,7 @@ func (s *Service) internalBroadcastAttestation(ctx context.Context, subnet uint6
 			"attestationSlot": att.GetData().Slot,
 			"currentSlot":     currSlot,
 		}).WithError(err).Debug("Attestation is too old to broadcast, discarding it")
+		publication.Refused()
 		return
 	}
 
@@ -672,8 +678,10 @@ func (s *Service) broadcastObject(ctx context.Context, obj ssz.Marshaler, topic 
 
 	span.SetAttributes(trace.StringAttribute("topic", topic))
 
+	publication := cltel.Claim(ctx, topic)
 	data, fullTopic, err := s.encodeGossipMessage(obj, topic)
 	if err != nil {
+		publication.Done(ctx, err)
 		tracing.AnnotateError(span, err)
 		return err
 	}
@@ -686,7 +694,10 @@ func (s *Service) broadcastObject(ctx context.Context, obj ssz.Marshaler, topic 
 		span = trace.AddMessageSendEvent(span, iid, messageLen /*uncompressed*/, messageLen /*compressed*/)
 	}
 
-	if err := s.PublishToTopic(ctx, fullTopic, data); err != nil {
+	publication.Encoded(fullTopic)
+	err = s.PublishToTopic(ctx, fullTopic, data)
+	publication.Done(ctx, err)
+	if err != nil {
 		err := errors.Wrap(err, "could not publish message")
 		tracing.AnnotateError(span, err)
 		return err

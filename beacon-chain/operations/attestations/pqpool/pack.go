@@ -13,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	orbittel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/orbit"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/sirupsen/logrus"
@@ -23,6 +24,9 @@ type group struct {
 	participation []byte
 	flags         []uint8
 	signatures    map[primitives.CommitteeIndex]map[primitives.ValidatorIndex][]byte
+	eligibleCore  uint64
+	eligibleOrbit uint64
+	cut           bool
 }
 
 // The state is the parent state advanced to the proposal slot.
@@ -103,26 +107,36 @@ func Pack(ctx context.Context, st state.ReadOnlyBeaconState, singles []*ethpb.Si
 	budget := cfg.MaxAttestationSignaturesPerBlock
 	orbitBudget := cfg.MaxOrbitAttestationSignaturesPerBlock
 	var atts []ethpb.Att
+	var counts orbittel.PackCounts
 	for _, g := range ordered {
 		if uint64(len(atts)) >= cfg.MaxAttestationsPQ || budget == 0 {
+			counts.Examined = true
 			break
 		}
 		att, orbitVotes, err := g.attestation(ctx, st, budget, orbitBudget)
 		if err != nil {
 			return nil, err
 		}
+		counts.Examined = counts.Examined || g.cut
 		if att == nil {
+			counts.EligibleCore += g.eligibleCore
+			counts.EligibleOrbit += g.eligibleOrbit
 			continue
 		}
 		if err := blocks.VerifyAttestationNoVerifySignature(ctx, st, att); err != nil {
 			log.WithError(err).WithField("slot", g.data.Slot).Debug("Skipping attestation that does not fit the block")
 			continue
 		}
+		counts.EligibleCore += g.eligibleCore
+		counts.EligibleOrbit += g.eligibleOrbit
 		budget -= att.AggregationBits.Count()
 		orbitBudget -= orbitVotes
 		atts = append(atts, att)
 	}
 
+	counts.Selected = cfg.MaxAttestationSignaturesPerBlock - budget
+	counts.SelectedOrbit = cfg.MaxOrbitAttestationSignaturesPerBlock - orbitBudget
+	orbittel.PackingFrom(ctx).Counted(counts)
 	packDuration.Observe(time.Since(start).Seconds())
 	log.WithFields(logrus.Fields{
 		"slot":         slot,
@@ -172,7 +186,11 @@ func (g *group) attestation(ctx context.Context, st state.ReadOnlyBeaconState, b
 	signatures := make(map[primitives.ValidatorIndex][]byte)
 	total := uint64(0)
 	for _, ci := range committeeIndices {
-		if uint64(len(positions)) == budget || uint64(ci) >= committeeCount {
+		if uint64(len(positions)) == budget {
+			g.cut = true
+			break
+		}
+		if uint64(ci) >= committeeCount {
 			break
 		}
 		committee, err := helpers.BeaconCommitteeFromState(ctx, st, g.data.Slot, ci)
@@ -182,6 +200,7 @@ func (g *group) attestation(ctx context.Context, st state.ReadOnlyBeaconState, b
 		taken := false
 		for i, index := range committee {
 			if uint64(len(positions)) == budget {
+				g.cut = true
 				break
 			}
 			sig, ok := g.signatures[ci][index]
@@ -189,10 +208,13 @@ func (g *group) attestation(ctx context.Context, st state.ReadOnlyBeaconState, b
 				continue
 			}
 			if _, inOrbit := slices.BinarySearch(set.Orbit, index); inOrbit {
+				g.eligibleOrbit++
 				if orbitVotes == orbitBudget {
 					continue
 				}
 				orbitVotes++
+			} else {
+				g.eligibleCore++
 			}
 			positions = append(positions, total+uint64(i))
 			voters = append(voters, index)

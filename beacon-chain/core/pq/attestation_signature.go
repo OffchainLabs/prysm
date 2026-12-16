@@ -13,6 +13,7 @@ import (
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	orbittel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/orbit"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/pkg/errors"
 )
@@ -22,20 +23,20 @@ var ErrInvalidAttestationSignature = errors.New("invalid attestation signature")
 var verifiedAttestations = lruwrpr.New(1 << 17)
 
 // A vote verified on gossip is not verified again at block import.
-func verifyAttestationXMSS(pubkey [fieldparams.BLSPubkeyLength]byte, message [32]byte, sig []byte) error {
+func verifyAttestationXMSS(pubkey [fieldparams.BLSPubkeyLength]byte, message [32]byte, sig []byte) (bool, error) {
 	h := sha256.New()
 	h.Write(pubkey[:])
 	h.Write(message[:])
 	h.Write(sig)
 	key := [32]byte(h.Sum(nil))
 	if verifiedAttestations.Contains(key) {
-		return nil
+		return true, nil
 	}
 	if err := VerifyXMSS(pubkey[:], message, sig); err != nil {
-		return err
+		return false, err
 	}
 	verifiedAttestations.Add(key, struct{}{})
-	return nil
+	return false, nil
 }
 
 func attestationMessage(st state.ReadOnlyBeaconState, data *ethpb.AttestationData) ([32]byte, error) {
@@ -84,13 +85,18 @@ func CheckBlockAttestations(atts []ethpb.Att, slashings []ethpb.AttSlashing) err
 
 func VerifyBlockAttestationSignatures(ctx context.Context, st state.ReadOnlyBeaconState, atts []ethpb.Att) error {
 	start := time.Now()
-	signatures := uint64(0)
+	verification := orbittel.VerificationFrom(ctx)
+	signatures, fresh, hits := uint64(0), uint64(0), uint64(0)
 	for _, att := range atts {
-		if err := verifyAttestationSignatures(ctx, st, att); err != nil {
+		attFresh, attHits, err := verifyAttestationSignatures(ctx, st, att)
+		fresh, hits = fresh+attFresh, hits+attHits
+		if err != nil {
+			verification.Failed(start, fresh, hits, errors.Is(err, ErrInvalidAttestationSignature))
 			return err
 		}
 		signatures += att.GetAggregationBits().Count()
 	}
+	verification.Valid(start, len(atts), signatures, fresh, hits)
 	attestationVerifyDuration.Observe(time.Since(start).Seconds())
 	blockAttestationSignatures.Observe(float64(signatures))
 	return nil
@@ -146,25 +152,31 @@ func attestingIndices(ctx context.Context, st state.ReadOnlyBeaconState, att eth
 	return indices, nil
 }
 
-func verifyAttestationSignatures(ctx context.Context, st state.ReadOnlyBeaconState, att ethpb.Att) error {
+func verifyAttestationSignatures(ctx context.Context, st state.ReadOnlyBeaconState, att ethpb.Att) (fresh, hits uint64, err error) {
 	message, err := attestationMessage(st, att.GetData())
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	indices, err := attestingIndices(ctx, st, att)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	sig := att.GetSignature()
 	if len(sig) != len(indices)*XMSSSignatureLength {
-		return errors.Wrapf(ErrInvalidAttestationSignature, "%d signature bytes for %d attesters", len(sig), len(indices))
+		return 0, 0, errors.Wrapf(ErrInvalidAttestationSignature, "%d signature bytes for %d attesters", len(sig), len(indices))
 	}
 	for i, index := range indices {
-		if err := verifyAttestationXMSS(st.PubkeyAtIndex(index), message, sig[i*XMSSSignatureLength:(i+1)*XMSSSignatureLength]); err != nil {
-			return errors.Wrap(ErrInvalidAttestationSignature, err.Error())
+		cached, err := verifyAttestationXMSS(st.PubkeyAtIndex(index), message, sig[i*XMSSSignatureLength:(i+1)*XMSSSignatureLength])
+		if err != nil {
+			return fresh + 1, hits, errors.Wrap(ErrInvalidAttestationSignature, err.Error())
+		}
+		if cached {
+			hits++
+		} else {
+			fresh++
 		}
 	}
-	return nil
+	return fresh, hits, nil
 }
 
 // Spec: is_valid_indexed_attestation
@@ -177,7 +189,7 @@ func VerifyIndexedAttestationSignature(st state.ReadOnlyBeaconState, att *ethpb.
 		return err
 	}
 	for i, index := range att.AttestingIndices {
-		if err := verifyAttestationXMSS(st.PubkeyAtIndex(primitives.ValidatorIndex(index)), message, att.Signatures[i]); err != nil {
+		if _, err := verifyAttestationXMSS(st.PubkeyAtIndex(primitives.ValidatorIndex(index)), message, att.Signatures[i]); err != nil {
 			return errors.Wrap(ErrInvalidAttestationSignature, err.Error())
 		}
 	}
@@ -190,5 +202,6 @@ func VerifySingleAttestation(st state.ReadOnlyBeaconState, att *ethpb.SingleAtte
 	if err != nil {
 		return err
 	}
-	return verifyAttestationXMSS(st.PubkeyAtIndex(att.AttesterIndex), message, att.Signature)
+	_, err = verifyAttestationXMSS(st.PubkeyAtIndex(att.AttesterIndex), message, att.Signature)
+	return err
 }
