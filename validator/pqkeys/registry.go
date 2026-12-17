@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/sirupsen/logrus"
 	"golang.org/x/sync/errgroup"
 )
@@ -171,7 +172,7 @@ func (r *Registry) CheckVRFRoot(pubkey Pubkey, root vrfRoot) {
 	log.WithFields(logrus.Fields{
 		"pubkey":  fmt.Sprintf("%#x", pubkey),
 		"name":    keys.Name,
-		"state":   fmt.Sprintf("%#x", root),
-		"derived": fmt.Sprintf("%#x", keys.VRFRoot),
+		"state":   bytesutil.ShortRoot(root[:]),
+		"derived": bytesutil.ShortRoot(keys.VRFRoot[:]),
 	}).Error("VRF root in the state is not the derived one, check --vrf-slots, this validator cannot propose")
 }

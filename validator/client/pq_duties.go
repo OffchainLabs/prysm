@@ -289,7 +289,7 @@ func (v *validator) proposeBlockPQ(ctx context.Context, slot primitives.Slot, pu
 	log.WithFields(logrus.Fields{
 		"slot":             slot,
 		"proposerIndex":    duty.ValidatorIndex,
-		"blockRoot":        fmt.Sprintf("%#x", bytesutil.Trunc(blockRoot[:])),
+		"blockRoot":        bytesutil.ShortRoot(blockRoot),
 		"attestationCount": len(block.Body.Attestations),
 		"blobCount":        len(contents.Blobs),
 		"graffiti":         string(bytesutil.SafeCopyBytes(graffiti)),

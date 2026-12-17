@@ -40,6 +40,7 @@ go_library(
         "//beacon-chain:__subpackages__",
         "//cmd:__subpackages__",
         "//testing/endtoend/evaluators:__pkg__",
+        "//testing/spectest:__subpackages__",
         "//tools:__subpackages__",
     ],
     deps = [
