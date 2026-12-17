@@ -105,7 +105,7 @@ func (v *validator) signProposerPreferences(
 	ctx, span := trace.StartSpan(ctx, "validator.signProposerPreferences")
 	defer span.End()
 
-	if v.pqKeys != nil {
+	if isPQSlot(pref.ProposalSlot) {
 		signed, err := v.signProposerPreferencesPQ(ctx, pubkey, pref)
 		if err != nil {
 			return nil, fmt.Errorf("sign PQ proposer preferences: %w", err)

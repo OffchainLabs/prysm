@@ -181,7 +181,7 @@ func (v *validator) SubmitPayloadAttestation(ctx context.Context, slot primitive
 // signPayloadAttestation signs `data`, the payload attestation data of the validator whose BLS public key is `pubKey`.
 // It signs with the XMSS key in the PQ fork, and with the BLS key otherwise.
 func (v *validator) signPayloadAttestation(ctx context.Context, pubKey [fieldparams.BLSPubkeyLength]byte, data *ethpb.PayloadAttestationData) ([]byte, error) {
-	if v.pqKeys != nil {
+	if isPQSlot(data.Slot) {
 		signature, err := v.signPayloadAttestationPQ(ctx, pubKey, data)
 		if err != nil {
 			return nil, fmt.Errorf("sign PQ payload attestation: %w", err)
@@ -224,7 +224,7 @@ func (v *validator) submitPayloadAttestationMessage(
 	data *ethpb.PayloadAttestationData,
 	signature []byte,
 ) error {
-	if v.pqKeys != nil {
+	if isPQSlot(data.Slot) {
 		client, ok := v.pqClient()
 		if !ok {
 			return errors.New("the validator client has no PQ beacon API client")

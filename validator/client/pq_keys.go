@@ -12,6 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	validatorpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/validator-client"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -39,7 +40,7 @@ type pqKeysConfig struct {
 	vrfSlots              string
 }
 
-// newPQKeys returns nil outside the PQ fork. Only a PQ fork at genesis is supported.
+// newPQKeys returns nil when the PQ fork is not scheduled. Only a PQ fork at genesis is supported.
 func newPQKeys(cfg pqKeysConfig) (*pqkeys.Registry, error) {
 	config := params.BeaconConfig()
 
@@ -136,7 +137,7 @@ func (pqKeymanager) DeleteKeystores(context.Context, [][]byte) ([]*keymanager.Ke
 	return nil, errPQNoBLS
 }
 
-// loadPQKeys does nothing outside the PQ fork.
+// loadPQKeys does nothing when the PQ fork is not scheduled.
 func (v *validator) loadPQKeys(ctx context.Context) error {
 	if v.pqKeys == nil {
 		return nil
@@ -240,10 +241,15 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 
 // pqForkActive reports whether the PQ fork is active, from the genesis time of the chain.
 func (v *validator) pqForkActive() bool {
-	return slots.ToEpoch(slots.CurrentSlot(v.GenesisTime())) >= params.BeaconConfig().PQForkEpoch
+	return isPQSlot(slots.CurrentSlot(v.GenesisTime()))
 }
 
-// pqClient returns false outside the PQ fork.
+// isPQSlot reports whether `slot` is in the PQ fork.
+func isPQSlot(slot primitives.Slot) bool {
+	return slots.ToEpoch(slot) >= params.BeaconConfig().PQForkEpoch
+}
+
+// pqClient returns false when the PQ fork is not scheduled.
 func (v *validator) pqClient() (iface.PQValidatorClient, bool) {
 	if v.pqKeys == nil {
 		return nil, false

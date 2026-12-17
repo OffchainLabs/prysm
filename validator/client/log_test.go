@@ -5,13 +5,13 @@ import (
 	"time"
 
 	field_params "github.com/OffchainLabs/prysm/v7/config/fieldparams"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
-	"github.com/OffchainLabs/prysm/v7/validator/pqkeys"
 	logTest "github.com/sirupsen/logrus/hooks/test"
 )
 
@@ -43,9 +43,13 @@ func TestLogSubmittedAtts(t *testing.T) {
 		assert.LogsContain(t, logHook, "committeeIndices=\"[44]\"")
 	})
 	t.Run("PQ attestations", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		config := params.BeaconConfig().Copy()
+		config.PQForkEpoch = 0
+		params.OverrideBeaconConfig(config)
+
 		logHook := logTest.NewGlobal()
 		v := validator{
-			pqKeys:                    pqkeys.NewRegistry(pqkeys.Config{}),
 			submittedAtts:             make(map[submittedAttKey]*submittedAtt),
 			attestedSlotsByKeyByEpoch: make(map[primitives.Epoch]map[[field_params.BLSPubkeyLength]byte]primitives.Slot),
 		}

@@ -129,8 +129,8 @@ type validator struct {
 	accountChangedSub            event.Subscription
 	ticker                       slots.Ticker
 	km                           keymanager.IKeymanager
-	pqKeys                       *pqkeys.Registry    // Set in the PQ fork only.
-	pqSigner                     *xmsssigner.Signer  // Set in the PQ fork only, once the keys are loaded.
+	pqKeys                       *pqkeys.Registry    // Set when the PQ fork is scheduled.
+	pqSigner                     *xmsssigner.Signer  // Set when the PQ fork is scheduled, once the keys are loaded.
 	pqSignerLock                 sync.Mutex          // Guards the creation of pqSigner.
 	pqSignedPreferences          pqSignedPreferences // Proposer preferences signed with XMSS keys, to submit them again.
 	pqDataDir                    string
@@ -596,7 +596,7 @@ func (v *validator) isAggregator(
 	ctx, span := trace.StartSpan(ctx, "validator.isAggregator")
 	defer span.End()
 
-	if v.pqKeys != nil {
+	if isPQSlot(slot) {
 		return false, nil
 	}
 
@@ -893,7 +893,7 @@ func (v *validator) pushPreferences(ctx context.Context, km keymanager.IKeymanag
 	}
 
 	// The builder preferences are signed with BLS keys: the PQ fork has none.
-	if v.pqKeys != nil {
+	if isPQSlot(slot) {
 		v.connTracker.confirm(builderPrefsPush, connGen)
 		return
 	}
@@ -1482,7 +1482,8 @@ func (v *validator) warmBuilderRequestAuthsForDuties(ctx context.Context, km key
 			continue
 		}
 		for _, proposalSlot := range duty.ProposerSlots {
-			if proposalSlot <= slot {
+			// The builder preferences are signed with BLS keys: the PQ fork has none.
+			if proposalSlot <= slot || isPQSlot(proposalSlot) {
 				continue
 			}
 			if !v.submittedBuilderPrefSlots.reserve(proposalSlot) {
@@ -1524,19 +1525,30 @@ func (v *validator) submitProposerPreferenceBatch(ctx context.Context, prefs []*
 }
 
 // submitProposerPreferences submits the signed proposer preferences `prefs` to the beacon node.
-// In the PQ fork, `prefs` are signed with XMSS keys.
+// The preferences of a proposal slot in the PQ fork are signed with XMSS keys, and submitted apart from the others.
 func (v *validator) submitProposerPreferences(ctx context.Context, prefs []*ethpb.SignedProposerPreferences) error {
-	if v.pqKeys != nil {
-		if err := v.submitProposerPreferencesPQ(ctx, prefs); err != nil {
-			return fmt.Errorf("submit PQ proposer preferences: %w", err)
+	blsPrefs := make([]*ethpb.SignedProposerPreferences, 0, len(prefs))
+	pqPrefs := make([]*ethpb.SignedProposerPreferences, 0, len(prefs))
+	for _, pref := range prefs {
+		if isPQSlot(pref.Message.ProposalSlot) {
+			pqPrefs = append(pqPrefs, pref)
+			continue
 		}
 
-		return nil
+		blsPrefs = append(blsPrefs, pref)
 	}
 
-	request := &ethpb.SubmitSignedProposerPreferencesRequest{SignedProposerPreferences: prefs}
-	if _, err := v.validatorClient.SubmitSignedProposerPreferences(ctx, request); err != nil {
-		return fmt.Errorf("submit signed proposer preferences: %w", err)
+	if len(blsPrefs) > 0 {
+		request := &ethpb.SubmitSignedProposerPreferencesRequest{SignedProposerPreferences: blsPrefs}
+		if _, err := v.validatorClient.SubmitSignedProposerPreferences(ctx, request); err != nil {
+			return fmt.Errorf("submit signed proposer preferences: %w", err)
+		}
+	}
+
+	if len(pqPrefs) > 0 {
+		if err := v.submitProposerPreferencesPQ(ctx, pqPrefs); err != nil {
+			return fmt.Errorf("submit PQ proposer preferences: %w", err)
+		}
 	}
 
 	return nil

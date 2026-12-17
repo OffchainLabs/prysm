@@ -105,7 +105,7 @@ func (v *validator) saveSubmittedAttWithSigningTimes(att ethpb.Att, pubkey []byt
 	}
 
 	// In the PQ fork, the index of the attestation data is the payload status: group by it too.
-	if v.pqKeys != nil {
+	if isPQSlot(data.Slot) {
 		binary.LittleEndian.PutUint64(key[96:], uint64(data.CommitteeIndex))
 		d.payloadStatus = data.CommitteeIndex
 	}
@@ -261,7 +261,7 @@ func (v *validator) logSubmittedAtts(slot primitives.Slot) {
 			"targetRoot":         bytesutil.ShortRoot(attLog.data.target.Root),
 		}
 
-		if v.pqKeys != nil {
+		if isPQSlot(slot) {
 			fields["payloadStatus"] = attLog.data.payloadStatus
 			if len(attLog.signingTimes) > 0 {
 				fields["signingTime"] = prettySigningTimes(attLog.signingTimes)

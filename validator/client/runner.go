@@ -285,7 +285,7 @@ func performRoles(slotCtx context.Context, allRoles map[[48]byte][]validatorRole
 					defer rewardedWg.Done()
 				}
 
-				if v.pqKeys != nil {
+				if isPQSlot(slot) {
 					v.performRolePQ(slotCtx, role, slot, pubKey)
 					return
 				}
