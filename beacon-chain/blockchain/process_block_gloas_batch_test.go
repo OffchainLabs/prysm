@@ -215,6 +215,16 @@ func TestOnBlockBatchGloasEnvelopes(t *testing.T) {
 		msg := proto.Clone(link.envelope.Message).(*ethpb.ExecutionPayloadEnvelope)
 		return signGloasEnvelope(t, link.state, msg, other)
 	}
+	// Re-signs the envelope with the block proposer's key after adding an execution request.
+	withExtraRequest := func(link gloasChainLink) *ethpb.SignedExecutionPayloadEnvelope {
+		msg := proto.Clone(link.envelope.Message).(*ethpb.ExecutionPayloadEnvelope)
+		msg.ExecutionRequests = &enginev1.ExecutionRequestsGloas{Deposits: []*enginev1.DepositRequest{{
+			Pubkey:                make([]byte, fieldparams.BLSPubkeyLength),
+			WithdrawalCredentials: make([]byte, fieldparams.RootLength),
+			Signature:             make([]byte, fieldparams.BLSSignatureLength),
+		}}}
+		return signGloasEnvelope(t, link.state, msg, keys[link.block.Block().ProposerIndex()])
+	}
 	unknownRoot := bytesutil.ToBytes32([]byte("not-a-block-in-this-batch"))
 
 	tests := []struct {
@@ -277,6 +287,24 @@ func TestOnBlockBatchGloasEnvelopes(t *testing.T) {
 			},
 			wantErr:  errBatchEnvelopeMismatch.Error(),
 			wantFull: map[string]bool{"b0": false, "b1": false},
+		},
+		{
+			name:      "wrong signer on the parent envelope",
+			successor: b1Full,
+			envelopes: func() []*ethpb.SignedExecutionPayloadEnvelope {
+				return []*ethpb.SignedExecutionPayloadEnvelope{wrongSigner(a), b0.envelope, b1Full.envelope}
+			},
+			wantErr:  "signature verification failed",
+			wantFull: map[string]bool{"b0": false, "b1": false},
+		},
+		{
+			name:      "parent envelope does not match the committed bid",
+			successor: b1Full,
+			envelopes: func() []*ethpb.SignedExecutionPayloadEnvelope {
+				return []*ethpb.SignedExecutionPayloadEnvelope{withExtraRequest(a), b0.envelope, b1Full.envelope}
+			},
+			wantErr:  "execution requests root mismatch",
+			wantFull: map[string]bool{"a": false, "b0": false, "b1": false},
 		},
 	}
 	for _, tc := range tests {
