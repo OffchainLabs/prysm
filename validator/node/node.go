@@ -312,12 +312,12 @@ func (c *ValidatorClient) initializeDB(cliCtx *cli.Context) error {
 		return errors.Wrap(err, "could not get legacy database location")
 	}
 
-	isPQForkActive, err := pqForkActive(cliCtx.Context, cliCtx)
+	active, err := isPQForkActive(cliCtx.Context, cliCtx)
 	if err != nil {
-		return fmt.Errorf("pq fork active: %w", err)
+		return fmt.Errorf("is PQ fork active: %w", err)
 	}
 
-	if isPQForkActive {
+	if active {
 		return c.initializePQDB(cliCtx, fileSystemDataDir, kvDataDir, clearFlag, forceClearFlag)
 	}
 
@@ -819,10 +819,10 @@ func clearPQDB(store *filesystem.ConfigurationStore, force bool) error {
 	return nil
 }
 
-// pqForkActive reports whether the PQ fork is active.
+// isPQForkActive reports whether the PQ fork is active.
 // A PQ fork at genesis is always active: such a chain has no BLS era, and no older validator client runs it.
 // Otherwise, the genesis time is asked to the beacon node, which is waited for. Before genesis, the fork is not active.
-func pqForkActive(ctx context.Context, cliCtx *cli.Context) (bool, error) {
+func isPQForkActive(ctx context.Context, cliCtx *cli.Context) (bool, error) {
 	config := params.BeaconConfig()
 
 	switch config.PQForkEpoch {
@@ -850,7 +850,7 @@ func pqForkActive(ctx context.Context, cliCtx *cli.Context) (bool, error) {
 		return false, nil
 	}
 
-	active, err := pqForkActiveAt(time.Now(), genesisTime, config.PQForkEpoch)
+	active, err := isPQForkActiveAt(time.Now(), genesisTime, config.PQForkEpoch)
 	if err != nil {
 		return false, fmt.Errorf("pq fork active at: %w", err)
 	}
@@ -858,8 +858,8 @@ func pqForkActive(ctx context.Context, cliCtx *cli.Context) (bool, error) {
 	return active, nil
 }
 
-// pqForkActiveAt reports whether the PQ fork at `forkEpoch` of the chain of `genesisTime` is active at `now`.
-func pqForkActiveAt(now, genesisTime time.Time, forkEpoch primitives.Epoch) (bool, error) {
+// isPQForkActiveAt reports whether the PQ fork at `forkEpoch` of the chain of `genesisTime` is active at `now`.
+func isPQForkActiveAt(now, genesisTime time.Time, forkEpoch primitives.Epoch) (bool, error) {
 	forkSlot, err := slots.EpochStart(forkEpoch)
 	if err != nil {
 		return false, fmt.Errorf("epoch start: %w", err)

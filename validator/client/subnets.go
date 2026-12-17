@@ -31,7 +31,7 @@ func (v *validator) subscribeToSubnets(ctx context.Context, duties *ethpb.Valida
 	}
 
 	// In the PQ fork, there is no selection proof: the beacon node tells which validators aggregate.
-	if !v.pqForkActive() {
+	if !v.isPQForkActive() {
 		if err := v.aggSelector.RefreshSelectionProofs(ctx); err != nil {
 			return fmt.Errorf("could not prepare aggregated selection proofs: %w", err)
 		}

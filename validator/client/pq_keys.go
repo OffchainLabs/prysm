@@ -209,8 +209,8 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 
 	// Before the PQ fork, no key signed with XMSS, but at leaf 0: a missing record is created.
 	// After it, a key that signed before and lost its record would sign again at used leaves.
-	isPQForkActive := v.pqForkActive()
-	if len(missing) > 0 && isPQForkActive && !v.pqInitSigningProtection {
+	active := v.isPQForkActive()
+	if len(missing) > 0 && active && !v.pqInitSigningProtection {
 		return fmt.Errorf(
 			"%d validators have no signing protection record in %s, the first is %#x: restore the records, or set --%s for keys that never signed",
 			len(missing), store.DirPath(), missing[0], flags.InitSigningProtectionFlag.Name,
@@ -223,7 +223,7 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 	}
 	if len(missing) > 0 {
 		logger := log.WithFields(logrus.Fields{"count": len(missing), "path": store.DirPath()})
-		if isPQForkActive {
+		if active {
 			logger.Warning("Created empty signing protection records for validators without one")
 		} else {
 			logger.Info("Created empty signing protection records for validators without one, before the PQ fork")
@@ -239,8 +239,8 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 	return nil
 }
 
-// pqForkActive reports whether the PQ fork is active, from the genesis time of the chain.
-func (v *validator) pqForkActive() bool {
+// isPQForkActive reports whether the PQ fork is active, from the genesis time of the chain.
+func (v *validator) isPQForkActive() bool {
 	return isPQSlot(slots.CurrentSlot(v.GenesisTime()))
 }
 

@@ -631,7 +631,7 @@ func genesisServer(t *testing.T, genesisTime time.Time, statuses ...int) (*httpt
 	return server, requests
 }
 
-func TestPQForkActive(t *testing.T) {
+func TestIsPQForkActive(t *testing.T) {
 	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
 	epochDuration := time.Duration(slotsPerEpoch) * params.BeaconConfig().SlotDuration()
 
@@ -665,7 +665,7 @@ func TestPQForkActive(t *testing.T) {
 			set.String(flags.BeaconRESTApiHeaders.Name, "", "")
 			cliCtx := cli.NewContext(&app, set, nil)
 
-			active, err := pqForkActive(t.Context(), cliCtx)
+			active, err := isPQForkActive(t.Context(), cliCtx)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, active)
 			require.Equal(t, tt.wantRequests, requests.Load())
@@ -673,7 +673,7 @@ func TestPQForkActive(t *testing.T) {
 	}
 }
 
-func TestPQForkActiveAt(t *testing.T) {
+func TestIsPQForkActiveAt(t *testing.T) {
 	genesisTime := time.Unix(1_000_000, 0)
 	forkTime := genesisTime.Add(time.Duration(2*params.BeaconConfig().SlotsPerEpoch) * params.BeaconConfig().SlotDuration())
 
@@ -690,7 +690,7 @@ func TestPQForkActiveAt(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			active, err := pqForkActiveAt(tt.now, genesisTime, 2)
+			active, err := isPQForkActiveAt(tt.now, genesisTime, 2)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, active)
 		})
