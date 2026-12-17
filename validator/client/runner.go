@@ -58,6 +58,7 @@ func newRunner(ctx context.Context, v *validator) (*runner, error) {
 	}
 	startCancel()
 
+	v.logMissingPQKeys(currentSlot)
 	v.checkPQRegistrations(ctx, currentSlot)
 
 	// check if proposer settings is still nil
@@ -130,6 +131,7 @@ func (r *runner) run(ctx context.Context) {
 				}
 				dutiesCancel()
 
+				v.logMissingPQKeys(slot)
 				v.checkPQRegistrations(slotCtx, slot)
 			}
 

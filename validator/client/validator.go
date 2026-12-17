@@ -196,7 +196,9 @@ func (v *validator) WaitForKeymanagerInitialization(ctx context.Context) error {
 	defer span.End()
 
 	switch {
-	case v.pqKeys != nil:
+	// With the PQ fork at genesis, the validators have no BLS key. Otherwise, the post-quantum keys are loaded next
+	// to the BLS keymanager, below.
+	case v.usesPQKeymanager():
 		if err := v.pqKeys.Load(ctx); err != nil {
 			return fmt.Errorf("load post-quantum keys: %w", err)
 		}

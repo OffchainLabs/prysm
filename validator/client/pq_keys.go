@@ -40,16 +40,21 @@ type pqKeysConfig struct {
 	vrfSlots              string
 }
 
-// newPQKeys returns nil when the PQ fork is not scheduled. Only a PQ fork at genesis is supported.
+// newPQKeys returns the post-quantum keys of the validators of `cfg`, or nil when the PQ fork is not scheduled.
+//
+// With the PQ fork after genesis, it also returns nil when no post-quantum key is configured: the validators then sign
+// with their BLS keys until the PQ fork, and get no duty after it. With the PQ fork at genesis, the validators have no
+// BLS keys: post-quantum keys are required.
 func newPQKeys(cfg pqKeysConfig) (*pqkeys.Registry, error) {
 	config := params.BeaconConfig()
 
-	switch config.PQForkEpoch {
-	case config.FarFutureEpoch:
+	if config.PQForkEpoch == config.FarFutureEpoch {
 		return nil, nil
-	case 0:
-	default:
-		return nil, fmt.Errorf("the PQ fork is scheduled at epoch %d: only a PQ fork at genesis is supported", config.PQForkEpoch)
+	}
+
+	hasPQKeys := cfg.keysDir != "" || cfg.secretsDir != "" || cfg.mnemonicFile != "" || cfg.accounts != ""
+	if !hasPQKeys && config.PQForkEpoch > 0 {
+		return nil, nil
 	}
 
 	xmssLeaves, err := pqkeys.ParseRange(cfg.xmssLeaves)
@@ -101,6 +106,33 @@ func newPQKeys(cfg pqKeysConfig) (*pqkeys.Registry, error) {
 	keys.Seed = bip39.NewSeed(mnemonic, "")
 
 	return pqkeys.NewRegistry(keys), nil
+}
+
+// usesPQKeymanager reports whether the validators are named by the 48 byte form of their XMSS public keys, in place
+// of their BLS public keys. It is the case only with the PQ fork at genesis: the validators then have no BLS key.
+func (v *validator) usesPQKeymanager() bool {
+	return v.pqKeys != nil && params.BeaconConfig().PQForkEpoch == 0
+}
+
+// logMissingPQKeys logs that the PQ fork is scheduled while no post-quantum key is configured: as a warning when
+// `slot` is before the PQ fork, as an error after it.
+func (v *validator) logMissingPQKeys(slot primitives.Slot) {
+	config := params.BeaconConfig()
+	if v.pqKeys != nil || config.PQForkEpoch == config.FarFutureEpoch {
+		return
+	}
+
+	logger := log.WithFields(logrus.Fields{
+		"pqForkEpoch": config.PQForkEpoch,
+		"flags":       fmt.Sprintf("--%s and --%s, or --%s and --%s", flags.PQMnemonicFileFlag.Name, flags.PQAccountsFlag.Name, flags.XMSSKeysDirFlag.Name, flags.XMSSSecretsDirFlag.Name),
+	})
+
+	if isPQSlot(slot) {
+		logger.Error("No post-quantum key is configured: the validators get no duty since the PQ fork")
+		return
+	}
+
+	logger.Warning("No post-quantum key is configured: the validators will get no duty from the PQ fork on")
 }
 
 // pqKeymanager names the validators of the PQ fork by the 48 byte form of their XMSS public keys.
