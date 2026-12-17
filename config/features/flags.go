@@ -263,7 +263,7 @@ var devModeFlags = []cli.Flag{
 }
 
 // ValidatorFlags contains a list of all the feature flags that apply to the validator client.
-var ValidatorFlags = append(deprecatedFlags, []cli.Flag{
+var ValidatorFlags = []cli.Flag{
 	writeWalletPasswordOnWebOnboarding,
 	HoleskyTestnet,
 	SepoliaTestnet,
@@ -278,7 +278,7 @@ var ValidatorFlags = append(deprecatedFlags, []cli.Flag{
 	EnableBeaconRESTApi,
 	DisableDutiesV2,
 	EnableWebFlag,
-}...)
+}
 
 // E2EValidatorFlags contains a list of the validator feature flags to be tested in E2E.
 var E2EValidatorFlags = []string{
@@ -326,7 +326,7 @@ var BeaconChainFlags = combinedFlags([]cli.Flag{
 	enableHashtree,
 	submitBlacklistedBuilderBids,
 	disableBuilderRelayCircuitBreaker,
-}, deprecatedBeaconFlags, deprecatedFlags, upcomingDeprecation)
+}, deprecatedBeaconFlags, upcomingDeprecation)
 
 func combinedFlags(flags ...[]cli.Flag) []cli.Flag {
 	if len(flags) == 0 {

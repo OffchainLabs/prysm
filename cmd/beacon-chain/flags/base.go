@@ -387,9 +387,8 @@ var (
 	}
 	// Supernode custodies all data.
 	Supernode = &cli.BoolFlag{
-		Name:    "supernode",
-		Aliases: []string{"subscribe-all-data-subnets"},
-		Usage:   "Custodies all data. Cannot be used with --semi-supernode.",
+		Name:  "supernode",
+		Usage: "Custodies all data. Cannot be used with --semi-supernode.",
 	}
 	// SemiSupernode custodies just enough data to serve the blobs and blob sidecars beacon API.
 	SemiSupernode = &cli.BoolFlag{

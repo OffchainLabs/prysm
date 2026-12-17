@@ -181,7 +181,6 @@ func applyHoleskyFeatureFlags(_ *cli.Context) {
 // on what flags are enabled for the beacon-chain client.
 func ConfigureBeaconChain(ctx *cli.Context) error {
 	warnDeprecationUpcoming(ctx)
-	complainOnDeprecatedFlags(ctx)
 	cfg := &Flags{}
 	if ctx.Bool(DevModeFlag.Name) {
 		enableDevModeFlags(ctx)
@@ -357,7 +356,6 @@ func parseBlacklistedRoots(blacklistedRoots []string) map[[32]byte]struct{} {
 // ConfigureValidator sets the global config based
 // on what flags are enabled for the validator client.
 func ConfigureValidator(ctx *cli.Context) error {
-	complainOnDeprecatedFlags(ctx)
 	cfg := &Flags{}
 	if err := configureTestnet(ctx); err != nil {
 		return err
@@ -413,14 +411,6 @@ func enableDevModeFlags(ctx *cli.Context) {
 			if err := ctx.Set(f.Names()[0], "true"); err != nil {
 				log.WithError(err).Debug("Error enabling development mode flag")
 			}
-		}
-	}
-}
-
-func complainOnDeprecatedFlags(ctx *cli.Context) {
-	for _, f := range deprecatedFlags {
-		if ctx.IsSet(f.Names()[0]) {
-			log.Errorf("%s is deprecated and has no effect. Do not use this flag, it will be deleted soon.", f.Names()[0])
 		}
 	}
 }

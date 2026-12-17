@@ -27,7 +27,6 @@ go_test(
     size = "small",
     srcs = [
         "config_test.go",
-        "deprecated_flags_test.go",
         "filter_flags_test.go",
     ],
     embed = [":go_default_library"],
