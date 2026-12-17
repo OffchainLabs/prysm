@@ -6,6 +6,7 @@ import (
 	"time"
 
 	p2ptypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
+	"github.com/OffchainLabs/prysm/v7/cmd/beacon-chain/flags"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
@@ -87,9 +88,8 @@ func (s *Service) dataColumnSidecarsByRangeRPCHandler(ctx context.Context, msg a
 		return errors.Wrap(err, "new block range batcher")
 	}
 
-	// Derive the wanted columns for the request.
-	wantedColumns := make([]uint64, len(request.Columns))
-	copy(wantedColumns, request.Columns)
+	// Derive the wanted columns for the request, once per distinct index.
+	wantedColumns := slice.SetUint64(request.Columns)
 
 	// Sort the wanted columns.
 	slices.Sort(wantedColumns)
@@ -215,6 +215,10 @@ func validateDataColumnsByRange(request *pb.DataColumnSidecarsByRangeRequest, cu
 		return nil, errors.Wrap(p2ptypes.ErrInvalidRequest, "invalid request count parameter")
 	}
 
+	if err := validateColumnIndices(request.Columns); err != nil {
+		return nil, err
+	}
+
 	endSlot, err := request.StartSlot.SafeAdd(count - 1)
 	if err != nil {
 		return nil, errors.Wrap(p2ptypes.ErrInvalidRequest, "overflow start + count -1")
@@ -251,6 +255,8 @@ func validateDataColumnsByRange(request *pb.DataColumnSidecarsByRangeRequest, cu
 		return nil, errors.Wrap(p2ptypes.ErrInvalidRequest, "overflow end - start + 1")
 	}
 
-	rangeParameters := &rangeParams{start: startSlot, end: endSlot, size: uint64(size)}
+	batchSize := min(uint64(size), uint64(flags.Get().BlockBatchLimit))
+
+	rangeParameters := &rangeParams{start: startSlot, end: endSlot, size: batchSize}
 	return rangeParameters, nil
 }

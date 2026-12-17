@@ -3,7 +3,6 @@ package blockchain
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"slices"
 
 	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
@@ -70,11 +69,11 @@ func (s *Service) setupForkchoiceTree(st state.BeaconState) error {
 		return nil
 	}
 	if err := blocks.BeaconBlockIsNil(blk); err != nil {
-		log.WithError(err).WithField("headRoot", fmt.Sprintf("%#x", headRoot)).Error("Head block is nil, starting with finalized block as head")
+		log.WithError(err).WithField("headRoot", bytesutil.ShortRoot(headRoot[:])).Error("Head block is nil, starting with finalized block as head")
 		return nil
 	}
 	if slots.ToEpoch(blk.Block().Slot()) < cp.Epoch {
-		log.WithField("headRoot", fmt.Sprintf("%#x", headRoot)).Error("Head block is older than finalized block, starting with finalized block as head")
+		log.WithField("headRoot", bytesutil.ShortRoot(headRoot[:])).Error("Head block is older than finalized block, starting with finalized block as head")
 		return nil
 	}
 	chain, err := s.buildForkchoiceChain(s.ctx, blk)
@@ -139,6 +138,10 @@ func (s *Service) setupForkchoiceRoot(st state.BeaconState) error {
 	}
 	if err := s.cfg.ForkChoiceStore.InsertNode(s.ctx, st, roblock); err != nil {
 		return errors.Wrap(err, "could not insert finalized block to forkchoice")
+	}
+	// Re-apply now that the node exists, so the finalized payload hash is resolvable.
+	if err := s.cfg.ForkChoiceStore.UpdateFinalizedCheckpoint(&forkchoicetypes.Checkpoint{Epoch: cp.Epoch, Root: fRoot}); err != nil {
+		return errors.Wrap(err, "could not update finalized checkpoint")
 	}
 	if !features.Get().EnableStartOptimistic {
 		lastValidatedCheckpoint, err := s.cfg.BeaconDB.LastValidatedCheckpoint(s.ctx)
@@ -211,12 +214,12 @@ func (s *Service) markFinalizedRootFull(chain []*forkchoicetypes.BlockAndCheckpo
 	if err != nil || !builtOn {
 		return nil
 	}
-	fBid, err := fBlock.Block().Body().SignedExecutionPayloadBid()
-	if err != nil || fBid == nil || fBid.Message == nil {
+	bid, err := fBlock.Block().Body().ExecutionPayloadBid()
+	if err != nil {
 		return nil
 	}
 	// The finalized block's payload was delivered. Create the full node.
-	s.cfg.ForkChoiceStore.MarkFullNode(fRoot, fBid.Message.GasLimit)
+	s.cfg.ForkChoiceStore.MarkFullNode(fRoot, bid.GasLimit())
 	return nil
 }
 

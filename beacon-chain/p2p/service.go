@@ -97,6 +97,7 @@ type Service struct {
 	custodyInfoLock          sync.RWMutex // Lock access to custodyInfo
 	custodyInfoSet           chan struct{}
 	allForkDigests           map[[4]byte]struct{}
+	dataColumnBroadcastLog   dataColumnBroadcastLogger
 }
 
 type custodyInfo struct {
@@ -403,11 +404,11 @@ func (s *Service) ENR() *enr.Record {
 
 // NodeID returns the local node's node ID for discovery.
 func (s *Service) NodeID() enode.ID {
-	if s.dv5Listener == nil {
+	if s.privKey == nil {
 		return enode.ID{}
 	}
 
-	return s.dv5Listener.Self().ID()
+	return enode.PubkeyToIDV4(&s.privKey.PublicKey)
 }
 
 // DiscoveryAddresses represents our enr addresses as multiaddresses.
@@ -549,8 +550,8 @@ func (s *Service) connectToBootnodes() error {
 			return err
 		}
 		// do not dial bootnodes with their tcp ports not set
-		if err := bootNode.Record().Load(enr.WithEntry("tcp", new(enr.TCP))); err != nil {
-			if !enr.IsNotFound(err) {
+		if _, ok, err := getPort(bootNode, tcp); err != nil || !ok {
+			if err != nil {
 				log.WithError(err).Error("Could not retrieve tcp port")
 			}
 			continue

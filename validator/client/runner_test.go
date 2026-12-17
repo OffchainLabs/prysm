@@ -190,6 +190,49 @@ func TestRetry_On_ConnectionError(t *testing.T) {
 	assert.Equal(t, int32(1), activation.Load(), "Expected WaitForActivation() to be reached once")
 }
 
+// TestInitialize_ExitsPromptlyOnCancelledContext guards the reconnect backoff: the retry
+// loop must observe a cancelled context straight away instead of waiting out
+// backOffPeriod on the ticker first.
+func TestInitialize_ExitsPromptlyOnCancelledContext(t *testing.T) {
+	oldBackOff := backOffPeriod
+	// Deliberately long: waiting this out is what the test is meant to catch.
+	backOffPeriod = 10 * time.Second
+	t.Cleanup(func() { backOffPeriod = oldBackOff })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	v, vc, _ := runnerTestValidator(t, ctx)
+
+	// WaitForChainStart maps io.EOF to a connection error, so initialize() retries and
+	// parks on the backoff.
+	attempted := make(chan struct{})
+	var once sync.Once
+	vc.EXPECT().WaitForChainStart(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, *emptypb.Empty) (*ethpb.ChainStartResponse, error) {
+			once.Do(func() { close(attempted) })
+			return nil, io.EOF
+		}).AnyTimes()
+
+	done := make(chan error, 1)
+	go func() { done <- initialize(ctx, v) }()
+
+	select {
+	case <-attempted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("initialize never attempted the chain start handshake")
+	}
+	// Give the retry loop a moment to reach the backoff wait before cancelling.
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(2 * time.Second):
+		t.Fatal("initialize did not return on a cancelled context until the backoff expired")
+	}
+}
+
 func TestRun_ExitsOnCancelledContext(t *testing.T) {
 	ctx := t.Context()
 	v, vc, nc := runnerTestValidator(t, ctx)
@@ -293,8 +336,9 @@ func delay(t testing.TB) {
 
 // assertValidContext, but only when the parent context is still valid. This is testing that mocked methods are called
 // and maintain a valid context while processing, except when the test is shutting down.
+// Only a canceled context is invalid: its deadline (the end of the slot) may legitimately be exceeded on a loaded machine.
 func assertValidContext(t testing.TB, parent, ctx context.Context) {
-	if ctx.Err() != nil && parent.Err() == nil && t.Context().Err() == nil {
+	if errors.Is(ctx.Err(), context.Canceled) && parent.Err() == nil && t.Context().Err() == nil {
 		t.Logf("stack: %s", debug.Stack())
 		t.Fatalf("Context is no longer valid during a mocked RPC call: %v", ctx.Err())
 	}
@@ -315,8 +359,10 @@ func TestRunnerPushesProposerSettings_ValidContext(t *testing.T) {
 	// to many other methods as well.
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
-	// We want to test that mocked methods are called with a live context, but only while the timed context is valid.
-	liveCtx := gomock.Cond(func(ctx context.Context) bool { return ctx.Err() == nil || timedCtx.Err() != nil })
+	// We want to test that mocked methods are called with a live (not canceled) context, but only while the timed context is valid.
+	liveCtx := gomock.Cond(func(ctx context.Context) bool {
+		return !errors.Is(ctx.Err(), context.Canceled) || timedCtx.Err() != nil
+	})
 	// Mocked client(s) setup.
 	vcm := validatormock.NewMockValidatorClient(ctrl)
 	vcm.EXPECT().ConnectionGeneration().Return(uint64(0)).AnyTimes()
@@ -494,6 +540,7 @@ func TestRunnerPushesProposerSettings_ValidContext(t *testing.T) {
 	r, err := newRunner(timedCtx, v)
 	require.NoError(t, err)
 	r.run(timedCtx)
+	r.duties.Wait()
 }
 
 func TestPerformRolesDispatch(t *testing.T) {

@@ -27,6 +27,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	validator2 "github.com/OffchainLabs/prysm/v7/consensus-types/validator"
 	mvslice "github.com/OffchainLabs/prysm/v7/container/multi-value-slice"
+	blscommon "github.com/OffchainLabs/prysm/v7/crypto/bls/common"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/encoding/ssz"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
@@ -171,6 +172,7 @@ func (s *Server) aggregatedAttestation(w http.ResponseWriter, slot primitives.Sl
 		}
 	}
 
+	match = slices.DeleteFunc(match, hasInfiniteSignature)
 	if len(match) > 0 {
 		// If there are multiple matching aggregated attestations,
 		// then we return the one with the most aggregation bits.
@@ -182,6 +184,7 @@ func (s *Server) aggregatedAttestation(w http.ResponseWriter, slot primitives.Sl
 
 	// No match was found and the new pool doesn't store aggregated and unaggregated attestations separately.
 	if features.Get().EnableExperimentalAttestationPool {
+		httputil.HandleError(w, "No matching attestations found", http.StatusNotFound)
 		return nil
 	}
 
@@ -200,10 +203,19 @@ func (s *Server) aggregatedAttestation(w http.ResponseWriter, slot primitives.Sl
 		httputil.HandleError(w, "Could not aggregate unaggregated attestations: "+err.Error(), http.StatusInternalServerError)
 		return nil
 	}
+	agg = slices.DeleteFunc(agg, hasInfiniteSignature)
+	if len(agg) == 0 {
+		httputil.HandleError(w, "Aggregate signature is the point at infinity", http.StatusNotFound)
+		return nil
+	}
 
 	// Aggregating unaggregated attestations will in theory always return just one aggregate,
 	// so we can take the first one and be done with it.
 	return agg[0]
+}
+
+func hasInfiniteSignature(att ethpbalpha.Att) bool {
+	return bytes.Equal(att.GetSignature(), blscommon.InfiniteSignature[:])
 }
 
 func matchingAtts(atts []ethpbalpha.Att, slot primitives.Slot, attDataRoot []byte, index primitives.CommitteeIndex) ([]ethpbalpha.Att, error) {
@@ -571,6 +583,12 @@ func (s *Server) SubmitSyncCommitteeSubscription(w http.ResponseWriter, r *http.
 			httputil.HandleError(w, "Could not convert request subscription to consensus subscription: "+err.Error(), http.StatusBadRequest)
 			return
 		}
+		for _, idx := range consensusItem.SyncCommitteeIndices {
+			if idx >= params.BeaconConfig().SyncCommitteeSize {
+				httputil.HandleError(w, fmt.Sprintf("Sync committee index %d in subscription %d is out of range", idx, i), http.StatusBadRequest)
+				return
+			}
+		}
 		subscriptions[i] = consensusItem
 		val, err := st.ValidatorAtIndexReadOnly(consensusItem.ValidatorIndex)
 		if err != nil {
@@ -581,7 +599,16 @@ func (s *Server) SubmitSyncCommitteeSubscription(w http.ResponseWriter, r *http.
 			)
 			return
 		}
-		valStatus, err := rpchelpers.ValidatorSubStatus(val, currEpoch)
+		balance, err := st.BalanceAtIndex(consensusItem.ValidatorIndex)
+		if err != nil {
+			httputil.HandleError(
+				w,
+				fmt.Sprintf("Could not get validator balance at index %d: %s", consensusItem.ValidatorIndex, err.Error()),
+				http.StatusInternalServerError,
+			)
+			return
+		}
+		valStatus, err := rpchelpers.ValidatorSubStatus(val, balance, currEpoch)
 		if err != nil {
 			httputil.HandleError(
 				w,
@@ -728,13 +755,11 @@ func (s *Server) GetAttestationData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	isPostGloas := slots.ToEpoch(s.TimeFetcher.CurrentSlot()) >= params.BeaconConfig().GloasForkEpoch
-
 	_, slot, ok := shared.UintFromQuery(w, r, "slot", true)
 	if !ok {
 		return
 	}
-	_, committeeIndex, ok := shared.UintFromQuery(w, r, "committee_index", !isPostGloas)
+	_, committeeIndex, ok := shared.UintFromQuery(w, r, "committee_index", false)
 	if !ok {
 		return
 	}
@@ -1316,7 +1341,7 @@ func (s *Server) GetSyncCommitteeDuties(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	coreDuties, rpcErr := s.CoreService.SyncCommitteeDuties(ctx, st, requestedEpoch, currentEpoch, requestedValIndices)
+	coreDuties, rpcErr := s.CoreService.SyncCommitteeDuties(ctx, st, requestedEpoch, requestedValIndices)
 	if rpcErr != nil {
 		httputil.HandleError(w, rpcErr.Err.Error(), core.ErrorReasonToHTTP(rpcErr.Reason))
 		return
@@ -1467,6 +1492,17 @@ func (s *Server) GetPTCDuties(w http.ResponseWriter, r *http.Request) {
 	if requestedEpoch == nextEpoch {
 		epochForState = currentEpoch
 	}
+	// The fork epoch PTC comes from initialize_ptc_window, which needs the post-upgrade state.
+	if requestedEpoch == params.BeaconConfig().GloasForkEpoch && currentEpoch < requestedEpoch {
+		forkStart, err := slots.StartTime(s.TimeFetcher.GenesisTime(), slots.UnsafeEpochStart(requestedEpoch))
+		if err != nil || time.Until(forkStart) > params.BeaconConfig().MaximumGossipClockDisparityDuration() {
+			httputil.HandleError(w,
+				fmt.Sprintf("PTC duties for the Gloas fork epoch %d are not available until the fork", requestedEpoch),
+				http.StatusBadRequest)
+			return
+		}
+		epochForState = requestedEpoch
+	}
 	st, err := s.Stater.StateByEpoch(ctx, epochForState)
 	if err != nil {
 		shared.WriteStateFetchError(w, err)
@@ -1509,23 +1545,18 @@ func (s *Server) GetPTCDuties(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// Get dependent root. Per the spec, dependent_root is:
-	// get_block_root_at_slot(state, compute_start_slot_at_epoch(epoch - 1) - 1)
-	// or the genesis block root in the case of underflow.
-	var dependentRoot []byte
-	if requestedEpoch <= 1 {
+	dependentRoot, err := core.PTCDependentRoot(st, requestedEpoch)
+	if err != nil {
+		httputil.HandleError(w, "Could not get dependent root: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if dependentRoot == nil {
 		r, err := s.BeaconDB.GenesisBlockRoot(ctx)
 		if err != nil {
 			httputil.HandleError(w, "Could not get genesis block root: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		dependentRoot = r[:]
-	} else {
-		dependentRoot, err = core.AttestationDependentRoot(st, requestedEpoch)
-		if err != nil {
-			httputil.HandleError(w, "Could not get dependent root: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
 	}
 
 	isOptimistic, err := s.OptimisticModeFetcher.IsOptimistic(ctx)

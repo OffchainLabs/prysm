@@ -65,10 +65,12 @@ type Getter interface {
 	FastGetter
 	AncestorRoot(ctx context.Context, root [32]byte, slot primitives.Slot) ([32]byte, error)
 	AncestorRoots(root [32]byte, terminalRoot [32]byte) ([][32]byte, error)
+	ArrivedLate(root [32]byte) bool
 	CommonAncestor(ctx context.Context, root1 [32]byte, root2 [32]byte) ([32]byte, primitives.Slot, error)
 	ForkChoiceDump(context.Context) (*forkchoice2.Dump, error)
 	ForkChoiceDumpV2(context.Context) (*forkchoice2.DumpV2, error)
 	IsAncestor(root [32]byte, ancestorRoot [32]byte) (bool, error)
+	IsProposerEquivocation(root [32]byte) bool
 	SlashedIndices() map[primitives.ValidatorIndex]bool
 	Tips() ([][32]byte, []primitives.Slot)
 	UnrealizedJustification(root [32]byte) (*forkchoicetypes.Checkpoint, error)
@@ -104,6 +106,7 @@ type FastGetter interface {
 	ConsensusNodeWeight(root [32]byte) (uint64, error)
 	CouldBuilderWithhold(root [32]byte) bool
 	BuilderIndex(root [32]byte) (primitives.BuilderIndex, error)
+	BuilderPubkey(root [32]byte) (*[fieldparams.BLSPubkeyLength]byte, error)
 	PayloadWeights(root [32]byte) (emptyWeight, fullWeight uint64, err error)
 	HasPayloadBlockHash(root, blockHash [32]byte) bool
 	PTCVotedEarlyAndAvailable(root [32]byte) bool
@@ -123,7 +126,6 @@ type Setter interface {
 	UpdateJustifiedCheckpoint(context.Context, *forkchoicetypes.Checkpoint) error
 	UpdateFinalizedCheckpoint(*forkchoicetypes.Checkpoint) error
 	SetGenesisTime(time.Time)
-	SetOriginRoot([32]byte)
 	NewSlot(context.Context, primitives.Slot) error
 	SetBalancesByRooter(BalancesByRooter)
 	InsertSlashedIndex(context.Context, primitives.ValidatorIndex)

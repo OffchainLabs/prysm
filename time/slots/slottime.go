@@ -74,6 +74,8 @@ func ToEpoch(slot primitives.Slot) primitives.Epoch {
 func ToForkVersion(slot primitives.Slot) int {
 	epoch := ToEpoch(slot)
 	switch {
+	case epoch >= params.BeaconConfig().HezeForkEpoch:
+		return version.Heze
 	case epoch >= params.BeaconConfig().GloasForkEpoch:
 		return version.Gloas
 	case epoch >= params.BeaconConfig().FuluForkEpoch:
@@ -119,6 +121,20 @@ func UnsafeEpochStart(epoch primitives.Epoch) primitives.Slot {
 		panic(err) // lint:nopanic -- Unsafe is implied and communicated in the godoc commentary.
 	}
 	return es
+}
+
+// ShufflingDependentSlot is compute_shuffling_dependent_slot: the last slot whose
+// block can be the shuffling dependent root for epoch.
+func ShufflingDependentSlot(epoch primitives.Epoch) (primitives.Slot, error) {
+	lookahead := params.BeaconConfig().MinSeedLookahead
+	if epoch <= lookahead {
+		return 0, nil
+	}
+	start, err := EpochStart(epoch - lookahead)
+	if err != nil {
+		return 0, err
+	}
+	return start - 1, nil
 }
 
 // EpochEnd returns the last slot number of the
@@ -179,6 +195,10 @@ func StartTime(genesis time.Time, slot primitives.Slot) (time.Time, error) {
 	ms, err := slot.SafeMul(params.BeaconConfig().SlotDurationMillis())
 	if err != nil {
 		return time.Unix(0, 0), fmt.Errorf("slot (%d) is in the far distant future: %w", slot, err)
+	}
+	// time.Duration counts nanoseconds in an int64, so the millisecond count must still fit once scaled.
+	if uint64(ms) > uint64(math.MaxInt64/time.Millisecond) {
+		return time.Unix(0, 0), fmt.Errorf("slot (%d) is in the far distant future: %w", slot, errOverflow)
 	}
 	return genesis.Add(time.Duration(ms) * time.Millisecond), nil
 }
@@ -264,10 +284,13 @@ func SyncCommitteePeriodStartEpoch(e primitives.Epoch) (primitives.Epoch, error)
 }
 
 // SinceSlotStart returns the amount of time elapsed since the
-// given slot start time. This method returns an error if the timestamp happens
-// before the given slot start time.
+// given slot start time. This method returns an error if the slot start time
+// overflows or if the timestamp happens before it.
 func SinceSlotStart(s primitives.Slot, genesis time.Time, timestamp time.Time) (time.Duration, error) {
-	limit := genesis.Add(time.Duration(uint64(s)) * params.BeaconConfig().SlotDuration())
+	limit, err := StartTime(genesis, s)
+	if err != nil {
+		return 0, err
+	}
 	if timestamp.Before(limit) {
 		return 0, fmt.Errorf("could not compute seconds since slot %d start: invalid timestamp, got %s < want %s", s, timestamp, limit)
 	}

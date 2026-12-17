@@ -22,6 +22,7 @@ import (
 	leakybucket "github.com/OffchainLabs/prysm/v7/container/leaky-bucket"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	goPeer "github.com/libp2p/go-libp2p/core/peer"
 	"github.com/pkg/errors"
@@ -321,7 +322,7 @@ func requestDirectSidecarsFromPeers(
 	})
 
 	if initialMissingRootCount == 1 {
-		log = log.WithField("root", fmt.Sprintf("%#x", lastRoot))
+		log = log.WithField("root", bytesutil.ShortRoot(lastRoot[:]))
 	}
 
 	log.Debug("Requested direct data column sidecars from peers")
@@ -1059,7 +1060,8 @@ func verifyByRootDataColumnSidecars(
 
 // computeIndicesByRootByPeer returns a peers->root->indices map only for
 // root and indices given in `indicesByBlockRoot`. It also only selects peers
-// for a given root only if its head state is higher than the block slot.
+// for a given root only if its head state is higher than the block slot, and
+// if its advertised earliest available slot is lower than or equal to the block slot.
 func computeIndicesByRootByPeer(
 	p2p prysmP2P.P2P,
 	slotByBlockRoot map[[fieldparams.RootLength]byte]primitives.Slot,
@@ -1071,6 +1073,7 @@ func computeIndicesByRootByPeer(
 	// First, compute custody columns for all peers
 	peersByIndex := make(map[uint64]map[goPeer.ID]bool)
 	headSlotByPeer := make(map[goPeer.ID]primitives.Slot)
+	earliestAvailableSlotByPeer := make(map[goPeer.ID]primitives.Slot)
 	for peer := range peers {
 		log := log.WithField("peerID", peer)
 
@@ -1086,13 +1089,6 @@ func computeIndicesByRootByPeer(
 		if err != nil {
 			log.WithError(err).Debug("Failed to get peer DAS info")
 			continue
-		}
-
-		for column := range dasInfo.CustodyColumns {
-			if _, exists := peersByIndex[column]; !exists {
-				peersByIndex[column] = make(map[goPeer.ID]bool)
-			}
-			peersByIndex[column][peer] = true
 		}
 
 		// Compute the head slot for each peer
@@ -1111,6 +1107,16 @@ func computeIndicesByRootByPeer(
 		// We add an epoch to take into account the fact the real head slot of the peer
 		// is higher than our view of it.
 		headSlotByPeer[peer] = peerChainState.HeadSlot + slotsPerEpoch
+
+		// The peer is not able to serve sidecars before its earliest available slot.
+		earliestAvailableSlotByPeer[peer] = peerChainState.EarliestAvailableSlot
+
+		for column := range dasInfo.CustodyColumns {
+			if _, exists := peersByIndex[column]; !exists {
+				peersByIndex[column] = make(map[goPeer.ID]bool)
+			}
+			peersByIndex[column][peer] = true
+		}
 	}
 
 	// For each block root and its indices, find suitable peers
@@ -1130,6 +1136,10 @@ func computeIndicesByRootByPeer(
 				}
 
 				if peerHeadSlot < blockSlot {
+					continue
+				}
+
+				if earliestAvailableSlotByPeer[peer] > blockSlot {
 					continue
 				}
 
@@ -1241,8 +1251,11 @@ func computeTotalCount(input map[[fieldparams.RootLength]byte]map[uint64]bool) i
 
 // verifySidecarHeaderMatchesBlock checks that the signature in the sidecar's embedded SignedBlockHeader matches the block's signature.
 func verifySidecarHeaderMatchesBlock(sidecar blocks.RODataColumn, block blocks.ROBlock) error {
-	// Gloas sidecars do not include a SignedBlockHeader.
+	// Gloas sidecars do not include a SignedBlockHeader, so the slot is the only field binding them to the block.
 	if sidecar.IsGloas() {
+		if sidecar.Slot() != block.Block().Slot() {
+			return fmt.Errorf("sidecar slot %d does not match block slot %d: %w", sidecar.Slot(), block.Block().Slot(), ErrSidecarHeaderMismatch)
+		}
 		return nil
 	}
 

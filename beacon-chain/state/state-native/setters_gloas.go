@@ -1,6 +1,7 @@
 package state_native
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 
@@ -126,23 +127,35 @@ func (b *BeaconState) SetExecutionPayloadBid(h interfaces.ROExecutionPayloadBid)
 	return nil
 }
 
-// ClearBuilderPendingPayment clears a builder pending payment at the specified index.
-func (b *BeaconState) ClearBuilderPendingPayment(index primitives.Slot) error {
+// ClearBuilderPendingPaymentsForProposer empties every pending payment recorded for proposerIdx.
+func (b *BeaconState) ClearBuilderPendingPaymentsForProposer(proposerIdx primitives.ValidatorIndex) error {
 	if b.version < version.Gloas {
-		return errNotSupported("ClearBuilderPendingPayment", b.version)
+		return nil
 	}
 
 	b.lock.Lock()
 	defer b.lock.Unlock()
 
-	if uint64(index) >= uint64(len(b.builderPendingPayments)) {
-		return fmt.Errorf("builder pending payments index %d out of range (len=%d)", index, len(b.builderPendingPayments))
+	cleared := false
+	for i, payment := range b.builderPendingPayments {
+		if payment == nil || payment.ProposerIndex != proposerIdx || isEmptyBuilderPendingPayment(payment) {
+			continue
+		}
+		b.builderPendingPayments[i] = emptyBuilderPendingPayment
+		cleared = true
 	}
-
-	b.builderPendingPayments[index] = emptyBuilderPendingPayment
-
-	b.markFieldAsDirty(types.BuilderPendingPayments)
+	if cleared {
+		b.markFieldAsDirty(types.BuilderPendingPayments)
+	}
 	return nil
+}
+
+func isEmptyBuilderPendingPayment(p *ethpb.BuilderPendingPayment) bool {
+	if p.Weight != 0 || p.ProposerIndex != 0 || p.Withdrawal == nil {
+		return false
+	}
+	w := p.Withdrawal
+	return w.Amount == 0 && w.BuilderIndex == 0 && bytes.Equal(w.FeeRecipient, emptyBuilderPendingPayment.Withdrawal.FeeRecipient)
 }
 
 func (b *BeaconState) QueueBuilderPaymentForSlot(parentSlot primitives.Slot) error {
@@ -688,42 +701,38 @@ func decreaseBalanceWithVal(currBalance, delta primitives.Gwei) primitives.Gwei 
 // OnboardBuildersFromPendingDeposits applies any pending builder deposits at the fork.
 // It mutates the state and prunes pending deposits accordingly.
 //
-//	<spec fn="onboard_builders_from_pending_deposits" fork="gloas" hash="49853afd">
+//	<spec fn="onboard_builders_from_pending_deposits" fork="gloas" hash="c1af1b9d">
 //	def onboard_builders_from_pending_deposits(state: BeaconState) -> None:
 //	    """
 //	    Applies any pending deposit for builders, effectively
 //	    onboarding builders at the fork.
 //	    """
-//	    validator_pubkeys = [v.pubkey for v in state.validators]
+//	    validator_pubkeys = [validator.pubkey for validator in state.validators]
 //
 //	    pending_deposits = PendingDeposits()
 //	    for deposit in state.pending_deposits:
-//	        # Deposits for existing validators stay in the pending queue
-//	        if deposit.pubkey in validator_pubkeys:
+//	        # Only builder-credential deposits can fund builders at the fork.
+//	        if not is_builder_withdrawal_credential(deposit.withdrawal_credentials):
 //	            pending_deposits.append(deposit)
 //	            continue
 //
 //	        # Note that applying a deposit below can mutate the state and
 //	        # may add a builder to the registry. For this reason, the list
 //	        # of builder pubkeys must be recomputed each iteration.
-//	        builder_pubkeys = [b.pubkey for b in state.builders]
+//	        builder_pubkeys = [builder.pubkey for builder in state.builders]
 //
-//	        # Deposits for non-builders stay in the pending queue. If there is a
-//	        # valid pending deposit for a new validator with this pubkey, keep this
-//	        # deposit in the pending queue to be applied to that validator later.
 //	        if deposit.pubkey not in builder_pubkeys:
-//	            if not is_builder_withdrawal_credential(deposit.withdrawal_credentials):
-//	                pending_deposits.append(deposit)
-//	                continue
-//	            if is_pending_validator(pending_deposits, deposit.pubkey):
-//	                pending_deposits.append(deposit)
-//	                continue
 //	            if not is_valid_deposit_signature(
 //	                deposit.pubkey,
 //	                deposit.withdrawal_credentials,
 //	                deposit.amount,
 //	                deposit.signature,
 //	            ):
+//	                # Preserve validator top-ups when no builder can receive them.
+//	                if deposit.pubkey in validator_pubkeys or is_pending_validator(
+//	                    pending_deposits, deposit.pubkey
+//	                ):
+//	                    pending_deposits.append(deposit)
 //	                continue
 //
 //	            add_builder_to_registry(
@@ -754,39 +763,51 @@ func (b *BeaconState) OnboardBuildersFromPendingDeposits() error {
 	var insertionCursor primitives.BuilderIndex
 
 	for _, deposit := range pendingDeposits {
-		pubkey := bytesutil.ToBytes48(deposit.PublicKey)
-		if _, ok := b.validatorIndexByPubkey(pubkey); ok {
-			newPendingDeposits = append(newPendingDeposits, deposit)
-			pendingIdx.Add(deposit)
-			continue
-		}
-
-		builderIdx, isExistingBuilder := b.builderIndexByPubkey(pubkey)
-		if isExistingBuilder {
-			if err := b.increaseBuilderBalance(builderIdx, deposit.Amount); err != nil {
-				return err
-			}
-			continue
-		}
-
+		// Only builder-credential deposits can fund builders at the fork.
 		if !helpers.IsBuilderWithdrawalCredential(deposit.WithdrawalCredentials) {
 			newPendingDeposits = append(newPendingDeposits, deposit)
 			pendingIdx.Add(deposit)
 			continue
 		}
-		isPending, err := pendingIdx.HasValid(deposit.PublicKey)
-		if err != nil {
-			return err
-		}
-		if isPending {
-			newPendingDeposits = append(newPendingDeposits, deposit)
-			pendingIdx.Add(deposit)
+
+		pubkey := bytesutil.ToBytes48(deposit.PublicKey)
+		if builderIdx, ok := b.builderIndexByPubkey(pubkey); ok {
+			if err := b.increaseBuilderBalance(builderIdx, deposit.Amount); err != nil {
+				return pkgerrors.Wrap(err, "could not increase builder balance")
+			}
 			continue
 		}
 
-		if err := b.applyDepositForNewBuilder(deposit, &insertionCursor); err != nil {
-			return err
+		valid, err := helpers.IsValidDepositSignature(&ethpb.Deposit_Data{
+			PublicKey:             deposit.PublicKey,
+			WithdrawalCredentials: deposit.WithdrawalCredentials,
+			Amount:                deposit.Amount,
+			Signature:             deposit.Signature,
+		})
+		if err != nil {
+			return pkgerrors.Wrap(err, "could not verify builder deposit signature")
 		}
+		if valid {
+			if err := b.applyDepositForNewBuilder(deposit, &insertionCursor); err != nil {
+				return pkgerrors.Wrap(err, "could not apply deposit for new builder")
+			}
+			continue
+		}
+
+		// Preserve validator top-ups when no builder can receive them.
+		_, isValidator := b.validatorIndexByPubkey(pubkey)
+		if !isValidator {
+			isPending, err := pendingIdx.HasValid(deposit.PublicKey)
+			if err != nil {
+				return pkgerrors.Wrap(err, "could not check pending deposit")
+			}
+			if !isPending {
+				continue
+			}
+		}
+
+		newPendingDeposits = append(newPendingDeposits, deposit)
+		pendingIdx.Add(deposit)
 	}
 
 	b.sharedFieldReferences[types.PendingDeposits].MinusRef()
@@ -797,22 +818,9 @@ func (b *BeaconState) OnboardBuildersFromPendingDeposits() error {
 	return nil
 }
 
-// applyDepositForNewBuilder onboards a single pending deposit as a new builder, used by onboard_builders_from_pending_deposits.
+// applyDepositForNewBuilder onboards a single pending deposit with a valid signature as a new builder,
+// used by onboard_builders_from_pending_deposits.
 func (b *BeaconState) applyDepositForNewBuilder(deposit *ethpb.PendingDeposit, insertionCursor *primitives.BuilderIndex) error {
-	valid, err := helpers.IsValidDepositSignature(&ethpb.Deposit_Data{
-		PublicKey:             deposit.PublicKey,
-		WithdrawalCredentials: deposit.WithdrawalCredentials,
-		Amount:                deposit.Amount,
-		Signature:             deposit.Signature,
-	})
-	if err != nil {
-		log.WithField("pubkey", fmt.Sprintf("%x", deposit.PublicKey)).WithError(err).Debug("Skipping builder deposit: could not verify signature")
-		return nil
-	}
-	if !valid {
-		log.WithField("pubkey", fmt.Sprintf("%x", deposit.PublicKey)).Debug("Skipping builder deposit with invalid signature")
-		return nil
-	}
 	pubkey := bytesutil.ToBytes48(deposit.PublicKey)
 	depositEpoch := slots.ToEpoch(deposit.Slot)
 	index, err := b.addBuilderFromDepositAtEpoch(pubkey, params.BeaconConfig().PayloadBuilderVersion, bytesutil.ToBytes32(deposit.WithdrawalCredentials), deposit.Amount, depositEpoch, *insertionCursor)

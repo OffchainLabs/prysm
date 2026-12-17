@@ -2,6 +2,7 @@ package local
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -267,6 +268,38 @@ func TestLocalKeymanager_ImportKeystores(t *testing.T) {
 	})
 }
 
+func TestLocalKeymanager_ImportKeystores_ChecksSecretKey(t *testing.T) {
+	newKeymanager := func() *Keymanager {
+		return &Keymanager{
+			wallet:        &mock.Wallet{Files: make(map[string]map[string][]byte), WalletPassword: password},
+			accountsStore: &accountStore{},
+		}
+	}
+
+	t.Run("pubkey field of another key", func(t *testing.T) {
+		km := newKeymanager()
+		keystore := createRandomKeystore(t, password)
+		keystore.Pubkey = createRandomKeystore(t, password).Pubkey
+		statuses, err := km.ImportKeystores(t.Context(), []*keymanager.Keystore{keystore}, []string{password})
+		require.NoError(t, err)
+		require.Equal(t, keymanager.StatusError, statuses[0].Status)
+		require.StringContains(t, "does not match", statuses[0].Message)
+		require.Equal(t, 0, len(km.accountsStore.PublicKeys))
+	})
+
+	t.Run("invalid secret key", func(t *testing.T) {
+		km := newKeymanager()
+		keystore := createRandomKeystore(t, password)
+		cryptoFields, err := keystorev4.New().Encrypt(make([]byte, 32), password)
+		require.NoError(t, err)
+		keystore.Crypto = cryptoFields
+		statuses, err := km.ImportKeystores(t.Context(), []*keymanager.Keystore{keystore}, []string{password})
+		require.NoError(t, err)
+		require.Equal(t, keymanager.StatusError, statuses[0].Status)
+		require.Equal(t, 0, len(km.accountsStore.PublicKeys))
+	})
+}
+
 // fsWallet is a minimal wallet backed by real files so the keystore file watcher runs.
 type fsWallet struct {
 	dir      string
@@ -352,4 +385,47 @@ func TestLocalKeymanager_ImportKeypairs(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 4, len(keys))
 	})
+}
+
+// The password "Müller" is prepared as EIP-2335 requires: NFKD form, then control codes removed,
+// then UTF-8. The keystore was built from that prepared password with the EIP-2335 PBKDF2 test
+// vector parameters, so the combining diaeresis of the NFKD form must stay in the password.
+func TestLocalKeymanager_ImportKeystores_NFKDPassword(t *testing.T) {
+	const keystoreJSON = `{
+		"crypto": {
+			"kdf": {
+				"function": "pbkdf2",
+				"params": {
+					"dklen": 32,
+					"c": 262144,
+					"prf": "hmac-sha256",
+					"salt": "d4e56740f876aef8c010b86a40d5f56745a118d0906a34e69aec8c0db1cb8fa3"
+				},
+				"message": ""
+			},
+			"checksum": {
+				"function": "sha256",
+				"params": {},
+				"message": "02975847288e56cd4ffd142293c847aa6afbf1ab91a4f547c680349e3b1ba486"
+			},
+			"cipher": {
+				"function": "aes-128-ctr",
+				"params": {
+					"iv": "264daa3f303d7259501c93d997d84fe6"
+				},
+				"message": "fdf96b11f40709acb6d7cfa86070b37ed5e4be745945de986090abe4b3f4febf"
+			}
+		},
+		"description": "",
+		"pubkey": "9612d7a727c9d0a22e185a1c768478dfe919cada9266988cb32359c11f2b7b27f4ae4040902382ae2910c15e2b420d07",
+		"path": "m/12381/60/0/0",
+		"uuid": "64625def-3331-4eea-ab6f-782f3ed16a83",
+		"version": 4
+	}`
+	keystore := &keymanager.Keystore{}
+	require.NoError(t, json.Unmarshal([]byte(keystoreJSON), keystore))
+	dr := &Keymanager{}
+	privKeyBytes, _, _, err := dr.attemptDecryptKeystore(keystorev4.New(), keystore, "Müller")
+	require.NoError(t, err)
+	assert.Equal(t, "0x000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f", hexutil.Encode(privKeyBytes))
 }

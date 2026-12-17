@@ -63,12 +63,26 @@ func (r Requirement) String() string {
 		return "RequirePayloadHashValid"
 	case RequireExecutionRequestsRootValid:
 		return "RequireExecutionRequestsRootValid"
+	case RequireExecutionRequestsLimitsValid:
+		return "RequireExecutionRequestsLimitsValid"
+	case RequireWithdrawalsLimitValid:
+		return "RequireWithdrawalsLimitValid"
+	case RequireTransactionsLimitValid:
+		return "RequireTransactionsLimitValid"
+	case RequireExecutionBlockHashValid:
+		return "RequireExecutionBlockHashValid"
 	case RequireEnvelopeSlotAboveFinalized:
 		return "RequireEnvelopeSlotAboveFinalized"
 	case RequireEnvelopeSlotMatchesBlock:
 		return "RequireEnvelopeSlotMatchesBlock"
 	case RequireBuilderSignatureValid:
 		return "RequireBuilderSignatureValid"
+	case RequirePayloadMatchesBlock:
+		return "RequirePayloadMatchesBlock"
+	case RequireNoEmptyTransactions:
+		return "RequireNoEmptyTransactions"
+	case RequireBidAfterPayloadAttestationDue:
+		return "RequireBidAfterPayloadAttestationDue"
 	case RequireBidCurrentOrNextSlot:
 		return "RequireBidCurrentOrNextSlot"
 	case RequireBidBuilderActive:

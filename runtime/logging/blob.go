@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/sirupsen/logrus"
 )
 
@@ -13,8 +14,8 @@ func BlobFields(blob blocks.ROBlob) logrus.Fields {
 	return logrus.Fields{
 		"slot":          blob.Slot(),
 		"proposerIndex": blob.ProposerIndex(),
-		"blockRoot":     fmt.Sprintf("%#x", blob.BlockRoot()),
-		"parentRoot":    fmt.Sprintf("%#x", blob.ParentRoot()),
+		"blockRoot":     bytesutil.ShortRoot(blob.BlockRoot()),
+		"parentRoot":    bytesutil.ShortRoot(blob.ParentRoot()),
 		"kzgCommitment": fmt.Sprintf("%#x", blob.KzgCommitment),
 		"index":         blob.Index,
 	}
@@ -26,7 +27,7 @@ func BlockFieldsFromBlob(blob blocks.ROBlob) logrus.Fields {
 	return logrus.Fields{
 		"slot":          blob.Slot(),
 		"proposerIndex": blob.ProposerIndex(),
-		"blockRoot":     fmt.Sprintf("%#x", blob.BlockRoot()),
-		"parentRoot":    fmt.Sprintf("%#x", blob.ParentRoot()),
+		"blockRoot":     bytesutil.ShortRoot(blob.BlockRoot()),
+		"parentRoot":    bytesutil.ShortRoot(blob.ParentRoot()),
 	}
 }

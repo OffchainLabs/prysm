@@ -82,7 +82,7 @@ func prepareGloasForkchoiceState(
 		ProposerLookahead:            make([]primitives.ValidatorIndex, 64),
 	}
 
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	if err != nil {
 		return nil, blocks.ROBlock{}, err
 	}
@@ -184,7 +184,7 @@ func testSignedEnvelope(t *testing.T, blockRoot [32]byte, slot primitives.Slot, 
 				PrevRandao:    make([]byte, 32),
 				BaseFeePerGas: make([]byte, 32),
 				BlockHash:     blockHash,
-				Transactions:  [][]byte{},
+				Transactions:  &enginev1.ProgressiveTransactionList{},
 				Withdrawals:   []*enginev1.Withdrawal{},
 			},
 			ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
@@ -207,7 +207,7 @@ func setupGloasService(t *testing.T, engineClient *mockExecution.EngineClient) (
 func insertGloasBlock(t *testing.T, s *Service, base *ethpb.BeaconStateGloas, blk *ethpb.SignedBeaconBlockGloas, blockRoot [32]byte) {
 	t.Helper()
 	ctx := t.Context()
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 	signed, err := blocks.NewSignedBeaconBlock(blk)
 	require.NoError(t, err)
@@ -266,7 +266,7 @@ func TestNotifyNewEnvelope_Valid(t *testing.T) {
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
 
 	base, _ := testGloasState(t, 1, parentRoot, blockHash)
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 
 	env := &ethpb.ExecutionPayloadEnvelope{
@@ -294,7 +294,7 @@ func TestNotifyNewEnvelope_Syncing(t *testing.T) {
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
 
 	base, _ := testGloasState(t, 1, parentRoot, blockHash)
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 
 	env := &ethpb.ExecutionPayloadEnvelope{
@@ -322,7 +322,7 @@ func TestNotifyNewEnvelope_Invalid(t *testing.T) {
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
 
 	base, _ := testGloasState(t, 1, parentRoot, blockHash)
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 
 	env := &ethpb.ExecutionPayloadEnvelope{
@@ -346,7 +346,7 @@ func TestNotifyForkchoiceUpdateGloas_Valid(t *testing.T) {
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
 	attr := payloadattribute.EmptyWithVersion(version.Gloas)
 
-	retPid, err := s.notifyForkchoiceUpdateGloas(ctx, blockHash, attr)
+	retPid, _, err := s.notifyForkchoiceUpdateGloas(ctx, blockHash, attr)
 	require.NoError(t, err)
 	require.DeepEqual(t, pid, retPid)
 }
@@ -358,7 +358,7 @@ func TestNotifyForkchoiceUpdateGloas_Syncing(t *testing.T) {
 	ctx := t.Context()
 
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
-	_, err := s.notifyForkchoiceUpdateGloas(ctx, blockHash, nil)
+	_, _, err := s.notifyForkchoiceUpdateGloas(ctx, blockHash, nil)
 	require.NoError(t, err)
 }
 
@@ -369,7 +369,7 @@ func TestNotifyForkchoiceUpdateGloas_Invalid(t *testing.T) {
 	ctx := t.Context()
 
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
-	_, err := s.notifyForkchoiceUpdateGloas(ctx, blockHash, nil)
+	_, _, err := s.notifyForkchoiceUpdateGloas(ctx, blockHash, nil)
 	require.Equal(t, true, IsInvalidBlock(err))
 }
 
@@ -378,7 +378,7 @@ func TestNotifyForkchoiceUpdateGloas_NilAttributes(t *testing.T) {
 	ctx := t.Context()
 
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
-	_, err := s.notifyForkchoiceUpdateGloas(ctx, blockHash, nil)
+	_, _, err := s.notifyForkchoiceUpdateGloas(ctx, blockHash, nil)
 	require.NoError(t, err)
 }
 
@@ -389,7 +389,7 @@ func TestNotifyForkchoiceUpdateGloas_UndefinedError(t *testing.T) {
 	ctx := t.Context()
 
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
-	_, err := s.notifyForkchoiceUpdateGloas(ctx, blockHash, nil)
+	_, _, err := s.notifyForkchoiceUpdateGloas(ctx, blockHash, nil)
 	require.ErrorIs(t, err, ErrUndefinedExecutionEngineError)
 }
 
@@ -479,7 +479,7 @@ func TestValidateExecutionOnEnvelope_Valid(t *testing.T) {
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
 
 	base, _ := testGloasState(t, 1, parentRoot, blockHash)
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 
 	env := &ethpb.ExecutionPayloadEnvelope{
@@ -505,7 +505,7 @@ func TestPostPayloadTasks_NotHead(t *testing.T) {
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
 
 	base, _ := testGloasState(t, 1, params.BeaconConfig().ZeroHash, blockHash)
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 
 	env := &ethpb.ExecutionPayloadEnvelope{
@@ -528,10 +528,10 @@ func TestPostPayloadTasks_DoesNotMutateHead(t *testing.T) {
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
 
 	base, blk := testGloasState(t, 1, params.BeaconConfig().ZeroHash, blockHash)
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 	oldBase, _ := testGloasState(t, 0, params.BeaconConfig().ZeroHash, blockHash)
-	oldSt, err := state_native.InitializeFromProtoUnsafeGloas(oldBase)
+	oldSt, err := state_native.NewUnsafe(oldBase)
 	require.NoError(t, err)
 	signed, err := blocks.NewSignedBeaconBlock(blk)
 	require.NoError(t, err)
@@ -627,8 +627,8 @@ func TestShouldBuildOnFull(t *testing.T) {
 		service, root, blockSlot := setup(t, "ptc-late")
 		recordTestPayloadArrival(t, service, root, blockSlot, true)
 		setTestPTCVotes(service, root, false, false)
-		assertBuild(t, service, root, blockSlot+1, true, false, "ptc voted payload missing")
-		assertBuild(t, service, root, blockSlot+1, false, false, "ptc voted payload missing")
+		assertBuild(t, service, root, blockSlot+1, true, false, "ptc voted against payload")
+		assertBuild(t, service, root, blockSlot+1, false, false, "ptc voted against payload")
 	})
 
 	t.Run("ptc certification keeps even a late payload", func(t *testing.T) {
@@ -668,7 +668,15 @@ func TestShouldBuildOnFull(t *testing.T) {
 		service, root, blockSlot := setup(t, "late-unavailable")
 		recordTestPayloadArrival(t, service, root, blockSlot, false)
 		setTestPTCVotes(service, root, true, false)
-		assertBuild(t, service, root, blockSlot+1, true, false, "arrived late, betting on empty")
+		assertBuild(t, service, root, blockSlot+1, true, false, "ptc voted against payload")
+	})
+
+	t.Run("ptc data unavailable verdict reorgs an early payload", func(t *testing.T) {
+		service, root, blockSlot := setup(t, "early-unavailable")
+		recordTestPayloadArrival(t, service, root, blockSlot, true)
+		setTestPTCVotes(service, root, true, false)
+		assertBuild(t, service, root, blockSlot+1, true, false, "ptc voted against payload")
+		assertBuild(t, service, root, blockSlot+1, false, false, "ptc voted against payload")
 	})
 }
 
@@ -683,9 +691,7 @@ func testROBid(t *testing.T, slot primitives.Slot, parentRoot, parentHash [32]by
 	})
 	wrapped, err := blocks.WrappedROSignedExecutionPayloadBid(signed)
 	require.NoError(t, err)
-	bid, err := wrapped.Bid()
-	require.NoError(t, err)
-	return bid
+	return wrapped.Bid()
 }
 
 func TestIsBidCompatibleWithHead(t *testing.T) {
@@ -695,17 +701,34 @@ func TestIsBidCompatibleWithHead(t *testing.T) {
 	headParentHash := bytesutil.ToBytes32([]byte("compat-parent-hash"))
 	headSlot := primitives.Slot(1)
 
-	setup := func(t *testing.T) *Service {
+	setupAt := func(t *testing.T, timely bool) *Service {
 		service, _ := setupGloasService(t, &mockExecution.EngineClient{})
+		if timely {
+			// The head slot starts now, so the head is inserted before the attestation deadline.
+			genesis := time.Now().Add(-time.Duration(headSlot) * params.BeaconConfig().SlotDuration())
+			service.SetGenesisTime(genesis)
+			service.cfg.ForkChoiceStore.SetGenesisTime(genesis)
+		}
+		// The head builds on the empty variant of its parent, so the parent bid has the same parent hash.
+		parentBase, parentBlk := testGloasState(t, headSlot-1, [32]byte{}, bytesutil.ToBytes32([]byte("parent-own-hash")))
+		parentBlk.Block.Body.SignedExecutionPayloadBid.Message.ParentBlockHash = headParentHash[:]
+		insertGloasBlock(t, service, parentBase, parentBlk, headParentRoot)
 		base, blk := testGloasState(t, headSlot, headParentRoot, headBlockHash)
 		blk.Block.Body.SignedExecutionPayloadBid.Message.ParentBlockHash = headParentHash[:]
 		insertGloasBlock(t, service, base, blk, headRoot)
-		st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+		st, err := state_native.NewUnsafe(base)
 		require.NoError(t, err)
 		signed, err := blocks.NewSignedBeaconBlock(blk)
 		require.NoError(t, err)
 		service.head = &head{root: headRoot, block: signed, state: st, slot: headSlot}
 		return service
+	}
+	setup := func(t *testing.T) *Service { return setupAt(t, false) }
+	insertSibling := func(t *testing.T, service *Service, proposer primitives.ValidatorIndex) {
+		base, blk := testGloasState(t, headSlot, headParentRoot, headBlockHash)
+		blk.Block.ProposerIndex = proposer
+		blk.Block.Body.Graffiti = bytesutil.PadTo([]byte("sibling"), 32)
+		insertGloasBlock(t, service, base, blk, bytesutil.ToBytes32([]byte("sibling-root")))
 	}
 
 	t.Run("no head", func(t *testing.T) {
@@ -713,9 +736,32 @@ func TestIsBidCompatibleWithHead(t *testing.T) {
 		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headRoot, headBlockHash)))
 	})
 
-	t.Run("builds on head parent block and payload", func(t *testing.T) {
+	t.Run("builds on head parent when the head is late", func(t *testing.T) {
 		service := setup(t)
 		require.Equal(t, true, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headParentRoot, headParentHash)))
+	})
+
+	t.Run("builds on head parent for a later slot", func(t *testing.T) {
+		service := setup(t)
+		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+2, headParentRoot, headParentHash)))
+	})
+
+	t.Run("builds on head parent when the head is timely", func(t *testing.T) {
+		service := setupAt(t, true)
+		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headParentRoot, headParentHash)))
+	})
+
+	t.Run("builds on head parent when the head proposer equivocates", func(t *testing.T) {
+		service := setupAt(t, true)
+		insertSibling(t, service, 0)
+		require.Equal(t, true, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headParentRoot, headParentHash)))
+		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+2, headParentRoot, headParentHash)))
+	})
+
+	t.Run("builds on head parent with a sibling from another proposer", func(t *testing.T) {
+		service := setupAt(t, true)
+		insertSibling(t, service, 1)
+		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headParentRoot, headParentHash)))
 	})
 
 	t.Run("builds on head parent block with wrong payload", func(t *testing.T) {
@@ -732,8 +778,15 @@ func TestIsBidCompatibleWithHead(t *testing.T) {
 
 	t.Run("builds on head full payload when full expected", func(t *testing.T) {
 		service := setup(t)
+		service.head.full = true
 		require.Equal(t, true, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headRoot, headBlockHash)))
 		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headRoot, headParentHash)))
+	})
+
+	t.Run("builds on head parent payload when head payload is missing", func(t *testing.T) {
+		service := setup(t)
+		require.Equal(t, true, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headRoot, headParentHash)))
+		require.Equal(t, false, service.IsBidCompatibleWithHead(testROBid(t, headSlot+1, headRoot, headBlockHash)))
 	})
 
 	t.Run("builds on head empty variant when forkchoice prefers empty", func(t *testing.T) {
@@ -780,7 +833,7 @@ func TestPostPayloadTasks_BetsAgainstLatePayload(t *testing.T) {
 	blockSlot := service.CurrentSlot()
 
 	base, blk := testGloasState(t, blockSlot, params.BeaconConfig().ZeroHash, blockHash)
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 	signed, err := blocks.NewSignedBeaconBlock(blk)
 	require.NoError(t, err)
@@ -813,7 +866,7 @@ func TestLatePayloadTasks_ReturnsEarlyWhenBlockLate(t *testing.T) {
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
 	base, _ := testGloasState(t, 1, params.BeaconConfig().ZeroHash, blockHash)
 	base.LatestBlockHash = blockHash[:]
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 
 	headRoot := bytesutil.ToBytes32([]byte("headroot"))
@@ -845,7 +898,7 @@ func TestLatePayloadTasks_SendsFCU(t *testing.T) {
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
 	base, blk := testGloasState(t, 1, params.BeaconConfig().ZeroHash, blockHash)
 	base.LatestBlockHash = blockHash[:]
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 
 	signed, err := blocks.NewSignedBeaconBlock(blk)
@@ -884,7 +937,7 @@ func TestLatePayloadTasks_SendsFCUWhilePayloadSyncing(t *testing.T) {
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
 	base, blk := testGloasState(t, 1, params.BeaconConfig().ZeroHash, blockHash)
 	base.LatestBlockHash = blockHash[:]
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 
 	signed, err := blocks.NewSignedBeaconBlock(blk)
@@ -924,7 +977,7 @@ func TestLateBlockTasks_GloasFCU(t *testing.T) {
 	blockHash := bytesutil.ToBytes32([]byte("hash1"))
 	base, blk := testGloasState(t, 1, params.BeaconConfig().ZeroHash, blockHash)
 	base.LatestBlockHash = blockHash[:]
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 
 	headRoot := bytesutil.ToBytes32([]byte("headroot"))
@@ -972,7 +1025,7 @@ func TestLateBlockTasks_GloasForkBoundary_PreforkBidUsesHeadRoot(t *testing.T) {
 	base.LatestBlockHash = blockHash[:]
 	// bid.Slot is 0 (pre-fork epoch).
 
-	st, err := state_native.InitializeFromProtoUnsafeGloas(base)
+	st, err := state_native.NewUnsafe(base)
 	require.NoError(t, err)
 
 	headRoot := bytesutil.ToBytes32([]byte("headroot"))

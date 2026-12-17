@@ -13,6 +13,7 @@ import (
 	p2pt "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	p2pTypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
+	beaconsync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync"
 	"github.com/OffchainLabs/prysm/v7/cmd/beacon-chain/flags"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
@@ -501,6 +502,7 @@ func TestBlocksFetcher_findAncestor(t *testing.T) {
 			chain: mc,
 			p2p:   p2p,
 			db:    beaconDB,
+			clock: startup.NewClock(time.Now(), [32]byte{}),
 		},
 	)
 	fetcher.rateLimiter = leakybucket.NewCollector(6400, 6400, 1*time.Second, false)
@@ -527,6 +529,31 @@ func TestBlocksFetcher_findAncestor(t *testing.T) {
 
 		fork, err := fetcher.findAncestor(ctx, p2.PeerID(), wsb)
 		assert.ErrorContains(t, "no common ancestor found", err)
+		assert.Equal(t, (*forkData)(nil), fork)
+	})
+
+	t.Run("parent slot not lower than child slot", func(t *testing.T) {
+		p2 := p2pt.NewTestP2P(t)
+		p2p.Connect(p2)
+
+		// The child is knownBlocks[4] (slot 4). The peer answers its parent request with a
+		// block at slot 10 that builds on genesis, so it would otherwise be accepted.
+		parent := util.NewBeaconBlock()
+		parent.Block.Slot = 10
+		parent.Block.ParentRoot = genesisRoot[:]
+		p2.SetStreamHandler(pcl, func(stream network.Stream) {
+			defer func() { assert.NoError(t, stream.Close()) }()
+			assert.NoError(t, p2.Encoding().DecodeWithMaxLength(stream, new(p2pTypes.BeaconBlockByRootsReq)))
+			wsb, err := blocks.NewSignedBeaconBlock(parent)
+			assert.NoError(t, err)
+			assert.NoError(t, beaconsync.WriteBlockChunk(stream, startup.NewClock(time.Now(), [32]byte{}), p2.Encoding(), wsb))
+		})
+
+		wsb, err := blocks.NewSignedBeaconBlock(knownBlocks[4])
+		require.NoError(t, err)
+
+		fork, err := fetcher.findAncestor(ctx, p2.PeerID(), wsb)
+		assert.ErrorContains(t, "parent block slot 10 is not lower than child slot 4", err)
 		assert.Equal(t, (*forkData)(nil), fork)
 	})
 }
@@ -619,6 +646,7 @@ func TestBlocksFetcher_currentHeadAndTargetEpochs(t *testing.T) {
 				&blocksFetcherConfig{
 					chain: mc,
 					p2p:   p2p,
+					clock: startup.NewClock(makeGenesisTime(params.BeaconConfig().SlotsPerEpoch.Mul(uint64(tt.targetEpoch))), [32]byte{}),
 				},
 			)
 			mc.FinalizedCheckPoint = &ethpb.Checkpoint{
@@ -664,10 +692,34 @@ func TestBlocksFetcher_bestNonFinalizedSlot_PreservesPeerHeadWithinEpoch(t *test
 	fetcher := newBlocksFetcher(ctx, &blocksFetcherConfig{
 		chain: mc,
 		p2p:   p2p,
+		clock: startup.NewClock(makeGenesisTime(peerHeadSlot), [32]byte{}),
 	})
 	fetcher.mode = modeNonConstrained
 	require.NoError(t, mc.State.SetSlot(ourHeadSlot))
 
 	got := fetcher.bestNonFinalizedSlot()
 	require.Equal(t, peerHeadSlot, got, "bestNonFinalizedSlot should keep slot precision within the current epoch")
+}
+
+func TestBlocksFetcher_bestNonFinalizedSlot_CappedAtCurrentSlot(t *testing.T) {
+	useMinimalInitialSyncConfig(t)
+
+	const currentSlot = primitives.Slot(92)
+
+	// Peers may claim a head one slot past the current slot, where no block exists yet.
+	mc, p2p, _ := initializeTestServices(t, []primitives.Slot{}, []*peerData{
+		{blocks: makeSequence(1, currentSlot), finalizedEpoch: 8, headSlot: currentSlot + 1},
+		{blocks: makeSequence(1, currentSlot), finalizedEpoch: 8, headSlot: currentSlot + 1},
+	})
+
+	clock, _ := newClockAtSlot(currentSlot)
+	fetcher := newBlocksFetcher(t.Context(), &blocksFetcherConfig{
+		chain: mc,
+		p2p:   p2p,
+		clock: clock,
+	})
+	fetcher.mode = modeNonConstrained
+	require.NoError(t, mc.State.SetSlot(90))
+
+	require.Equal(t, currentSlot, fetcher.bestNonFinalizedSlot())
 }

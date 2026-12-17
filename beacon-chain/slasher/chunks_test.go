@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	slashertypes "github.com/OffchainLabs/prysm/v7/beacon-chain/slasher/types"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -161,15 +162,15 @@ func TestMinSpanChunksSlice_CheckSlashable(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, false, reflect.ValueOf(slashing).IsNil())
 
-			// We check the attestation with the lower data root is the first attestation.
-			// Firstly we require the setup to have the surrounding vote as the second attestation.
-			// Then we modify the root of the surrounding vote and expect the vote to be the first attestation.
-			require.DeepEqual(t, surroundingVote.IndexedAttestation, slashing.SecondAttestation())
+			// A surround slashing is only valid with the surrounding vote first, whichever data root is lower.
+			require.DeepEqual(t, surroundingVote.IndexedAttestation, slashing.FirstAttestation())
+			require.Equal(t, true, blocks.IsSlashableAttestationData(slashing.FirstAttestation().GetData(), slashing.SecondAttestation().GetData()))
 			surroundingVote.DataRoot = [32]byte{}
 			slashing, err = chunk.CheckSlashable(ctx, slasherDB, validatorIdx, surroundingVote)
 			require.NoError(t, err)
 			require.Equal(t, false, reflect.ValueOf(slashing).IsNil())
 			assert.DeepEqual(t, surroundingVote.IndexedAttestation, slashing.FirstAttestation())
+			require.Equal(t, true, blocks.IsSlashableAttestationData(slashing.FirstAttestation().GetData(), slashing.SecondAttestation().GetData()))
 		})
 	}
 }
@@ -302,15 +303,15 @@ func TestMaxSpanChunksSlice_CheckSlashable(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, false, reflect.ValueOf(slashing).IsNil())
 
-			// We check the attestation with the lower data root is the first attestation.
-			// Firstly we require the setup to have the surrounded vote as the second attestation.
-			// Then we modify the root of the surrounded vote and expect the vote to be the first attestation.
+			// A surround slashing is only valid with the surrounded vote second, whichever data root is lower.
 			require.DeepEqual(t, surroundedVote.IndexedAttestation, slashing.SecondAttestation())
+			require.Equal(t, true, blocks.IsSlashableAttestationData(slashing.FirstAttestation().GetData(), slashing.SecondAttestation().GetData()))
 			surroundedVote.DataRoot = [32]byte{}
 			slashing, err = chunk.CheckSlashable(ctx, slasherDB, validatorIdx, surroundedVote)
 			require.NoError(t, err)
 			require.Equal(t, false, reflect.ValueOf(slashing).IsNil())
-			assert.DeepEqual(t, surroundedVote.IndexedAttestation, slashing.FirstAttestation())
+			assert.DeepEqual(t, surroundedVote.IndexedAttestation, slashing.SecondAttestation())
+			require.Equal(t, true, blocks.IsSlashableAttestationData(slashing.FirstAttestation().GetData(), slashing.SecondAttestation().GetData()))
 		})
 	}
 }

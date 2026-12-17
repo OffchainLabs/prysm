@@ -3,6 +3,7 @@ package sync
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	opfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
@@ -21,6 +23,8 @@ import (
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	lruwrpr "github.com/OffchainLabs/prysm/v7/cache/lru"
+	"github.com/OffchainLabs/prysm/v7/config/features"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
@@ -90,6 +94,12 @@ func TestValidateExecutionPayloadEnvelope_ErrorPathsWithMock(t *testing.T) {
 			wantError: true,
 		},
 		{
+			name:      "payload does not match block",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errPayloadMatchesBlock: errors.New("prev randao mismatch")},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
 			name:      "builder mismatch",
 			verifier:  mockExecutionPayloadEnvelopeVerifier{errBuilderValid: errors.New("builder mismatch")},
 			result:    pubsub.ValidationReject,
@@ -99,6 +109,42 @@ func TestValidateExecutionPayloadEnvelope_ErrorPathsWithMock(t *testing.T) {
 			name:      "payload hash mismatch",
 			verifier:  mockExecutionPayloadEnvelopeVerifier{errPayloadHash: errors.New("payload hash mismatch")},
 			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
+			name:      "execution requests over limit",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errExecutionRequestsLimits: errors.New("too many builder deposit requests")},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
+			name:      "withdrawals over limit",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errWithdrawalsLimit: errors.New("too many withdrawals")},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
+			name:      "transactions over limit",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errTransactionsLimit: errors.New("too many transactions")},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
+			name:      "empty transaction",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errNoEmptyTransactions: errors.New("empty transaction")},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
+			name:      "execution block hash mismatch",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errExecutionBlockHash: fmt.Errorf("%w: %w", verification.ErrEnvelopeExecutionBlockHash, blockhash.ErrMismatch)},
+			result:    pubsub.ValidationReject,
+			wantError: true,
+		},
+		{
+			name:      "execution block hash not computable",
+			verifier:  mockExecutionPayloadEnvelopeVerifier{errExecutionBlockHash: errors.New("could not compute block hash")},
+			result:    pubsub.ValidationIgnore,
 			wantError: true,
 		},
 		{
@@ -123,6 +169,30 @@ func TestValidateExecutionPayloadEnvelope_ErrorPathsWithMock(t *testing.T) {
 	}
 }
 
+func TestValidateExecutionPayloadEnvelope_EmptyTransactionRejectedWithoutBlockHashCheck(t *testing.T) {
+	resetCfg := features.InitWithReset(&features.Flags{DisableGossipBlockHashCheck: true})
+	defer resetCfg()
+	s, msg, _, _ := setupExecutionPayloadEnvelopeService(t, 1, 1)
+	s.newExecutionPayloadEnvelopeVerifier = testNewExecutionPayloadEnvelopeVerifier(mockExecutionPayloadEnvelopeVerifier{errNoEmptyTransactions: verification.ErrEmptyTransaction})
+
+	result, err := s.validateExecutionPayloadEnvelope(t.Context(), "", msg)
+	require.ErrorIs(t, err, verification.ErrEmptyTransaction)
+	require.Equal(t, pubsub.ValidationReject, result)
+}
+
+func TestValidateExecutionPayloadEnvelope_BadBlockRejectedBeforeQueue(t *testing.T) {
+	ctx := context.Background()
+	s, msg, _, root := newEnvelopeServiceForTest(t, 1, 1, false /* saveBlockToDB */)
+	s.newExecutionPayloadEnvelopeVerifier = verification.NewEnvelopeVerifier
+	s.badBlockCache = lruwrpr.New(10)
+	s.setBadBlock(ctx, root)
+
+	result, err := s.validateExecutionPayloadEnvelope(ctx, "", msg)
+	require.ErrorIs(t, err, verification.ErrEnvelopeBlockRootInvalid)
+	require.Equal(t, pubsub.ValidationReject, result)
+	require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
+}
+
 func TestValidateExecutionPayloadEnvelope_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	s, msg, builderIdx, root := setupExecutionPayloadEnvelopeService(t, 1, 1)
@@ -133,6 +203,28 @@ func TestValidateExecutionPayloadEnvelope_HappyPath(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, result, pubsub.ValidationAccept)
 	require.Equal(t, true, s.hasSeenPayloadEnvelope(root, builderIdx))
+}
+
+func TestValidateExecutionPayloadEnvelope_UnknownBuilderPubkey(t *testing.T) {
+	ctx := context.Background()
+	s, msg, _, root := setupExecutionPayloadEnvelopeService(t, 1, 1)
+	s.newExecutionPayloadEnvelopeVerifier = testNewExecutionPayloadEnvelopeVerifier(mockExecutionPayloadEnvelopeVerifier{})
+	s.cfg.chain.(*mock.ChainService).BuilderPubkeys[root] = nil
+
+	result, err := s.validateExecutionPayloadEnvelope(ctx, "", msg)
+	require.ErrorContains(t, "unknown builder pubkey", err)
+	require.Equal(t, pubsub.ValidationIgnore, result)
+}
+
+func TestValidateExecutionPayloadEnvelope_FullNodeIgnored(t *testing.T) {
+	ctx := context.Background()
+	s, msg, _, root := setupExecutionPayloadEnvelopeService(t, 1, 1)
+	s.newExecutionPayloadEnvelopeVerifier = testNewExecutionPayloadEnvelopeVerifier(mockExecutionPayloadEnvelopeVerifier{})
+	s.cfg.chain.(*mock.ChainService).ForkchoiceRoots = map[[32]byte]bool{root: true}
+
+	result, err := s.validateExecutionPayloadEnvelope(ctx, "", msg)
+	require.NoError(t, err)
+	require.Equal(t, pubsub.ValidationIgnore, result)
 }
 
 func TestValidateExecutionPayloadEnvelope_BlockSeenButNotInDB_NoPanic(t *testing.T) {
@@ -209,13 +301,19 @@ func TestExecutionPayloadEnvelopeSubscriber_HappyPath(t *testing.T) {
 }
 
 type mockExecutionPayloadEnvelopeVerifier struct {
-	errBlockRootSeen      error
-	errBlockRootValid     error
-	errSlotAboveFinalized error
-	errSlotMatchesBlock   error
-	errBuilderValid       error
-	errPayloadHash        error
-	errSignature          error
+	errBlockRootSeen           error
+	errBlockRootValid          error
+	errSlotAboveFinalized      error
+	errSlotMatchesBlock        error
+	errPayloadMatchesBlock     error
+	errBuilderValid            error
+	errPayloadHash             error
+	errExecutionRequestsLimits error
+	errWithdrawalsLimit        error
+	errTransactionsLimit       error
+	errNoEmptyTransactions     error
+	errExecutionBlockHash      error
+	errSignature               error
 }
 
 var _ verification.ExecutionPayloadEnvelopeVerifier = &mockExecutionPayloadEnvelopeVerifier{}
@@ -236,6 +334,10 @@ func (m *mockExecutionPayloadEnvelopeVerifier) VerifySlotMatchesBlock(_ primitiv
 	return m.errSlotMatchesBlock
 }
 
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyPayloadMatchesBlock(_ interfaces.ReadOnlyBeaconBlock, _ interfaces.ROExecutionPayloadBid, _ time.Time) error {
+	return m.errPayloadMatchesBlock
+}
+
 func (m *mockExecutionPayloadEnvelopeVerifier) VerifyBuilderValid(_ interfaces.ROExecutionPayloadBid) error {
 	return m.errBuilderValid
 }
@@ -248,7 +350,31 @@ func (m *mockExecutionPayloadEnvelopeVerifier) VerifyExecutionRequestsRoot(_ int
 	return nil
 }
 
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyExecutionRequestsLimits() error {
+	return m.errExecutionRequestsLimits
+}
+
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyWithdrawalsLimit() error {
+	return m.errWithdrawalsLimit
+}
+
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ uint64, _ bool) error {
+	return m.errTransactionsLimit
+}
+
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyNoEmptyTransactions() error {
+	return m.errNoEmptyTransactions
+}
+
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifyExecutionBlockHash() error {
+	return m.errExecutionBlockHash
+}
+
 func (m *mockExecutionPayloadEnvelopeVerifier) VerifySignature(_ context.Context, _ state.ReadOnlyBeaconState) error {
+	return m.errSignature
+}
+
+func (m *mockExecutionPayloadEnvelopeVerifier) VerifySignatureWithPubkey(_ [fieldparams.BLSPubkeyLength]byte, _ [32]byte) error {
 	return m.errSignature
 }
 
@@ -280,6 +406,11 @@ func (r *recordingEnvelopeVerifier) VerifySlotMatchesBlock(_ primitives.Slot) er
 	return nil
 }
 
+func (r *recordingEnvelopeVerifier) VerifyPayloadMatchesBlock(_ interfaces.ReadOnlyBeaconBlock, _ interfaces.ROExecutionPayloadBid, _ time.Time) error {
+	r.recorded[verification.RequirePayloadMatchesBlock] = true
+	return nil
+}
+
 func (r *recordingEnvelopeVerifier) VerifyBuilderValid(_ interfaces.ROExecutionPayloadBid) error {
 	r.recorded[verification.RequireBuilderValid] = true
 	return nil
@@ -295,7 +426,37 @@ func (r *recordingEnvelopeVerifier) VerifyExecutionRequestsRoot(_ interfaces.ROE
 	return nil
 }
 
+func (r *recordingEnvelopeVerifier) VerifyExecutionRequestsLimits() error {
+	r.recorded[verification.RequireExecutionRequestsLimitsValid] = true
+	return nil
+}
+
+func (r *recordingEnvelopeVerifier) VerifyWithdrawalsLimit() error {
+	r.recorded[verification.RequireWithdrawalsLimitValid] = true
+	return nil
+}
+
+func (r *recordingEnvelopeVerifier) VerifyTransactionsLimit(_ interfaces.ROExecutionPayloadBid, _ uint64, _ bool) error {
+	r.recorded[verification.RequireTransactionsLimitValid] = true
+	return nil
+}
+
+func (r *recordingEnvelopeVerifier) VerifyNoEmptyTransactions() error {
+	r.recorded[verification.RequireNoEmptyTransactions] = true
+	return nil
+}
+
+func (r *recordingEnvelopeVerifier) VerifyExecutionBlockHash() error {
+	r.recorded[verification.RequireExecutionBlockHashValid] = true
+	return nil
+}
+
 func (r *recordingEnvelopeVerifier) VerifySignature(_ context.Context, _ state.ReadOnlyBeaconState) error {
+	r.recorded[verification.RequireBuilderSignatureValid] = true
+	return nil
+}
+
+func (r *recordingEnvelopeVerifier) VerifySignatureWithPubkey(_ [fieldparams.BLSPubkeyLength]byte, _ [32]byte) error {
 	r.recorded[verification.RequireBuilderSignatureValid] = true
 	return nil
 }
@@ -375,6 +536,7 @@ func newEnvelopeServiceForTest(t *testing.T, envelopeSlot, blockSlot primitives.
 	require.NoError(t, err)
 	require.NoError(t, db.SaveState(ctx, state, root))
 	chainService.State = state
+	chainService.BuilderPubkeys = map[[32]byte]*[fieldparams.BLSPubkeyLength]byte{root: {0x01}}
 
 	blockHash := bytesutil.ToBytes32(bid.Message.BlockHash)
 	env := testSignedExecutionPayloadEnvelope(t, envelopeSlot, primitives.BuilderIndex(bid.Message.BuilderIndex), root, blockHash)
@@ -480,7 +642,7 @@ func testSignedExecutionPayloadEnvelope(t *testing.T, slot primitives.Slot, buil
 		Timestamp:     4,
 		BaseFeePerGas: bytes.Repeat([]byte{0x07}, 32),
 		BlockHash:     blockHash[:],
-		Transactions:  [][]byte{},
+		Transactions:  &enginev1.ProgressiveTransactionList{},
 		Withdrawals:   []*enginev1.Withdrawal{},
 		BlobGasUsed:   0,
 		ExcessBlobGas: 0,

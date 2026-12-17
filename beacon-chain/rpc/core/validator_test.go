@@ -1,19 +1,25 @@
 package core
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/OffchainLabs/go-bitfield"
 	mockChain "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
+	opfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	p2pmock "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	mockstategen "github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen/mock"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/validator"
+	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
@@ -21,6 +27,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestRegisterSyncSubnetProto(t *testing.T) {
@@ -74,10 +81,21 @@ func pubKey(i uint64) []byte {
 	return pubKey
 }
 
+type failingBroadcaster struct {
+	p2pmock.MockBroadcaster
+}
+
+func (*failingBroadcaster) Broadcast(context.Context, proto.Message) error {
+	return errors.New("broadcast failed")
+}
+
 func TestService_SubmitSignedAggregateSelectionProof(t *testing.T) {
 	slot := primitives.Slot(0)
 	mock := &mockChain.ChainService{Slot: &slot, Genesis: time.Now().Add(-75 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second)}
-	s := &Service{GenesisTimeFetcher: mock}
+	s := &Service{GenesisTimeFetcher: mock, OperationNotifier: &mockChain.MockOperationNotifier{}}
+	opChannel := make(chan *feed.Event, 1)
+	opSub := s.OperationNotifier.OperationFeed().Subscribe(opChannel)
+	defer opSub.Unsubscribe()
 	var err error
 	t.Run("Happy path electra", func(t *testing.T) {
 		slot, err = slots.EpochEnd(params.BeaconConfig().ElectraForkEpoch)
@@ -112,8 +130,22 @@ func TestService_SubmitSignedAggregateSelectionProof(t *testing.T) {
 			Signature: fakeSig,
 		}
 		rpcError := s.SubmitSignedAggregateSelectionProof(t.Context(), agg)
-		t.Log(rpcError)
-		assert.Equal(t, true, rpcError == nil)
+		require.Equal(t, true, rpcError == nil)
+
+		require.Equal(t, 1, len(opChannel))
+		e := <-opChannel
+		require.Equal(t, feed.EventType(opfeed.AggregatedAttReceived), e.Type)
+		data, ok := e.Data.(*opfeed.AggregatedAttReceivedData)
+		require.Equal(t, true, ok)
+		assert.DeepEqual(t, agg.Message, data.Attestation)
+
+		t.Run("broadcast failure", func(t *testing.T) {
+			s.Broadcaster = &failingBroadcaster{}
+			rpcError := s.SubmitSignedAggregateSelectionProof(t.Context(), agg)
+			require.NotNil(t, rpcError)
+			assert.Equal(t, ErrorReason(Internal), rpcError.Reason)
+			assert.Equal(t, 0, len(opChannel))
+		})
 	})
 
 	t.Run("Phase 0 post electra", func(t *testing.T) {
@@ -129,6 +161,7 @@ func TestService_SubmitSignedAggregateSelectionProof(t *testing.T) {
 		}
 		rpcError := s.SubmitSignedAggregateSelectionProof(t.Context(), agg)
 		assert.ErrorContains(t, "old aggregate and proof", rpcError.Err)
+		assert.Equal(t, 0, len(opChannel))
 	})
 
 	t.Run("electra agg pre electra", func(t *testing.T) {
@@ -143,6 +176,7 @@ func TestService_SubmitSignedAggregateSelectionProof(t *testing.T) {
 		}
 		rpcError := s.SubmitSignedAggregateSelectionProof(t.Context(), agg)
 		assert.ErrorContains(t, "electra aggregate and proof not supported yet", rpcError.Err)
+		assert.Equal(t, 0, len(opChannel))
 	})
 }
 
@@ -645,4 +679,47 @@ func TestBuildPayloadAttestationData_NonCanonicalShuffling(t *testing.T) {
 	_, rpcErr := s.buildPayloadAttestationData(t.Context(), slot)
 	require.NotNil(t, rpcErr)
 	require.StringContains(t, "no canonical shuffling block", rpcErr.Err.Error())
+}
+
+type syncIndicesByValidator struct {
+	*mockChain.ChainService
+	indices map[primitives.ValidatorIndex][]primitives.CommitteeIndex
+}
+
+func (f *syncIndicesByValidator) HeadSyncCommitteeIndices(_ context.Context, index primitives.ValidatorIndex, _ primitives.Slot) ([]primitives.CommitteeIndex, error) {
+	return f.indices[index], nil
+}
+
+func TestAggregatedSigAndAggregationBits_CancellingSignatures(t *testing.T) {
+	sk, err := bls.RandKey()
+	require.NoError(t, err)
+	honest, err := bls.RandKey()
+	require.NoError(t, err)
+	negKey := util.NegateSecretKey(t, sk)
+	root := bytesutil.PadTo([]byte("root"), 32)
+	msg := func(index primitives.ValidatorIndex, key bls.SecretKey) *ethpb.SyncCommitteeMessage {
+		return &ethpb.SyncCommitteeMessage{Slot: 1, ValidatorIndex: index, BlockRoot: root, Signature: key.Sign(root).Marshal()}
+	}
+	s := &Service{HeadFetcher: &syncIndicesByValidator{
+		ChainService: &mockChain.ChainService{},
+		indices:      map[primitives.ValidatorIndex][]primitives.CommitteeIndex{0: {0}, 1: {1}, 2: {2}},
+	}}
+
+	sig, bits, err := s.AggregatedSigAndAggregationBits(t.Context(), &ethpb.AggregatedSigAndAggregationBitsRequest{
+		Msgs:      []*ethpb.SyncCommitteeMessage{msg(0, sk), msg(1, negKey)},
+		Slot:      1,
+		BlockRoot: root,
+	})
+	require.NoError(t, err)
+	require.DeepEqual(t, common.InfiniteSignature[:], sig)
+	require.Equal(t, uint64(0), bitfield.Bitvector8(bits).Count())
+
+	sig, bits, err = s.AggregatedSigAndAggregationBits(t.Context(), &ethpb.AggregatedSigAndAggregationBitsRequest{
+		Msgs:      []*ethpb.SyncCommitteeMessage{msg(0, sk), msg(1, negKey), msg(2, honest)},
+		Slot:      1,
+		BlockRoot: root,
+	})
+	require.NoError(t, err)
+	require.DeepEqual(t, honest.Sign(root).Marshal(), sig)
+	require.Equal(t, uint64(3), bitfield.Bitvector8(bits).Count())
 }

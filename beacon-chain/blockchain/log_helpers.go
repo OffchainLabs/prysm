@@ -1,7 +1,6 @@
 package blockchain
 
 import (
-	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -45,7 +44,7 @@ func logStateTransitionData(b interfaces.ReadOnlyBeaconBlock) error {
 		if err != nil {
 			return err
 		}
-		log = log.WithField("payloadHash", fmt.Sprintf("%#x", bytesutil.Trunc(p.BlockHash())))
+		log = log.WithField("payloadHash", bytesutil.ShortRoot(p.BlockHash()))
 		txs, err := p.Transactions()
 		switch {
 		case errors.Is(err, consensus_types.ErrUnsupportedField):
@@ -82,16 +81,16 @@ func logStateTransitionData(b interfaces.ReadOnlyBeaconBlock) error {
 		}
 	}
 	if b.Version() >= version.Gloas {
-		signedBid, err := b.Body().SignedExecutionPayloadBid()
+		bid, err := b.Body().ExecutionPayloadBid()
 		if err != nil {
-			log.WithError(err).Error("Failed to get signed execution payload bid")
+			log.WithError(err).Error("Failed to get execution payload bid")
 		} else {
-			bid := signedBid.Message
+			blockHash, parentHash := bid.BlockHash(), bid.ParentBlockHash()
 			log = log.WithFields(logrus.Fields{
-				"blobKzgCommitmentCount": len(bid.BlobKzgCommitments),
-				"payloadHash":            fmt.Sprintf("%#x", bytesutil.Trunc(bid.BlockHash)),
-				"parentHash":             fmt.Sprintf("%#x", bytesutil.Trunc(bid.ParentBlockHash)),
-				"builderIndex":           logs.BuilderIndexLabel(bid.BuilderIndex),
+				"blobKzgCommitmentCount": bid.BlobKzgCommitmentCount(),
+				"payloadHash":            bytesutil.ShortRoot(blockHash[:]),
+				"parentHash":             bytesutil.ShortRoot(parentHash[:]),
+				"builderIndex":           logs.BuilderIndexLabel(bid.BuilderIndex()),
 			})
 		}
 	}
@@ -105,8 +104,8 @@ func logBlockSyncStatus(block interfaces.ReadOnlyBeaconBlock, blockRoot [32]byte
 		return errors.Wrap(err, "failed to get slot start time")
 	}
 	parentRoot := block.ParentRoot()
-	blkRoot := fmt.Sprintf("0x%s...", hex.EncodeToString(blockRoot[:])[:8])
-	finalizedRoot := fmt.Sprintf("0x%s...", hex.EncodeToString(finalized.Root)[:8])
+	blkRoot := bytesutil.ShortRoot(blockRoot[:])
+	finalizedRoot := bytesutil.ShortRoot(finalized.Root)
 	sinceSlotStartTime := prysmTime.Now().Sub(startTime)
 
 	lessFields := logrus.Fields{
@@ -123,10 +122,10 @@ func logBlockSyncStatus(block interfaces.ReadOnlyBeaconBlock, blockRoot [32]byte
 		"block":                     blkRoot,
 		"epoch":                     slots.ToEpoch(block.Slot()),
 		"justifiedEpoch":            justified.Epoch,
-		"justifiedRoot":             fmt.Sprintf("0x%s...", hex.EncodeToString(justified.Root)[:8]),
+		"justifiedRoot":             bytesutil.ShortRoot(justified.Root),
 		"finalizedEpoch":            finalized.Epoch,
 		"finalizedRoot":             finalizedRoot,
-		"parentRoot":                fmt.Sprintf("0x%s...", hex.EncodeToString(parentRoot[:])[:8]),
+		"parentRoot":                bytesutil.ShortRoot(parentRoot[:]),
 		"version":                   version.String(block.Version()),
 		"sinceSlotStartTime":        sinceSlotStartTime,
 		"chainServiceProcessedTime": prysmTime.Now().Sub(receivedTime) - daWaitedTime,
@@ -134,13 +133,14 @@ func logBlockSyncStatus(block interfaces.ReadOnlyBeaconBlock, blockRoot [32]byte
 	if block.Version() < version.Gloas {
 		moreFields["dataAvailabilityWaitedTime"] = daWaitedTime
 	} else {
-		signedBid, err := block.Body().SignedExecutionPayloadBid()
+		bid, err := block.Body().ExecutionPayloadBid()
 		if err != nil {
-			log.WithError(err).Error("Failed to get signed execution payload bid for logging")
-		} else if signedBid != nil && signedBid.Message != nil {
-			moreFields["blockHash"] = fmt.Sprintf("%#x", bytesutil.Trunc(signedBid.Message.BlockHash))
-			moreFields["parentHash"] = fmt.Sprintf("%#x", bytesutil.Trunc(signedBid.Message.ParentBlockHash))
-			moreFields["builderIndex"] = logs.BuilderIndexLabel(signedBid.Message.BuilderIndex)
+			log.WithError(err).Error("Failed to get execution payload bid for logging")
+		} else {
+			blockHash, parentHash := bid.BlockHash(), bid.ParentBlockHash()
+			moreFields["blockHash"] = bytesutil.ShortRoot(blockHash[:])
+			moreFields["parentHash"] = bytesutil.ShortRoot(parentHash[:])
+			moreFields["builderIndex"] = logs.BuilderIndexLabel(bid.BuilderIndex())
 		}
 	}
 
@@ -164,16 +164,22 @@ func logPayload(block interfaces.ReadOnlyBeaconBlock) error {
 	if err != nil {
 		return err
 	}
-	if payload.GasLimit() == 0 {
+
+	gasLimit, gasUsed := float64(payload.GasLimit()), float64(payload.GasUsed())
+	if gasLimit == 0 {
 		return errors.New("gas limit should not be 0")
 	}
-	gasUtilized := float64(payload.GasUsed()) / float64(payload.GasLimit())
+
+	payloadGasLimit.Set(gasLimit)
+	payloadGasUsed.Set(gasUsed)
+
 	fields := logrus.Fields{
-		"blockHash":   fmt.Sprintf("%#x", bytesutil.Trunc(payload.BlockHash())),
-		"parentHash":  fmt.Sprintf("%#x", bytesutil.Trunc(payload.ParentHash())),
+		"blockHash":   bytesutil.ShortRoot(payload.BlockHash()),
+		"parentHash":  bytesutil.ShortRoot(payload.ParentHash()),
 		"blockNumber": payload.BlockNumber(),
-		"gasUtilized": fmt.Sprintf("%.2f", gasUtilized),
+		"gasUtilized": fmt.Sprintf("%.2f%%", 100*gasUsed/gasLimit),
 	}
+
 	if block.Version() >= version.Capella {
 		withdrawals, err := payload.Withdrawals()
 		if err != nil {

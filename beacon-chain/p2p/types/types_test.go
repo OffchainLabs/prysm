@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/hex"
+	"fmt"
 	"testing"
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
@@ -24,6 +25,32 @@ func generateBlobIdentifiers(n int) []*eth.BlobIdentifier {
 		}
 	}
 	return r
+}
+
+func TestLightClientBootstrapReq_SSZ(t *testing.T) {
+	req := LightClientBootstrapReq{1, 2, 3, 4}
+	t.Run("round trip", func(t *testing.T) {
+		marshalled, err := req.MarshalSSZ()
+		require.NoError(t, err)
+		require.Equal(t, fieldparams.RootLength, req.SizeSSZ())
+		require.Equal(t, fieldparams.RootLength, req.MaxSizeSSZ())
+		require.DeepEqual(t, req[:], marshalled)
+
+		prefixed, err := req.MarshalSSZTo([]byte{0xff})
+		require.NoError(t, err)
+		require.DeepEqual(t, append([]byte{0xff}, marshalled...), prefixed)
+
+		var got LightClientBootstrapReq
+		require.NoError(t, got.UnmarshalSSZ(marshalled))
+		require.DeepEqual(t, req, got)
+	})
+	for _, size := range []int{0, fieldparams.RootLength - 1, fieldparams.RootLength + 1} {
+		t.Run(fmt.Sprintf("invalid length %d", size), func(t *testing.T) {
+			got := LightClientBootstrapReq{9}
+			require.ErrorIs(t, got.UnmarshalSSZ(make([]byte, size)), ErrIncorrectByteSize)
+			require.Equal(t, byte(9), got[0])
+		})
+	}
 }
 
 func TestBlobSidecarsByRootReq_MarshalSSZ(t *testing.T) {
@@ -93,7 +120,7 @@ func TestBlobSidecarsByRootReq_MarshalSSZ(t *testing.T) {
 
 func TestBeaconBlockByRootsReq_Limit(t *testing.T) {
 	fixedRoots := make([][32]byte, 0)
-	for i := uint64(0); i < params.BeaconConfig().MaxRequestBlocks+100; i++ {
+	for i := uint64(0); i < params.BeaconConfig().MaxRequestBlocksDeneb+100; i++ {
 		fixedRoots = append(fixedRoots, [32]byte{byte(i)})
 	}
 	req := BeaconBlockByRootsReq(fixedRoots)
@@ -127,7 +154,7 @@ func TestRoundTripSerialization(t *testing.T) {
 
 func roundTripTestBlocksByRootReq(t *testing.T) {
 	fixedRoots := make([][32]byte, 0)
-	for i := range 200 {
+	for i := range int(params.BeaconConfig().MaxRequestBlocksDeneb) {
 		fixedRoots = append(fixedRoots, [32]byte{byte(i)})
 	}
 	req := BeaconBlockByRootsReq(fixedRoots)
@@ -392,4 +419,49 @@ func TestDataColumnSidecarsByRootReq_MarshalUnmarshal(t *testing.T) {
 	err = unmarshalled.UnmarshalSSZ(buf)
 	require.NoError(t, err)
 	require.DeepEqual(t, req, unmarshalled)
+}
+
+func TestMaxSizeSSZMatchesMaxMarshaledSize(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig()
+
+	blockRoots := make(BeaconBlockByRootsReq, cfg.MaxRequestBlocksDeneb)
+	b, err := blockRoots.MarshalSSZ()
+	require.NoError(t, err)
+	require.Equal(t, len(b), blockRoots.MaxSizeSSZ())
+
+	errMsg := ErrorMessage(make([]byte, 256))
+	b, err = errMsg.MarshalSSZ()
+	require.NoError(t, err)
+	require.Equal(t, len(b), errMsg.MaxSizeSSZ())
+
+	blobIds := BlobSidecarsByRootReq(generateBlobIdentifiers(int(cfg.MaxRequestBlobSidecarsElectra)))
+	b, err = blobIds.MarshalSSZ()
+	require.NoError(t, err)
+	require.Equal(t, len(b), blobIds.MaxSizeSSZ())
+
+	payloadRoots := make(ExecutionPayloadEnvelopesByRootReq, cfg.MaxRequestPayloads)
+	b, err = payloadRoots.MarshalSSZ()
+	require.NoError(t, err)
+	require.Equal(t, len(b), payloadRoots.MaxSizeSSZ())
+
+	columnIds := make(DataColumnsByRootIdentifiers, cfg.MaxRequestBlocksDeneb)
+	for i := range columnIds {
+		columns := make([]uint64, fieldparams.NumberOfColumns)
+		for j := range columns {
+			columns[j] = uint64(j)
+		}
+		columnIds[i] = &eth.DataColumnsByRootIdentifier{
+			BlockRoot: bytesutil.PadTo([]byte{byte(i)}, fieldparams.RootLength),
+			Columns:   columns,
+		}
+	}
+	b, err = columnIds.MarshalSSZ()
+	require.NoError(t, err)
+	require.Equal(t, len(b), columnIds.MaxSizeSSZ())
+
+	rangeReq := &eth.DataColumnSidecarsByRangeRequest{Columns: make([]uint64, fieldparams.NumberOfColumns)}
+	b, err = rangeReq.MarshalSSZ()
+	require.NoError(t, err)
+	require.Equal(t, len(b), rangeReq.MaxSizeSSZ())
 }

@@ -44,6 +44,37 @@ func TestHost(t *testing.T) {
 	})
 }
 
+func TestEndpointHandlers(t *testing.T) {
+	t.Run("single endpoint returns the handler itself", func(t *testing.T) {
+		mh := multi(t, "http://first:3500")
+		handlers := EndpointHandlers(mh)
+		require.Equal(t, 1, len(handlers))
+		require.Equal(t, Handler(mh), handlers[0])
+	})
+
+	t.Run("multiple endpoints split in configuration order", func(t *testing.T) {
+		mh := multi(t, "http://first:3500", "http://second:3500")
+		handlers := EndpointHandlers(mh)
+		require.Equal(t, 2, len(handlers))
+		require.Equal(t, "http://first:3500", handlers[0].Host())
+		require.Equal(t, "http://second:3500", handlers[1].Host())
+	})
+
+	t.Run("each handler queries only its own endpoint", func(t *testing.T) {
+		var firstHits, secondHits int32
+		first := jsonServer(t, 0, http.StatusOK, &firstHits)
+		second := jsonServer(t, 0, http.StatusOK, &secondHits)
+
+		handlers := EndpointHandlers(multi(t, first.URL, second.URL))
+		require.Equal(t, 2, len(handlers))
+		code, err := handlers[1].GetStatusCode(t.Context(), "/x")
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code)
+		assert.Equal(t, int32(0), atomic.LoadInt32(&firstHits))
+		assert.Equal(t, int32(1), atomic.LoadInt32(&secondHits))
+	})
+}
+
 func TestMultiHandlerGet(t *testing.T) {
 	t.Run("primary serves without fanout", func(t *testing.T) {
 		var primaryHits, secondaryHits int32
@@ -307,7 +338,10 @@ func TestMultiHandlerPostSSZWithFallback(t *testing.T) {
 		t.Cleanup(rejects.Close)
 
 		mh := multi(t, accepts.URL, rejects.URL)
-		post := func(endpoint string) error {
+		// The call returns as soon as the SSZ-capable node accepts, so the node that
+		// needs the JSON fallback is still writing in the background; wait for its
+		// writes before the next call so the cache and the counters stay deterministic.
+		post := func(endpoint string, wantSSZ, wantJSON int32) error {
 			err := mh.PostSSZWithFallback(
 				context.Background(),
 				endpoint,
@@ -315,12 +349,19 @@ func TestMultiHandlerPostSSZWithFallback(t *testing.T) {
 				func() ([]byte, error) { return []byte("ssz"), nil },
 				func() ([]byte, error) { return []byte(`{"json":true}`), nil },
 			)
-			return err
+			if err != nil {
+				return err
+			}
+
+			return waitFor(func() bool {
+				return atomic.LoadInt32(&rejectsSSZ) == wantSSZ && atomic.LoadInt32(&rejectsJSON) == wantJSON
+			})
 		}
 
-		require.NoError(t, post("/publish"))
-		require.NoError(t, post("/publish"))
-		require.NoError(t, post("/other"))
+		require.NoError(t, post("/publish", 1, 1))
+		require.NoError(t, post("/publish", 1, 2))
+		require.NoError(t, post("/other", 2, 3))
+		require.NoError(t, waitFor(func() bool { return atomic.LoadInt32(&acceptsSSZ) == 3 }))
 
 		assert.Equal(t, int32(3), atomic.LoadInt32(&acceptsSSZ))
 		assert.Equal(t, int32(0), atomic.LoadInt32(&acceptsJSON), "SSZ-capable node must not be downgraded or receive a duplicate")
@@ -451,6 +492,62 @@ func TestMultiHandlerPostSSZWithFallback(t *testing.T) {
 		assert.Equal(t, int32(2), atomic.LoadInt32(&jsonHits))
 	})
 
+	t.Run("first success returns without waiting for the slow node", func(t *testing.T) {
+		var (
+			slowParked  = make(chan struct{}, 1)
+			slowRelease = make(chan struct{})
+			releaseOnce sync.Once
+			slowHits    int32
+		)
+
+		fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(fast.Close)
+
+		// The slow node parks mid-request and only counts the write once released.
+		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			slowParked <- struct{}{}
+			<-slowRelease
+			atomic.AddInt32(&slowHits, 1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(slow.Close)
+		t.Cleanup(func() { releaseOnce.Do(func() { close(slowRelease) }) })
+
+		mh := multi(t, fast.URL, slow.URL)
+		errs := make(chan error, 1)
+		go func() {
+			errs <- mh.PostSSZWithFallback(
+				context.Background(),
+				"/publish",
+				nil,
+				func() ([]byte, error) { return []byte("ssz"), nil },
+				func() ([]byte, error) { return []byte(`{"json":true}`), nil },
+			)
+		}()
+
+		// Both nodes are contacted; the slow one is now holding its request open.
+		select {
+		case <-slowParked:
+		case <-time.After(time.Second):
+			t.Fatal("slow node never received the write")
+		}
+
+		// The fast node has answered, so the call must not wait for the slow one.
+		select {
+		case err := <-errs:
+			require.NoError(t, err)
+		case <-time.After(time.Second):
+			t.Fatal("PostSSZWithFallback waited for every node instead of the first success")
+		}
+
+		// The broadcast is not dropped on the early return: releasing the slow node
+		// afterwards still lets its detached write complete.
+		releaseOnce.Do(func() { close(slowRelease) })
+		require.NoError(t, waitFor(func() bool { return atomic.LoadInt32(&slowHits) == 1 }))
+	})
+
 	t.Run("retries SSZ after cache expires", func(t *testing.T) {
 		var sszHits int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -484,7 +581,7 @@ func TestReadUntil(t *testing.T) {
 
 	t.Run("returns immediately on a match", func(t *testing.T) {
 		var calls int
-		round := func(context.Context, []*handler, time.Time, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
+		round := func(context.Context, []*handler, fallbackBound, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
 			calls++
 			return "matched", true, true, nil
 		}
@@ -497,7 +594,7 @@ func TestReadUntil(t *testing.T) {
 	})
 
 	t.Run("returns the best-effort fallback when nothing matches and repoll is off", func(t *testing.T) {
-		round := func(context.Context, []*handler, time.Time, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
+		round := func(context.Context, []*handler, fallbackBound, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
 			return "fallback", false, true, nil
 		}
 
@@ -509,7 +606,7 @@ func TestReadUntil(t *testing.T) {
 
 	t.Run("returns the joined error when nothing matches and no usable response", func(t *testing.T) {
 		sentinel := errors.New("boom")
-		round := func(context.Context, []*handler, time.Time, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
+		round := func(context.Context, []*handler, fallbackBound, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
 			return "", false, false, []error{sentinel}
 		}
 
@@ -521,7 +618,7 @@ func TestReadUntil(t *testing.T) {
 
 	t.Run("repolls until a match within the deadline", func(t *testing.T) {
 		var calls int
-		round := func(context.Context, []*handler, time.Time, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
+		round := func(context.Context, []*handler, fallbackBound, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
 			calls++
 			if calls >= 3 {
 				return "fresh", true, true, nil
@@ -539,7 +636,7 @@ func TestReadUntil(t *testing.T) {
 
 	t.Run("stops on the first usable response in UntilAny2xx mode", func(t *testing.T) {
 		var calls int
-		round := func(context.Context, []*handler, time.Time, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
+		round := func(context.Context, []*handler, fallbackBound, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
 			calls++
 			return "stale", false, true, nil // usable 2xx response, but not a match
 		}
@@ -554,7 +651,7 @@ func TestReadUntil(t *testing.T) {
 
 	t.Run("repolls on a total failure until a usable response in UntilAny2xx mode", func(t *testing.T) {
 		var calls int
-		round := func(context.Context, []*handler, time.Time, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
+		round := func(context.Context, []*handler, fallbackBound, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
 			calls++
 			if calls >= 3 {
 				return "stale", false, true, nil // finally a usable response
@@ -572,7 +669,7 @@ func TestReadUntil(t *testing.T) {
 
 	t.Run("returns the fallback when canceled during the poll wait", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
-		round := func(context.Context, []*handler, time.Time, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
+		round := func(context.Context, []*handler, fallbackBound, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
 			return "stale", false, true, nil // ok=true records a fallback
 		}
 
@@ -591,7 +688,7 @@ func TestReadUntil(t *testing.T) {
 
 	t.Run("returns the context error when canceled during the poll wait with no fallback", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
-		round := func(context.Context, []*handler, time.Time, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
+		round := func(context.Context, []*handler, fallbackBound, func(string) bool, queryFunc[string]) (string, bool, bool, []error) {
 			return "", false, false, nil // ok=false leaves no fallback
 		}
 
@@ -623,7 +720,7 @@ func TestRoundFor(t *testing.T) {
 
 		round := roundFor[string](queryConfig{race: true})
 		handlers := []*handler{newTestHandler("http://a"), newTestHandler("http://b")}
-		val, matched, ok, _ := round(context.Background(), handlers, time.Time{}, accept, fn)
+		val, matched, ok, _ := round(context.Background(), handlers, fallbackBound{}, accept, fn)
 		assert.Equal(t, true, matched)
 		assert.Equal(t, true, ok)
 		assert.Equal(t, "ok", val)
@@ -639,7 +736,7 @@ func TestRoundFor(t *testing.T) {
 
 		round := roundFor[string](queryConfig{race: false})
 		handlers := []*handler{newTestHandler("http://a"), newTestHandler("http://b")}
-		val, matched, ok, _ := round(context.Background(), handlers, time.Time{}, accept, fn)
+		val, matched, ok, _ := round(context.Background(), handlers, fallbackBound{}, accept, fn)
 		assert.Equal(t, true, matched)
 		assert.Equal(t, true, ok)
 		assert.Equal(t, "ok", val)
@@ -659,7 +756,7 @@ func TestRaceRound(t *testing.T) {
 			return "stale", nil
 		}
 
-		val, matched, ok, errs := raceRound(context.Background(), handlers, time.Time{}, accept, fn)
+		val, matched, ok, errs := raceRound(context.Background(), handlers, fallbackBound{}, accept, fn)
 		assert.Equal(t, true, matched)
 		assert.Equal(t, true, ok)
 		assert.Equal(t, "fresh", val)
@@ -670,7 +767,7 @@ func TestRaceRound(t *testing.T) {
 		accept := func(string) bool { return false } // nothing matches
 		fn := func(context.Context, *handler) (string, error) { return "stale", nil }
 
-		val, matched, ok, _ := raceRound(context.Background(), handlers, time.Time{}, accept, fn)
+		val, matched, ok, _ := raceRound(context.Background(), handlers, fallbackBound{}, accept, fn)
 		assert.Equal(t, false, matched)
 		assert.Equal(t, true, ok, "a non-matching 2XX is still a usable response")
 		assert.Equal(t, "stale", val)
@@ -681,7 +778,7 @@ func TestRaceRound(t *testing.T) {
 		accept := func(string) bool { return true }
 		fn := func(context.Context, *handler) (string, error) { return "", sentinel }
 
-		_, matched, ok, errs := raceRound(context.Background(), handlers, time.Time{}, accept, fn)
+		_, matched, ok, errs := raceRound(context.Background(), handlers, fallbackBound{}, accept, fn)
 		assert.Equal(t, false, matched)
 		assert.Equal(t, false, ok)
 		assert.Equal(t, len(handlers), len(errs))
@@ -704,7 +801,7 @@ func TestRaceRound(t *testing.T) {
 		defer cancel()
 
 		start := time.Now()
-		val, matched, ok, _ := raceRound(ctx, handlers, time.Now().Add(20*time.Millisecond), accept, fn)
+		val, matched, ok, _ := raceRound(ctx, handlers, fallbackBound{deadline: time.Now().Add(20 * time.Millisecond)}, accept, fn)
 		assert.Equal(t, false, matched)
 		assert.Equal(t, true, ok)
 		assert.Equal(t, "stale", val, "the usable response must be returned rather than waiting on the hung node")
@@ -735,7 +832,7 @@ func TestRaceRound(t *testing.T) {
 			cancel()
 		}()
 
-		val, matched, ok, errs := raceRound(ctx, handlers, time.Time{}, accept, fn)
+		val, matched, ok, errs := raceRound(ctx, handlers, fallbackBound{}, accept, fn)
 		assert.Equal(t, false, matched)
 		assert.Equal(t, true, ok, "a response collected before the cancellation is still usable")
 		assert.Equal(t, "stale", val)
@@ -752,7 +849,7 @@ func TestRaceRound(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		_, matched, ok, errs := raceRound(ctx, handlers, time.Time{}, accept, fn)
+		_, matched, ok, errs := raceRound(ctx, handlers, fallbackBound{}, accept, fn)
 		assert.Equal(t, false, matched)
 		assert.Equal(t, false, ok)
 		assert.Equal(t, true, errors.Is(errors.Join(errs...), context.Canceled))
@@ -771,7 +868,7 @@ func TestInOrderRound(t *testing.T) {
 			return "stale", nil
 		}
 
-		val, matched, ok, errs := inOrderRound(context.Background(), handlers, time.Time{}, accept, fn)
+		val, matched, ok, errs := inOrderRound(context.Background(), handlers, fallbackBound{}, accept, fn)
 		assert.Equal(t, true, matched)
 		assert.Equal(t, true, ok)
 		assert.Equal(t, "fresh", val)
@@ -782,7 +879,7 @@ func TestInOrderRound(t *testing.T) {
 		accept := func(string) bool { return false } // nothing matches
 		fn := func(context.Context, *handler) (string, error) { return "stale", nil }
 
-		val, matched, ok, _ := inOrderRound(context.Background(), handlers, time.Time{}, accept, fn)
+		val, matched, ok, _ := inOrderRound(context.Background(), handlers, fallbackBound{}, accept, fn)
 		assert.Equal(t, false, matched)
 		assert.Equal(t, true, ok, "a non-matching 2XX is still a usable response")
 		assert.Equal(t, "stale", val)
@@ -793,7 +890,7 @@ func TestInOrderRound(t *testing.T) {
 		accept := func(string) bool { return true }
 		fn := func(context.Context, *handler) (string, error) { return "", sentinel }
 
-		_, matched, ok, errs := inOrderRound(context.Background(), handlers, time.Time{}, accept, fn)
+		_, matched, ok, errs := inOrderRound(context.Background(), handlers, fallbackBound{}, accept, fn)
 		assert.Equal(t, false, matched)
 		assert.Equal(t, false, ok)
 		assert.Equal(t, len(handlers), len(errs))
@@ -806,7 +903,7 @@ func TestInOrderRound(t *testing.T) {
 		accept := func(string) bool { return true }
 		fn := func(context.Context, *handler) (string, error) { return "ok", nil }
 
-		_, matched, ok, errs := inOrderRound(ctx, handlers, time.Time{}, accept, fn)
+		_, matched, ok, errs := inOrderRound(ctx, handlers, fallbackBound{}, accept, fn)
 		assert.Equal(t, false, matched)
 		assert.Equal(t, false, ok)
 		assert.Equal(t, true, errors.Is(errors.Join(errs...), context.Canceled))
@@ -1247,5 +1344,94 @@ func TestQueryUntilAccepted(t *testing.T) {
 			"node status must survive, got: "+err.Error())
 		assert.Equal(t, true, errors.Is(err, context.Canceled),
 			"cancellation must survive, got: "+err.Error())
+	})
+
+	// The fallback deadline only ends the wait for an accepted response: a node that
+	// has not answered at all by then still gets until the deadline to answer.
+	t.Run("node answering after the fallback deadline is still used", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-time.After(300 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+			_, err := w.Write([]byte("late"))
+			require.NoError(t, err)
+		}))
+		t.Cleanup(srv.Close)
+
+		now := time.Now()
+		mh := multi(t, srv.URL)
+		body, _, err := mh.GetSSZ(
+			context.Background(),
+			"/x",
+			WithRace(),
+			WithSSZAccept(func([]byte, http.Header) bool { return false }),
+			WithDeadline(now.Add(5*time.Second)),
+			WithFallbackDeadline(now.Add(50*time.Millisecond)),
+			WithRepoll(UntilAccepted),
+		)
+		require.NoError(t, err)
+		assert.Equal(t, "late", string(body))
+	})
+
+	// With a usable response in hand, re-polling for an accepted one stops at the
+	// fallback deadline rather than at the deadline.
+	t.Run("usable response in hand stops re-polling at the fallback deadline", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			_, err := w.Write([]byte("stale"))
+			require.NoError(t, err)
+		}))
+		t.Cleanup(srv.Close)
+
+		start := time.Now()
+		mh := multi(t, srv.URL)
+		body, _, err := mh.GetSSZ(
+			context.Background(),
+			"/x",
+			WithRace(),
+			WithSSZAccept(func([]byte, http.Header) bool { return false }),
+			WithDeadline(start.Add(5*time.Second)),
+			WithFallbackDeadline(start.Add(200*time.Millisecond)),
+			WithRepoll(UntilAccepted),
+		)
+		require.NoError(t, err)
+		assert.Equal(t, "stale", string(body))
+		assert.Equal(t, true, hits.Load() > 1, "the read should have re-polled")
+		assert.Equal(t, true, time.Since(start) < 2*time.Second, "the read should have stopped at the fallback deadline")
+	})
+
+	// A round started with a usable response already in hand must not wait on a
+	// stalled node past the fallback deadline.
+	t.Run("later round does not outwait the fallback deadline", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if hits.Add(1) == 1 {
+				_, err := w.Write([]byte("stale"))
+				require.NoError(t, err)
+				return
+			}
+			// Later requests stall until the client gives up on them.
+			<-r.Context().Done()
+		}))
+		t.Cleanup(srv.Close)
+
+		start := time.Now()
+		mh := multi(t, srv.URL)
+		body, _, err := mh.GetSSZ(
+			context.Background(),
+			"/x",
+			WithRace(),
+			WithSSZAccept(func([]byte, http.Header) bool { return false }),
+			WithDeadline(start.Add(5*time.Second)),
+			WithFallbackDeadline(start.Add(200*time.Millisecond)),
+			WithRepoll(UntilAccepted),
+		)
+		require.NoError(t, err)
+		assert.Equal(t, "stale", string(body))
+		assert.Equal(t, int32(2), hits.Load(), "a second round should have started and been cut off")
+		assert.Equal(t, true, time.Since(start) < 2*time.Second, "the read should have stopped at the fallback deadline")
 	})
 }
