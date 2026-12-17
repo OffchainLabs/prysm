@@ -63,7 +63,7 @@ func TestPQDutiesProvider(t *testing.T) {
 		resp, err := provider.AttesterDuties(t.Context(), 1, []primitives.ValidatorIndex{3, 4})
 		require.NoError(t, err)
 
-		// The XMSS public key of a validator of the validator client becomes its BLS public key.
+		// The XMSS public key of a validator of the validator client becomes its client public key.
 		require.Equal(t, blsHex, resp.Data[0].Pubkey)
 		require.Equal(t, otherHex, resp.Data[1].Pubkey)
 	})

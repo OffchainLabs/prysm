@@ -80,7 +80,7 @@ func (p pqStateValidatorsProvider) StateValidatorsForHead(
 	return p.stateValidators(ctx, "/eth/v1/beacon/states/head/validators", pubkeys, indices, statuses)
 }
 
-// stateValidators fetches from `endpoint` the validators whose hex encoded BLS public key is in `pubkeys` or whose
+// stateValidators fetches from `endpoint` the validators whose hex encoded client public key is in `pubkeys` or whose
 // index is in `indices`, with a status in `statuses`.
 func (p pqStateValidatorsProvider) stateValidators(
 	ctx context.Context,
@@ -91,12 +91,12 @@ func (p pqStateValidatorsProvider) stateValidators(
 ) (*structs.GetValidatorsResponse, error) {
 	ids := convertValidatorIndicesToStrings(indices)
 	for _, pubkey := range pubkeys {
-		blsKey, err := bytesutil.DecodeHexWithLength(pubkey, fieldparams.BLSPubkeyLength)
+		clientKey, err := bytesutil.DecodeHexWithLength(pubkey, fieldparams.BLSPubkeyLength)
 		if err != nil {
-			return nil, fmt.Errorf("decode BLS public key %s: %w", pubkey, err)
+			return nil, fmt.Errorf("decode client public key %s: %w", pubkey, err)
 		}
 
-		xmssKey, ok := p.keys.XMSSPubkey([fieldparams.BLSPubkeyLength]byte(blsKey))
+		xmssKey, ok := p.keys.XMSSPubkey([fieldparams.BLSPubkeyLength]byte(clientKey))
 		if !ok {
 			// The beacon node knows validators by XMSS public key only. Without its keys, this one cannot be found.
 			log.WithField("pubkey", pubkey).Debug("No post-quantum keys for this validator")
@@ -135,7 +135,8 @@ func (p pqStateValidatorsProvider) stateValidators(
 	}, nil
 }
 
-// fromPQ returns the validator of `container`, named by its BLS public key if it is a validator of the validator client.
+// fromPQ returns the validator of `container`, named by its client public key if it is a validator of the validator
+// client.
 // Right after the PQ fork, the head state can still be before it: a validator with a BLS public key is returned as it is.
 func (p pqStateValidatorsProvider) fromPQ(container *structs.ValidatorContainerPQ) (*structs.ValidatorContainer, error) {
 	if container == nil || container.Validator == nil {

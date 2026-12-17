@@ -43,7 +43,7 @@ func TestPQStateValidatorsProvider_StateValidators(t *testing.T) {
 		require.Equal(t, true, resp.Finalized)
 		require.Equal(t, 2, len(resp.Data))
 
-		// One of the validators of the validator client: its BLS public key.
+		// One of the validators of the validator client: its client public key.
 		require.Equal(t, "3", resp.Data[0].Index)
 		require.Equal(t, "active_ongoing", resp.Data[0].Status)
 		require.Equal(t, blsHex, resp.Data[0].Validator.Pubkey)
@@ -81,13 +81,13 @@ func TestPQStateValidatorsProvider_StateValidators(t *testing.T) {
 		require.Equal(t, 0, len(resp.Data))
 	})
 
-	t.Run("invalid BLS public key", func(t *testing.T) {
+	t.Run("invalid client public key", func(t *testing.T) {
 		setPQForkEpoch(t, 0)
 
 		handler := mock.NewMockHandler(gomock.NewController(t))
 		provider := pqStateValidatorsProvider{handler: handler, keys: registry}
 		_, err := provider.StateValidators(t.Context(), []string{xmssHex}, nil, nil)
-		require.ErrorContains(t, "decode BLS public key", err)
+		require.ErrorContains(t, "decode client public key", err)
 	})
 
 	t.Run("head state still before the fork", func(t *testing.T) {
