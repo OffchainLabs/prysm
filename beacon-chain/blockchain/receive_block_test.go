@@ -423,20 +423,34 @@ func TestHandleBlockBLSToExecutionChanges(t *testing.T) {
 }
 
 func Test_sendNewFinalizedEvent(t *testing.T) {
-	s, _ := minimalTestService(t)
+	s, tr := minimalTestService(t)
+	ctx, fcs := tr.ctx, tr.fcs
 	notifier := &blockchainTesting.MockStateNotifier{RecordEvents: true}
 	s.cfg.StateNotifier = notifier
 	finalizedSt, err := util.NewBeaconState()
 	require.NoError(t, err)
-	finalizedStRoot, err := finalizedSt.HashTreeRoot(s.ctx)
+	finalizedStRoot, err := finalizedSt.HashTreeRoot(ctx)
 	require.NoError(t, err)
 	b := util.NewBeaconBlock()
+	b.Block.Slot = 1
 	b.Block.StateRoot = finalizedStRoot[:]
 	sbb, err := blocks.NewSignedBeaconBlock(b)
 	require.NoError(t, err)
 	sbbRoot, err := sbb.Block().HashTreeRoot()
 	require.NoError(t, err)
-	require.NoError(t, s.cfg.BeaconDB.SaveBlock(s.ctx, sbb))
+	require.NoError(t, s.cfg.BeaconDB.SaveBlock(ctx, sbb))
+
+	// The finalized block has a validated payload, the head descending from it does not.
+	jcp := &ethpb.Checkpoint{Root: params.BeaconConfig().ZeroHash[:]}
+	fcSt, roblock, err := prepareForkchoiceState(ctx, 1, sbbRoot, [32]byte{}, [32]byte{'a'}, jcp, jcp)
+	require.NoError(t, err)
+	require.NoError(t, fcs.InsertNode(ctx, fcSt, roblock))
+	fcSt, roblock, err = prepareForkchoiceState(ctx, 2, [32]byte{'B'}, sbbRoot, [32]byte{'b'}, jcp, jcp)
+	require.NoError(t, err)
+	require.NoError(t, fcs.InsertNode(ctx, fcSt, roblock))
+	require.NoError(t, fcs.SetOptimisticToValid(ctx, sbbRoot))
+	s.head = &head{root: [32]byte{'B'}, optimistic: true}
+
 	st, err := util.NewBeaconState()
 	require.NoError(t, err)
 	require.NoError(t, st.SetFinalizedCheckpoint(&ethpb.Checkpoint{
@@ -444,7 +458,7 @@ func Test_sendNewFinalizedEvent(t *testing.T) {
 		Root:  sbbRoot[:],
 	}))
 
-	s.sendNewFinalizedEvent(s.ctx, st)
+	s.sendNewFinalizedEvent(ctx, st)
 
 	require.Equal(t, 1, len(notifier.ReceivedEvents()))
 	e := notifier.ReceivedEvents()[0]
@@ -454,6 +468,7 @@ func Test_sendNewFinalizedEvent(t *testing.T) {
 	assert.Equal(t, primitives.Epoch(123), fc.Epoch)
 	assert.DeepEqual(t, sbbRoot, fc.Block)
 	assert.DeepEqual(t, finalizedStRoot, fc.State)
+	// The flag is the one of the finalized block, not of the optimistic head.
 	assert.Equal(t, false, fc.ExecutionOptimistic)
 }
 
