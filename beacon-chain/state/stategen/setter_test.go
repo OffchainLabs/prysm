@@ -4,8 +4,11 @@ import (
 	"context"
 	"testing"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/db"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/kv"
 	testDB "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -73,6 +76,57 @@ func TestState_ForceCheckpoint_SavesStateToDatabase(t *testing.T) {
 
 	// Should not panic with genesis finalized root.
 	assert.NoError(t, svc.ForceCheckpoint(ctx, params.BeaconConfig().ZeroHash[:]))
+}
+
+type dbCounter struct {
+	db.NoHeadAccessDatabase
+	saves, reads int
+}
+
+func (c *dbCounter) SaveState(ctx context.Context, st state.ReadOnlyBeaconState, root [32]byte) error {
+	c.saves++
+	return c.NoHeadAccessDatabase.SaveState(ctx, st, root)
+}
+
+func (c *dbCounter) State(ctx context.Context, root [32]byte) (state.BeaconState, error) {
+	c.reads++
+	return c.NoHeadAccessDatabase.State(ctx, root)
+}
+
+func TestState_ForceCheckpoint_SkipsStoredState(t *testing.T) {
+	ctx := t.Context()
+	beaconDB := &dbCounter{NoHeadAccessDatabase: testDB.SetupDB(t)}
+
+	beaconState, _ := util.DeterministicGenesisState(t, 32)
+	require.NoError(t, beaconState.SetSlot(params.BeaconConfig().SlotsPerEpoch))
+
+	r := [32]byte{'a'}
+	svc := New(beaconDB, doublylinkedtree.New())
+	svc.hotStateCache.put(r, beaconState)
+	require.NoError(t, svc.ForceCheckpoint(ctx, r[:]))
+
+	require.NoError(t, New(beaconDB, doublylinkedtree.New()).ForceCheckpoint(ctx, r[:]))
+	assert.Equal(t, 1, beaconDB.saves)
+	assert.Equal(t, 0, beaconDB.reads)
+}
+
+func TestState_ForceCheckpoint_StateDiffWritesTreeOverHotSnapshot(t *testing.T) {
+	ctx := t.Context()
+	setStateDiffExponents()
+	beaconDB := testDB.SetupDB(t).(*kv.Store)
+	require.NoError(t, beaconDB.InitStateDiffCacheForTesting(t, 0))
+	resetCfg := features.InitWithReset(&features.Flags{EnableStateDiff: true})
+	defer resetCfg()
+
+	st, _ := util.DeterministicGenesisState(t, 32)
+	require.NoError(t, st.SetSlot(64))
+	r := [32]byte{'a'}
+	require.NoError(t, beaconDB.SaveHotStateSnapshot(ctx, st, r))
+	require.Equal(t, true, beaconDB.HasState(ctx, r))
+
+	require.NoError(t, New(beaconDB, doublylinkedtree.New()).ForceCheckpoint(ctx, r[:]))
+	_, err := beaconDB.StateBySlotFromDiffTree(ctx, 64)
+	require.NoError(t, err)
 }
 
 func TestSaveState_Alreadyhas(t *testing.T) {
