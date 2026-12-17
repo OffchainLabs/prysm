@@ -263,11 +263,7 @@ func TestNewHonestFFGSupport_UsesPulledUpHeadState(t *testing.T) {
 	require.Equal(t, 1, calls)
 }
 
-// TestComputeHonestFFGSupport_EquivocationScoreUsesPulledUpHeadState tests that the
-// equivocation score reads the same balance source as the committee weight.
-//
-// Validator 1 equivocates in slot 1. It is not active in the checkpoint state,
-// but it holds 32 ETH in the pulled up head state, which is the balance source.
+// Validator 1 equivocates in slot 1. It has 0 balance in the checkpoint state and 32 ETH in the pulled up head state.
 func TestComputeHonestFFGSupport_EquivocationScoreUsesPulledUpHeadState(t *testing.T) {
 	root0 := [32]byte{0x10}
 	root1 := [32]byte{1}
@@ -302,14 +298,11 @@ func TestComputeHonestFFGSupport_EquivocationScoreUsesPulledUpHeadState(t *testi
 	target := forkchoicetypes.Checkpoint{Epoch: 0, Root: root0}
 	weigh := newCommitteeWeights(ffg.Balances, ffg.SlashedBalances, tables).weigher(ffg.TotalActiveBalance)
 
-	// The checkpoint state counts no equivocation weight, which would leave the 24 ETH budget.
 	sm := NewSupportMap()
 	sm.Build(votes, checkpointBalances, nil, tables, equivocating)
 	require.Equal(t, uint64(0), sm.EquivocationScore(0, 2))
 
-	// Slots 0 to 2 weigh 96 ETH, so the adversarial budget is 24 ETH.
-	// The 32 ETH equivocation score of validator 1 consumes all of it.
-	// The target score is 64 ETH, and the remaining honest weight is 32 ETH * 75 / 100.
+	// Target score 64 ETH + remaining honest weight 32 ETH * 75%; the equivocation score uses the whole 24 ETH adversarial budget.
 	result := ComputeHonestFFGSupport(context.Background(), fc, ffg, weigh, votes, equivocating, target, 3, tables)
 	require.Equal(t, 64*eth+24*eth, result)
 }

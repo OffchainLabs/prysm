@@ -333,7 +333,6 @@ func (s *SupportMap) EquivocationScore(startSlot, endSlot primitives.Slot) uint6
 	return equivocationScore(s.balances, s.slashedBalances, s.tables, s.equivocating, startSlot, endSlot)
 }
 
-// equivocationScore implements get_equivocation_score with balances and slashedBalances as the balance source.
 func equivocationScore(
 	balances []uint64,
 	slashedBalances map[primitives.ValidatorIndex]uint64,
