@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/das"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
@@ -57,7 +58,7 @@ func gloasGenesisForBatch(t *testing.T) (state.BeaconState, []bls.SecretKey, [32
 
 // gloasBlock builds a signed self-build block at slot with the envelope revealing its payload.
 // parentFull selects whether the bid declares the parent payload delivered.
-func gloasBlock(t *testing.T, parent state.BeaconState, parentRoot [32]byte, slot primitives.Slot, blockHash [32]byte, parentFull bool, keys []bls.SecretKey) gloasChainLink {
+func gloasBlock(t *testing.T, parent state.BeaconState, parentRoot [32]byte, slot primitives.Slot, blockHash [32]byte, parentFull bool, keys []bls.SecretKey, slashings ...*ethpb.AttesterSlashingGloas) gloasChainLink {
 	t.Helper()
 	ctx := t.Context()
 	cfg := params.BeaconConfig()
@@ -87,7 +88,8 @@ func gloasBlock(t *testing.T, parent state.BeaconState, parentRoot [32]byte, slo
 		ProposerIndex: proposerIdx,
 		ParentRoot:    parentRoot[:],
 		Body: &ethpb.BeaconBlockBodyGloas{
-			RandaoReveal: reveal,
+			RandaoReveal:      reveal,
+			AttesterSlashings: slashings,
 			SyncAggregate: &ethpb.SyncAggregate{
 				SyncCommitteeBits:      make([]byte, fieldparams.SyncAggregateSyncCommitteeBytesLength),
 				SyncCommitteeSignature: common.InfiniteSignature[:],
@@ -297,6 +299,53 @@ func TestOnBlockBatchGloasEnvelopes(t *testing.T) {
 			} else {
 				require.ErrorContains(t, tc.wantErr, err)
 			}
+		})
+	}
+}
+
+func TestOnBlockBatchGloasAttesterSlashings(t *testing.T) {
+	genesisState, keys, genesisRoot := gloasGenesisForBatch(t)
+	slashing := func(t *testing.T, indices ...primitives.ValidatorIndex) *ethpb.AttesterSlashingGloas {
+		s, err := util.GenerateAttesterSlashingForValidators(genesisState, keys, indices...)
+		require.NoError(t, err)
+		gs, ok := ethpb.AttesterSlashingGloasFromAttSlashing(s)
+		require.Equal(t, true, ok)
+		return gs
+	}
+
+	tests := []struct {
+		name     string
+		disabled bool
+		indices  []primitives.ValidatorIndex
+		rejected bool
+	}{
+		{name: "one validator", indices: []primitives.ValidatorIndex{5}},
+		{name: "two validators", indices: []primitives.ValidatorIndex{5, 6}, rejected: true},
+		{name: "two validators with the feature disabled", disabled: true, indices: []primitives.ValidatorIndex{5, 6}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: !tc.disabled})
+			defer resetCfg()
+			link := gloasBlock(t, genesisState, genesisRoot, 1, bytesutil.ToBytes32([]byte("payload")), true, keys, slashing(t, tc.indices...))
+			require.Equal(t, 1, len(link.block.Block().Body().AttesterSlashings()))
+
+			service, tr := minimalTestService(t)
+			require.NoError(t, service.saveGenesisData(tr.ctx, genesisState))
+			service.cfg.ForkChoiceStore.Lock()
+			service.cfg.ForkChoiceStore.MarkFullNode(genesisRoot, 0)
+			service.cfg.ForkChoiceStore.Unlock()
+
+			err := service.onBlockBatch(tr.ctx, []consensusblocks.ROBlock{link.block}, nil, &das.MockAvailabilityStore{})
+			if !tc.rejected {
+				require.NoError(t, err)
+				require.Equal(t, true, service.InForkchoice(link.block.Root()))
+				return
+			}
+			require.ErrorIs(t, err, errAttesterSlashingsRejected)
+			require.Equal(t, true, IsInvalidBlock(err))
+			require.Equal(t, link.block.Root(), InvalidBlockRoot(err))
+			require.Equal(t, false, service.InForkchoice(link.block.Root()))
 		})
 	}
 }

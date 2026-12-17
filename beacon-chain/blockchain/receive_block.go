@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	coreblocks "github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/electra"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	statefeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/state"
@@ -78,7 +79,7 @@ func (s *Service) ReceiveBlock(ctx context.Context, block interfaces.ReadOnlySig
 	if features.BlacklistedBlock(blockRoot) {
 		return errBlacklistedRoot
 	}
-	if features.Get().RejectAttesterSlashings && len(block.Block().Body().AttesterSlashings()) > 0 {
+	if coreblocks.HasRejectedAttesterSlashing(block.Block()) {
 		return invalidBlock{error: errAttesterSlashingsRejected, root: blockRoot}
 	}
 	// Return early if the block has been synced

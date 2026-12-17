@@ -7,17 +7,14 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	v "github.com/OffchainLabs/prysm/v7/beacon-chain/core/validators"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
-	"github.com/OffchainLabs/prysm/v7/config/features"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 )
 
 func (vs *Server) getSlashings(ctx context.Context, head state.BeaconState) ([]*ethpb.ProposerSlashing, []ethpb.AttSlashing) {
 	var err error
 	proposerSlashings := vs.SlashingsPool.PendingProposerSlashings(ctx, head, false /*noLimit*/)
-	var attSlashings []ethpb.AttSlashing
-	if !features.Get().RejectAttesterSlashings {
-		attSlashings = vs.SlashingsPool.PendingAttesterSlashings(ctx, head, false /*noLimit*/)
-	}
+	attSlashings := vs.pendingAttesterSlashings(ctx, head)
 	validProposerSlashings := make([]*ethpb.ProposerSlashing, 0, len(proposerSlashings))
 	validAttSlashings := make([]ethpb.AttSlashing, 0, len(attSlashings))
 	if len(proposerSlashings) == 0 && len(attSlashings) == 0 {
@@ -45,4 +42,22 @@ func (vs *Server) getSlashings(ctx context.Context, head state.BeaconState) ([]*
 		validAttSlashings = append(validAttSlashings, slashing)
 	}
 	return validProposerSlashings, validAttSlashings
+}
+
+func (vs *Server) pendingAttesterSlashings(ctx context.Context, head state.BeaconState) []ethpb.AttSlashing {
+	if !blocks.RejectsMultiValidatorAttesterSlashings(head.Version()) {
+		return vs.SlashingsPool.PendingAttesterSlashings(ctx, head, false /*noLimit*/)
+	}
+	maxSlashings := params.BeaconConfig().MaxAttesterSlashingsElectra
+	allowed := make([]ethpb.AttSlashing, 0, maxSlashings)
+	for _, slashing := range vs.SlashingsPool.PendingAttesterSlashings(ctx, head, true /*noLimit*/) {
+		if uint64(len(allowed)) >= maxSlashings {
+			break
+		}
+		if blocks.SlashesMultipleValidators(slashing) {
+			continue
+		}
+		allowed = append(allowed, slashing)
+	}
+	return allowed
 }
