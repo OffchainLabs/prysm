@@ -230,7 +230,7 @@ var (
 	// ConfigFileFlag specifies the filepath to load flag values.
 	ConfigFileFlag = &cli.StringFlag{
 		Name:  "config-file",
-		Usage: "Filepath to a yaml file with flag values.",
+		Usage: "Path or HTTP(S) URL to a YAML file with flag values.",
 	}
 	// ChainConfigFileFlag specifies the filepath to load flag values.
 	ChainConfigFileFlag = &cli.StringFlag{
@@ -285,16 +285,6 @@ var (
 		Aliases: []string{"o"},
 	}
 )
-
-// LoadFlagsFromConfig sets flags values from config file if ConfigFileFlag is set.
-func LoadFlagsFromConfig(cliCtx *cli.Context, flags []cli.Flag) error {
-	if cliCtx.IsSet(ConfigFileFlag.Name) {
-		if err := altsrc.InitInputSourceWithContext(flags, altsrc.NewYamlSourceFromFlagFunc(ConfigFileFlag.Name))(cliCtx); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 
 // ValidateNoArgs insures that the application is not run with erroneous arguments or flags.
 // This function should be used in the app.Before, whenever the application supports a default command.
