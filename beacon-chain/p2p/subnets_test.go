@@ -80,7 +80,7 @@ func TestStartDiscV5_FindAndDialPeersWithSubnet(t *testing.T) {
 	bootNodeForkDigest, err := bootNodeService.currentForkDigest()
 	require.NoError(t, err)
 
-	bootListener, err := bootNodeService.createListener(ipAddr, pkey)
+	bootListener, err := bootNodeService.createListener(ipAddr, pkey, nil)
 	require.NoError(t, err)
 	defer bootListener.Close()
 

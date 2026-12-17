@@ -77,6 +77,12 @@ func (r Requirement) String() string {
 		return "RequireEnvelopeSlotMatchesBlock"
 	case RequireBuilderSignatureValid:
 		return "RequireBuilderSignatureValid"
+	case RequirePayloadMatchesBlock:
+		return "RequirePayloadMatchesBlock"
+	case RequireNoEmptyTransactions:
+		return "RequireNoEmptyTransactions"
+	case RequireBidAfterPayloadAttestationDue:
+		return "RequireBidAfterPayloadAttestationDue"
 	case RequireBidCurrentOrNextSlot:
 		return "RequireBidCurrentOrNextSlot"
 	case RequireBidBuilderActive:

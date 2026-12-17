@@ -828,6 +828,15 @@ func GloasEnabled() bool {
 	return BeaconConfig().GloasForkEpoch < math.MaxUint64
 }
 
+func (b *BeaconChainConfig) MinEpochsForBlockRequestsGloas() primitives.Epoch {
+	numerator := 3 * b.ChurnLimitQuotientGloas * b.ConsolidationChurnLimitQuotient
+	denominator := 2*b.ConsolidationChurnLimitQuotient + 3*b.ChurnLimitQuotientGloas
+	if denominator == 0 {
+		return primitives.Epoch(b.MinEpochsForBlockRequests)
+	}
+	return b.MinValidatorWithdrawabilityDelay + primitives.Epoch(numerator/denominator/2)
+}
+
 // WithinDAPeriod checks if the block epoch is within the data availability retention period.
 func WithinDAPeriod(block, current primitives.Epoch) bool {
 	if block >= BeaconConfig().FuluForkEpoch {

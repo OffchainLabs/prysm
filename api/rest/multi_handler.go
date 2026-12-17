@@ -73,6 +73,22 @@ func newMultiHandler(handlers []*handler) (*multiHandler, error) {
 	return &multiHandler{handlers: handlers}, nil
 }
 
+// EndpointHandlers returns one handler per endpoint of h, in configuration order.
+// A handler that is not a multi-endpoint handler is returned as is.
+func EndpointHandlers(h Handler) []Handler {
+	m, ok := h.(*multiHandler)
+	if !ok || len(m.handlers) == 1 {
+		return []Handler{h}
+	}
+
+	handlers := make([]Handler, 0, len(m.handlers))
+	for _, endpoint := range m.handlers {
+		handlers = append(handlers, &multiHandler{handlers: []*handler{endpoint}})
+	}
+
+	return handlers
+}
+
 // Host returns every endpoint the handler queries, comma-separated
 func (m *multiHandler) Host() string {
 	// Safe when `multiHandler` is constructed with `newMultiHandler`.
@@ -309,14 +325,10 @@ func (m *multiHandler) PostSSZWithFallback(
 		return err
 	}
 
-	accepted, errs := broadcastWriteAll(ctx, m.handlers, func(ctx context.Context, h *handler) error {
-		_, err := post(ctx, h)
-		return err
-	})
-	if accepted > 0 {
-		return nil
-	}
-	return errors.Join(errs...)
+	// Return on the first success: broadcastWrite detaches the remaining writes, so
+	// they still reach every node after the caller has moved on.
+	_, err := broadcastWrite(ctx, m.handlers, post)
+	return err
 }
 
 // Request sends a read-only JSON POST through the read-query machinery: racing,

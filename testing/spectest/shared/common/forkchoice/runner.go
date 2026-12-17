@@ -130,7 +130,7 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 						require.NoError(t, err)
 						blockSSZ, err := snappy.Decode(nil /* dst */, blockFile)
 						require.NoError(t, err)
-						beaconBlock = unmarshalSignedBlock(t, fork, blockSSZ)
+						beaconBlock = UnmarshalSignedBlock(t, fork, blockSSZ)
 					}
 					runBlobStep(t, step, beaconBlock, fork, folder, testsFolderPath, builder)
 					if len(step.DataColumns) > 0 {
@@ -254,7 +254,8 @@ func unmarshalAnchor(t *testing.T, fork int, stateSSZ, blockSSZ []byte) (state.B
 	}
 }
 
-func unmarshalSignedBlock(t *testing.T, fork int, blockSSZ []byte) interfaces.ReadOnlySignedBeaconBlock {
+// UnmarshalSignedBlock decodes a signed beacon block of fork.
+func UnmarshalSignedBlock(t *testing.T, fork int, blockSSZ []byte) interfaces.ReadOnlySignedBeaconBlock {
 	switch fork {
 	case version.Phase0:
 		return unmarshalSignedPhase0Block(t, blockSSZ)

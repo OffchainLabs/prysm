@@ -39,7 +39,7 @@ func (s *Service) processBlock(ctx context.Context, b interfaces.ReadOnlySignedB
 	}
 	st := s.config.StateGen.StateByRootIfCachedNoCopy(root)
 	if st == nil {
-		log.WithField("beaconBlockRoot", fmt.Sprintf("%#x", bytesutil.Trunc(root[:]))).Debug(
+		log.WithField("beaconBlockRoot", bytesutil.ShortRoot(root[:])).Debug(
 			"Skipping block collection due to state not found in cache")
 		return
 	}
@@ -93,8 +93,8 @@ func (s *Service) processProposedBlock(state state.ReadOnlyBeaconState, root [32
 			"proposerIndex": blk.ProposerIndex(),
 			"slot":          blk.Slot(),
 			"version":       blk.Version(),
-			"parentRoot":    fmt.Sprintf("%#x", bytesutil.Trunc(parentRoot[:])),
-			"blockRoot":     fmt.Sprintf("%#x", bytesutil.Trunc(root[:])),
+			"parentRoot":    bytesutil.ShortRoot(parentRoot[:]),
+			"blockRoot":     bytesutil.ShortRoot(root[:]),
 			"newBalance":    balance,
 			"balanceChange": balanceChg,
 		}).Info("Proposed beacon block was included")
@@ -112,8 +112,8 @@ func (s *Service) processSlashings(blk interfaces.ReadOnlyBeaconBlock) {
 				"proposerIndex": idx,
 				"slot":          blk.Slot(),
 				"slashingSlot":  slashing.Header_1.Header.Slot,
-				"bodyRoot1":     fmt.Sprintf("%#x", bytesutil.Trunc(slashing.Header_1.Header.BodyRoot)),
-				"bodyRoot2":     fmt.Sprintf("%#x", bytesutil.Trunc(slashing.Header_2.Header.BodyRoot)),
+				"bodyRoot1":     bytesutil.ShortRoot(slashing.Header_1.Header.BodyRoot),
+				"bodyRoot2":     bytesutil.ShortRoot(slashing.Header_2.Header.BodyRoot),
 			}).Info("Proposer slashing was included")
 		}
 	}
@@ -128,11 +128,11 @@ func (s *Service) processSlashings(blk interfaces.ReadOnlyBeaconBlock) {
 					"attesterIndex":      idx,
 					"blockInclusionSlot": blk.Slot(),
 					"attestationSlot1":   data1.Slot,
-					"beaconBlockRoot1":   fmt.Sprintf("%#x", bytesutil.Trunc(data1.BeaconBlockRoot)),
+					"beaconBlockRoot1":   bytesutil.ShortRoot(data1.BeaconBlockRoot),
 					"sourceEpoch1":       data1.Source.Epoch,
 					"targetEpoch1":       data1.Target.Epoch,
 					"attestationSlot2":   data2.Slot,
-					"beaconBlockRoot2":   fmt.Sprintf("%#x", bytesutil.Trunc(data2.BeaconBlockRoot)),
+					"beaconBlockRoot2":   bytesutil.ShortRoot(data2.BeaconBlockRoot),
 					"sourceEpoch2":       data2.Source.Epoch,
 					"targetEpoch2":       data2.Target.Epoch,
 				}).Info("Attester slashing was included")

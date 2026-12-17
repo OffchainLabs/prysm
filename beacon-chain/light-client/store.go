@@ -14,6 +14,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -248,7 +249,7 @@ func (s *Store) getCacheUpdatesByPeriod(headBlock interfaces.ReadOnlySignedBeaco
 
 	cacheHeadItem, ok := s.cache.items[cacheHeadRoot]
 	if !ok {
-		log.Debugf("Head root %x not found in light client cache. Returning empty updates map for non finality cache.", cacheHeadRoot)
+		log.WithField("headRoot", bytesutil.ShortRoot(cacheHeadRoot)).Debug("Head root not found in light client cache. Returning empty updates map for non finality cache")
 		return updatesByPeriod, nil
 	}
 
@@ -355,7 +356,7 @@ func (s *Store) MigrateToCold(ctx context.Context, finalizedRoot [32]byte) error
 
 	finalizedCacheHead, ok = s.cache.items[finalizedCacheHeadRoot]
 	if !ok {
-		log.Debugf("Finalized block's parent root %x not found in light client cache. Cleaning the broken part of the cache.", finalizedCacheHeadRoot)
+		log.WithField("parentRoot", bytesutil.ShortRoot(finalizedCacheHeadRoot)).Debug("Finalized block's parent root not found in light client cache. Cleaning the broken part of the cache")
 
 		// delete non-finality cache items older than finalized slot
 		s.cleanCache(finalizedSlot)

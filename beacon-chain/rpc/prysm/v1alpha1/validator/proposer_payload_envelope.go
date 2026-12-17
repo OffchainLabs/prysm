@@ -176,13 +176,13 @@ func (vs *Server) PublishExecutionPayloadEnvelopeV2(
 	span.SetAttributes(
 		trace.StringAttribute("slot", fmt.Sprintf("%d", envSlot)),
 		trace.StringAttribute("builderIndex", fmt.Sprintf("%d", signed.Message.BuilderIndex)),
-		trace.StringAttribute("beaconBlockRoot", fmt.Sprintf("%#x", beaconBlockRoot[:8])),
+		trace.StringAttribute("beaconBlockRoot", bytesutil.ShortRoot(beaconBlockRoot[:])),
 	)
 
 	log := log.WithFields(logrus.Fields{
 		"slot":            envSlot,
 		"builderIndex":    logs.BuilderIndexLabel(signed.Message.BuilderIndex),
-		"beaconBlockRoot": fmt.Sprintf("%#x", beaconBlockRoot[:8]),
+		"beaconBlockRoot": bytesutil.ShortRoot(beaconBlockRoot[:]),
 	})
 	log.Debug("Publishing execution payload envelope")
 

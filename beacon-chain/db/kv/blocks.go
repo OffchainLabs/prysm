@@ -239,7 +239,7 @@ func (s *Store) cleanupMissingBlockIndices(ctx context.Context, badBlocks []slot
 	errs := make([]error, 0)
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		for _, sr := range badBlocks {
-			log.WithField("root", fmt.Sprintf("%#x", sr.root)).WithField("slot", sr.slot).Warn("Cleaning up indices for missing block")
+			log.WithField("root", bytesutil.ShortRoot(sr.root[:])).WithField("slot", sr.slot).Warning("Cleaning up indices for missing block")
 			if err := s.deleteSlotIndexEntry(tx, sr.slot, sr.root); err != nil {
 				errs = append(errs, errors.Wrapf(err, "failed to clean up slot index entry for root %#x and slot %d", sr.root, sr.slot))
 			}

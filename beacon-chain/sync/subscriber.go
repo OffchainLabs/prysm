@@ -68,6 +68,13 @@ type subscribeParameters struct {
 	partial *partialSubscribeParameters
 }
 
+// globalTopic holds what is needed to subscribe to a global (non-subnet) gossip topic.
+type globalTopic struct {
+	topicFormat string     // Topic format, with a placeholder for the fork digest.
+	validate    wrappedVal // Gossip validator for the topic.
+	handle      subHandler // Handler for validated messages.
+}
+
 type partialSubscribeParameters struct {
 	broadcaster partialdatacolumnbroadcaster.Broadcaster
 }
@@ -132,6 +139,19 @@ func (t *subnetTracker) missing(wanted map[uint64]bool) []uint64 {
 		}
 	}
 	return missing
+}
+
+// subscribed returns the subnets currently tracked.
+func (t *subnetTracker) subscribed() []uint64 {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	subnets := make([]uint64, 0, len(t.subscriptions))
+	for subnet := range t.subscriptions {
+		subnets = append(subnets, subnet)
+	}
+
+	return subnets
 }
 
 // cancelSubscription cancels and removes the subscription for a given subnet.
@@ -218,21 +238,14 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 	if s.digestActionDone(nse.ForkDigest, registerGossipOnce) {
 		return false
 	}
-	s.spawn(func() {
-		s.subscribe(p2p.BlockSubnetTopicFormat, s.validateBeaconBlockPubSub, s.beaconBlockSubscriber, nse)
-	})
-	s.spawn(func() {
-		s.subscribe(p2p.AggregateAndProofSubnetTopicFormat, s.validateAggregateAndProof, s.beaconAggregateProofSubscriber, nse)
-	})
-	s.spawn(func() {
-		s.subscribe(p2p.ExitSubnetTopicFormat, s.validateVoluntaryExit, s.voluntaryExitSubscriber, nse)
-	})
-	s.spawn(func() {
-		s.subscribe(p2p.ProposerSlashingSubnetTopicFormat, s.validateProposerSlashing, s.proposerSlashingSubscriber, nse)
-	})
-	s.spawn(func() {
-		s.subscribe(p2p.AttesterSlashingSubnetTopicFormat, s.validateAttesterSlashing, s.attesterSlashingSubscriber, nse)
-	})
+	globals := []globalTopic{
+		{p2p.BlockSubnetTopicFormat, s.validateBeaconBlockPubSub, s.beaconBlockSubscriber},
+		{p2p.AggregateAndProofSubnetTopicFormat, s.validateAggregateAndProof, s.beaconAggregateProofSubscriber},
+		{p2p.ExitSubnetTopicFormat, s.validateVoluntaryExit, s.voluntaryExitSubscriber},
+		{p2p.ProposerSlashingSubnetTopicFormat, s.validateProposerSlashing, s.proposerSlashingSubscriber},
+		{p2p.AttesterSlashingSubnetTopicFormat, s.validateAttesterSlashing, s.attesterSlashingSubscriber},
+	}
+
 	s.spawn(func() {
 		s.subscribeWithParameters(subscribeParameters{
 			topicFormat:              p2p.AttestationSubnetTopicFormat,
@@ -246,13 +259,10 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 
 	// New gossip topic in Altair
 	if params.BeaconConfig().AltairForkEpoch <= nse.Epoch {
-		s.spawn(func() {
-			s.subscribe(
-				p2p.SyncContributionAndProofSubnetTopicFormat,
-				s.validateSyncContributionAndProof,
-				s.syncContributionAndProofSubscriber,
-				nse,
-			)
+		globals = append(globals, globalTopic{
+			p2p.SyncContributionAndProofSubnetTopicFormat,
+			s.validateSyncContributionAndProof,
+			s.syncContributionAndProofSubscriber,
 		})
 		s.spawn(func() {
 			s.subscribeWithParameters(subscribeParameters{
@@ -265,34 +275,19 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 		})
 
 		if features.Get().EnableLightClient {
-			s.spawn(func() {
-				s.subscribe(
-					p2p.LightClientOptimisticUpdateTopicFormat,
-					s.validateLightClientOptimisticUpdate,
-					noopHandler,
-					nse,
-				)
-			})
-			s.spawn(func() {
-				s.subscribe(
-					p2p.LightClientFinalityUpdateTopicFormat,
-					s.validateLightClientFinalityUpdate,
-					noopHandler,
-					nse,
-				)
-			})
+			globals = append(globals,
+				globalTopic{p2p.LightClientOptimisticUpdateTopicFormat, s.validateLightClientOptimisticUpdate, noopHandler},
+				globalTopic{p2p.LightClientFinalityUpdateTopicFormat, s.validateLightClientFinalityUpdate, noopHandler},
+			)
 		}
 	}
 
 	// New gossip topic in Capella
 	if params.BeaconConfig().CapellaForkEpoch <= nse.Epoch {
-		s.spawn(func() {
-			s.subscribe(
-				p2p.BlsToExecutionChangeSubnetTopicFormat,
-				s.validateBlsToExecutionChange,
-				s.blsToExecutionChangeSubscriber,
-				nse,
-			)
+		globals = append(globals, globalTopic{
+			p2p.BlsToExecutionChangeSubnetTopicFormat,
+			s.validateBlsToExecutionChange,
+			s.blsToExecutionChangeSubscriber,
 		})
 	}
 
@@ -349,43 +344,31 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 
 	// New gossip topic in Gloas.
 	if params.BeaconConfig().GloasForkEpoch <= nse.Epoch {
-		s.spawn(func() {
-			s.subscribe(
-				p2p.PayloadAttestationMessageTopicFormat,
-				s.validatePayloadAttestation,
-				s.payloadAttestationSubscriber,
-				nse,
-			)
-		})
-
-		s.spawn(func() {
-			s.subscribe(
-				p2p.ExecutionPayloadEnvelopeTopicFormat,
-				s.validateExecutionPayloadEnvelope,
-				s.executionPayloadEnvelopeSubscriber,
-				nse,
-			)
-		})
-
-		s.spawn(func() {
-			s.subscribe(
-				p2p.ExecutionPayloadBidTopicFormat,
-				s.validateExecutionPayloadBidGossip,
-				s.executionPayloadBidSubscriber,
-				nse,
-			)
-		})
-
-		s.spawn(func() {
-			s.subscribe(
-				p2p.SignedProposerPreferencesTopicFormat,
-				s.validateSignedProposerPreferencesGossip,
-				s.signedProposerPreferencesSubscriber,
-				nse,
-			)
-		})
+		globals = append(globals,
+			globalTopic{p2p.PayloadAttestationMessageTopicFormat, s.validatePayloadAttestation, s.payloadAttestationSubscriber},
+			globalTopic{p2p.ExecutionPayloadEnvelopeTopicFormat, s.validateExecutionPayloadEnvelope, s.executionPayloadEnvelopeSubscriber},
+			globalTopic{p2p.ExecutionPayloadBidTopicFormat, s.validateExecutionPayloadBidGossip, s.executionPayloadBidSubscriber},
+			globalTopic{p2p.SignedProposerPreferencesTopicFormat, s.validateSignedProposerPreferencesGossip, s.signedProposerPreferencesSubscriber},
+		)
 	}
+
+	s.spawn(func() {
+		s.subscribeGlobalTopics(globals, nse)
+	})
+
 	return true
+}
+
+// subscribeGlobalTopics subscribes to the given global (non-subnet) topics, then logs them in a single line.
+func (s *Service) subscribeGlobalTopics(globals []globalTopic, nse params.NetworkScheduleEntry) {
+	subscribed := make([]string, 0, len(globals))
+	for _, g := range globals {
+		if topic := s.subscribe(g.topicFormat, g.validate, g.handle, nse); topic != "" {
+			subscribed = append(subscribed, topic)
+		}
+	}
+
+	logTopicChanges(subscribedAction, subscribed)
 }
 
 func (s *Service) subscriptionRequestExpired(nse params.NetworkScheduleEntry) bool {
@@ -404,20 +387,26 @@ func (s *Service) subscribeLogFields(topic string, nse params.NetworkScheduleEnt
 
 // subscribe to a given topic with a given validator and subscription handler.
 // The base protobuf message is used to initialize new messages for decoding.
-func (s *Service) subscribe(topic string, validator wrappedVal, handle subHandler, nse params.NetworkScheduleEntry) {
+// It returns the full subscribed topic, or an empty string if no subscription was made.
+func (s *Service) subscribe(topic string, validator wrappedVal, handle subHandler, nse params.NetworkScheduleEntry) string {
 	// Subscriptions need to come up before initial sync completes so the node can
 	// follow new gossip immediately after the synced flag flips. Validators already
 	// ignore messages while initial sync is still active.
 	if s.subscriptionRequestExpired(nse) {
 		log.WithFields(s.subscribeLogFields(topic, nse)).Debug("Not subscribing to topic as we are already past the next fork epoch")
-		return
+		return ""
 	}
 	base := p2p.GossipTopicMappings(topic, nse.Epoch)
 	if base == nil {
 		// Impossible condition as it would mean topic does not exist.
 		panic(fmt.Sprintf("%s is not mapped to any message in GossipTopicMappings", topic)) // lint:nopanic -- Impossible condition.
 	}
-	s.subscribeWithBase(s.addDigestToTopic(topic, nse.ForkDigest)+s.cfg.p2p.Encoding().ProtocolSuffix(), validator, handle)
+	fullTopic := s.addDigestToTopic(topic, nse.ForkDigest) + s.cfg.p2p.Encoding().ProtocolSuffix()
+	if s.subscribeWithBase(fullTopic, validator, handle) == nil {
+		return ""
+	}
+
+	return fullTopic
 }
 
 func (s *Service) subscribeWithBase(topic string, validator wrappedVal, handle subHandler) *pubsub.Subscription {
@@ -505,7 +494,6 @@ func (s *Service) subscribeWithBase(topic string, validator wrappedVal, handle s
 	}
 
 	go messageLoop()
-	log.WithField("topic", topic).Info("Subscribed to")
 	return sub
 }
 
@@ -583,10 +571,11 @@ func (s *Service) wrapAndReportValidation(topic string, v wrappedVal) (string, p
 }
 
 // pruneNotWanted unsubscribes from topics we are currently subscribed to but that are
-// not in the list of wanted subnets.
-func (s *Service) pruneNotWanted(t *subnetTracker, wantedSubnets map[uint64]bool) {
+// not in the list of wanted subnets. It returns the subnets it unsubscribed from.
+func (s *Service) pruneNotWanted(t *subnetTracker, wantedSubnets map[uint64]bool) []uint64 {
 	suffix := s.cfg.p2p.Encoding().ProtocolSuffix()
-	for _, subnet := range t.unwanted(wantedSubnets) {
+	unwanted := t.unwanted(wantedSubnets)
+	for _, subnet := range unwanted {
 		t.cancelSubscription(subnet)
 		topic := t.fullTopic(subnet, suffix)
 		if t.partial != nil {
@@ -596,6 +585,8 @@ func (s *Service) pruneNotWanted(t *subnetTracker, wantedSubnets map[uint64]bool
 		}
 		s.unSubscribeFromTopic(topic)
 	}
+
+	return unwanted
 }
 
 // subscribeWithParameters subscribes to a list of subnets.
@@ -638,9 +629,11 @@ func (s *Service) subscribeWithParameters(p subscribeParameters) {
 // Validators gate message processing while initial sync is active, so subscriptions can come up early.
 func (s *Service) trySubscribeSubnets(ctx context.Context, t *subnetTracker) {
 	subnetsToJoin := t.getSubnetsToJoin(s.cfg.clock.CurrentSlot())
-	s.pruneNotWanted(t, subnetsToJoin)
+	removed := s.pruneNotWanted(t, subnetsToJoin)
 	suffix := s.cfg.p2p.Encoding().ProtocolSuffix()
-	for _, subnet := range t.missing(subnetsToJoin) {
+	missing := t.missing(subnetsToJoin)
+	added := make([]uint64, 0, len(missing))
+	for _, subnet := range missing {
 		topicStr := t.fullTopic(subnet, suffix)
 		var pubsubOpts []pubsub.TopicOpt
 
@@ -666,8 +659,16 @@ func (s *Service) trySubscribeSubnets(ctx context.Context, t *subnetTracker) {
 
 		// We still need to subscribe to the full columns as well as partial in
 		// case our peers don't support partial messages.
-		t.track(subnet, s.subscribeWithBase(topicStr, t.validate, t.handle))
+		sub := s.subscribeWithBase(topicStr, t.validate, t.handle)
+		if sub == nil {
+			continue
+		}
+
+		t.track(subnet, sub)
+		added = append(added, subnet)
 	}
+
+	logSubnetChanges(t.subscribeParameters, added, removed, t.subscribed())
 }
 
 func (s *Service) ensurePeers(ctx context.Context, tracker *subnetTracker) {
@@ -736,7 +737,6 @@ func (s *Service) logMinimumPeersPerSubnet(ctx context.Context, p subscribeParam
 }
 
 func (s *Service) unSubscribeFromTopic(topic string) {
-	log.WithField("topic", topic).Info("Unsubscribed from")
 	if err := s.cfg.p2p.PubSub().UnregisterTopicValidator(topic); err != nil {
 		log.WithError(err).Error("Could not unregister topic validator")
 	}

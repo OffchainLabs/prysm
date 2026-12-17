@@ -112,8 +112,7 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 		}
 		// Reject an attestation if it references an invalid block.
 		if s.hasBadBlock(bytesutil.ToBytes32(data.BeaconBlockRoot)) ||
-			s.hasBadBlock(bytesutil.ToBytes32(data.Target.Root)) ||
-			s.hasBadBlock(bytesutil.ToBytes32(data.Source.Root)) {
+			s.hasBadBlock(bytesutil.ToBytes32(data.Target.Root)) {
 			attBadBlockCount.Inc()
 			return pubsub.ValidationReject, wrapAttestationError(errors.New("attestation data references bad block root"), att)
 		}
@@ -144,7 +143,7 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 		attBadLmdConsistencyCount.Inc()
 		return pubsub.ValidationReject, wrapAttestationError(err, att)
 	}
-	if res, err := s.validateGloasCommitteeIndexForKnownBlock(att); res != pubsub.ValidationAccept {
+	if res, err := s.validateGloasCommitteeIndexForKnownBlock(ctx, att); res != pubsub.ValidationAccept {
 		return res, wrapAttestationError(err, att)
 	}
 
@@ -391,12 +390,12 @@ func validateAttestingIndex(
 	return pubsub.ValidationAccept, nil
 }
 
-func (s *Service) validateGloasCommitteeIndexForKnownBlock(a eth.Att) (pubsub.ValidationResult, error) {
+func (s *Service) validateGloasCommitteeIndexForKnownBlock(ctx context.Context, a eth.Att) (pubsub.ValidationResult, error) {
 	data := a.GetData()
 	if a.Version() < version.Electra || slots.ToEpoch(data.Slot) < params.BeaconConfig().GloasForkEpoch {
 		return pubsub.ValidationAccept, nil
 	}
-	return s.validateGloasCommitteeIndex(data)
+	return s.validateGloasCommitteeIndex(ctx, data)
 }
 
 // validateGloasCommitteeIndex validates committee index rules for Gloas fork.
@@ -404,7 +403,8 @@ func (s *Service) validateGloasCommitteeIndexForKnownBlock(a eth.Att) (pubsub.Va
 // [REJECT] attestation.data.index == 0 if block.slot == attestation.data.slot. (New in Gloas)
 // [REJECT] If attestation.data.index == 1, the execution payload for the block passes validation. (New in Gloas)
 // [IGNORE] When attestation.data.index == 1, the execution payload for the block has been seen. (New in Gloas)
-func (s *Service) validateGloasCommitteeIndex(data *eth.AttestationData) (pubsub.ValidationResult, error) {
+// [IGNORE] When attestation.data.index == 1, the execution payload for the block is not optimistic. (New in Gloas)
+func (s *Service) validateGloasCommitteeIndex(ctx context.Context, data *eth.AttestationData) (pubsub.ValidationResult, error) {
 	if data.CommitteeIndex >= 2 {
 		return pubsub.ValidationReject, errGloasCommitteeIndex
 	}
@@ -426,6 +426,14 @@ func (s *Service) validateGloasCommitteeIndex(data *eth.AttestationData) (pubsub
 		// [IGNORE] If index == 1, the execution payload for the block must have been seen.
 		if !s.cfg.chain.HasFullNode(blockRoot) {
 			return pubsub.ValidationIgnore, errors.New("execution payload for attested block has not been seen")
+		}
+		// [IGNORE] If index == 1, the execution payload for the block must not be optimistic.
+		optimistic, err := s.cfg.chain.IsOptimisticForRoot(ctx, blockRoot)
+		if err != nil {
+			return pubsub.ValidationIgnore, err
+		}
+		if optimistic {
+			return pubsub.ValidationIgnore, errors.New("execution payload for attested block is optimistic")
 		}
 	}
 
