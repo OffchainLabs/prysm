@@ -246,9 +246,9 @@ func (c *AttestationData) MarshalSSZTo(dst []byte) ([]byte, error) {
 		return nil, fmt.Errorf("Slot: %w", err)
 	}
 
-	// Field 1: CommitteeIndex
-	if dst, err = c.CommitteeIndex.MarshalSSZTo(dst); err != nil {
-		return nil, fmt.Errorf("CommitteeIndex: %w", err)
+	// Field 1: Index
+	if dst, err = c.Index.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Index: %w", err)
 	}
 
 	// Field 2: BeaconBlockRoot
@@ -284,7 +284,7 @@ func (c *AttestationData) UnmarshalSSZ(buf []byte) error {
 	}
 
 	sszSlice0 := buf[0:8]    // c.Slot
-	sszSlice1 := buf[8:16]   // c.CommitteeIndex
+	sszSlice1 := buf[8:16]   // c.Index
 	sszSlice2 := buf[16:48]  // c.BeaconBlockRoot
 	sszSlice3 := buf[48:88]  // c.Source
 	sszSlice4 := buf[88:128] // c.Target
@@ -294,9 +294,9 @@ func (c *AttestationData) UnmarshalSSZ(buf []byte) error {
 		return fmt.Errorf("Slot: %w", err)
 	}
 
-	// Field 1: CommitteeIndex
-	if err = c.CommitteeIndex.UnmarshalSSZ(sszSlice1); err != nil {
-		return fmt.Errorf("CommitteeIndex: %w", err)
+	// Field 1: Index
+	if err = c.Index.UnmarshalSSZ(sszSlice1); err != nil {
+		return fmt.Errorf("Index: %w", err)
 	}
 
 	// Field 2: BeaconBlockRoot
@@ -334,9 +334,9 @@ func (c *AttestationData) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	if err := c.Slot.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("Slot: %w", err)
 	}
-	// Field 1: CommitteeIndex
-	if err := c.CommitteeIndex.HashTreeRootWith(hh); err != nil {
-		return fmt.Errorf("CommitteeIndex: %w", err)
+	// Field 1: Index
+	if err := c.Index.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Index: %w", err)
 	}
 	// Field 2: BeaconBlockRoot
 	if len(c.BeaconBlockRoot) != 32 {

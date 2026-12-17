@@ -231,7 +231,7 @@ func (s *Server) handleAttestationsPostElectra(
 		}
 		attEpoch := slots.ToEpoch(att.Data.Slot)
 		if attEpoch >= params.BeaconConfig().ElectraForkEpoch && attEpoch < params.BeaconConfig().GloasForkEpoch {
-			if att.Data.CommitteeIndex != 0 {
+			if att.Data.Index != 0 {
 				attFailures = append(attFailures, &server.IndexedError{
 					Index:   i,
 					Message: "Committee index must be 0 in Electra and Fulu",
@@ -239,14 +239,14 @@ func (s *Server) handleAttestationsPostElectra(
 				continue
 			}
 		} else if attEpoch >= params.BeaconConfig().GloasForkEpoch {
-			if att.Data.CommitteeIndex >= 2 {
+			if att.Data.Index >= 2 {
 				attFailures = append(attFailures, &server.IndexedError{
 					Index:   i,
 					Message: "Index must be < 2 post-Gloas",
 				})
 				continue
 			}
-			if att.Data.CommitteeIndex != 0 {
+			if att.Data.Index != 0 {
 				blockSlot, err := s.ForkchoiceFetcher.RecentBlockSlot(bytesutil.ToBytes32(att.Data.BeaconBlockRoot))
 				if err != nil {
 					attFailures = append(attFailures, &server.IndexedError{
@@ -407,7 +407,7 @@ func (s *Server) handleAttestations(
 			return nil, nil, errors.Wrap(err, "could not get head validator indices")
 		}
 
-		subnet := corehelpers.ComputeSubnetFromCommitteeAndSlot(uint64(len(vals)), att.Data.CommitteeIndex, att.Data.Slot)
+		subnet := corehelpers.ComputeSubnetFromCommitteeAndSlot(uint64(len(vals)), att.Data.Index, att.Data.Slot)
 		if err = s.Broadcaster.BroadcastAttestation(ctx, subnet, att); err != nil {
 			failedBroadcasts = append(failedBroadcasts, &server.IndexedError{
 				Index:   i,

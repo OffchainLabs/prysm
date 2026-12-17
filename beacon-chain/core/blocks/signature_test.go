@@ -289,7 +289,7 @@ func TestAttestationSignatureBatch_CommitteeAggregates(t *testing.T) {
 		}
 		a := util.HydrateAttestation(&ethpb.Attestation{
 			AggregationBits: bits,
-			Data:            &ethpb.AttestationData{Slot: att.Data.Slot, CommitteeIndex: 2},
+			Data:            &ethpb.AttestationData{Slot: att.Data.Slot, Index: 2},
 		})
 		requireAttestingKey(t, ctx, a)
 	})

@@ -148,7 +148,7 @@ func TestProposeAttestation(t *testing.T) {
 			Signature: sig.Marshal(),
 			Data: &ethpb.AttestationData{
 				Slot:            params.BeaconConfig().SlotsPerEpoch + 1,
-				CommitteeIndex:  2,
+				Index:           2,
 				BeaconBlockRoot: root[:],
 				Source:          &ethpb.Checkpoint{Root: make([]byte, 32)},
 				Target:          &ethpb.Checkpoint{Root: make([]byte, 32)},
@@ -179,7 +179,7 @@ func TestProposeAttestation(t *testing.T) {
 			Signature: sig.Marshal(),
 			Data: &ethpb.AttestationData{
 				Slot:            attSlot,
-				CommitteeIndex:  1,
+				Index:           1,
 				BeaconBlockRoot: root[:],
 				Source:          &ethpb.Checkpoint{Root: make([]byte, 32)},
 				Target:          &ethpb.Checkpoint{Root: make([]byte, 32)},
@@ -215,7 +215,7 @@ func TestProposeAttestation(t *testing.T) {
 			Signature: sig.Marshal(),
 			Data: &ethpb.AttestationData{
 				Slot:            attSlot,
-				CommitteeIndex:  1,
+				Index:           1,
 				BeaconBlockRoot: root[:],
 				Source:          &ethpb.Checkpoint{Root: make([]byte, 32)},
 				Target:          &ethpb.Checkpoint{Root: make([]byte, 32)},
@@ -703,7 +703,7 @@ func TestGetAttestationData_CommitteeIndexIsZeroPostElectra(t *testing.T) {
 
 	expected := &ethpb.AttestationData{
 		Slot:            3*params.BeaconConfig().SlotsPerEpoch + 1,
-		CommitteeIndex:  0,
+		Index:           0,
 		BeaconBlockRoot: blockRoot[:],
 		Source: &ethpb.Checkpoint{
 			Epoch: 2,
@@ -777,7 +777,7 @@ func TestGetAttestationData_CommitteeIndexGloas(t *testing.T) {
 			Slot:           slot,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, primitives.CommitteeIndex(1), res.CommitteeIndex)
+		assert.Equal(t, primitives.CommitteeIndex(1), res.Index)
 	})
 
 	t.Run("no full payload returns index 0", func(t *testing.T) {
@@ -807,7 +807,7 @@ func TestGetAttestationData_CommitteeIndexGloas(t *testing.T) {
 			Slot:           slot,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, primitives.CommitteeIndex(0), res.CommitteeIndex)
+		assert.Equal(t, primitives.CommitteeIndex(0), res.Index)
 	})
 }
 

@@ -329,7 +329,7 @@ func AttestationParticipationFlagIndices(beaconState state.ReadOnlyBeaconState, 
 		beaconBlockRoot,
 		data.Slot,
 		parentSlot,
-		uint64(data.CommitteeIndex),
+		uint64(data.Index),
 	)
 	if err != nil {
 		return nil, err

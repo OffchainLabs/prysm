@@ -180,7 +180,7 @@ func TestGetBlockRewardsData_GloasParentPayload(t *testing.T) {
 		Signature:       make([]byte, fieldparams.BLSSignatureLength),
 		Data: &ethpb.AttestationData{
 			Slot:            parentSlot + 1,
-			CommitteeIndex:  1,
+			Index:           1,
 			BeaconBlockRoot: parentRoot[:],
 			Source:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength)},
 			Target:          &ethpb.Checkpoint{Root: parentRoot[:]},

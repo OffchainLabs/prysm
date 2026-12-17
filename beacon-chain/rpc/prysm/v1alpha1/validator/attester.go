@@ -56,7 +56,7 @@ func (vs *Server) ProposeAttestation(ctx context.Context, att *ethpb.Attestation
 		return nil, status.Errorf(codes.Unavailable, "Syncing to latest head, not ready to respond")
 	}
 
-	resp, err := vs.proposeAtt(ctx, att, att.GetData().CommitteeIndex)
+	resp, err := vs.proposeAtt(ctx, att, att.GetData().Index)
 	if err != nil {
 		return nil, err
 	}
@@ -202,14 +202,14 @@ func (vs *Server) proposeAtt(
 		data := att.GetData()
 		attEpoch := slots.ToEpoch(data.Slot)
 		if attEpoch >= params.BeaconConfig().ElectraForkEpoch && attEpoch < params.BeaconConfig().GloasForkEpoch {
-			if data.CommitteeIndex != 0 {
+			if data.Index != 0 {
 				return nil, status.Error(codes.InvalidArgument, "Committee index must be 0 in Electra and Fulu")
 			}
 		} else if attEpoch >= params.BeaconConfig().GloasForkEpoch {
-			if data.CommitteeIndex >= 2 {
+			if data.Index >= 2 {
 				return nil, status.Error(codes.InvalidArgument, "index must be < 2 post-Gloas")
 			}
-			if data.CommitteeIndex != 0 {
+			if data.Index != 0 {
 				blockSlot, err := vs.ForkchoiceFetcher.RecentBlockSlot(bytesutil.ToBytes32(data.BeaconBlockRoot))
 				if err != nil {
 					return nil, status.Error(codes.Internal, "could not determine block slot")

@@ -192,7 +192,7 @@ func TestOnAttestation_GloasSameSlotPayloadVote(t *testing.T) {
 			CommitteeBits:   cb,
 			Data: &ethpb.AttestationData{
 				Slot:            attSlot,
-				CommitteeIndex:  1,
+				Index:           1,
 				BeaconBlockRoot: genesisRoot[:],
 				Source:          &ethpb.Checkpoint{Epoch: 0, Root: genesisRoot[:]},
 				Target:          &ethpb.Checkpoint{Epoch: 0, Root: genesisRoot[:]},

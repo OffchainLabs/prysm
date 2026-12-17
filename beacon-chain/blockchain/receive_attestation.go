@@ -269,7 +269,7 @@ func (s *Service) processAttestations(ctx context.Context, disparity time.Durati
 			} else {
 				fields = logrus.Fields{
 					"slot":            a.GetData().Slot,
-					"committeeIndex":  a.GetData().CommitteeIndex,
+					"committeeIndex":  a.GetData().Index,
 					"beaconBlockRoot": bytesutil.ShortRoot(a.GetData().BeaconBlockRoot),
 					"targetRoot":      bytesutil.ShortRoot(a.GetData().Target.Root),
 					"aggregatedCount": a.GetAggregationBits().Count(),

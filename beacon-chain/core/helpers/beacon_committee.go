@@ -97,7 +97,7 @@ func AttestationCommitteeAggregatesFromCache(ctx context.Context, st state.ReadO
 		return nil, fmt.Errorf("get seed: %w", err)
 	}
 
-	committeeIndices := []primitives.CommitteeIndex{att.GetData().CommitteeIndex}
+	committeeIndices := []primitives.CommitteeIndex{att.GetData().Index}
 	if att.Version() >= version.Electra {
 		committeeIndices = CommitteeIndices(att.CommitteeBitsVal())
 	}
@@ -136,7 +136,7 @@ func attestationCommittees(
 			committees[i] = committee
 		}
 	} else {
-		committee, err := committeeFunc(ctx, st, att.GetData().Slot, att.GetData().CommitteeIndex)
+		committee, err := committeeFunc(ctx, st, att.GetData().Slot, att.GetData().Index)
 		if err != nil {
 			return nil, err
 		}

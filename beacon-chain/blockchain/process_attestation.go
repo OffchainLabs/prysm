@@ -107,7 +107,7 @@ func (s *Service) OnAttestation(ctx context.Context, a ethpb.Att, disparity time
 	blockRoot := bytesutil.ToBytes32(attData.BeaconBlockRoot)
 	payloadStatus := true
 	if attData.Target.Epoch >= params.BeaconConfig().GloasForkEpoch {
-		payloadStatus = attData.CommitteeIndex == 1
+		payloadStatus = attData.Index == 1
 		if payloadStatus {
 			if blockSlot, err := s.cfg.ForkChoiceStore.Slot(blockRoot); err == nil && blockSlot == attData.Slot {
 				log.WithFields(logrus.Fields{

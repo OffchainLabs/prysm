@@ -57,7 +57,7 @@ func TestBeaconBlockJsonHelpers_JsonifyAttestations(t *testing.T) {
 			AggregationBits: []byte{1},
 			Data: &ethpb.AttestationData{
 				Slot:            2,
-				CommitteeIndex:  3,
+				Index:           3,
 				BeaconBlockRoot: []byte{4},
 				Source: &ethpb.Checkpoint{
 					Epoch: 5,
@@ -74,7 +74,7 @@ func TestBeaconBlockJsonHelpers_JsonifyAttestations(t *testing.T) {
 			AggregationBits: []byte{10},
 			Data: &ethpb.AttestationData{
 				Slot:            11,
-				CommitteeIndex:  12,
+				Index:           12,
 				BeaconBlockRoot: []byte{13},
 				Source: &ethpb.Checkpoint{
 					Epoch: 14,
@@ -94,7 +94,7 @@ func TestBeaconBlockJsonHelpers_JsonifyAttestations(t *testing.T) {
 			AggregationBits: hexutil.Encode([]byte{1}),
 			Data: &structs.AttestationData{
 				Slot:            "2",
-				CommitteeIndex:  "3",
+				Index:           "3",
 				BeaconBlockRoot: hexutil.Encode([]byte{4}),
 				Source: &structs.Checkpoint{
 					Epoch: "5",
@@ -111,7 +111,7 @@ func TestBeaconBlockJsonHelpers_JsonifyAttestations(t *testing.T) {
 			AggregationBits: hexutil.Encode([]byte{10}),
 			Data: &structs.AttestationData{
 				Slot:            "11",
-				CommitteeIndex:  "12",
+				Index:           "12",
 				BeaconBlockRoot: hexutil.Encode([]byte{13}),
 				Source: &structs.Checkpoint{
 					Epoch: "14",
@@ -172,7 +172,7 @@ func TestBeaconBlockJsonHelpers_JsonifySignedVoluntaryExits(t *testing.T) {
 func TestBeaconBlockJsonHelpers_JsonifyAttestationData(t *testing.T) {
 	input := &ethpb.AttestationData{
 		Slot:            1,
-		CommitteeIndex:  2,
+		Index:           2,
 		BeaconBlockRoot: []byte{3},
 		Source: &ethpb.Checkpoint{
 			Epoch: 4,
@@ -186,7 +186,7 @@ func TestBeaconBlockJsonHelpers_JsonifyAttestationData(t *testing.T) {
 
 	expectedResult := &structs.AttestationData{
 		Slot:            "1",
-		CommitteeIndex:  "2",
+		Index:           "2",
 		BeaconBlockRoot: hexutil.Encode([]byte{3}),
 		Source: &structs.Checkpoint{
 			Epoch: "4",
