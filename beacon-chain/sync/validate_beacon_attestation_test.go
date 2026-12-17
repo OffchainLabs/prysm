@@ -717,6 +717,7 @@ func Test_validateGloasCommitteeIndex(t *testing.T) {
 		blockSlot       primitives.Slot
 		hasFullNode     bool
 		hasBadPayload   bool
+		optimistic      bool
 		wantResult      pubsub.ValidationResult
 		wantErr         string
 	}{
@@ -763,6 +764,16 @@ func Test_validateGloasCommitteeIndex(t *testing.T) {
 			wantErr:         "execution payload for attested block has not been seen",
 		},
 		{
+			name:            "committee index 1 different-slot with optimistic full node should ignore",
+			committeeIndex:  1,
+			attestationSlot: 10,
+			blockSlot:       9,
+			hasFullNode:     true,
+			optimistic:      true,
+			wantResult:      pubsub.ValidationIgnore,
+			wantErr:         "execution payload for attested block is optimistic",
+		},
+		{
 			name:            "committee index 1 different-slot with full node should accept",
 			committeeIndex:  1,
 			attestationSlot: 10,
@@ -782,6 +793,9 @@ func Test_validateGloasCommitteeIndex(t *testing.T) {
 			if tt.hasFullNode {
 				mc.ForkchoiceRoots = map[[32]byte]bool{blockRoot32: true}
 			}
+			if tt.optimistic {
+				mc.OptimisticRoots = map[[32]byte]bool{blockRoot32: true}
+			}
 
 			s := &Service{
 				ctx: t.Context(),
@@ -800,7 +814,7 @@ func Test_validateGloasCommitteeIndex(t *testing.T) {
 				BeaconBlockRoot: blockRoot,
 			}
 
-			result, err := s.validateGloasCommitteeIndex(data)
+			result, err := s.validateGloasCommitteeIndex(t.Context(), data)
 
 			require.Equal(t, tt.wantResult, result)
 			if tt.wantErr != "" {
@@ -1075,15 +1089,15 @@ func Test_validateGloasCommitteeIndexForKnownBlock(t *testing.T) {
 		return &ethpb.AttestationData{Slot: slot, CommitteeIndex: 1, BeaconBlockRoot: make([]byte, fieldparams.RootLength)}
 	}
 
-	res, err := s.validateGloasCommitteeIndexForKnownBlock(&ethpb.SingleAttestation{Data: data(gloasSlot - 1)})
+	res, err := s.validateGloasCommitteeIndexForKnownBlock(t.Context(), &ethpb.SingleAttestation{Data: data(gloasSlot - 1)})
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationAccept, res)
 
-	res, err = s.validateGloasCommitteeIndexForKnownBlock(&ethpb.Attestation{Data: data(gloasSlot)})
+	res, err = s.validateGloasCommitteeIndexForKnownBlock(t.Context(), &ethpb.Attestation{Data: data(gloasSlot)})
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationAccept, res)
 
-	res, err = s.validateGloasCommitteeIndexForKnownBlock(&ethpb.SingleAttestation{Data: data(gloasSlot)})
+	res, err = s.validateGloasCommitteeIndexForKnownBlock(t.Context(), &ethpb.SingleAttestation{Data: data(gloasSlot)})
 	require.ErrorContains(t, "same slot attestations must use committee index 0", err)
 	require.Equal(t, pubsub.ValidationReject, res)
 }
