@@ -93,6 +93,7 @@ type Config struct {
 	XMSSKeysDir             string
 	XMSSSecretsDir          string
 	XMSSLeaves              string
+	XMSSCacheURL            string
 	VRFSlots                string
 	CloseClientFunc         func()
 }
@@ -118,7 +119,7 @@ func NewValidatorService(ctx context.Context, cfg *Config) (*ValidatorService, e
 		distributed:             cfg.Distributed,
 		disableDutiesPolling:    cfg.DisableDutiesPolling,
 		stateless:               cfg.Stateless,
-		pqKeys:                  pqKeysConfig{mnemonicFile: cfg.PQMnemonicFile, accounts: cfg.PQAccounts, keysDir: cfg.XMSSKeysDir, secretsDir: cfg.XMSSSecretsDir, initSigningProtection: cfg.InitSigningProtection, xmssLeaves: cfg.XMSSLeaves, vrfSlots: cfg.VRFSlots},
+		pqKeys:                  pqKeysConfig{mnemonicFile: cfg.PQMnemonicFile, accounts: cfg.PQAccounts, keysDir: cfg.XMSSKeysDir, secretsDir: cfg.XMSSSecretsDir, initSigningProtection: cfg.InitSigningProtection, xmssLeaves: cfg.XMSSLeaves, xmssCacheURL: cfg.XMSSCacheURL, vrfSlots: cfg.VRFSlots},
 		closeClientFunc:         cfg.CloseClientFunc,
 		maxHealthChecks:         cfg.MaxHealthChecks,
 		dutyAwareShutdown:       newDutyAwareShutdownTracker(),

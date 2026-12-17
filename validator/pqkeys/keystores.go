@@ -63,7 +63,8 @@ func keystoreSource(path, secretsDir string, chainID uint64) (source, error) {
 	if filepath.Base(path) != name+keystoreExtension {
 		return source{}, fmt.Errorf("must be named %s", name+keystoreExtension)
 	}
-	if err := checkKeystorePath(keystore.Path, chainID); err != nil {
+	account, err := keystoreAccount(keystore.Path, chainID)
+	if err != nil {
 		return source{}, err
 	}
 
@@ -76,6 +77,7 @@ func keystoreSource(path, secretsDir string, chainID uint64) (source, error) {
 		name:      name,
 		cacheName: name,
 		pubkey:    &pubkey,
+		account:   account,
 		seed: func() ([32]byte, error) {
 			password, err := os.ReadFile(passwordPath) // #nosec G304 -- Directory from the operator.
 			if err != nil {
@@ -95,17 +97,19 @@ func keystoreSource(path, secretsDir string, chainID uint64) (source, error) {
 }
 
 // An empty path is allowed, ERC-8519 uses it for a seed that was not derived with ERC-8517.
-func checkKeystorePath(path string, chainID uint64) error {
+func keystoreAccount(path string, chainID uint64) (*uint32, error) {
 	if path == "" {
-		return nil
+		return nil, nil
 	}
 	want := fmt.Sprintf("m/%d/%d/%d/%d/", purpose, coinType, chainID, validatorRole)
-	account, ok := strings.CutPrefix(path, want)
+	suffix, ok := strings.CutPrefix(path, want)
 	if !ok {
-		return fmt.Errorf("path %s is not a validator of chain id %d, want %s<account>", path, chainID, want)
+		return nil, fmt.Errorf("path %s is not a validator of chain id %d, want %s<account>", path, chainID, want)
 	}
-	if n, err := strconv.ParseUint(account, 10, 32); err != nil || n >= hardenedOffset {
-		return errors.New("path " + path + " has a bad account")
+	n, err := strconv.ParseUint(suffix, 10, 32)
+	if err != nil || n >= hardenedOffset {
+		return nil, errors.New("path " + path + " has a bad account")
 	}
-	return nil
+	account := uint32(n)
+	return &account, nil
 }

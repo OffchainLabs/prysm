@@ -3,6 +3,7 @@
 package pqkeys
 
 import (
+	"context"
 	"fmt"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -35,6 +36,7 @@ type source struct {
 	cacheName string
 	seed      func() ([32]byte, error)
 	pubkey    *xmssPubkey // Public key the keystore names, nil for the mnemonic.
+	account   *uint32     // ERC-8517 account of the keystore, nil without a path.
 }
 
 func (c Config) sources() ([]source, error) {
@@ -53,8 +55,8 @@ func (c Config) sources() ([]source, error) {
 	return sources, nil
 }
 
-func (c Config) derive(src source) (*Keys, error) {
-	keys, err := c.build(src)
+func (c Config) derive(ctx context.Context, src source) (*Keys, error) {
+	keys, err := c.build(ctx, src)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +77,7 @@ func (c Config) derive(src source) (*Keys, error) {
 	return keys, nil
 }
 
-func (c Config) build(src source) (*Keys, error) {
+func (c Config) build(ctx context.Context, src source) (*Keys, error) {
 	seed, err := src.seed()
 	if err != nil {
 		return nil, fmt.Errorf("account seed: %w", err)
@@ -94,9 +96,11 @@ func (c Config) build(src source) (*Keys, error) {
 		return keys, nil
 	}
 
-	xmss, err := buildXMSS(xmssSeed, c.XMSSLeaves)
-	if err != nil {
-		return nil, fmt.Errorf("build the XMSS key over leaves %s: %w", c.XMSSLeaves, err)
+	xmss := c.XMSSCache.xmss(ctx, src, xmssSeed, c.XMSSLeaves)
+	if xmss == nil {
+		if xmss, err = buildXMSS(xmssSeed, c.XMSSLeaves); err != nil {
+			return nil, fmt.Errorf("build the XMSS key over leaves %s: %w", c.XMSSLeaves, err)
+		}
 	}
 	vrf, err := buildVRF(vrfSeed, c.VRFSlots)
 	if err != nil {

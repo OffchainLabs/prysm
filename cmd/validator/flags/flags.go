@@ -461,6 +461,10 @@ var (
 		Usage: "PQ fork only. Slots the VRF keys of the network are built over, as first:last or full. Must match the genesis tool.",
 		Value: "full",
 	}
+	XMSSCacheURLFlag = &cli.StringFlag{
+		Name:  "xmss-cache-url",
+		Usage: "PQ fork only. Published leanXMSS tree caches of the keys of the network, one record per ERC-8517 account: an HTTP(S) URL, a file URI or a path. The keystores of --xmss-keys-dir load their trees from it in place of building them.",
+	}
 	InitSigningProtectionFlag = &cli.BoolFlag{
 		Name:  "init-signing-protection",
 		Usage: "PQ fork only. Create an empty signing protection record for a validator without one, in place of refusing to start. Only for new keys, a key that signed before may sign twice at one XMSS leaf.",

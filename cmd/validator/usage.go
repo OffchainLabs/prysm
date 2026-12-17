@@ -130,6 +130,7 @@ var appHelpFlagGroups = []flagGroup{
 			flags.XMSSSecretsDirFlag,
 			flags.InitSigningProtectionFlag,
 			flags.XMSSLeavesFlag,
+			flags.XMSSCacheURLFlag,
 			flags.VRFSlotsFlag,
 			flags.GraffitiFlag,
 			flags.GraffitiFileFlag,

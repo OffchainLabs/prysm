@@ -54,10 +54,28 @@ key that signed before and lost this file would sign again at used leaves, so
 the validator client refuses to start when a key has no file. For keys that
 never signed, `--init-signing-protection` creates empty files.
 
+## Published tree caches
+
+Building a leanXMSS key over leaves `0:1048575` takes about 26 s on one core.
+`--xmss-cache-url` gives the file of tree caches the genesis tool publishes, as
+an HTTP(S) URL, a file URI or a path: one record per ERC-8517 account, each the
+`CacheBytes` of leanVM 0.24 for the key over `--xmss-leaves`, 20488 bytes for
+leaves `0:1048575`. A record is read alone, with a range request over HTTP.
+
+- Only keystores use it. The record of a keystore is the one of the account of
+  its `path`, and is checked against the public key the keystore names. A
+  keystore without a `path` and an account of the mnemonic build their keys.
+- A record holds no secret, but the public key must be the right one: a tree
+  over another root would sign again at used leaves. It comes from the
+  keystore, never from the file.
+- A record that is missing or does not match is skipped with a warning and the
+  key is built. A file that cannot be reached is given up for every key.
+
 ## Cache
 
 A key over leaves `0:65535` takes about 1.4 s to build, a VRF key over slots
-`0:1048575` about 0.3 s. The keys of each account are cached in
+`0:1048575` about 0.3 s. Keys built or loaded from the published tree caches
+are kept on disk, so only the first start reads the published file. The keys of each account are cached in
 `<datadir>/pq-key-cache/<chain_id>-<account>.cache`, or `0x<xmss_pubkey>.cache`
-for a keystore, about 40 KiB, holding no secret. The file is authenticated with a key derived from the account seed and
+for a keystore, about 60 KiB over these ranges, holding no secret. The file is authenticated with a key derived from the account seed and
 names the ranges, so a file of another key or of other ranges is ignored.

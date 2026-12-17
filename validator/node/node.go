@@ -467,6 +467,7 @@ func (c *ValidatorClient) registerValidatorService(cliCtx *cli.Context) error {
 		XMSSSecretsDir:          cliCtx.String(flags.XMSSSecretsDirFlag.Name),
 		InitSigningProtection:   cliCtx.Bool(flags.InitSigningProtectionFlag.Name),
 		XMSSLeaves:              cliCtx.String(flags.XMSSLeavesFlag.Name),
+		XMSSCacheURL:            cliCtx.String(flags.XMSSCacheURLFlag.Name),
 		VRFSlots:                cliCtx.String(flags.VRFSlotsFlag.Name),
 		CloseClientFunc:         c.Close,
 		MaxHealthChecks:         cliCtx.Int(flags.MaxHealthChecksFlag.Name),

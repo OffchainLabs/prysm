@@ -32,6 +32,7 @@ type pqKeysConfig struct {
 
 	initSigningProtection bool
 	xmssLeaves            string
+	xmssCacheURL          string
 	vrfSlots              string
 }
 
@@ -59,6 +60,11 @@ func newPQKeys(cfg pqKeysConfig, dataDir string) (*pqkeys.Registry, error) {
 	keys := pqkeys.Config{ChainID: config.DepositChainID, XMSSLeaves: xmssLeaves, VRFSlots: vrfSlots}
 	if dataDir != "" {
 		keys.CacheDir = filepath.Join(dataDir, pqkeys.CacheDirName)
+	}
+	if cfg.xmssCacheURL != "" {
+		if keys.XMSSCache, err = pqkeys.NewPublishedCache(cfg.xmssCacheURL); err != nil {
+			return nil, fmt.Errorf("--%s: %w", flags.XMSSCacheURLFlag.Name, err)
+		}
 	}
 
 	if cfg.keysDir != "" || cfg.secretsDir != "" {

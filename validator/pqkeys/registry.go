@@ -19,7 +19,8 @@ type Config struct {
 	ChainID    uint64
 	XMSSLeaves Range
 	VRFSlots   Range
-	CacheDir   string // Empty for no cache on disk.
+	CacheDir   string          // Empty for no cache on disk.
+	XMSSCache  *PublishedCache // Nil for none.
 }
 
 // Registry holds the keys of the validators, by the 48 byte public key the validator client names them with.
@@ -60,7 +61,7 @@ func (r *Registry) Load(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			keys, err := r.cfg.derive(src)
+			keys, err := r.cfg.derive(ctx, src)
 			if err != nil {
 				return fmt.Errorf("%s: %w", src.name, err)
 			}
@@ -88,12 +89,16 @@ func (r *Registry) Load(ctx context.Context) error {
 		r.pubkeys = append(r.pubkeys, pubkey)
 	}
 
-	log.WithFields(logrus.Fields{
+	fields := logrus.Fields{
 		"count":      len(derived),
 		"xmssLeaves": r.cfg.XMSSLeaves.String(),
 		"vrfSlots":   r.cfg.VRFSlots.String(),
 		"elapsed":    time.Since(start),
-	}).Info("Loaded post-quantum keys")
+	}
+	if r.cfg.XMSSCache != nil {
+		fields["fromPublishedCache"] = r.cfg.XMSSCache.hits.Load()
+	}
+	log.WithFields(fields).Info("Loaded post-quantum keys")
 
 	return nil
 }
