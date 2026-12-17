@@ -57,6 +57,7 @@ func TestUpdateDuties_OK(t *testing.T) {
 	defer ctrl.Finish()
 	client := validatormock.NewMockValidatorClient(ctrl)
 
+	kp := randKeypair(t)
 	resp := &ethpb.ValidatorDutiesContainer{
 		CurrentEpochDuties: []*ethpb.ValidatorDuty{
 			{
@@ -64,21 +65,23 @@ func TestUpdateDuties_OK(t *testing.T) {
 				ValidatorIndex:  200,
 				CommitteeIndex:  100,
 				CommitteeLength: 4,
-				PublicKey:       []byte("testPubKey_1"),
+				PublicKey:       kp.pub[:],
 				ProposerSlots:   []primitives.Slot{params.BeaconConfig().SlotsPerEpoch + 1},
+				Status:          ethpb.ValidatorStatus_ACTIVE, // Only an active validator subscribes to its subnet.
 			},
 		},
 	}
-	kp := randKeypair(t)
 	v := validator{
 		km:              newMockKeymanager(t, kp),
 		validatorClient: client,
 		duties:          &dutyStore{},
 		pubkeyToStatus: map[pubkey]*validatorStatus{
-			kp.pub: {publicKey: kp.pub[:], status: &ethpb.ValidatorStatusResponse{Status: ethpb.ValidatorStatus_ACTIVE}},
+			kp.pub: {publicKey: kp.pub[:], status: &ethpb.ValidatorStatusResponse{Status: ethpb.ValidatorStatus_ACTIVE}, index: 200},
 		},
 	}
 	v.aggSelector = testLocalSelector(t, &v)
+	// The aggregator check signs a selection proof.
+	client.EXPECT().DomainData(gomock.Any(), gomock.Any()).Return(&ethpb.DomainResponse{SignatureDomain: make([]byte, 32)}, nil).AnyTimes()
 	client.EXPECT().Duties(
 		gomock.Any(),
 		gomock.Any(),
@@ -208,8 +211,12 @@ func TestUpdateDuties_PreGloasRetainsExitedSyncCommitteeKey(t *testing.T) {
 				index:     42,
 			},
 		},
-		aggSelector: &stubAggregatorSelector{proofs: make(map[pubkey][]byte)},
 	}
+
+	// The subnet subscription runs in the background: wait for it to be past its last configuration read.
+	var refreshed sync.WaitGroup
+	refreshed.Add(1)
+	v.aggSelector = &stubAggregatorSelector{proofs: make(map[pubkey][]byte), refreshed: refreshed.Done}
 
 	resp := &ethpb.ValidatorDutiesContainer{
 		CurrentEpochDuties: []*ethpb.ValidatorDuty{{
@@ -226,17 +233,9 @@ func TestUpdateDuties_PreGloasRetainsExitedSyncCommitteeKey(t *testing.T) {
 		},
 	)
 
-	var subscribed sync.WaitGroup
-	subscribed.Add(1)
-	client.EXPECT().SubscribeCommitteeSubnets(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(context.Context, *ethpb.CommitteeSubnetsSubscribeRequest) (*emptypb.Empty, error) {
-			subscribed.Done()
-			return &emptypb.Empty{}, nil
-		},
-	)
-
+	// An exited validator has no attester duty: it subscribes to no subnet, and no subscription is sent.
 	require.NoError(t, v.UpdateDuties(t.Context()))
-	util.WaitTimeout(&subscribed, 2*time.Second)
+	util.WaitTimeout(&refreshed, 2*time.Second)
 
 	roles, err := v.RolesAt(t.Context(), 1)
 	require.NoError(t, err)
