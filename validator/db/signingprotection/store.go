@@ -26,17 +26,15 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"gopkg.in/yaml.v3"
 )
 
 const (
-	DatabaseDirName          = "validator-client-data" // Name of the validator client data directory.
-	PubkeyLength             = 40                      // Length of an XMSS public key, in bytes.
-	signingProtectionDirName = "signing-protection"
-	fileExtension            = ".yaml"
+	DirName       = "signing-protection" // Name of the signing protection directory, in the data directory.
+	PubkeyLength  = 40                   // Length of an XMSS public key, in bytes.
+	fileExtension = ".yaml"
 )
 
 // ErrSigningRefused is returned when signing a message would be slashable, or when the key has no leaf left.
@@ -76,9 +74,11 @@ type (
 	}
 )
 
-// NewStore creates the signing protection database of the chain of `genesisValidatorsRoot` under `databaseParentPath`.
-func NewStore(databaseParentPath string, genesisValidatorsRoot [32]byte) (*Store, error) {
-	dirPath := filepath.Join(databaseParentPath, DatabaseDirName, signingProtectionDirName)
+// NewStore creates the signing protection database of the chain of `genesisValidatorsRoot` in `dataDir`.
+// It is a directory of its own, out of the BLS slashing protection databases: no version of the validator client
+// sees it as one of them, clears it with them or converts it.
+func NewStore(dataDir string, genesisValidatorsRoot [32]byte) (*Store, error) {
+	dirPath := filepath.Join(dataDir, DirName)
 	if err := file.MkdirAll(dirPath); err != nil {
 		return nil, fmt.Errorf("create directory %s: %w", dirPath, err)
 	}
@@ -234,7 +234,7 @@ func (s *Store) save(pubkey [PubkeyLength]byte, protection *ValidatorSigningProt
 		return fmt.Errorf("marshal signing protection: %w", err)
 	}
 
-	if err := writeFileAtomic(s.filePath(pubkey), data); err != nil {
+	if err := file.WriteFileAtomic(s.filePath(pubkey), data); err != nil {
 		return fmt.Errorf("write signing protection: %w", err)
 	}
 
@@ -262,68 +262,4 @@ func pubkeyFromFileName(name string) ([PubkeyLength]byte, bool) {
 
 	copy(pubkey[:], decoded)
 	return pubkey, true
-}
-
-// writeFileAtomic durably replaces the content of `path` with `data`:
-// a crash leaves either the previous or the new content, never a partial one.
-func writeFileAtomic(path string, data []byte) (err error) {
-	dirPath := filepath.Dir(path)
-
-	tmp, err := os.CreateTemp(dirPath, filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("create temporary file: %w", err)
-	}
-
-	tmpPath := tmp.Name()
-	defer func() {
-		if err != nil {
-			_ = tmp.Close()
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if err := tmp.Chmod(params.BeaconIoConfig().ReadWritePermissions); err != nil {
-		return fmt.Errorf("chmod %s: %w", tmpPath, err)
-	}
-
-	if _, err := tmp.Write(data); err != nil {
-		return fmt.Errorf("write %s: %w", tmpPath, err)
-	}
-
-	if err := tmp.Sync(); err != nil {
-		return fmt.Errorf("sync %s: %w", tmpPath, err)
-	}
-
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close %s: %w", tmpPath, err)
-	}
-
-	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("rename %s to %s: %w", tmpPath, path, err)
-	}
-
-	if err := syncDir(dirPath); err != nil {
-		return fmt.Errorf("sync directory: %w", err)
-	}
-
-	return nil
-}
-
-// syncDir makes a rename in `dirPath` durable.
-func syncDir(dirPath string) error {
-	dir, err := os.Open(dirPath) // #nosec G304 -- The path is the store directory.
-	if err != nil {
-		return fmt.Errorf("open %s: %w", dirPath, err)
-	}
-
-	if err := dir.Sync(); err != nil {
-		_ = dir.Close()
-		return fmt.Errorf("sync %s: %w", dirPath, err)
-	}
-
-	if err := dir.Close(); err != nil {
-		return fmt.Errorf("close %s: %w", dirPath, err)
-	}
-
-	return nil
 }

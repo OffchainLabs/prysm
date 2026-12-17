@@ -14,11 +14,13 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	validatorpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/validator-client"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/OffchainLabs/prysm/v7/validator/client/iface"
 	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
 	"github.com/OffchainLabs/prysm/v7/validator/keymanager"
 	"github.com/OffchainLabs/prysm/v7/validator/pqkeys"
 	"github.com/OffchainLabs/prysm/v7/validator/xmsssigner"
+	"github.com/sirupsen/logrus"
 	"github.com/tyler-smith/go-bip39"
 )
 
@@ -31,13 +33,14 @@ type pqKeysConfig struct {
 	secretsDir   string
 
 	initSigningProtection bool
+	dataDir               string
 	xmssLeaves            string
 	xmssCacheURL          string
 	vrfSlots              string
 }
 
 // newPQKeys returns nil outside the PQ fork. Only a PQ fork at genesis is supported.
-func newPQKeys(cfg pqKeysConfig, dataDir string) (*pqkeys.Registry, error) {
+func newPQKeys(cfg pqKeysConfig) (*pqkeys.Registry, error) {
 	config := params.BeaconConfig()
 
 	switch config.PQForkEpoch {
@@ -58,8 +61,8 @@ func newPQKeys(cfg pqKeysConfig, dataDir string) (*pqkeys.Registry, error) {
 	}
 
 	keys := pqkeys.Config{ChainID: config.DepositChainID, XMSSLeaves: xmssLeaves, VRFSlots: vrfSlots}
-	if dataDir != "" {
-		keys.CacheDir = filepath.Join(dataDir, pqkeys.CacheDirName)
+	if cfg.dataDir != "" {
+		keys.CacheDir = filepath.Join(cfg.dataDir, pqkeys.CacheDirName)
 	}
 	if cfg.xmssCacheURL != "" {
 		if keys.XMSSCache, err = pqkeys.NewPublishedCache(cfg.xmssCacheURL); err != nil {
@@ -164,7 +167,7 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 			return fmt.Errorf("genesis validators root %#x is not %d bytes long", genesisValidatorsRoot, fieldparams.RootLength)
 		}
 
-		store, err := signingprotection.NewStore(v.db.DatabasePath(), [fieldparams.RootLength]byte(genesisValidatorsRoot))
+		store, err := signingprotection.NewStore(v.pqDataDir, [fieldparams.RootLength]byte(genesisValidatorsRoot))
 		if err != nil {
 			return fmt.Errorf("signing protection store: %w", err)
 		}
@@ -203,8 +206,10 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 		added = append(added, keys)
 	}
 
-	// A key that signed before and lost its record would sign again at used leaves.
-	if len(missing) > 0 && !v.pqInitSigningProtection {
+	// Before the PQ fork, no key signed with XMSS, but at leaf 0: a missing record is created.
+	// After it, a key that signed before and lost its record would sign again at used leaves.
+	isPQForkActive := v.pqForkActive()
+	if len(missing) > 0 && isPQForkActive && !v.pqInitSigningProtection {
 		return fmt.Errorf(
 			"%d validators have no signing protection record in %s, the first is %#x: restore the records, or set --%s for keys that never signed",
 			len(missing), store.DirPath(), missing[0], flags.InitSigningProtectionFlag.Name,
@@ -216,7 +221,12 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 		}
 	}
 	if len(missing) > 0 {
-		log.WithField("count", len(missing)).Warn("Created empty signing protection records for validators without one")
+		logger := log.WithFields(logrus.Fields{"count": len(missing), "path": store.DirPath()})
+		if isPQForkActive {
+			logger.Warning("Created empty signing protection records for validators without one")
+		} else {
+			logger.Info("Created empty signing protection records for validators without one, before the PQ fork")
+		}
 	}
 
 	for _, keys := range added {
@@ -226,6 +236,11 @@ func (v *validator) syncPQSigner(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// pqForkActive reports whether the PQ fork is active, from the genesis time of the chain.
+func (v *validator) pqForkActive() bool {
+	return slots.ToEpoch(slots.CurrentSlot(v.GenesisTime())) >= params.BeaconConfig().PQForkEpoch
 }
 
 // pqClient returns false outside the PQ fork.

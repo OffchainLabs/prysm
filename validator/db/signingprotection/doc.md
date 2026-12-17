@@ -29,8 +29,13 @@ protection file starts again at its first leaf and reuses leaves.
 Each XMSS public key has its own YAML file:
 
 ```text
-<datadir>/validator-client-data/signing-protection/0x<xmss pubkey>.yaml
+<datadir>/signing-protection/0x<xmss pubkey>.yaml
 ```
+
+The directory is not in `<datadir>/validator-client-data`, the minimal EIP-3076
+database: a validator client of a version without the PQ fork would see that
+directory next to a `validator.db` and refuse to start, and its `--clear-db`
+would remove the leaf counters.
 
 ```yaml
 genesisValidatorsRoot: 0x4b363db94e286120d76eb905340fdd4e54bfe9f06bf33ff6cf5ad27f511bfe95 # chain of the file
@@ -104,6 +109,27 @@ that would be refused.
 ## Fork transition
 
 Before the PQ fork, a validator signs with BLS and is protected by the EIP-3076
-database. At the fork, its XMSS file should be seeded with `Merge`, using the
-attestation source and target epochs of its BLS history. Slashing evidence
-cannot cross the fork, so this is not strictly required, but it costs nothing.
+database, complete (`validator.db`) or minimal (`validator-client-data`). Its
+XMSS file is created when its keys are loaded: nothing was signed with XMSS
+yet, but at leaf 0. After the fork, a key without a file makes the validator
+client refuse to start, unless `--init-signing-protection` is set.
+
+The EIP-3076 history is not converted into the XMSS files: slashing evidence
+cannot cross the fork, and nothing is signed with BLS after it.
+
+Once the fork is active, the validator client starts with only YAML files in
+`<datadir>`:
+
+```text
+<datadir>
+├── configuration.yaml  # genesis validators root, graffiti and proposer settings
+└── signing-protection
+    └── 0x<xmss pubkey>.yaml
+```
+
+At its first start after the fork, it moves the configuration of the EIP-3076
+database into `configuration.yaml`, and renames that database with the
+`.pre-pq` suffix (`validator.db.pre-pq` or `validator-client-data.pre-pq`).
+Its BLS slashing protection is left there, not converted. A validator client
+running when the fork happens keeps its EIP-3076 database until it restarts,
+and uses it only for the configuration.

@@ -49,10 +49,114 @@ public key: 12 zero bytes, then the key.
 ## Signing protection
 
 Every signature uses the next leaf of a counter saved in
-`<datadir>/validator-client-data/signing-protection/0x<xmss_pubkey>.yaml`. A
-key that signed before and lost this file would sign again at used leaves, so
-the validator client refuses to start when a key has no file. For keys that
+`<datadir>/signing-protection/0x<xmss_pubkey>.yaml`. Before the PQ fork, no key
+signed with XMSS, and the validator client creates the missing files. After it,
+a key that signed before and lost this file would sign again at used leaves.
+The validator client then refuses to start when a key has no file. For keys that
 never signed, `--init-signing-protection` creates empty files.
+
+## Data directory layout
+
+Before the PQ fork, the validator client keeps its EIP-3076 database, complete
+(`validator.db`) or minimal (`validator-client-data`, with
+`--enable-minimal-slashing-protection`), and a version without the PQ fork can
+still run on the data directory. Once the fork is active, only YAML files are
+used: at its first start after the fork, the validator client moves the
+configuration of the EIP-3076 database into `configuration.yaml` and renames
+that database with the `.pre-pq` suffix. Its BLS slashing protection is not
+converted.
+
+The layouts below are for two validators.
+
+### Complete (BoltDB) database
+
+1. Before the upgrade to the first version supporting XMSS:
+
+   ```text
+   <datadir>
+   └── validator.db
+   ```
+
+2. After the upgrade, before the PQ fork. The XMSS files are created when the
+   keys are loaded:
+
+   ```text
+   <datadir>
+   ├── signing-protection
+   │   ├── 0x<xmss_pubkey_1>.yaml
+   │   └── 0x<xmss_pubkey_2>.yaml
+   └── validator.db
+   ```
+
+3. After the PQ fork, before any restart: same as 2. The XMSS files protect
+   the signatures, `validator.db` only serves the configuration.
+
+4. After the first restart after the PQ fork:
+
+   ```text
+   <datadir>
+   ├── configuration.yaml
+   ├── signing-protection
+   │   ├── 0x<xmss_pubkey_1>.yaml
+   │   └── 0x<xmss_pubkey_2>.yaml
+   └── validator.db.pre-pq
+   ```
+
+### Minimal database
+
+1. Before the upgrade to the first version supporting XMSS:
+
+   ```text
+   <datadir>
+   └── validator-client-data
+       ├── configuration.yaml
+       └── slashing-protection
+           ├── 0x<bls_pubkey_1>.yaml
+           └── 0x<bls_pubkey_2>.yaml
+   ```
+
+2. After the upgrade, before the PQ fork. `signing-protection` is out of
+   `validator-client-data`: a version without the PQ fork never sees it.
+
+   ```text
+   <datadir>
+   ├── signing-protection
+   │   ├── 0x<xmss_pubkey_1>.yaml
+   │   └── 0x<xmss_pubkey_2>.yaml
+   └── validator-client-data
+       ├── configuration.yaml
+       └── slashing-protection
+           ├── 0x<bls_pubkey_1>.yaml
+           └── 0x<bls_pubkey_2>.yaml
+   ```
+
+3. After the PQ fork, before any restart: same as 2. The BLS
+   `slashing-protection` files stop changing.
+
+4. After the first restart after the PQ fork:
+
+   ```text
+   <datadir>
+   ├── configuration.yaml
+   ├── signing-protection
+   │   ├── 0x<xmss_pubkey_1>.yaml
+   │   └── 0x<xmss_pubkey_2>.yaml
+   └── validator-client-data.pre-pq
+       ├── configuration.yaml
+       └── slashing-protection
+           ├── 0x<bls_pubkey_1>.yaml
+           └── 0x<bls_pubkey_2>.yaml
+   ```
+
+### New validator, started after the PQ fork
+
+```text
+<datadir>
+├── configuration.yaml
+└── signing-protection
+    ├── 0x<xmss_pubkey_1>.yaml
+    └── 0x<xmss_pubkey_2>.yaml
+```
 
 ## Published tree caches
 

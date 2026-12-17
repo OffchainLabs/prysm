@@ -12,13 +12,16 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/api"
+	"github.com/OffchainLabs/prysm/v7/api/rest"
 	"github.com/OffchainLabs/prysm/v7/api/server/middleware"
+	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	"github.com/OffchainLabs/prysm/v7/async/event"
 	"github.com/OffchainLabs/prysm/v7/cmd"
 	"github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
@@ -26,11 +29,14 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/config/proposer"
 	"github.com/OffchainLabs/prysm/v7/config/proposer/loader"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	"github.com/OffchainLabs/prysm/v7/monitoring/prometheus"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
+	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	"github.com/OffchainLabs/prysm/v7/runtime"
 	"github.com/OffchainLabs/prysm/v7/runtime/prereqs"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/OffchainLabs/prysm/v7/validator/accounts/wallet"
 	"github.com/OffchainLabs/prysm/v7/validator/client"
 	"github.com/OffchainLabs/prysm/v7/validator/db"
@@ -43,6 +49,11 @@ import (
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 	"github.com/urfave/cli/v2"
+)
+
+const (
+	pqForkGenesisTimeout    = 30 * time.Second // Timeout of a genesis request to know if the PQ fork is active.
+	pqForkGenesisRetryDelay = 5 * time.Second  // Delay between genesis requests while the beacon node does not answer.
 )
 
 // ValidatorClient defines an instance of an Ethereum validator that manages
@@ -301,10 +312,17 @@ func (c *ValidatorClient) initializeDB(cliCtx *cli.Context) error {
 		return errors.Wrap(err, "could not get legacy database location")
 	}
 
-	// The PQ devnet always uses the minimal slashing protection database, whatever --enable-minimal-slashing-protection
-	// says: the XMSS signing protection database lives in the directory of the minimal one, so the complete one would
-	// be seen next to a minimal one, and the validator client would refuse to restart.
-	isMinimalSlashingProtectionRequested := true
+	isPQForkActive, err := pqForkActive(cliCtx.Context, cliCtx)
+	if err != nil {
+		return fmt.Errorf("pq fork active: %w", err)
+	}
+
+	if isPQForkActive {
+		return c.initializePQDB(cliCtx, fileSystemDataDir, kvDataDir, clearFlag, forceClearFlag)
+	}
+
+	// Check if minimal slashing protection is requested.
+	isMinimalSlashingProtectionRequested := cliCtx.Bool(features.EnableMinimalSlashingProtection.Name)
 
 	if clearFlag || forceClearFlag {
 		var err error
@@ -393,6 +411,31 @@ func (c *ValidatorClient) initializeDB(cliCtx *cli.Context) error {
 	return nil
 }
 
+// initializePQDB opens the database of the validator client once the PQ fork is active: the configuration file of `dataDir`.
+// The configuration of a legacy database is moved into it, its BLS slashing protection is left behind, not converted.
+// The XMSS signing protection is not part of this database: the validator client opens it in `dataDir` with its keys.
+func (c *ValidatorClient) initializePQDB(cliCtx *cli.Context, dataDir, kvDataDir string, clearFlag, forceClearFlag bool) error {
+	if cliCtx.Bool(features.EnableMinimalSlashingProtection.Name) {
+		log.WithField("flag", features.EnableMinimalSlashingProtection.Name).Info("Ignoring the flag: the PQ fork is active, the validator client database is its configuration file")
+	}
+
+	store, err := db.OpenPQConfigurationStore(cliCtx.Context, dataDir, kvDataDir)
+	if err != nil {
+		return fmt.Errorf("open the PQ configuration store: %w", err)
+	}
+
+	if clearFlag || forceClearFlag {
+		if err := clearPQDB(store, forceClearFlag); err != nil {
+			return fmt.Errorf("clear the PQ configuration store: %w", err)
+		}
+	}
+
+	log.WithField("databasePath", store.ConfigurationFilePath()).Info("Checking DB")
+	c.db = store
+
+	return nil
+}
+
 func (c *ValidatorClient) registerPrometheusService(cliCtx *cli.Context) error {
 	if cliCtx.Bool(cmd.DisableMonitoringFlag.Name) {
 		log.Info("Prometheus service disabled")
@@ -466,6 +509,7 @@ func (c *ValidatorClient) registerValidatorService(cliCtx *cli.Context) error {
 		XMSSKeysDir:             cliCtx.String(flags.XMSSKeysDirFlag.Name),
 		XMSSSecretsDir:          cliCtx.String(flags.XMSSSecretsDirFlag.Name),
 		InitSigningProtection:   cliCtx.Bool(flags.InitSigningProtectionFlag.Name),
+		DataDir:                 cliCtx.String(cmd.DataDirFlag.Name),
 		XMSSLeaves:              cliCtx.String(flags.XMSSLeavesFlag.Name),
 		XMSSCacheURL:            cliCtx.String(flags.XMSSCacheURLFlag.Name),
 		VRFSlots:                cliCtx.String(flags.VRFSlotsFlag.Name),
@@ -745,6 +789,119 @@ func clearDB(ctx context.Context, dataDir string, force bool, isDatabaseMinimal 
 	}
 
 	return nil
+}
+
+// clearPQDB removes the configuration file of `store`, after a confirmation unless `force`.
+// The XMSS signing protection is never removed: a validator without it would refuse to sign, or sign twice at one leaf.
+func clearPQDB(store *filesystem.ConfigurationStore, force bool) error {
+	confirmed := force
+
+	if !force {
+		actionText := "This will delete the configuration of your validator client (" + store.ConfigurationFilePath() + "). " +
+			"The signing protection is kept. Do you want to proceed? (Y/N)"
+		deniedText := "The configuration will not be deleted. No changes have been made."
+
+		var err error
+		if confirmed, err = cmd.ConfirmAction(actionText, deniedText); err != nil {
+			return fmt.Errorf("confirm action: %w", err)
+		}
+	}
+
+	if !confirmed {
+		return nil
+	}
+
+	log.WithField("path", store.ConfigurationFilePath()).Warning("Removing the configuration")
+	if err := store.ClearDB(); err != nil {
+		return fmt.Errorf("clear db: %w", err)
+	}
+
+	return nil
+}
+
+// pqForkActive reports whether the PQ fork is active.
+// A PQ fork at genesis is always active: such a chain has no BLS era, and no older validator client runs it.
+// Otherwise, the genesis time is asked to the beacon node, which is waited for. Before genesis, the fork is not active.
+func pqForkActive(ctx context.Context, cliCtx *cli.Context) (bool, error) {
+	config := params.BeaconConfig()
+
+	switch config.PQForkEpoch {
+	case config.FarFutureEpoch:
+		return false, nil
+	case 0:
+		return true, nil
+	}
+
+	provider, err := rest.NewRestConnectionProvider(
+		cliCtx.String(flags.BeaconRESTApiProviderFlag.Name),
+		rest.WithHttpTimeout(pqForkGenesisTimeout),
+		rest.WithHttpHeaders(parseBeaconApiHeaders(cliCtx.String(flags.BeaconRESTApiHeaders.Name))),
+	)
+	if err != nil {
+		return false, fmt.Errorf("new rest connection provider: %w", err)
+	}
+
+	genesisTime, started, err := beaconGenesisTime(ctx, provider.Handler(), pqForkGenesisRetryDelay)
+	if err != nil {
+		return false, fmt.Errorf("beacon genesis time: %w", err)
+	}
+
+	if !started {
+		return false, nil
+	}
+
+	active, err := pqForkActiveAt(time.Now(), genesisTime, config.PQForkEpoch)
+	if err != nil {
+		return false, fmt.Errorf("pq fork active at: %w", err)
+	}
+
+	return active, nil
+}
+
+// pqForkActiveAt reports whether the PQ fork at `forkEpoch` of the chain of `genesisTime` is active at `now`.
+func pqForkActiveAt(now, genesisTime time.Time, forkEpoch primitives.Epoch) (bool, error) {
+	forkSlot, err := slots.EpochStart(forkEpoch)
+	if err != nil {
+		return false, fmt.Errorf("epoch start: %w", err)
+	}
+
+	forkTime, err := slots.StartTime(genesisTime, forkSlot)
+	if err != nil {
+		return false, fmt.Errorf("start time: %w", err)
+	}
+
+	return !now.Before(forkTime), nil
+}
+
+// beaconGenesisTime returns the genesis time of the beacon node of `handler`, and false if its chain has not started yet.
+// It retries every `retryDelay` while the beacon node does not answer.
+func beaconGenesisTime(ctx context.Context, handler rest.Handler, retryDelay time.Duration) (time.Time, bool, error) {
+	for {
+		response := &structs.GetGenesisResponse{}
+		err := handler.Get(ctx, "/eth/v1/beacon/genesis", response)
+
+		switch {
+		case err == nil && response.Data == nil:
+			return time.Time{}, false, errors.New("the beacon node returned no genesis data")
+		case err == nil:
+			genesisTime, err := strconv.ParseInt(response.Data.GenesisTime, 10, 64)
+			if err != nil {
+				return time.Time{}, false, fmt.Errorf("parse genesis time %s: %w", response.Data.GenesisTime, err)
+			}
+
+			return time.Unix(genesisTime, 0), true, nil
+		case errors.Is(err, &httputil.DefaultJsonError{Code: http.StatusNotFound}):
+			return time.Time{}, false, nil
+		}
+
+		log.WithError(err).Warning("Could not get the genesis time from the beacon node to know if the PQ fork is active, retrying")
+
+		select {
+		case <-ctx.Done():
+			return time.Time{}, false, fmt.Errorf("wait for the beacon node: %w", ctx.Err())
+		case <-time.After(retryDelay):
+		}
+	}
 }
 
 func parseBeaconApiHeaders(rawHeaders string) map[string][]string {

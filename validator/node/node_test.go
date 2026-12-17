@@ -1,16 +1,21 @@
 package node
 
 import (
+	"context"
 	"flag"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/api"
+	"github.com/OffchainLabs/prysm/v7/api/rest"
 	"github.com/OffchainLabs/prysm/v7/cmd"
 	"github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
 	"github.com/OffchainLabs/prysm/v7/config/features"
@@ -21,6 +26,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/validator/accounts"
 	"github.com/OffchainLabs/prysm/v7/validator/accounts/wallet"
+	"github.com/OffchainLabs/prysm/v7/validator/db/filesystem"
 	"github.com/OffchainLabs/prysm/v7/validator/db/kv"
 	"github.com/OffchainLabs/prysm/v7/validator/keymanager"
 	remoteweb3signer "github.com/OffchainLabs/prysm/v7/validator/keymanager/remote-web3signer"
@@ -591,4 +597,169 @@ func TestAuthTokenPath(t *testing.T) {
 			require.Equal(t, tt.want, authTokenPath(cliCtx))
 		})
 	}
+}
+
+// genesisServer returns a beacon node answering the genesis requests with `statuses` in turn, then with the last one forever.
+// A 200 status answers `genesisTime`.
+func genesisServer(t *testing.T, genesisTime time.Time, statuses ...int) (*httptest.Server, *atomic.Int64) {
+	requests := new(atomic.Int64)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/eth/v1/beacon/genesis", r.URL.Path)
+
+		index := min(int(requests.Add(1))-1, len(statuses)-1)
+		status := statuses[index]
+
+		w.Header().Set("Content-Type", api.JsonMediaType)
+		w.WriteHeader(status)
+
+		if status != http.StatusOK {
+			_, err := fmt.Fprintf(w, `{"code":%d,"message":"failure"}`, status)
+			require.NoError(t, err)
+			return
+		}
+
+		_, err := fmt.Fprintf(
+			w,
+			`{"data":{"genesis_time":"%d","genesis_validators_root":"0x%064x","genesis_fork_version":"0x00000000"}}`,
+			genesisTime.Unix(), 0,
+		)
+		require.NoError(t, err)
+	}))
+	t.Cleanup(server.Close)
+
+	return server, requests
+}
+
+func TestPQForkActive(t *testing.T) {
+	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+	epochDuration := time.Duration(slotsPerEpoch) * params.BeaconConfig().SlotDuration()
+
+	tests := []struct {
+		name         string
+		forkEpoch    primitives.Epoch
+		genesisTime  time.Time
+		status       int
+		want         bool
+		wantRequests int64
+	}{
+		{name: "fork not scheduled", forkEpoch: params.BeaconConfig().FarFutureEpoch, status: http.StatusOK, want: false},
+		{name: "fork at genesis", forkEpoch: 0, status: http.StatusOK, want: true},
+		{name: "fork reached", forkEpoch: 2, genesisTime: time.Now().Add(-3 * epochDuration), status: http.StatusOK, want: true, wantRequests: 1},
+		{name: "fork not reached", forkEpoch: 2, genesisTime: time.Now().Add(-epochDuration), status: http.StatusOK, want: false, wantRequests: 1},
+		{name: "chain not started", forkEpoch: 2, status: http.StatusNotFound, want: false, wantRequests: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			params.SetupTestConfigCleanup(t)
+			cfg := params.BeaconConfig().Copy()
+			cfg.PQForkEpoch = tt.forkEpoch
+			params.OverrideBeaconConfig(cfg)
+
+			server, requests := genesisServer(t, tt.genesisTime, tt.status)
+
+			app := cli.App{}
+			set := flag.NewFlagSet("test", 0)
+			set.String(flags.BeaconRESTApiProviderFlag.Name, server.URL, "")
+			set.String(flags.BeaconRESTApiHeaders.Name, "", "")
+			cliCtx := cli.NewContext(&app, set, nil)
+
+			active, err := pqForkActive(t.Context(), cliCtx)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, active)
+			require.Equal(t, tt.wantRequests, requests.Load())
+		})
+	}
+}
+
+func TestPQForkActiveAt(t *testing.T) {
+	genesisTime := time.Unix(1_000_000, 0)
+	forkTime := genesisTime.Add(time.Duration(2*params.BeaconConfig().SlotsPerEpoch) * params.BeaconConfig().SlotDuration())
+
+	tests := []struct {
+		name string
+		now  time.Time
+		want bool
+	}{
+		{name: "before genesis", now: genesisTime.Add(-time.Second), want: false},
+		{name: "before the fork", now: forkTime.Add(-time.Second), want: false},
+		{name: "at the fork", now: forkTime, want: true},
+		{name: "after the fork", now: forkTime.Add(time.Second), want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			active, err := pqForkActiveAt(tt.now, genesisTime, 2)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, active)
+		})
+	}
+}
+
+func TestBeaconGenesisTime(t *testing.T) {
+	genesisTime := time.Unix(1_000_000, 0)
+
+	handler := func(t *testing.T, server *httptest.Server) rest.Handler {
+		provider, err := rest.NewRestConnectionProvider(server.URL)
+		require.NoError(t, err)
+		return provider.Handler()
+	}
+
+	t.Run("started chain", func(t *testing.T) {
+		server, _ := genesisServer(t, genesisTime, http.StatusOK)
+
+		actual, started, err := beaconGenesisTime(t.Context(), handler(t, server), time.Millisecond)
+		require.NoError(t, err)
+		require.Equal(t, true, started)
+		require.Equal(t, genesisTime, actual)
+	})
+
+	t.Run("chain not started", func(t *testing.T) {
+		server, _ := genesisServer(t, genesisTime, http.StatusNotFound)
+
+		_, started, err := beaconGenesisTime(t.Context(), handler(t, server), time.Millisecond)
+		require.NoError(t, err)
+		require.Equal(t, false, started)
+	})
+
+	t.Run("retries while the beacon node fails", func(t *testing.T) {
+		server, requests := genesisServer(t, genesisTime, http.StatusServiceUnavailable, http.StatusServiceUnavailable, http.StatusOK)
+
+		actual, started, err := beaconGenesisTime(t.Context(), handler(t, server), time.Millisecond)
+		require.NoError(t, err)
+		require.Equal(t, true, started)
+		require.Equal(t, genesisTime, actual)
+		require.Equal(t, int64(3), requests.Load())
+	})
+
+	t.Run("stops when the context is done", func(t *testing.T) {
+		server, _ := genesisServer(t, genesisTime, http.StatusServiceUnavailable)
+
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+
+		_, _, err := beaconGenesisTime(ctx, handler(t, server), time.Millisecond)
+		require.ErrorContains(t, "wait for the beacon node", err)
+	})
+}
+
+func TestClearPQDB(t *testing.T) {
+	t.Run("forced clear removes the configuration only", func(t *testing.T) {
+		dataDir := t.TempDir()
+		store := filesystem.NewConfigurationStore(dataDir)
+		require.NoError(t, store.SaveGraffitiOrderedIndex(t.Context(), 1))
+
+		signingProtection := filepath.Join(dataDir, "signing-protection")
+		require.NoError(t, os.Mkdir(signingProtection, 0o700))
+
+		require.NoError(t, clearPQDB(store, true))
+
+		exists, err := store.HasConfiguration()
+		require.NoError(t, err)
+		require.Equal(t, false, exists)
+
+		_, err = os.Stat(signingProtection)
+		require.NoError(t, err)
+	})
 }

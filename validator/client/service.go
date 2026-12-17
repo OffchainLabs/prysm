@@ -88,6 +88,7 @@ type Config struct {
 	DisableDutiesPolling    bool
 	Stateless               bool
 	InitSigningProtection   bool
+	DataDir                 string
 	PQMnemonicFile          string
 	PQAccounts              string
 	XMSSKeysDir             string
@@ -119,7 +120,7 @@ func NewValidatorService(ctx context.Context, cfg *Config) (*ValidatorService, e
 		distributed:             cfg.Distributed,
 		disableDutiesPolling:    cfg.DisableDutiesPolling,
 		stateless:               cfg.Stateless,
-		pqKeys:                  pqKeysConfig{mnemonicFile: cfg.PQMnemonicFile, accounts: cfg.PQAccounts, keysDir: cfg.XMSSKeysDir, secretsDir: cfg.XMSSSecretsDir, initSigningProtection: cfg.InitSigningProtection, xmssLeaves: cfg.XMSSLeaves, xmssCacheURL: cfg.XMSSCacheURL, vrfSlots: cfg.VRFSlots},
+		pqKeys:                  pqKeysConfig{mnemonicFile: cfg.PQMnemonicFile, accounts: cfg.PQAccounts, keysDir: cfg.XMSSKeysDir, secretsDir: cfg.XMSSSecretsDir, initSigningProtection: cfg.InitSigningProtection, dataDir: cfg.DataDir, xmssLeaves: cfg.XMSSLeaves, xmssCacheURL: cfg.XMSSCacheURL, vrfSlots: cfg.VRFSlots},
 		closeClientFunc:         cfg.CloseClientFunc,
 		maxHealthChecks:         cfg.MaxHealthChecks,
 		dutyAwareShutdown:       newDutyAwareShutdownTracker(),
@@ -197,7 +198,7 @@ func (v *ValidatorService) Start() {
 	}
 
 	chainClient := NewChainClient(v.conn)
-	pqKeys, err := newPQKeys(v.pqKeys, v.db.DatabasePath())
+	pqKeys, err := newPQKeys(v.pqKeys)
 	if err != nil {
 		log.WithError(err).Error("Could not start the validator client")
 		return
@@ -232,6 +233,7 @@ func (v *ValidatorService) Start() {
 		km:                           nil,
 		pqKeys:                       pqKeys,
 		pqInitSigningProtection:      v.pqKeys.initSigningProtection,
+		pqDataDir:                    v.pqKeys.dataDir,
 		web3SignerConfig:             v.web3SignerConfig,
 		proposerSettings:             v.proposerSettings,
 		signedValidatorRegistrations: make(map[[fieldparams.BLSPubkeyLength]byte]*ethpb.SignedValidatorRegistrationV1),

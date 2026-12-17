@@ -467,7 +467,7 @@ var (
 	}
 	InitSigningProtectionFlag = &cli.BoolFlag{
 		Name:  "init-signing-protection",
-		Usage: "PQ fork only. Create an empty signing protection record for a validator without one, in place of refusing to start. Only for new keys, a key that signed before may sign twice at one XMSS leaf.",
+		Usage: "PQ fork only. Before the PQ fork, an empty signing protection record is always created for a validator without one. Once the PQ fork is active, the validator client refuses to start instead, unless this flag is set. Only for new keys: a key that signed before may sign twice at one XMSS leaf.",
 	}
 	// DisableDutiesPolling disables the polling of duties on dependent root changes.
 	DisableDutiesPolling = &cli.BoolFlag{

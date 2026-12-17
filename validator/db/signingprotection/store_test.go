@@ -30,7 +30,7 @@ func TestNewStore(t *testing.T) {
 
 		store, err := NewStore(parent, genesisValidatorsRoot)
 		require.NoError(t, err)
-		require.Equal(t, filepath.Join(parent, DatabaseDirName, signingProtectionDirName), store.DirPath())
+		require.Equal(t, filepath.Join(parent, DirName), store.DirPath())
 		require.Equal(t, genesisValidatorsRoot, store.GenesisValidatorsRoot())
 
 		info, err := os.Stat(store.DirPath())
@@ -196,29 +196,6 @@ func TestSigningProtection(t *testing.T) {
 		info, err := os.Stat(store.filePath(pubkey))
 		require.NoError(t, err)
 		require.Equal(t, params.BeaconIoConfig().ReadWritePermissions, info.Mode().Perm())
-	})
-}
-
-func TestWriteFileAtomic(t *testing.T) {
-	t.Run("creates and replaces a file", func(t *testing.T) {
-		dir := t.TempDir()
-		path := filepath.Join(dir, "file.yaml")
-
-		require.NoError(t, writeFileAtomic(path, []byte("first")))
-		require.NoError(t, writeFileAtomic(path, []byte("second")))
-
-		data, err := os.ReadFile(path)
-		require.NoError(t, err)
-		require.Equal(t, "second", string(data))
-
-		entries, err := os.ReadDir(dir)
-		require.NoError(t, err)
-		require.Equal(t, 1, len(entries))
-	})
-
-	t.Run("missing directory", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "missing", "file.yaml")
-		require.ErrorContains(t, "create temporary file", writeFileAtomic(path, []byte("data")))
 	})
 }
 
