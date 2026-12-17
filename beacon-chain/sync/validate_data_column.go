@@ -181,13 +181,19 @@ func (s *Service) validateDataColumnFulu(
 
 	// [IGNORE] The sidecar's block's parent (defined by `block_header.parent_root`) has been seen (via gossip or non-gossip sources
 	// (a client MAY queue sidecars for processing once the parent block is retrieved).
-	if err := verifier.SidecarParentSeen(s.hasBadBlock); err != nil {
+	if err := verifier.SidecarParentSeen(s.sidecarParentSeen); err != nil {
 		missingParentDataColumnSidecarCount.Inc()
 		return blocks.VerifiedRODataColumn{}, ignoreValidation(err)
 	}
 
 	// [REJECT] The sidecar's block's parent (defined by `block_header.parent_root`) passes validation.
 	if err := verifier.SidecarParentValid(s.hasBadBlock); err != nil {
+		return blocks.VerifiedRODataColumn{}, errors.Wrap(err, "fulu data column validation")
+	}
+
+	// [REJECT] The current `finalized_checkpoint` is an ancestor of the sidecar's block
+	// -- i.e. `get_checkpoint_block(store, block_header.parent_root, store.finalized_checkpoint.epoch) == store.finalized_checkpoint.root`.
+	if err := verifier.SidecarDescendsFromFinalized(); err != nil {
 		return blocks.VerifiedRODataColumn{}, errors.Wrap(err, "fulu data column validation")
 	}
 
@@ -200,12 +206,6 @@ func (s *Service) validateDataColumnFulu(
 
 	// [REJECT] The sidecar is from a higher slot than the sidecar's block's parent (defined by `block_header.parent_root`).
 	if err := verifier.SidecarParentSlotLower(); err != nil {
-		return blocks.VerifiedRODataColumn{}, errors.Wrap(err, "fulu data column validation")
-	}
-
-	// [REJECT] The current `finalized_checkpoint` is an ancestor of the sidecar's block
-	// -- i.e. `get_checkpoint_block(store, block_header.parent_root, store.finalized_checkpoint.epoch) == store.finalized_checkpoint.root`.
-	if err := verifier.SidecarDescendsFromFinalized(); err != nil {
 		return blocks.VerifiedRODataColumn{}, errors.Wrap(err, "fulu data column validation")
 	}
 

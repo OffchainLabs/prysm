@@ -15,12 +15,14 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/kzg"
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/peerdas"
+	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
+	lruwrpr "github.com/OffchainLabs/prysm/v7/cache/lru"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
@@ -195,6 +197,15 @@ func TestValidateDataColumn(t *testing.T) {
 			expectedError:  genericError,
 		},
 		{
+			name: "sidecar descends from finalized before signature",
+			verifier: testNewDataColumnSidecarsVerifier(verification.MockDataColumnsVerifier{
+				ErrValidProposerSignature:       errors.New("signature"),
+				ErrSidecarDescendsFromFinalized: genericError,
+			}),
+			expectedResult: pubsub.ValidationReject,
+			expectedError:  genericError,
+		},
+		{
 			name:           "sidecar inclusion proven",
 			verifier:       testNewDataColumnSidecarsVerifier(verification.MockDataColumnsVerifier{ErrSidecarInclusionProven: genericError}),
 			expectedResult: pubsub.ValidationReject,
@@ -243,6 +254,24 @@ func TestValidateDataColumn(t *testing.T) {
 		require.ErrorIs(t, err, genericError)
 		require.Equal(t, pubsub.ValidationIgnore, result)
 		requireNoBlocksByRootRequest(t, asked)
+	})
+
+	t.Run("stored parent outside forkchoice is rejected", func(t *testing.T) {
+		db := dbtest.SetupDB(t)
+		parent := util.NewBeaconBlock()
+		util.SaveBlock(t, ctx, db, parent)
+		parentRoot, err := parent.Block.HashTreeRoot()
+		require.NoError(t, err)
+		verifier := &parentSeenColumnsVerifier{MockDataColumnsVerifier: verification.MockDataColumnsVerifier{ErrSidecarDescendsFromFinalized: genericError}, parent: parentRoot}
+		service, message := serviceAndMessage(t, func([]blocks.RODataColumn, []verification.Requirement) verification.DataColumnsVerifier {
+			return verifier
+		}, dataColumnSidecarMsg)
+		service.cfg.chain.(*mock.ChainService).DB = db
+		service.badBlockCache = lruwrpr.New(10)
+
+		result, err := service.validateDataColumn(ctx, "aDummyPID", message)
+		require.ErrorIs(t, err, genericError)
+		require.Equal(t, pubsub.ValidationReject, result)
 	})
 
 	t.Run("fulu sidecar claiming gloas slot takes fulu path", func(t *testing.T) {
@@ -304,4 +333,16 @@ func testVerifierReturnsAll(v *verification.MockDataColumnsVerifier) verificatio
 		}
 		return v
 	}
+}
+
+type parentSeenColumnsVerifier struct {
+	verification.MockDataColumnsVerifier
+	parent [fieldparams.RootLength]byte
+}
+
+func (v *parentSeenColumnsVerifier) SidecarParentSeen(seen func([fieldparams.RootLength]byte) bool) error {
+	if seen(v.parent) {
+		return nil
+	}
+	return errors.New("parent not seen")
 }

@@ -82,7 +82,7 @@ func (s *Service) validateBlob(ctx context.Context, pid peer.ID, msg *pubsub.Mes
 		return pubsub.ValidationIgnore, err
 	}
 
-	if err := vf.SidecarParentSeen(s.hasBadBlock); err != nil {
+	if err := vf.SidecarParentSeen(s.sidecarParentSeen); err != nil {
 		go s.requestBlocksAccountable(s.ctx, pid, [][32]byte{blob.ParentRoot()}, map[[32]byte]primitives.Slot{blob.ParentRoot(): blob.Slot()})
 		missingParentBlobSidecarCount.Inc()
 		return pubsub.ValidationIgnore, err
@@ -92,15 +92,15 @@ func (s *Service) validateBlob(ctx context.Context, pid peer.ID, msg *pubsub.Mes
 		return pubsub.ValidationReject, err
 	}
 
+	if err := vf.SidecarDescendsFromFinalized(); err != nil {
+		return pubsub.ValidationReject, err
+	}
+
 	if err := vf.ValidProposerSignature(ctx); err != nil {
 		return pubsub.ValidationReject, err
 	}
 
 	if err := vf.SidecarParentSlotLower(); err != nil {
-		return pubsub.ValidationReject, err
-	}
-
-	if err := vf.SidecarDescendsFromFinalized(); err != nil {
 		return pubsub.ValidationReject, err
 	}
 
@@ -189,4 +189,8 @@ func saveInvalidBlobToTemp(b blocks.ROBlob) {
 	if err := file.WriteFile(fp, enc); err != nil {
 		log.WithError(err).Error("Failed to write to disk")
 	}
+}
+
+func (s *Service) sidecarParentSeen(root [32]byte) bool {
+	return s.hasBadBlock(root) || s.cfg.chain.HasBlock(s.ctx, root)
 }

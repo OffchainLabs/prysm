@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/go-bitfield"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -999,6 +1000,19 @@ func TestValidateAggregatedAtt_GloasPayloadNotSeen_IgnoresWithoutFetch(t *testin
 	res, err := s.validateAggregatedAtt(t.Context(), signed)
 	require.Equal(t, pubsub.ValidationIgnore, res)
 	require.ErrorContains(t, "execution payload for attested block has not been seen", err)
+}
+
+func TestValidateAggregatedAtt_BlockOutsideForkchoiceIgnoredBeforeLmdFfgCheck(t *testing.T) {
+	att := util.HydrateAttestation(&ethpb.Attestation{Data: &ethpb.AttestationData{
+		BeaconBlockRoot: bytesutil.PadTo([]byte("pruned"), 32),
+		Target:          &ethpb.Checkpoint{Root: bytesutil.PadTo([]byte("target"), 32)},
+	}})
+	signed := &ethpb.SignedAggregateAttestationAndProof{Message: &ethpb.AggregateAttestationAndProof{Aggregate: att}}
+	s := &Service{cfg: &config{chain: &mock.ChainService{NotFinalized: true}}}
+
+	res, err := s.validateAggregatedAtt(t.Context(), signed)
+	require.ErrorIs(t, err, blockchain.ErrNotDescendantOfFinalized)
+	require.Equal(t, pubsub.ValidationIgnore, res)
 }
 
 func TestValidateAggregateAndProof_UnknownBlockRecordsSender(t *testing.T) {
