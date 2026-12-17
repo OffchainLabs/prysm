@@ -15,11 +15,12 @@ import (
 var _ dutiesProvider = pqDutiesProvider{}
 
 type (
-	// pqDutiesProvider is the duties provider of the PQ fork.
+	// pqDutiesProvider is the duties provider of a chain with a PQ fork.
 	//
-	// In the PQ fork, the beacon node identifies the validators of its duties by XMSS public key. This provider wraps
-	// `inner`, and translates the XMSS public keys of the validators of the validator client to their BLS public keys.
-	// It keeps the XMSS public key of the other validators.
+	// It wraps `inner`. Before the PQ fork, it returns the duties of `inner` as they are. In the PQ fork, the beacon
+	// node identifies the validators of its duties by XMSS public key: this provider translates the XMSS public keys of
+	// the validators of the validator client to their BLS public keys. It keeps the XMSS public key of the other
+	// validators.
 	pqDutiesProvider struct {
 		inner dutiesProvider
 		keys  *pqkeys.Registry
@@ -36,6 +37,10 @@ func (p pqDutiesProvider) AttesterDuties(
 	resp, err := p.inner.AttesterDuties(ctx, epoch, validatorIndices)
 	if err != nil {
 		return nil, fmt.Errorf("attester duties: %w", err)
+	}
+
+	if !isPQEpoch(epoch) {
+		return resp, nil
 	}
 
 	for _, duty := range resp.Data {
@@ -55,6 +60,10 @@ func (p pqDutiesProvider) ProposerDuties(ctx context.Context, epoch primitives.E
 		return nil, fmt.Errorf("proposer duties: %w", err)
 	}
 
+	if !isPQEpoch(epoch) {
+		return resp, nil
+	}
+
 	for _, duty := range resp.Data {
 		if duty.Pubkey, err = p.blsPubkey(duty.Pubkey); err != nil {
 			return nil, fmt.Errorf("proposer duty BLS public key: %w", err)
@@ -64,9 +73,23 @@ func (p pqDutiesProvider) ProposerDuties(ctx context.Context, epoch primitives.E
 	return resp, nil
 }
 
-// SyncDuties returns no duty: the PQ fork has no sync committee.
-func (pqDutiesProvider) SyncDuties(context.Context, primitives.Epoch, []primitives.ValidatorIndex) ([]*structs.SyncCommitteeDuty, error) {
-	return []*structs.SyncCommitteeDuty{}, nil
+// SyncDuties returns the sync committee duties of the validators of indices `validatorIndices` at `epoch`.
+// It returns no duty in the PQ fork, which has no sync committee.
+func (p pqDutiesProvider) SyncDuties(
+	ctx context.Context,
+	epoch primitives.Epoch,
+	validatorIndices []primitives.ValidatorIndex,
+) ([]*structs.SyncCommitteeDuty, error) {
+	if isPQEpoch(epoch) {
+		return []*structs.SyncCommitteeDuty{}, nil
+	}
+
+	duties, err := p.inner.SyncDuties(ctx, epoch, validatorIndices)
+	if err != nil {
+		return nil, fmt.Errorf("sync duties: %w", err)
+	}
+
+	return duties, nil
 }
 
 // PTCDuties returns the PTC duties of the validators of indices `validatorIndices` at `epoch`, identified by BLS
@@ -79,6 +102,10 @@ func (p pqDutiesProvider) PTCDuties(
 	resp, err := p.inner.PTCDuties(ctx, epoch, validatorIndices)
 	if err != nil {
 		return nil, fmt.Errorf("PTC duties: %w", err)
+	}
+
+	if !isPQEpoch(epoch) {
+		return resp, nil
 	}
 
 	for _, duty := range resp.Data {

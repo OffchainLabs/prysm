@@ -17,6 +17,7 @@ type testDutiesProvider struct {
 	attester *structs.GetAttesterDutiesResponse
 	proposer *structs.GetProposerDutiesResponse
 	ptc      *structs.GetPTCDutiesResponse
+	sync     []*structs.SyncCommitteeDuty
 	err      error
 }
 
@@ -29,7 +30,7 @@ func (p testDutiesProvider) ProposerDuties(context.Context, primitives.Epoch) (*
 }
 
 func (p testDutiesProvider) SyncDuties(context.Context, primitives.Epoch, []primitives.ValidatorIndex) ([]*structs.SyncCommitteeDuty, error) {
-	return nil, errors.New("sync duties requested in the PQ fork")
+	return p.sync, p.err
 }
 
 func (p testDutiesProvider) PTCDuties(context.Context, primitives.Epoch, []primitives.ValidatorIndex) (*structs.GetPTCDutiesResponse, error) {
@@ -41,6 +42,7 @@ func (p testDutiesProvider) Committees(context.Context, primitives.Epoch) ([]*st
 }
 
 func TestPQDutiesProvider(t *testing.T) {
+	setPQForkEpoch(t, 0)
 	registry, blsKey := testPQRegistry(t)
 	xmssKey, ok := registry.XMSSPubkey(blsKey)
 	require.Equal(t, true, ok)
@@ -87,7 +89,9 @@ func TestPQDutiesProvider(t *testing.T) {
 	})
 
 	t.Run("no sync committee", func(t *testing.T) {
-		duties, err := newProvider(testDutiesProvider{}).SyncDuties(t.Context(), 1, []primitives.ValidatorIndex{3})
+		provider := newProvider(testDutiesProvider{sync: []*structs.SyncCommitteeDuty{{ValidatorIndex: "3"}}})
+
+		duties, err := provider.SyncDuties(t.Context(), 1, []primitives.ValidatorIndex{3})
 		require.NoError(t, err)
 		require.Equal(t, 0, len(duties))
 	})
@@ -110,5 +114,51 @@ func TestPQDutiesProvider(t *testing.T) {
 	t.Run("inner error", func(t *testing.T) {
 		_, err := newProvider(testDutiesProvider{err: errors.New("boom")}).AttesterDuties(t.Context(), 1, nil)
 		require.ErrorContains(t, "boom", err)
+	})
+}
+
+func TestPQDutiesProvider_BeforeTheFork(t *testing.T) {
+	setPQForkEpoch(t, 2)
+	registry, blsKey := testPQRegistry(t)
+	blsHex := hexutil.Encode(blsKey[:])
+
+	// Before the PQ fork, the beacon node identifies the validators by BLS public key: the duties are kept as they are.
+	inner := testDutiesProvider{
+		attester: &structs.GetAttesterDutiesResponse{Data: []*structs.AttesterDuty{{Pubkey: blsHex, ValidatorIndex: "3", Slot: "40"}}},
+		proposer: &structs.GetProposerDutiesResponse{Data: []*structs.ProposerDuty{{Pubkey: blsHex, ValidatorIndex: "3", Slot: "40"}}},
+		ptc:      &structs.GetPTCDutiesResponse{Data: []*structs.PTCDuty{{Pubkey: blsHex, ValidatorIndex: "3", Slot: "40"}}},
+		sync:     []*structs.SyncCommitteeDuty{{Pubkey: blsHex, ValidatorIndex: "3"}},
+	}
+	provider := pqDutiesProvider{inner: inner, keys: registry}
+
+	t.Run("attester duties", func(t *testing.T) {
+		resp, err := provider.AttesterDuties(t.Context(), 1, []primitives.ValidatorIndex{3})
+		require.NoError(t, err)
+		require.Equal(t, blsHex, resp.Data[0].Pubkey)
+	})
+
+	t.Run("proposer duties", func(t *testing.T) {
+		resp, err := provider.ProposerDuties(t.Context(), 1)
+		require.NoError(t, err)
+		require.Equal(t, blsHex, resp.Data[0].Pubkey)
+	})
+
+	t.Run("PTC duties", func(t *testing.T) {
+		resp, err := provider.PTCDuties(t.Context(), 1, []primitives.ValidatorIndex{3})
+		require.NoError(t, err)
+		require.Equal(t, blsHex, resp.Data[0].Pubkey)
+	})
+
+	t.Run("sync committee", func(t *testing.T) {
+		duties, err := provider.SyncDuties(t.Context(), 1, []primitives.ValidatorIndex{3})
+		require.NoError(t, err)
+		require.Equal(t, 1, len(duties))
+		require.Equal(t, blsHex, duties[0].Pubkey)
+	})
+
+	t.Run("sync committee at the fork", func(t *testing.T) {
+		duties, err := provider.SyncDuties(t.Context(), 2, []primitives.ValidatorIndex{3})
+		require.NoError(t, err)
+		require.Equal(t, 0, len(duties))
 	})
 }
