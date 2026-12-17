@@ -109,9 +109,50 @@ func newPQKeys(cfg pqKeysConfig) (*pqkeys.Registry, error) {
 }
 
 // usesPQKeymanager reports whether the validators are named by the 48 byte form of their XMSS public keys, in place
-// of their BLS public keys. It is the case only with the PQ fork at genesis: the validators then have no BLS key.
+// of their BLS public keys: from the PQ fork on, with post-quantum keys.
 func (v *validator) usesPQKeymanager() bool {
-	return v.pqKeys != nil && params.BeaconConfig().PQForkEpoch == 0
+	return v.pqKeys != nil && v.isPQForkActive()
+}
+
+// switchToPQKeymanager names the validators by the 48 byte form of their XMSS public keys from the PQ fork on: it
+// replaces the BLS keymanager by the post-quantum one, then reloads the keys. The validators keep their indices: keys
+// cleared by the doppelganger check under their BLS names stay cleared.
+// It does nothing before the PQ fork, without post-quantum keys, or once the post-quantum keymanager is in use.
+// It is not safe for concurrent use: it replaces v.accountChangedSub without a lock.
+func (v *validator) switchToPQKeymanager(ctx context.Context, slot primitives.Slot) error {
+	if v.pqKeys == nil || !isPQSlot(slot) {
+		return nil
+	}
+
+	if _, ok := v.currentKeymanager().(pqKeymanager); ok {
+		return nil
+	}
+
+	km := pqKeymanager{keys: v.pqKeys}
+	keys, err := km.FetchValidatingPublicKeys(ctx)
+	if err != nil {
+		return fmt.Errorf("fetch the post-quantum keys: %w", err)
+	}
+
+	if v.accountChangedSub != nil {
+		v.accountChangedSub.Unsubscribe()
+	}
+
+	v.setKeymanager(km)
+	recheckKeys(ctx, v.db, km)
+	v.accountChangedSub = km.SubscribeAccountChanges(v.accountsChangedChannel)
+
+	v.renameKeysForDoppelGanger(keys)
+	if _, err := v.HandleKeyReload(ctx, keys); err != nil {
+		return fmt.Errorf("reload the keys: %w", err)
+	}
+
+	log.WithFields(logrus.Fields{
+		"count":       len(keys),
+		"pqForkEpoch": params.BeaconConfig().PQForkEpoch,
+	}).Info("Named the validators by their XMSS keys at the PQ fork")
+
+	return nil
 }
 
 // logMissingPQKeys logs that the PQ fork is scheduled while no post-quantum key is configured: as a warning when
@@ -135,7 +176,8 @@ func (v *validator) logMissingPQKeys(slot primitives.Slot) {
 	logger.Warning("No post-quantum key is configured: the validators will get no duty from the PQ fork on")
 }
 
-// pqKeymanager names the validators of the PQ fork by the 48 byte form of their XMSS public keys.
+// pqKeymanager names the validators of the PQ fork by the 48 byte form of their XMSS public keys. It has no BLS key:
+// the keymanager API cannot list, import or delete keys through it.
 type pqKeymanager struct {
 	keys *pqkeys.Registry
 }

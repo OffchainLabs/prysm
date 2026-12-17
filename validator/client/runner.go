@@ -119,6 +119,11 @@ func (r *runner) run(ctx context.Context) {
 
 			// Refresh assignments at the epoch boundary.
 			if slots.IsEpochStart(slot) {
+				// From the PQ fork on, the duties are the ones of the XMSS names of the validators.
+				if err := v.switchToPQKeymanager(slotCtx, slot); err != nil {
+					log.WithError(err).Error("Could not name the validators by their XMSS keys at the PQ fork")
+				}
+
 				dutiesDeadline := v.SlotDeadline(slot + params.BeaconConfig().SlotsPerEpoch - 1)
 				dutiesCtx, dutiesCancel := context.WithDeadline(ctx, dutiesDeadline)
 				if err := v.UpdateDuties(dutiesCtx); err != nil {

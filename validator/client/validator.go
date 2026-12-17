@@ -129,6 +129,7 @@ type validator struct {
 	accountChangedSub            event.Subscription
 	ticker                       slots.Ticker
 	km                           keymanager.IKeymanager
+	kmLock                       sync.RWMutex                                 // Guards km, which changes at the PQ fork.
 	pqKeys                       *pqkeys.Registry                             // Set when the PQ fork is scheduled.
 	pqSigner                     *xmsssigner.Signer                           // Set when the PQ fork is scheduled, once the keys are loaded.
 	pqSignerLock                 sync.Mutex                                   // Guards the creation of pqSigner.
@@ -195,14 +196,15 @@ func (v *validator) WaitForKeymanagerInitialization(ctx context.Context) error {
 	ctx, span := trace.StartSpan(ctx, "validator.WaitForKeymanagerInitialization")
 	defer span.End()
 
+	var km keymanager.IKeymanager
 	switch {
-	// With the PQ fork at genesis, the validators have no BLS key. Otherwise, the post-quantum keys are loaded next
-	// to the BLS keymanager, below.
+	// From the PQ fork on, the validators are named by their XMSS keys. Before it, the post-quantum keys are loaded
+	// next to the BLS keymanager, below.
 	case v.usesPQKeymanager():
 		if err := v.pqKeys.Load(ctx); err != nil {
 			return fmt.Errorf("load post-quantum keys: %w", err)
 		}
-		v.km = pqKeymanager{keys: v.pqKeys}
+		km = pqKeymanager{keys: v.pqKeys}
 	// When Web3Signer is configured, initialize the keymanager separately.
 	case v.web3SignerConfig != nil:
 		gvr, err := v.db.GenesisValidatorsRoot(ctx)
@@ -215,27 +217,28 @@ func (v *validator) WaitForKeymanagerInitialization(ctx context.Context) error {
 		if err != nil {
 			return errors.Wrap(err, "could not initialize web3signer keymanager")
 		}
-		v.km = keyManager
+		km = keyManager
 	case v.wallet != nil:
 		keyManager, err := v.wallet.InitializeKeymanager(ctx, accountsiface.InitKeymanagerConfig{ListenForChanges: true})
 		if err != nil {
 			return errors.Wrap(err, "could not initialize key manager")
 		}
-		v.km = keyManager
+		km = keyManager
 	case v.enableAPI:
-		km, err := waitForWebWalletInitialization(ctx, v.walletInitializedFeed, v.walletInitializedChan)
+		webKm, err := waitForWebWalletInitialization(ctx, v.walletInitializedFeed, v.walletInitializedChan)
 		if err != nil {
 			return err
 		}
-		v.km = km
+		km = webKm
 	default:
 		return wallet.ErrNoWalletFound
 	}
 
-	if v.km == nil {
+	if km == nil {
 		return errors.New("key manager not set")
 	}
-	recheckKeys(ctx, v.db, v.km)
+	v.setKeymanager(km)
+	recheckKeys(ctx, v.db, km)
 	if err := v.loadPQKeys(ctx); err != nil {
 		return fmt.Errorf("load post-quantum keys: %w", err)
 	}
@@ -245,8 +248,25 @@ func (v *validator) WaitForKeymanagerInitialization(ctx context.Context) error {
 	if v.accountChangedSub != nil {
 		v.accountChangedSub.Unsubscribe()
 	}
-	v.accountChangedSub = v.km.SubscribeAccountChanges(v.accountsChangedChannel)
+	v.accountChangedSub = km.SubscribeAccountChanges(v.accountsChangedChannel)
 	return nil
+}
+
+// currentKeymanager returns the keymanager of the validators. It changes at the PQ fork, from the BLS keymanager to
+// the post-quantum one.
+func (v *validator) currentKeymanager() keymanager.IKeymanager {
+	v.kmLock.RLock()
+	defer v.kmLock.RUnlock()
+
+	return v.km
+}
+
+// setKeymanager sets the keymanager of the validators to `km`.
+func (v *validator) setKeymanager(km keymanager.IKeymanager) {
+	v.kmLock.Lock()
+	defer v.kmLock.Unlock()
+
+	v.km = km
 }
 
 // subscribe to channel for when the wallet is initialized
@@ -580,10 +600,11 @@ func (v *validator) RolesAt(ctx context.Context, slot primitives.Slot) (map[[fie
 
 // Keymanager returns the underlying validator's keymanager.
 func (v *validator) Keymanager() (keymanager.IKeymanager, error) {
-	if v.km == nil {
+	km := v.currentKeymanager()
+	if km == nil {
 		return nil, errors.New("keymanager is not initialized")
 	}
-	return v.km, nil
+	return km, nil
 }
 
 // isAggregator checks if a validator is an aggregator of a given slot and committee,

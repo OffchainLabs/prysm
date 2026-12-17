@@ -24,7 +24,7 @@ import (
 // nonBlacklistedKeys returns the keymanager's validating keys with
 // slashing-protection-blacklisted keys removed.
 func (v *validator) nonBlacklistedKeys(ctx context.Context) ([][fieldparams.BLSPubkeyLength]byte, error) {
-	validatingKeys, err := v.km.FetchValidatingPublicKeys(ctx)
+	validatingKeys, err := v.currentKeymanager().FetchValidatingPublicKeys(ctx)
 	if err != nil {
 		return nil, err
 	}

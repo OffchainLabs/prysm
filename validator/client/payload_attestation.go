@@ -200,7 +200,7 @@ func (v *validator) signPayloadAttestation(ctx context.Context, pubKey [fieldpar
 		return nil, fmt.Errorf("payload attestation signing root: %w", err)
 	}
 
-	sig, err := v.km.Sign(ctx, &validatorpb.SignRequest{
+	sig, err := v.currentKeymanager().Sign(ctx, &validatorpb.SignRequest{
 		PublicKey:       pubKey[:],
 		SigningRoot:     r[:],
 		SignatureDomain: d.SignatureDomain,

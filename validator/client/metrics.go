@@ -256,7 +256,7 @@ func (v *validator) LogValidatorGainsAndLosses(ctx context.Context, slot primiti
 
 	var pks [][fieldparams.BLSPubkeyLength]byte
 	var err error
-	pks, err = v.km.FetchValidatingPublicKeys(ctx)
+	pks, err = v.currentKeymanager().FetchValidatingPublicKeys(ctx)
 	if err != nil {
 		return err
 	}
