@@ -187,11 +187,11 @@ func TestService_ReceiveBlock_RejectAttesterSlashings(t *testing.T) {
 	resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
 	defer resetCfg()
 
-	t.Run("gloas block slashing two validators", func(t *testing.T) {
+	t.Run("gloas block slashing with two indices in one attestation", func(t *testing.T) {
 		s, tr := minimalTestService(t)
 		ctx, beaconDB := tr.ctx, tr.db
 		genesis, keys := util.DeterministicGenesisStateGloas(t, 64)
-		slashing, err := util.GenerateAttesterSlashingForValidators(genesis, keys, 5, 6)
+		slashing, err := util.GenerateAttesterSlashingForIndices(genesis, keys, []primitives.ValidatorIndex{5, 6}, []primitives.ValidatorIndex{5})
 		require.NoError(t, err)
 		gloasSlashing, ok := ethpb.AttesterSlashingGloasFromAttSlashing(slashing)
 		require.Equal(t, true, ok)

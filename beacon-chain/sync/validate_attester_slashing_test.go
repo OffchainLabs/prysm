@@ -328,18 +328,22 @@ func TestValidateAttesterSlashing_CanFilter(t *testing.T) {
 	assert.Equal(t, true, ignored)
 }
 
-func TestValidateAttesterSlashing_MultipleValidators(t *testing.T) {
+func TestValidateAttesterSlashing_MultipleIndices(t *testing.T) {
+	one, two := []primitives.ValidatorIndex{5}, []primitives.ValidatorIndex{5, 6}
 	tests := []struct {
 		name     string
 		gloas    bool
 		disabled bool
-		indices  []primitives.ValidatorIndex
+		indices1 []primitives.ValidatorIndex
+		indices2 []primitives.ValidatorIndex
 		want     pubsub.ValidationResult
 	}{
-		{name: "gloas one validator", gloas: true, indices: []primitives.ValidatorIndex{5}, want: pubsub.ValidationAccept},
-		{name: "gloas two validators", gloas: true, indices: []primitives.ValidatorIndex{5, 6}, want: pubsub.ValidationIgnore},
-		{name: "gloas two validators with the feature disabled", gloas: true, disabled: true, indices: []primitives.ValidatorIndex{5, 6}, want: pubsub.ValidationAccept},
-		{name: "pre-gloas two validators", indices: []primitives.ValidatorIndex{5, 6}, want: pubsub.ValidationAccept},
+		{name: "gloas one index in each attestation", gloas: true, indices1: one, indices2: one, want: pubsub.ValidationAccept},
+		{name: "gloas two indices in each attestation", gloas: true, indices1: two, indices2: two, want: pubsub.ValidationIgnore},
+		{name: "gloas two indices in the first attestation", gloas: true, indices1: two, indices2: one, want: pubsub.ValidationIgnore},
+		{name: "gloas two indices in the second attestation", gloas: true, indices1: one, indices2: two, want: pubsub.ValidationIgnore},
+		{name: "gloas two indices in the first attestation with the feature disabled", gloas: true, disabled: true, indices1: two, indices2: one, want: pubsub.ValidationAccept},
+		{name: "pre-gloas two indices in the first attestation", indices1: two, indices2: one, want: pubsub.ValidationAccept},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -356,7 +360,7 @@ func TestValidateAttesterSlashing_MultipleValidators(t *testing.T) {
 			params.OverrideBeaconConfig(cfg)
 
 			st, keys := genesis(t, 64)
-			slashing, err := util.GenerateAttesterSlashingForValidators(st, keys, tt.indices...)
+			slashing, err := util.GenerateAttesterSlashingForIndices(st, keys, tt.indices1, tt.indices2)
 			require.NoError(t, err)
 
 			p := p2ptest.NewTestP2P(t)

@@ -54,7 +54,7 @@ type Flags struct {
 	ReorgLatePayloads                   bool // ReorgLatePayloads enables reorging late payloads in the beacon node.
 	SubmitBlacklistedBuilderBids        bool // SubmitBlacklistedBuilderBids skips the circuit breaker check when submitting a signed execution payload bid.
 	DisableBuilderRelayCircuitBreaker   bool // DisableBuilderRelayCircuitBreaker stops the circuit breaker from tracking and banning direct connection endpoints.
-	RejectAttesterSlashings             bool // RejectAttesterSlashings treats Gloas blocks containing an attester slashing for more than one validator as invalid, and ignores such slashings over gossip and never packs them.
+	RejectAttesterSlashings             bool // RejectAttesterSlashings treats Gloas blocks containing an attester slashing without exactly one attesting index per attestation as invalid, and ignores such slashings over gossip and never packs them.
 
 	// Logging related toggles.
 	DisableGRPCConnectionLogs bool // Disables logging when a new grpc client has connected.

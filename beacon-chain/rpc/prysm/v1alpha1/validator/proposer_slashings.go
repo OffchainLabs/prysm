@@ -45,7 +45,7 @@ func (vs *Server) getSlashings(ctx context.Context, head state.BeaconState) ([]*
 }
 
 func (vs *Server) pendingAttesterSlashings(ctx context.Context, head state.BeaconState) []ethpb.AttSlashing {
-	if !blocks.RejectsMultiValidatorAttesterSlashings(head.Version()) {
+	if !blocks.RejectsMultiIndexAttesterSlashings(head.Version()) {
 		return vs.SlashingsPool.PendingAttesterSlashings(ctx, head, false /*noLimit*/)
 	}
 	maxSlashings := params.BeaconConfig().MaxAttesterSlashingsElectra
@@ -54,7 +54,7 @@ func (vs *Server) pendingAttesterSlashings(ctx context.Context, head state.Beaco
 		if uint64(len(allowed)) >= maxSlashings {
 			break
 		}
-		if blocks.SlashesMultipleValidators(slashing) {
+		if !blocks.IsSingleIndexAttesterSlashing(slashing) {
 			continue
 		}
 		allowed = append(allowed, slashing)

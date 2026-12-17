@@ -203,14 +203,22 @@ func SlashableAttesterIndices(slashing ethpb.AttSlashing) []uint64 {
 	return slice.IntersectionUint64(indices1, indices2)
 }
 
-func RejectsMultiValidatorAttesterSlashings(v int) bool {
+func RejectsMultiIndexAttesterSlashings(v int) bool {
 	return features.Get().RejectAttesterSlashings && v >= version.Gloas
 }
 
-func SlashesMultipleValidators(slashing ethpb.AttSlashing) bool {
-	return len(SlashableAttesterIndices(slashing)) > 1
+func IsSingleIndexAttesterSlashing(slashing ethpb.AttSlashing) bool {
+	if slashing == nil || slashing.IsNil() {
+		return false
+	}
+	return len(slashing.FirstAttestation().GetAttestingIndices()) == 1 && len(slashing.SecondAttestation().GetAttestingIndices()) == 1
 }
 
 func HasRejectedAttesterSlashing(b interfaces.ReadOnlyBeaconBlock) bool {
-	return RejectsMultiValidatorAttesterSlashings(b.Version()) && slices.ContainsFunc(b.Body().AttesterSlashings(), SlashesMultipleValidators)
+	if !RejectsMultiIndexAttesterSlashings(b.Version()) {
+		return false
+	}
+	return slices.ContainsFunc(b.Body().AttesterSlashings(), func(s ethpb.AttSlashing) bool {
+		return !IsSingleIndexAttesterSlashing(s)
+	})
 }

@@ -411,8 +411,8 @@ func TestProcessAttesterSlashing_ExitEpochGetsUpdated(t *testing.T) {
 func TestHasRejectedAttesterSlashing(t *testing.T) {
 	slashing := func(indices1, indices2 []uint64) *ethpb.AttesterSlashingElectra {
 		return &ethpb.AttesterSlashingElectra{
-			Attestation_1: &ethpb.IndexedAttestationElectra{AttestingIndices: indices1},
-			Attestation_2: &ethpb.IndexedAttestationElectra{AttestingIndices: indices2},
+			Attestation_1: util.HydrateIndexedAttestationElectra(&ethpb.IndexedAttestationElectra{AttestingIndices: indices1}),
+			Attestation_2: util.HydrateIndexedAttestationElectra(&ethpb.IndexedAttestationElectra{AttestingIndices: indices2}),
 		}
 	}
 	gloas := func(t *testing.T, slashings ...*ethpb.AttesterSlashingElectra) interfaces.ReadOnlyBeaconBlock {
@@ -432,9 +432,13 @@ func TestHasRejectedAttesterSlashing(t *testing.T) {
 		return wsb.Block()
 	}
 	single := slashing([]uint64{7}, []uint64{7})
-	singleOverlap := slashing([]uint64{1, 2, 7}, []uint64{7, 8, 9})
+	disjoint := slashing([]uint64{7}, []uint64{8})
+	firstDouble := slashing([]uint64{7, 8}, []uint64{7})
+	secondDouble := slashing([]uint64{7}, []uint64{7, 8})
+	overlap := slashing([]uint64{1, 2, 7}, []uint64{7, 8, 9})
 	double := slashing([]uint64{7, 8}, []uint64{7, 8})
-	doubleOverlap := slashing([]uint64{1, 7, 8}, []uint64{7, 8, 9})
+	empty := slashing(nil, nil)
+	missing := &ethpb.AttesterSlashingElectra{Attestation_1: single.Attestation_1}
 
 	tests := []struct {
 		name     string
@@ -444,12 +448,17 @@ func TestHasRejectedAttesterSlashing(t *testing.T) {
 		want     bool
 	}{
 		{name: "gloas without slashings", block: gloas},
-		{name: "gloas single validator", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{single}},
-		{name: "gloas single validator in the intersection", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{singleOverlap}},
-		{name: "gloas two validators", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{double}, want: true},
-		{name: "gloas two validators in the intersection", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{doubleOverlap}, want: true},
-		{name: "fulu two validators", block: fulu, slashing: []*ethpb.AttesterSlashingElectra{double}},
-		{name: "gloas two validators with the feature disabled", disabled: true, block: gloas, slashing: []*ethpb.AttesterSlashingElectra{double}},
+		{name: "gloas one index in each attestation", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{single}},
+		{name: "gloas one index in each attestation for different validators", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{disjoint}},
+		{name: "gloas two indices in the first attestation", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{firstDouble}, want: true},
+		{name: "gloas two indices in the second attestation", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{secondDouble}, want: true},
+		{name: "gloas one validator in the intersection of larger attestations", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{overlap}, want: true},
+		{name: "gloas two indices in each attestation", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{double}, want: true},
+		{name: "gloas no indices", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{empty}, want: true},
+		{name: "gloas missing attestation", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{missing}, want: true},
+		{name: "gloas second of two slashings has two indices", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{single, double}, want: true},
+		{name: "fulu two indices in each attestation", block: fulu, slashing: []*ethpb.AttesterSlashingElectra{double}},
+		{name: "gloas two indices in each attestation with the feature disabled", disabled: true, block: gloas, slashing: []*ethpb.AttesterSlashingElectra{double}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -405,22 +405,26 @@ func GenerateAttesterSlashingForValidators(
 	privs []bls.SecretKey,
 	indices ...primitives.ValidatorIndex,
 ) (ethpb.AttSlashing, error) {
+	return GenerateAttesterSlashingForIndices(bState, privs, indices, indices)
+}
+
+func GenerateAttesterSlashingForIndices(
+	bState state.BeaconState,
+	privs []bls.SecretKey,
+	indices1, indices2 []primitives.ValidatorIndex,
+) (ethpb.AttSlashing, error) {
 	currentEpoch := time.CurrentEpoch(bState)
-	attestingIndices := make([]uint64, len(indices))
-	for i, idx := range indices {
-		attestingIndices[i] = uint64(idx)
-	}
-	newData := func(source primitives.Epoch) *ethpb.AttestationData {
-		return &ethpb.AttestationData{
+	newAtt := func(source primitives.Epoch, indices []primitives.ValidatorIndex) (*ethpb.IndexedAttestationElectra, error) {
+		data := &ethpb.AttestationData{
 			Slot:            bState.Slot(),
 			BeaconBlockRoot: make([]byte, fieldparams.RootLength),
 			Target:          &ethpb.Checkpoint{Epoch: currentEpoch, Root: params.BeaconConfig().ZeroHash[:]},
 			Source:          &ethpb.Checkpoint{Epoch: source, Root: params.BeaconConfig().ZeroHash[:]},
 		}
-	}
-	sign := func(data *ethpb.AttestationData) ([]byte, error) {
+		attestingIndices := make([]uint64, len(indices))
 		sigs := make([]bls.Signature, len(indices))
 		for i, idx := range indices {
+			attestingIndices[i] = uint64(idx)
 			raw, err := signing.ComputeDomainAndSign(bState, currentEpoch, data, params.BeaconConfig().DomainBeaconAttester, privs[idx])
 			if err != nil {
 				return nil, err
@@ -429,26 +433,22 @@ func GenerateAttesterSlashingForValidators(
 				return nil, err
 			}
 		}
-		return bls.AggregateSignatures(sigs).Marshal(), nil
+		return &ethpb.IndexedAttestationElectra{Data: data, AttestingIndices: attestingIndices, Signature: bls.AggregateSignatures(sigs).Marshal()}, nil
 	}
-	data1, data2 := newData(currentEpoch+1), newData(currentEpoch)
-	sig1, err := sign(data1)
+	att1, err := newAtt(currentEpoch+1, indices1)
 	if err != nil {
 		return nil, err
 	}
-	sig2, err := sign(data2)
+	att2, err := newAtt(currentEpoch, indices2)
 	if err != nil {
 		return nil, err
 	}
 	if bState.Version() >= version.Electra {
-		return &ethpb.AttesterSlashingElectra{
-			Attestation_1: &ethpb.IndexedAttestationElectra{Data: data1, AttestingIndices: attestingIndices, Signature: sig1},
-			Attestation_2: &ethpb.IndexedAttestationElectra{Data: data2, AttestingIndices: attestingIndices, Signature: sig2},
-		}, nil
+		return &ethpb.AttesterSlashingElectra{Attestation_1: att1, Attestation_2: att2}, nil
 	}
 	return &ethpb.AttesterSlashing{
-		Attestation_1: &ethpb.IndexedAttestation{Data: data1, AttestingIndices: attestingIndices, Signature: sig1},
-		Attestation_2: &ethpb.IndexedAttestation{Data: data2, AttestingIndices: attestingIndices, Signature: sig2},
+		Attestation_1: &ethpb.IndexedAttestation{Data: att1.Data, AttestingIndices: att1.AttestingIndices, Signature: att1.Signature},
+		Attestation_2: &ethpb.IndexedAttestation{Data: att2.Data, AttestingIndices: att2.AttestingIndices, Signature: att2.Signature},
 	}, nil
 }
 

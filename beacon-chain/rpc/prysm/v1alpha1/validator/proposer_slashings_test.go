@@ -59,7 +59,7 @@ func TestServer_getSlashings_RejectAttesterSlashings(t *testing.T) {
 		disabled bool
 		want     int
 	}{
-		{name: "gloas", genesis: util.DeterministicGenesisStateGloas, want: 1},
+		{name: "gloas", genesis: util.DeterministicGenesisStateGloas, want: 2},
 		{name: "gloas with the feature disabled", genesis: util.DeterministicGenesisStateGloas, disabled: true, want: 0},
 		{name: "pre-gloas", genesis: util.DeterministicGenesisStateFulu, want: 0},
 	}
@@ -73,8 +73,8 @@ func TestServer_getSlashings_RejectAttesterSlashings(t *testing.T) {
 			}
 
 			inserted := make([]ethpb.AttSlashing, 0, 3)
-			for _, indices := range [][]primitives.ValidatorIndex{{1, 2}, {3}, {4}} {
-				slashing, err := util.GenerateAttesterSlashingForValidators(beaconState, privKeys, indices...)
+			for _, indices := range [][2][]primitives.ValidatorIndex{{{1, 2}, {1, 2}}, {{3, 4}, {3}}, {{5}, {5}}} {
+				slashing, err := util.GenerateAttesterSlashingForIndices(beaconState, privKeys, indices[0], indices[1])
 				require.NoError(t, err)
 				require.NoError(t, proposerServer.SlashingsPool.InsertAttesterSlashing(t.Context(), beaconState, slashing))
 				inserted = append(inserted, slashing)

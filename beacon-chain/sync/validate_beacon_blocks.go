@@ -40,7 +40,7 @@ var (
 	errRejectCommitmentLen      = errors.New("[REJECT] The length of KZG commitments is less than or equal to the limitation defined in Consensus Layer")
 	ErrSlashingSignatureFailure = errors.New("proposer slashing signature verification failed")
 	errBlockSlotNotAfterParent  = errors.New("block slot is not higher than its parent slot")
-	errRejectAttesterSlashings  = errors.New("block contains an attester slashing for more than one validator")
+	errRejectAttesterSlashings  = errors.New("block contains an attester slashing without exactly one attesting index per attestation")
 )
 
 // validateBeaconBlockPubSub checks that the incoming block has a valid BLS signature.

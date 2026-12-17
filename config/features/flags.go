@@ -253,7 +253,7 @@ var (
 	}
 	rejectAttesterSlashings = &cli.BoolFlag{
 		Name:   "reject-attester-slashings",
-		Usage:  "Treats any block from the Gloas fork onwards containing an attester slashing for more than one validator as invalid: rejects it over gossip and never imports it. Such slashings are ignored over gossip and never packed in proposed blocks.",
+		Usage:  "Treats any block from the Gloas fork onwards containing an attester slashing that does not have exactly one attesting index in each of its attestations as invalid: rejects it over gossip and never imports it. Such slashings are ignored over gossip and never packed in proposed blocks.",
 		Value:  true,
 		Hidden: true,
 	}

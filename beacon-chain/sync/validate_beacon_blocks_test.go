@@ -569,15 +569,15 @@ func TestValidateBeaconBlockPubSub_RejectAttesterSlashings(t *testing.T) {
 	cfg.GloasForkEpoch = 0
 	params.OverrideBeaconConfig(cfg)
 
-	slashing := func(indices ...uint64) *ethpb.AttesterSlashingGloas {
-		att := func() *ethpb.IndexedAttestationGloas {
+	slashing := func(indices1, indices2 []uint64) *ethpb.AttesterSlashingGloas {
+		att := func(indices []uint64) *ethpb.IndexedAttestationGloas {
 			return &ethpb.IndexedAttestationGloas{
 				AttestingIndices: indices,
 				Data:             util.HydrateAttestationData(&ethpb.AttestationData{}),
 				Signature:        make([]byte, 96),
 			}
 		}
-		return &ethpb.AttesterSlashingGloas{Attestation_1: att(), Attestation_2: att()}
+		return &ethpb.AttesterSlashingGloas{Attestation_1: att(indices1), Attestation_2: att(indices2)}
 	}
 
 	tests := []struct {
@@ -585,8 +585,10 @@ func TestValidateBeaconBlockPubSub_RejectAttesterSlashings(t *testing.T) {
 		slashing *ethpb.AttesterSlashingGloas
 		reject   bool
 	}{
-		{name: "one validator", slashing: slashing(5)},
-		{name: "two validators", slashing: slashing(5, 6), reject: true},
+		{name: "one index in each attestation", slashing: slashing([]uint64{5}, []uint64{5})},
+		{name: "two indices in each attestation", slashing: slashing([]uint64{5, 6}, []uint64{5, 6}), reject: true},
+		{name: "two indices in the first attestation", slashing: slashing([]uint64{5, 6}, []uint64{5}), reject: true},
+		{name: "two indices in the second attestation", slashing: slashing([]uint64{5}, []uint64{5, 6}), reject: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

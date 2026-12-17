@@ -305,29 +305,33 @@ func TestOnBlockBatchGloasEnvelopes(t *testing.T) {
 
 func TestOnBlockBatchGloasAttesterSlashings(t *testing.T) {
 	genesisState, keys, genesisRoot := gloasGenesisForBatch(t)
-	slashing := func(t *testing.T, indices ...primitives.ValidatorIndex) *ethpb.AttesterSlashingGloas {
-		s, err := util.GenerateAttesterSlashingForValidators(genesisState, keys, indices...)
+	slashing := func(t *testing.T, indices1, indices2 []primitives.ValidatorIndex) *ethpb.AttesterSlashingGloas {
+		s, err := util.GenerateAttesterSlashingForIndices(genesisState, keys, indices1, indices2)
 		require.NoError(t, err)
 		gs, ok := ethpb.AttesterSlashingGloasFromAttSlashing(s)
 		require.Equal(t, true, ok)
 		return gs
 	}
 
+	one, two := []primitives.ValidatorIndex{5}, []primitives.ValidatorIndex{5, 6}
 	tests := []struct {
 		name     string
 		disabled bool
-		indices  []primitives.ValidatorIndex
+		indices1 []primitives.ValidatorIndex
+		indices2 []primitives.ValidatorIndex
 		rejected bool
 	}{
-		{name: "one validator", indices: []primitives.ValidatorIndex{5}},
-		{name: "two validators", indices: []primitives.ValidatorIndex{5, 6}, rejected: true},
-		{name: "two validators with the feature disabled", disabled: true, indices: []primitives.ValidatorIndex{5, 6}},
+		{name: "one index in each attestation", indices1: one, indices2: one},
+		{name: "two indices in each attestation", indices1: two, indices2: two, rejected: true},
+		{name: "two indices in the first attestation", indices1: two, indices2: one, rejected: true},
+		{name: "two indices in the second attestation", indices1: one, indices2: two, rejected: true},
+		{name: "two indices in the first attestation with the feature disabled", disabled: true, indices1: two, indices2: one},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: !tc.disabled})
 			defer resetCfg()
-			link := gloasBlock(t, genesisState, genesisRoot, 1, bytesutil.ToBytes32([]byte("payload")), true, keys, slashing(t, tc.indices...))
+			link := gloasBlock(t, genesisState, genesisRoot, 1, bytesutil.ToBytes32([]byte("payload")), true, keys, slashing(t, tc.indices1, tc.indices2))
 			require.Equal(t, 1, len(link.block.Block().Body().AttesterSlashings()))
 
 			service, tr := minimalTestService(t)
