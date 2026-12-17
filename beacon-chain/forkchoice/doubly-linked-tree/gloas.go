@@ -135,15 +135,30 @@ func (s *Store) setNodeAndParentValidated(ctx context.Context, pn *PayloadNode) 
 		return nil
 	}
 	pn.optimistic = false
+	s.setEmptyDescendantsValidated(pn)
 	if pn.full {
 		// set the empty node also a as valid
 		en := s.emptyNodeByRoot[pn.node.root]
 		en.optimistic = false
+		s.setEmptyDescendantsValidated(en)
 	}
 	if pn.node.parent == nil {
 		return nil
 	}
 	return s.setNodeAndParentValidated(ctx, pn.node.parent)
+}
+
+// setEmptyDescendantsValidated validates the empty nodes that build on the same payload as the given
+// validated node. An empty node is optimistic only if the payload it builds on is.
+func (s *Store) setEmptyDescendantsValidated(pn *PayloadNode) {
+	for _, child := range pn.children {
+		en := s.emptyNodeByRoot[child.root]
+		if !en.optimistic {
+			continue
+		}
+		en.optimistic = false
+		s.setEmptyDescendantsValidated(en)
+	}
 }
 
 // fullParent returns the latest full node that this block builds on.
