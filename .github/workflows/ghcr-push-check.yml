@@ -1,0 +1,35 @@
+name: GHCR push check
+
+# Throwaway check: can a workflow in this repository push a container image to ghcr.io and pull it back?
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ghcr-push-check.yml
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - name: Log in
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Push a tiny image
+        run: |
+          image="ghcr.io/${OWNER,,}/prysm-ghcr-push-check:${GITHUB_SHA::8}"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          docker pull hello-world
+          docker tag hello-world "$image"
+          docker push "$image"
+
+      - name: Pull it back
+        run: |
+          docker rmi "$IMAGE"
+          docker pull "$IMAGE"
+          docker run --rm "$IMAGE"
