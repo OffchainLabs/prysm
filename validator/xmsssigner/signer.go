@@ -107,20 +107,15 @@ func (s *Signer) SignAttestation(
 	return s.signAtNextLeaf(pubkey, key, signingRoot)
 }
 
-// SignSlotMessage signs `signingRoot`, the signing root of a message of type `message` for `slot`.
-func (s *Signer) SignSlotMessage(
-	pubkey [signingprotection.PubkeyLength]byte,
-	message signingprotection.SlotMessage,
-	slot primitives.Slot,
-	signingRoot [32]byte,
-) (leanpq.XmssSignature, error) {
+// SignBlock signs `signingRoot`, the signing root of a block for `slot`.
+func (s *Signer) SignBlock(pubkey [signingprotection.PubkeyLength]byte, slot primitives.Slot, signingRoot [32]byte) (leanpq.XmssSignature, error) {
 	key, err := s.key(pubkey)
 	if err != nil {
 		return leanpq.XmssSignature{}, fmt.Errorf("key: %w", err)
 	}
 
-	if err := s.protection.CheckAndSaveSlotMessage(pubkey, message, slot); err != nil {
-		return leanpq.XmssSignature{}, fmt.Errorf("check and save slot message: %w", err)
+	if err := s.protection.CheckAndSaveBlock(pubkey, slot); err != nil {
+		return leanpq.XmssSignature{}, fmt.Errorf("check and save block: %w", err)
 	}
 
 	return s.signAtNextLeaf(pubkey, key, signingRoot)

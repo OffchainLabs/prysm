@@ -42,11 +42,7 @@ genesisValidatorsRoot: 0x4b363db94e286120d76eb905340fdd4e54bfe9f06bf33ff6cf5ad27
 lastSignedLeaf: 5120 # last leaf handed out
 lastSignedAttestationSourceEpoch: 1200 # surround protection
 lastSignedAttestationTargetEpoch: 1201 # surround protection, double votes
-lastSignedBlockSlot: 38450
-lastSignedAggregateAndProofSlot: 38449
-lastSignedPayloadAttestationSlot: 38449
-lastSignedProposerPreferencesSlot: 38470
-lastSignedExecutionPayloadEnvelopeSlot: 38450
+lastSignedBlockSlot: 38450 # double proposals
 ```
 
 `genesisValidatorsRoot` is required. The store is created for one chain, and
@@ -59,7 +55,7 @@ except at leaf 0.
 | Function                  | Refuses when                                                         | Records        |
 | ------------------------- | -------------------------------------------------------------------- | -------------- |
 | `CheckAndSaveAttestation` | source > target, source < recorded source, target <= recorded target | source, target |
-| `CheckAndSaveSlotMessage` | slot <= recorded slot of the same message type                       | slot           |
+| `CheckAndSaveBlock`       | slot <= recorded block slot                                          | slot           |
 | `NextLeaf`                | every leaf of the key is used                                        | allocated leaf |
 
 All refusals wrap `ErrSigningRefused` and leave the file unchanged.
@@ -68,9 +64,9 @@ The attestation rule is the EIP-3076 minimal rule. The strictly increasing
 target epoch prevents double votes, the non-decreasing source epoch prevents
 surround votes.
 
-Each slot-based message type has its own watermark. A shared one would not
-work: proposer preferences are signed ahead of time for a slot of the next
-epoch, and would then block the blocks and aggregates of the current epoch.
+Only slashable messages have a watermark. Payload attestations, proposer
+preferences and execution payload envelopes have no slashing condition: they
+only take the next leaf.
 
 ## Usage
 
@@ -78,7 +74,7 @@ The caller must check and record **before** signing, and must not sign if the
 check fails:
 
 ```go
-if err := store.CheckAndSaveSlotMessage(pubkey, signingprotection.Block, slot); err != nil {
+if err := store.CheckAndSaveBlock(pubkey, slot); err != nil {
 	return err // Do not sign.
 }
 leafIndex, err := store.NextLeaf(pubkey, firstLeaf, lastLeaf)

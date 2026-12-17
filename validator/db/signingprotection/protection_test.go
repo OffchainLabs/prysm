@@ -8,20 +8,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 )
 
-func TestSlotMessageString(t *testing.T) {
-	t.Run("known messages", func(t *testing.T) {
-		require.Equal(t, "block", Block.String())
-		require.Equal(t, "aggregate and proof", AggregateAndProof.String())
-		require.Equal(t, "payload attestation", PayloadAttestation.String())
-		require.Equal(t, "proposer preferences", ProposerPreferences.String())
-		require.Equal(t, "execution payload envelope", ExecutionPayloadEnvelope.String())
-	})
-
-	t.Run("unknown message", func(t *testing.T) {
-		require.Equal(t, "unknown slot message 5", SlotMessage(5).String())
-	})
-}
-
 func TestCheckAndSaveAttestation(t *testing.T) {
 	pubkey := pubkeyFromByte(1)
 
@@ -104,93 +90,44 @@ func TestCheckAndSaveAttestation(t *testing.T) {
 	}
 }
 
-func TestCheckAndSaveSlotMessage(t *testing.T) {
+func TestCheckAndSaveBlock(t *testing.T) {
 	pubkey := pubkeyFromByte(1)
-	messages := []SlotMessage{Block, AggregateAndProof, PayloadAttestation, ProposerPreferences, ExecutionPayloadEnvelope}
 
 	t.Run("increasing slots", func(t *testing.T) {
-		for _, message := range messages {
-			store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
-			require.NoError(t, err)
-
-			require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, message, 0))
-			require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, message, 1))
-			require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, message, 10))
-		}
-	})
-
-	t.Run("same slot", func(t *testing.T) {
-		for _, message := range messages {
-			store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
-			require.NoError(t, err)
-
-			require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, message, 5))
-			require.ErrorIs(t, store.CheckAndSaveSlotMessage(pubkey, message, 5), ErrSigningRefused)
-		}
-	})
-
-	t.Run("lower slot", func(t *testing.T) {
-		for _, message := range messages {
-			store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
-			require.NoError(t, err)
-
-			require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, message, 5))
-			require.ErrorIs(t, store.CheckAndSaveSlotMessage(pubkey, message, 4), ErrSigningRefused)
-
-			protection, err := store.SigningProtection(pubkey)
-			require.NoError(t, err)
-
-			watermark, err := slotWatermark(protection, message)
-			require.NoError(t, err)
-			require.DeepEqual(t, new(uint64(5)), *watermark)
-		}
-	})
-
-	t.Run("message types are independent", func(t *testing.T) {
 		store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
 		require.NoError(t, err)
 
-		// Proposer preferences are signed ahead of time, for a slot of the next epoch.
-		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, ProposerPreferences, 40))
+		require.NoError(t, store.CheckAndSaveBlock(pubkey, 0))
+		require.NoError(t, store.CheckAndSaveBlock(pubkey, 1))
+		require.NoError(t, store.CheckAndSaveBlock(pubkey, 10))
+	})
 
-		for _, message := range messages {
-			if message == ProposerPreferences {
-				continue
-			}
+	t.Run("same slot", func(t *testing.T) {
+		store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
+		require.NoError(t, err)
 
-			require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, message, 10))
-		}
+		require.NoError(t, store.CheckAndSaveBlock(pubkey, 5))
+		require.ErrorIs(t, store.CheckAndSaveBlock(pubkey, 5), ErrSigningRefused)
+	})
+
+	t.Run("lower slot", func(t *testing.T) {
+		store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
+		require.NoError(t, err)
+
+		require.NoError(t, store.CheckAndSaveBlock(pubkey, 5))
+		require.ErrorIs(t, store.CheckAndSaveBlock(pubkey, 4), ErrSigningRefused)
 
 		protection, err := store.SigningProtection(pubkey)
 		require.NoError(t, err)
-
-		expected := &ValidatorSigningProtection{
-			LastSignedBlockSlot:                    new(uint64(10)),
-			LastSignedAggregateAndProofSlot:        new(uint64(10)),
-			LastSignedPayloadAttestationSlot:       new(uint64(10)),
-			LastSignedProposerPreferencesSlot:      new(uint64(40)),
-			LastSignedExecutionPayloadEnvelopeSlot: new(uint64(10)),
-		}
-		require.DeepEqual(t, expected, protection)
+		require.DeepEqual(t, new(uint64(5)), protection.LastSignedBlockSlot)
 	})
 
 	t.Run("public keys are independent", func(t *testing.T) {
 		store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
 		require.NoError(t, err)
 
-		require.NoError(t, store.CheckAndSaveSlotMessage(pubkeyFromByte(1), Block, 5))
-		require.NoError(t, store.CheckAndSaveSlotMessage(pubkeyFromByte(2), Block, 5))
-	})
-
-	t.Run("unknown message", func(t *testing.T) {
-		store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
-		require.NoError(t, err)
-
-		require.ErrorIs(t, store.CheckAndSaveSlotMessage(pubkey, SlotMessage(5), 1), ErrSigningRefused)
-
-		pubkeys, err := store.PublicKeys()
-		require.NoError(t, err)
-		require.Equal(t, 0, len(pubkeys))
+		require.NoError(t, store.CheckAndSaveBlock(pubkeyFromByte(1), 5))
+		require.NoError(t, store.CheckAndSaveBlock(pubkeyFromByte(2), 5))
 	})
 }
 
@@ -272,35 +209,27 @@ func TestMerge(t *testing.T) {
 		require.NoError(t, err)
 
 		require.NoError(t, store.Merge(pubkey, &ValidatorSigningProtection{
-			LastSignedLeaf:                    5,
-			LastSignedAttestationSourceEpoch:  new(uint64(10)),
-			LastSignedAttestationTargetEpoch:  new(uint64(11)),
-			LastSignedBlockSlot:               new(uint64(100)),
-			LastSignedProposerPreferencesSlot: new(uint64(300)),
+			LastSignedLeaf:                   5,
+			LastSignedAttestationSourceEpoch: new(uint64(10)),
+			LastSignedAttestationTargetEpoch: new(uint64(11)),
+			LastSignedBlockSlot:              new(uint64(100)),
 		}))
 
 		require.NoError(t, store.Merge(pubkey, &ValidatorSigningProtection{
-			LastSignedLeaf:                         3,
-			LastSignedAttestationSourceEpoch:       new(uint64(12)),
-			LastSignedAttestationTargetEpoch:       new(uint64(9)),
-			LastSignedBlockSlot:                    new(uint64(200)),
-			LastSignedAggregateAndProofSlot:        new(uint64(50)),
-			LastSignedPayloadAttestationSlot:       new(uint64(60)),
-			LastSignedExecutionPayloadEnvelopeSlot: new(uint64(70)),
+			LastSignedLeaf:                   3,
+			LastSignedAttestationSourceEpoch: new(uint64(12)),
+			LastSignedAttestationTargetEpoch: new(uint64(9)),
+			LastSignedBlockSlot:              new(uint64(200)),
 		}))
 
 		protection, err := store.SigningProtection(pubkey)
 		require.NoError(t, err)
 
 		expected := &ValidatorSigningProtection{
-			LastSignedLeaf:                         5,
-			LastSignedAttestationSourceEpoch:       new(uint64(12)),
-			LastSignedAttestationTargetEpoch:       new(uint64(11)),
-			LastSignedBlockSlot:                    new(uint64(200)),
-			LastSignedAggregateAndProofSlot:        new(uint64(50)),
-			LastSignedPayloadAttestationSlot:       new(uint64(60)),
-			LastSignedProposerPreferencesSlot:      new(uint64(300)),
-			LastSignedExecutionPayloadEnvelopeSlot: new(uint64(70)),
+			LastSignedLeaf:                   5,
+			LastSignedAttestationSourceEpoch: new(uint64(12)),
+			LastSignedAttestationTargetEpoch: new(uint64(11)),
+			LastSignedBlockSlot:              new(uint64(200)),
 		}
 		require.DeepEqual(t, expected, protection)
 	})
@@ -311,7 +240,7 @@ func TestMerge(t *testing.T) {
 
 		other := &ValidatorSigningProtection{LastSignedBlockSlot: new(uint64(10))}
 		require.NoError(t, store.Merge(pubkey, other))
-		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, Block, 20))
+		require.NoError(t, store.CheckAndSaveBlock(pubkey, 20))
 		require.DeepEqual(t, new(uint64(10)), other.LastSignedBlockSlot)
 	})
 }

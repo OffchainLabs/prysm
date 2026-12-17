@@ -6,35 +6,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 )
 
-// SlotMessage is a message type signed at most once per slot.
-type SlotMessage uint64
-
-const (
-	Block                    SlotMessage = 0
-	AggregateAndProof        SlotMessage = 1
-	PayloadAttestation       SlotMessage = 2
-	ProposerPreferences      SlotMessage = 3
-	ExecutionPayloadEnvelope SlotMessage = 4
-)
-
-// String returns the name of the message type.
-func (m SlotMessage) String() string {
-	switch m {
-	case Block:
-		return "block"
-	case AggregateAndProof:
-		return "aggregate and proof"
-	case PayloadAttestation:
-		return "payload attestation"
-	case ProposerPreferences:
-		return "proposer preferences"
-	case ExecutionPayloadEnvelope:
-		return "execution payload envelope"
-	default:
-		return fmt.Sprintf("unknown slot message %d", uint64(m))
-	}
-}
-
 // CheckAndSaveAttestation records an attestation with `source` and `target` epochs for `pubkey`.
 // It refuses, without recording anything, an attestation whose source is lower than the recorded source,
 // or whose target is lower than or equal to the recorded target.
@@ -66,25 +37,16 @@ func (s *Store) CheckAndSaveAttestation(pubkey [PubkeyLength]byte, source, targe
 	return nil
 }
 
-// CheckAndSaveSlotMessage records a message of type `message` at `slot` for `pubkey`.
-// It refuses, without recording anything, a slot lower than or equal to the recorded slot for this message type.
-func (s *Store) CheckAndSaveSlotMessage(pubkey [PubkeyLength]byte, message SlotMessage, slot primitives.Slot) error {
-	if _, err := slotWatermark(&ValidatorSigningProtection{}, message); err != nil {
-		return fmt.Errorf("slot watermark: %w", err)
-	}
-
+// CheckAndSaveBlock records a block at `slot` for `pubkey`.
+// It refuses, without recording anything, a slot lower than or equal to the recorded block slot.
+func (s *Store) CheckAndSaveBlock(pubkey [PubkeyLength]byte, slot primitives.Slot) error {
 	err := s.update(pubkey, func(protection *ValidatorSigningProtection) error {
-		watermark, err := slotWatermark(protection, message)
-		if err != nil {
-			return fmt.Errorf("slot watermark: %w", err)
-		}
-
 		incomingSlot := uint64(slot)
-		if recorded := *watermark; recorded != nil && incomingSlot <= *recorded {
-			return fmt.Errorf("%w: %s slot %d is lower than or equal to recorded slot %d", ErrSigningRefused, message, incomingSlot, *recorded)
+		if recorded := protection.LastSignedBlockSlot; recorded != nil && incomingSlot <= *recorded {
+			return fmt.Errorf("%w: block slot %d is lower than or equal to recorded block slot %d", ErrSigningRefused, incomingSlot, *recorded)
 		}
 
-		*watermark = &incomingSlot
+		protection.LastSignedBlockSlot = &incomingSlot
 		return nil
 	})
 	if err != nil {
@@ -129,10 +91,6 @@ func (s *Store) Merge(pubkey [PubkeyLength]byte, other *ValidatorSigningProtecti
 		protection.LastSignedAttestationSourceEpoch = maxPtr(protection.LastSignedAttestationSourceEpoch, other.LastSignedAttestationSourceEpoch)
 		protection.LastSignedAttestationTargetEpoch = maxPtr(protection.LastSignedAttestationTargetEpoch, other.LastSignedAttestationTargetEpoch)
 		protection.LastSignedBlockSlot = maxPtr(protection.LastSignedBlockSlot, other.LastSignedBlockSlot)
-		protection.LastSignedAggregateAndProofSlot = maxPtr(protection.LastSignedAggregateAndProofSlot, other.LastSignedAggregateAndProofSlot)
-		protection.LastSignedPayloadAttestationSlot = maxPtr(protection.LastSignedPayloadAttestationSlot, other.LastSignedPayloadAttestationSlot)
-		protection.LastSignedProposerPreferencesSlot = maxPtr(protection.LastSignedProposerPreferencesSlot, other.LastSignedProposerPreferencesSlot)
-		protection.LastSignedExecutionPayloadEnvelopeSlot = maxPtr(protection.LastSignedExecutionPayloadEnvelopeSlot, other.LastSignedExecutionPayloadEnvelopeSlot)
 		return nil
 	})
 	if err != nil {
@@ -140,24 +98,6 @@ func (s *Store) Merge(pubkey [PubkeyLength]byte, other *ValidatorSigningProtecti
 	}
 
 	return nil
-}
-
-// slotWatermark returns the address of the watermark of `message` in `protection`.
-func slotWatermark(protection *ValidatorSigningProtection, message SlotMessage) (**uint64, error) {
-	switch message {
-	case Block:
-		return &protection.LastSignedBlockSlot, nil
-	case AggregateAndProof:
-		return &protection.LastSignedAggregateAndProofSlot, nil
-	case PayloadAttestation:
-		return &protection.LastSignedPayloadAttestationSlot, nil
-	case ProposerPreferences:
-		return &protection.LastSignedProposerPreferencesSlot, nil
-	case ExecutionPayloadEnvelope:
-		return &protection.LastSignedExecutionPayloadEnvelopeSlot, nil
-	default:
-		return nil, fmt.Errorf("%w: %s", ErrSigningRefused, message)
-	}
 }
 
 // maxPtr returns the highest of `a` and `b`, a nil value being lower than any value.

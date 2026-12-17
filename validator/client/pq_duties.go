@@ -19,7 +19,6 @@ import (
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/OffchainLabs/prysm/v7/validator/client/iface"
-	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 )
@@ -255,7 +254,7 @@ func (v *validator) proposeBlockPQ(ctx context.Context, slot primitives.Slot, pu
 		return fmt.Errorf("block signing root: %w", err)
 	}
 
-	signature, err := v.pqSigner.SignSlotMessage(xmssKey, signingprotection.Block, slot, root)
+	signature, err := v.pqSigner.SignBlock(xmssKey, slot, root)
 	if err != nil {
 		return fmt.Errorf("sign block: %w", err)
 	}
@@ -273,7 +272,7 @@ func (v *validator) proposeBlockPQ(ctx context.Context, slot primitives.Slot, pu
 		return fmt.Errorf("envelope signing root: %w", err)
 	}
 
-	signature, err = v.pqSigner.SignSlotMessage(xmssKey, signingprotection.ExecutionPayloadEnvelope, slot, root)
+	signature, err = v.pqSigner.Sign(xmssKey, root)
 	if err != nil {
 		return fmt.Errorf("sign envelope: %w", err)
 	}
@@ -300,7 +299,7 @@ func (v *validator) proposeBlockPQ(ctx context.Context, slot primitives.Slot, pu
 }
 
 // signPayloadAttestationPQ signs `data`, the payload attestation data of the validator whose BLS public key is
-// `pubKey`, at the leaf of its slot.
+// `pubKey`.
 func (v *validator) signPayloadAttestationPQ(ctx context.Context, pubKey [fieldparams.BLSPubkeyLength]byte, data *ethpb.PayloadAttestationData) ([]byte, error) {
 	xmssKey, _, err := v.pqSigningContext(pubKey)
 	if err != nil {
@@ -312,7 +311,7 @@ func (v *validator) signPayloadAttestationPQ(ctx context.Context, pubKey [fieldp
 		return nil, fmt.Errorf("payload attestation signing root: %w", err)
 	}
 
-	signature, err := v.pqSigner.SignSlotMessage(xmssKey, signingprotection.PayloadAttestation, data.Slot, root)
+	signature, err := v.pqSigner.Sign(xmssKey, root)
 	if err != nil {
 		return nil, fmt.Errorf("sign payload attestation: %w", err)
 	}
@@ -321,10 +320,9 @@ func (v *validator) signPayloadAttestationPQ(ctx context.Context, pubKey [fieldp
 }
 
 // signProposerPreferencesPQ signs `preferences`, the proposer preferences of the validator whose BLS public key is
-// `pubKey`, at the leaf of its proposal slot. The leaf protection refuses to sign other preferences for the same
-// proposal slot, as the spec requires, even if the dependent root changed.
+// `pubKey`.
 //
-// A leaf signs a single message. To submit the same preferences again, for instance after the beacon node refused
+// Each signature takes a new leaf. To submit the same preferences again, for instance after the beacon node refused
 // them, it returns the preferences it already signed instead of signing them again.
 func (v *validator) signProposerPreferencesPQ(
 	ctx context.Context,
@@ -346,7 +344,7 @@ func (v *validator) signProposerPreferencesPQ(
 		return nil, fmt.Errorf("proposer preferences signing root: %w", err)
 	}
 
-	signature, err := v.pqSigner.SignSlotMessage(xmssKey, signingprotection.ProposerPreferences, preferences.ProposalSlot, root)
+	signature, err := v.pqSigner.Sign(xmssKey, root)
 	if err != nil {
 		return nil, fmt.Errorf("sign proposer preferences: %w", err)
 	}

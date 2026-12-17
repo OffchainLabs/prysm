@@ -3,13 +3,12 @@
 // It refuses to sign two kinds of messages:
 //   - A message at an already used leaf. leanXMSS is stateful: signing two different messages
 //     at the same leaf exposes the leaf and lets anyone forge signatures at it.
-//     This also prevents double proposals and double votes, which are signed at the same leaf.
-//   - A surround vote. An attestation that surrounds, or is surrounded by, a previously signed
-//     attestation is slashable. The two attestations have different target epochs, so they are
-//     signed at different leaves, and leaf protection alone does not prevent it.
+//   - A slashable message: a second block for a slot, a second attestation for a target epoch,
+//     or a surround vote. Every signature takes a new leaf: leaf protection alone does not
+//     prevent them.
 //
-// Every leaf class is used in increasing order, so the database stores, for each XMSS public key,
-// one watermark per leaf class, in the spirit of the EIP-3076 minimal slashing protection database.
+// The database stores, for each XMSS public key, the last signed leaf and the watermarks of
+// the EIP-3076 minimal slashing protection database.
 //
 // The database is made of one YAML file per XMSS public key, holding the genesis validators root of its chain.
 // Each file is written atomically and durably, and a file that cannot be parsed or that belongs to another chain
@@ -51,12 +50,8 @@ type (
 		LastSignedAttestationSourceEpoch *uint64 `yaml:"lastSignedAttestationSourceEpoch,omitempty"`
 		LastSignedAttestationTargetEpoch *uint64 `yaml:"lastSignedAttestationTargetEpoch,omitempty"`
 
-		// One watermark per slot-based message type.
-		LastSignedBlockSlot                    *uint64 `yaml:"lastSignedBlockSlot,omitempty"`
-		LastSignedAggregateAndProofSlot        *uint64 `yaml:"lastSignedAggregateAndProofSlot,omitempty"`
-		LastSignedPayloadAttestationSlot       *uint64 `yaml:"lastSignedPayloadAttestationSlot,omitempty"`
-		LastSignedProposerPreferencesSlot      *uint64 `yaml:"lastSignedProposerPreferencesSlot,omitempty"`
-		LastSignedExecutionPayloadEnvelopeSlot *uint64 `yaml:"lastSignedExecutionPayloadEnvelopeSlot,omitempty"`
+		// LastSignedBlockSlot protects against double proposals.
+		LastSignedBlockSlot *uint64 `yaml:"lastSignedBlockSlot,omitempty"`
 	}
 
 	// signingProtectionFile is the content of a signing protection file.

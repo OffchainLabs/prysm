@@ -44,7 +44,7 @@ func TestNewStore(t *testing.T) {
 
 		store, err := NewStore(parent, genesisValidatorsRoot)
 		require.NoError(t, err)
-		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, Block, 10))
+		require.NoError(t, store.CheckAndSaveBlock(pubkey, 10))
 
 		reopened, err := NewStore(parent, genesisValidatorsRoot)
 		require.NoError(t, err)
@@ -70,8 +70,8 @@ func TestPublicKeys(t *testing.T) {
 		require.NoError(t, err)
 
 		pubkey1, pubkey2 := pubkeyFromByte(1), pubkeyFromByte(2)
-		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey1, Block, 1))
-		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey2, Block, 1))
+		require.NoError(t, store.CheckAndSaveBlock(pubkey1, 1))
+		require.NoError(t, store.CheckAndSaveBlock(pubkey2, 1))
 
 		permissions := params.BeaconIoConfig().ReadWritePermissions
 		for _, name := range []string{"README.md", "0x01.yaml", "0xzz.yaml", filepath.Base(store.filePath(pubkey1)) + ".tmp-123"} {
@@ -152,14 +152,14 @@ func TestSigningProtection(t *testing.T) {
 
 		store, err := NewStore(parent, genesisValidatorsRoot)
 		require.NoError(t, err)
-		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, Block, 10))
+		require.NoError(t, store.CheckAndSaveBlock(pubkey, 10))
 
 		other, err := NewStore(parent, [32]byte{0xbb})
 		require.NoError(t, err)
 
 		_, err = other.SigningProtection(pubkey)
 		require.ErrorContains(t, "does not match", err)
-		require.ErrorContains(t, "does not match", other.CheckAndSaveSlotMessage(pubkey, Block, 11))
+		require.ErrorContains(t, "does not match", other.CheckAndSaveBlock(pubkey, 11))
 	})
 
 	t.Run("refuses to sign after a corrupted file", func(t *testing.T) {
@@ -167,7 +167,7 @@ func TestSigningProtection(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(store.filePath(pubkey), []byte{}, params.BeaconIoConfig().ReadWritePermissions))
 
-		require.ErrorContains(t, "empty file", store.CheckAndSaveSlotMessage(pubkey, Block, 1))
+		require.ErrorContains(t, "empty file", store.CheckAndSaveBlock(pubkey, 1))
 		require.ErrorContains(t, "empty file", store.CheckAndSaveAttestation(pubkey, 0, 1))
 		_, err = store.NextLeaf(pubkey, 0, math.MaxUint32)
 		require.ErrorContains(t, "empty file", err)
@@ -177,8 +177,7 @@ func TestSigningProtection(t *testing.T) {
 		store, err := NewStore(t.TempDir(), genesisValidatorsRoot)
 		require.NoError(t, err)
 		require.NoError(t, store.CheckAndSaveAttestation(pubkey, 3, 4))
-		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, Block, 10))
-		require.NoError(t, store.CheckAndSaveSlotMessage(pubkey, ProposerPreferences, 40))
+		require.NoError(t, store.CheckAndSaveBlock(pubkey, 10))
 		_, err = store.NextLeaf(pubkey, 0, math.MaxUint32)
 		require.NoError(t, err)
 
@@ -189,8 +188,7 @@ func TestSigningProtection(t *testing.T) {
 			"lastSignedLeaf: 1\n" +
 			"lastSignedAttestationSourceEpoch: 3\n" +
 			"lastSignedAttestationTargetEpoch: 4\n" +
-			"lastSignedBlockSlot: 10\n" +
-			"lastSignedProposerPreferencesSlot: 40\n"
+			"lastSignedBlockSlot: 10\n"
 		require.Equal(t, expected, string(data))
 
 		info, err := os.Stat(store.filePath(pubkey))
@@ -212,7 +210,7 @@ func TestUpdate(t *testing.T) {
 		var wg sync.WaitGroup
 		for range goroutines {
 			wg.Go(func() {
-				results <- store.CheckAndSaveSlotMessage(pubkey, Block, primitives.Slot(7))
+				results <- store.CheckAndSaveBlock(pubkey, primitives.Slot(7))
 			})
 		}
 		wg.Wait()

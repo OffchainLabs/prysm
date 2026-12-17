@@ -102,7 +102,7 @@ func TestRemoveKey(t *testing.T) {
 	signer.RemoveKey(key.pubkeyArray())
 	require.Equal(t, 0, len(signer.PublicKeys()))
 
-	_, err := signer.SignSlotMessage(key.pubkeyArray(), signingprotection.Block, 1, [32]byte{})
+	_, err := signer.SignBlock(key.pubkeyArray(), 1, [32]byte{})
 	require.ErrorIs(t, err, ErrUnknownPublicKey)
 }
 
@@ -164,28 +164,28 @@ func TestSignAttestation(t *testing.T) {
 	})
 }
 
-func TestSignSlotMessage(t *testing.T) {
+func TestSignBlock(t *testing.T) {
 	t.Run("signs at the next leaf", func(t *testing.T) {
 		key := newFakeKey(t, 1)
 		signer, store := newSigner(t, key)
 
-		_, err := signer.SignSlotMessage(key.pubkeyArray(), signingprotection.AggregateAndProof, 38450, [32]byte{})
+		_, err := signer.SignBlock(key.pubkeyArray(), 38450, [32]byte{})
 		require.NoError(t, err)
 		require.DeepEqual(t, []uint32{1}, key.leaves)
 
 		protection, err := store.SigningProtection(key.pubkeyArray())
 		require.NoError(t, err)
-		require.Equal(t, uint64(38450), *protection.LastSignedAggregateAndProofSlot)
+		require.Equal(t, uint64(38450), *protection.LastSignedBlockSlot)
 	})
 
-	t.Run("refused message is not signed", func(t *testing.T) {
+	t.Run("refused block is not signed", func(t *testing.T) {
 		key := newFakeKey(t, 1)
 		signer, _ := newSigner(t, key)
 
-		_, err := signer.SignSlotMessage(key.pubkeyArray(), signingprotection.Block, 10, [32]byte{})
+		_, err := signer.SignBlock(key.pubkeyArray(), 10, [32]byte{})
 		require.NoError(t, err)
 
-		_, err = signer.SignSlotMessage(key.pubkeyArray(), signingprotection.Block, 10, [32]byte{0x01})
+		_, err = signer.SignBlock(key.pubkeyArray(), 10, [32]byte{0x01})
 		require.ErrorIs(t, err, signingprotection.ErrSigningRefused)
 		require.Equal(t, 1, len(key.leaves))
 	})
@@ -194,7 +194,7 @@ func TestSignSlotMessage(t *testing.T) {
 		signer, store := newSigner(t)
 		pubkey := [signingprotection.PubkeyLength]byte{1}
 
-		_, err := signer.SignSlotMessage(pubkey, signingprotection.Block, 10, [32]byte{})
+		_, err := signer.SignBlock(pubkey, 10, [32]byte{})
 		require.ErrorIs(t, err, ErrUnknownPublicKey)
 
 		protection, err := store.SigningProtection(pubkey)
@@ -202,14 +202,6 @@ func TestSignSlotMessage(t *testing.T) {
 		require.DeepEqual(t, &signingprotection.ValidatorSigningProtection{}, protection)
 	})
 
-	t.Run("unknown message type records nothing", func(t *testing.T) {
-		key := newFakeKey(t, 1)
-		signer, _ := newSigner(t, key)
-
-		_, err := signer.SignSlotMessage(key.pubkeyArray(), signingprotection.SlotMessage(8), 10, [32]byte{})
-		require.ErrorContains(t, "slot watermark", err)
-		require.Equal(t, 0, len(key.leaves))
-	})
 }
 
 func TestSign(t *testing.T) {
@@ -265,7 +257,7 @@ func TestRealKey(t *testing.T) {
 	require.NoError(t, err)
 
 	signingRoot := [32]byte{0x02}
-	signature, err := signer.SignSlotMessage(pubkey, signingprotection.Block, 38450, signingRoot)
+	signature, err := signer.SignBlock(pubkey, 38450, signingRoot)
 	require.NoError(t, err)
 
 	require.Equal(t, uint32(1), binary.LittleEndian.Uint32(signature[:4]))
