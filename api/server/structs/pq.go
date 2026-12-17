@@ -35,6 +35,31 @@ type GetValidatorsResponsePQ struct {
 	Data                []*ValidatorContainerPQ `json:"data"`
 }
 
+// The three containers below belong to a made up validator PQ registrations endpoint: the beacon API specification
+// has no such endpoint, and no beacon API proposal defines it.
+
+// ValidatorPQRegistration is the EIP-8483 registration of a validator in the beacon state: the leanXMSS public key
+// and VRF root, together `pq_data`, that the validator of index `ValidatorIndex` and BLS public key `ValidatorPubkey`
+// switches to at the PQ fork. `SourceAddress` is the execution address that sent the registration.
+type ValidatorPQRegistration struct {
+	ValidatorIndex  string `json:"validator_index"`
+	ValidatorPubkey string `json:"validator_pubkey"`
+	SourceAddress   string `json:"source_address"`
+	PqData          string `json:"pq_data"`
+}
+
+// GetValidatorPQRegistrationsRequest asks for the EIP-8483 registrations of the validators of indices `Ids`.
+type GetValidatorPQRegistrationsRequest struct {
+	Ids []string `json:"ids"`
+}
+
+// GetValidatorPQRegistrationsResponse holds EIP-8483 registrations. A validator without one is absent from `Data`.
+type GetValidatorPQRegistrationsResponse struct {
+	ExecutionOptimistic bool                       `json:"execution_optimistic"`
+	Finalized           bool                       `json:"finalized"`
+	Data                []*ValidatorPQRegistration `json:"data"`
+}
+
 type GetValidatorResponsePQ struct {
 	ExecutionOptimistic bool                  `json:"execution_optimistic"`
 	Finalized           bool                  `json:"finalized"`

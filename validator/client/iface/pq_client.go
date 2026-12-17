@@ -3,6 +3,7 @@ package iface
 import (
 	"context"
 
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 )
@@ -14,6 +15,17 @@ type (
 		Envelope  *ethpb.ExecutionPayloadEnvelopePQ
 		KzgProofs [][]byte
 		Blobs     [][]byte
+	}
+
+	// ValidatorPQRegistration is the EIP-8483 registration of the validator of index `Index` and BLS public key
+	// `BLSPubkey`: the leanXMSS public key and VRF root it switches to at the PQ fork. `SourceAddress` is the execution
+	// address that sent the registration.
+	ValidatorPQRegistration struct {
+		Index         primitives.ValidatorIndex
+		BLSPubkey     [fieldparams.BLSPubkeyLength]byte
+		XMSSPubkey    [fieldparams.XMSSPubkeyLength]byte
+		VRFRoot       [fieldparams.VRFNodeLength]byte
+		SourceAddress [fieldparams.FeeRecipientLength]byte
 	}
 
 	// PQValidatorClient is the part of the validator client specific to the PQ fork.
@@ -37,5 +49,11 @@ type (
 
 		// SubmitProposerPreferencesPQ submits signed proposer preferences.
 		SubmitProposerPreferencesPQ(ctx context.Context, preferences []*ethpb.SignedProposerPreferencesPQ) error
+
+		// ValidatorPQRegistrations returns the EIP-8483 registrations, in the head state, of the validators of indices
+		// `indices`. A validator without one has no entry. Registrations only exist between the Hegota and the PQ
+		// forks: before Hegota, none is accepted, and at the PQ fork, they become the keys of the validators.
+		// It relies on a made up beacon API endpoint, that no beacon node serves yet.
+		ValidatorPQRegistrations(ctx context.Context, indices []primitives.ValidatorIndex) ([]*ValidatorPQRegistration, error)
 	}
 )
