@@ -2,6 +2,8 @@ package state_native
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native/types"
@@ -19,24 +21,57 @@ func (b *BeaconState) replaceSharedField(field types.FieldIndex) {
 	b.markFieldAsDirty(field)
 }
 
-func (b *BeaconState) SetValidatorPQRegistration(idx primitives.ValidatorIndex, pqData [72]byte) (bool, error) {
+// SetValidatorPQRegistration inserts or overwrites the PQ registration of reg.ValidatorIndex.
+// A registration whose target is the validator itself is rejected when another validator
+// already registered the same PQ public key. A registration whose target is another validator
+// (a consolidation) is rejected when that target has not registered for itself.
+// It reports whether the registration was written.
+func (b *BeaconState) SetValidatorPQRegistration(reg *ethpb.ValidatorPQRegistration) (bool, error) {
 	if b.version < version.Heze {
 		return false, errNotSupported("SetValidatorPQRegistration", b.version)
 	}
+
+	if reg == nil {
+		return false, errors.New("nil validator pq registration")
+	}
+
+	if len(reg.PqData) != fieldparams.ValidatorPQDataLength {
+		return false, fmt.Errorf("invalid validator pq data length %d", len(reg.PqData))
+	}
+
+	if len(reg.SweepThreshold) != fieldparams.SweepThresholdLength {
+		return false, fmt.Errorf("invalid sweep threshold length %d", len(reg.SweepThreshold))
+	}
+
 	b.lock.Lock()
 	defer b.lock.Unlock()
 
+	isConsolidation := reg.TargetIndex != reg.ValidatorIndex
+	targetRegistered := false
 	own := -1
 	for i, r := range b.validatorPQRegistrations {
-		if r.ValidatorIndex == idx {
+		if r.ValidatorIndex == reg.ValidatorIndex {
 			own = i
 			continue
 		}
-		if bytes.Equal(r.PqData[:36], pqData[:36]) {
+
+		if isConsolidation {
+			if r.ValidatorIndex == reg.TargetIndex && r.TargetIndex == r.ValidatorIndex {
+				targetRegistered = true
+			}
+			continue
+		}
+
+		if bytes.Equal(r.PqData[:fieldparams.PQPubkeyLength], reg.PqData[:fieldparams.PQPubkeyLength]) {
 			return false, nil
 		}
 	}
-	entry := &ethpb.ValidatorPQRegistration{ValidatorIndex: idx, PqData: pqData[:]}
+
+	if isConsolidation && !targetRegistered {
+		return false, nil
+	}
+
+	entry := reg.Copy()
 	regs := slices.Clone(b.validatorPQRegistrations)
 	if own >= 0 {
 		regs[own] = entry
@@ -68,7 +103,10 @@ func (b *BeaconState) RemoveValidatorPQRegistration(idx primitives.ValidatorInde
 	return nil
 }
 
-func (b *BeaconState) SetBuilderPQRegistration(pubkey [fieldparams.BLSPubkeyLength]byte, pqData [36]byte) (bool, error) {
+// SetBuilderPQRegistration inserts or overwrites the PQ registration of the builder with the given
+// public key, recording slot as the slot of the write. It is rejected when any builder already
+// registered the same PQ data. It reports whether the registration was written.
+func (b *BeaconState) SetBuilderPQRegistration(pubkey [fieldparams.BLSPubkeyLength]byte, pqData [fieldparams.BuilderPQDataLength]byte, slot primitives.Slot) (bool, error) {
 	if b.version < version.Heze {
 		return false, errNotSupported("SetBuilderPQRegistration", b.version)
 	}
@@ -84,7 +122,7 @@ func (b *BeaconState) SetBuilderPQRegistration(pubkey [fieldparams.BLSPubkeyLeng
 			own = i
 		}
 	}
-	entry := &ethpb.BuilderPQRegistration{BuilderPubkey: pubkey[:], PqData: pqData[:]}
+	entry := &ethpb.BuilderPQRegistration{BuilderPubkey: pubkey[:], PqData: pqData[:], Slot: slot}
 	regs := slices.Clone(b.builderPQRegistrations)
 	if own >= 0 {
 		regs[own] = entry

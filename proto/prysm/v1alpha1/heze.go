@@ -65,12 +65,18 @@ func (r *ValidatorPQRegistration) Copy() *ValidatorPQRegistration {
 	if r == nil {
 		return nil
 	}
-	return &ValidatorPQRegistration{ValidatorIndex: r.ValidatorIndex, PqData: bytesutil.SafeCopyBytes(r.PqData)}
+	return &ValidatorPQRegistration{
+		ValidatorIndex: r.ValidatorIndex,
+		PqData:         bytesutil.SafeCopyBytes(r.PqData),
+		TargetIndex:    r.TargetIndex,
+		SweepThreshold: bytesutil.SafeCopyBytes(r.SweepThreshold),
+		Slot:           r.Slot,
+	}
 }
 
 func (r *BuilderPQRegistration) Copy() *BuilderPQRegistration {
 	if r == nil {
 		return nil
 	}
-	return &BuilderPQRegistration{BuilderPubkey: bytesutil.SafeCopyBytes(r.BuilderPubkey), PqData: bytesutil.SafeCopyBytes(r.PqData)}
+	return &BuilderPQRegistration{BuilderPubkey: bytesutil.SafeCopyBytes(r.BuilderPubkey), PqData: bytesutil.SafeCopyBytes(r.PqData), Slot: r.Slot}
 }

@@ -96,10 +96,22 @@ message ValidatorPQRegistration {
   uint64 validator_index = 1 [ (ethereum.eth.ext.cast_type) =
                                    "github.com/OffchainLabs/prysm/v7/"
                                    "consensus-types/primitives.ValidatorIndex" ];
-  bytes pq_data = 2 [ (ethereum.eth.ext.ssz_size) = "72" ];
+  bytes pq_data = 2 [ (ethereum.eth.ext.ssz_size) = "80" ];
+  uint64 target_index = 3 [ (ethereum.eth.ext.cast_type) =
+                                "github.com/OffchainLabs/prysm/v7/"
+                                "consensus-types/primitives.ValidatorIndex" ];
+  // SSZ Uint16 stored as 2 little-endian bytes: protobuf has no 16-bit
+  // scalar, and a Bytes2 serializes and merkleizes like a Uint16.
+  bytes sweep_threshold = 4 [ (ethereum.eth.ext.ssz_size) = "2" ];
+  uint64 slot = 5 [ (ethereum.eth.ext.cast_type) =
+                        "github.com/OffchainLabs/prysm/v7/"
+                        "consensus-types/primitives.Slot" ];
 }
 
 message BuilderPQRegistration {
   bytes builder_pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "48" ];
-  bytes pq_data = 2 [ (ethereum.eth.ext.ssz_size) = "36" ];
+  bytes pq_data = 2 [ (ethereum.eth.ext.ssz_size) = "40" ];
+  uint64 slot = 3 [ (ethereum.eth.ext.cast_type) =
+                        "github.com/OffchainLabs/prysm/v7/"
+                        "consensus-types/primitives.Slot" ];
 }

@@ -1,7 +1,9 @@
 package structs
 
 import (
+	"encoding/binary"
 	"fmt"
+	"strconv"
 
 	"github.com/OffchainLabs/prysm/v7/api/server"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -18,6 +20,7 @@ type ValidatorPQRegistrationRequest struct {
 	SourceAddress   string `json:"source_address"`
 	ValidatorPubkey string `json:"validator_pubkey"`
 	PQData          string `json:"pq_data"`
+	SweepThreshold  string `json:"sweep_threshold"`
 }
 
 type BuilderPQRegistrationRequest struct {
@@ -35,11 +38,15 @@ type ExecutionRequestsHeze struct {
 type ValidatorPQRegistration struct {
 	ValidatorIndex string `json:"validator_index"`
 	PQData         string `json:"pq_data"`
+	TargetIndex    string `json:"target_index"`
+	SweepThreshold string `json:"sweep_threshold"`
+	Slot           string `json:"slot"`
 }
 
 type BuilderPQRegistration struct {
 	BuilderPubkey string `json:"builder_pubkey"`
 	PQData        string `json:"pq_data"`
+	Slot          string `json:"slot"`
 }
 
 func ExecutionRequestsHezeFromConsensus(er *enginev1.ExecutionRequestsHeze) *ExecutionRequestsHeze {
@@ -49,6 +56,7 @@ func ExecutionRequestsHezeFromConsensus(er *enginev1.ExecutionRequestsHeze) *Exe
 			SourceAddress:   hexutil.Encode(r.SourceAddress),
 			ValidatorPubkey: hexutil.Encode(r.ValidatorPubkey),
 			PQData:          hexutil.Encode(r.PqData),
+			SweepThreshold:  sweepThresholdToString(r.SweepThreshold),
 		}
 	}
 	br := make([]*BuilderPQRegistrationRequest, len(er.BuilderPqRegistrations))
@@ -92,8 +100,11 @@ func (e *ExecutionRequestsHeze) ToConsensus() (*enginev1.ExecutionRequestsHeze, 
 		if vr[i].ValidatorPubkey, err = bytesutil.DecodeHexWithLength(r.ValidatorPubkey, fieldparams.BLSPubkeyLength); err != nil {
 			return nil, server.NewDecodeError(err, fmt.Sprintf("ExecutionRequests.ValidatorPQRegistrations[%d].ValidatorPubkey", i))
 		}
-		if vr[i].PqData, err = bytesutil.DecodeHexWithLength(r.PQData, 72); err != nil {
+		if vr[i].PqData, err = bytesutil.DecodeHexWithLength(r.PQData, fieldparams.ValidatorPQDataLength); err != nil {
 			return nil, server.NewDecodeError(err, fmt.Sprintf("ExecutionRequests.ValidatorPQRegistrations[%d].PQData", i))
+		}
+		if vr[i].SweepThreshold, err = sweepThresholdFromString(r.SweepThreshold); err != nil {
+			return nil, server.NewDecodeError(err, fmt.Sprintf("ExecutionRequests.ValidatorPQRegistrations[%d].SweepThreshold", i))
 		}
 	}
 	br := make([]*enginev1.BuilderPQRegistrationRequest, len(e.BuilderPQRegistrations))
@@ -108,7 +119,7 @@ func (e *ExecutionRequestsHeze) ToConsensus() (*enginev1.ExecutionRequestsHeze, 
 		if br[i].BuilderPubkey, err = bytesutil.DecodeHexWithLength(r.BuilderPubkey, fieldparams.BLSPubkeyLength); err != nil {
 			return nil, server.NewDecodeError(err, fmt.Sprintf("ExecutionRequests.BuilderPQRegistrations[%d].BuilderPubkey", i))
 		}
-		if br[i].PqData, err = bytesutil.DecodeHexWithLength(r.PQData, 36); err != nil {
+		if br[i].PqData, err = bytesutil.DecodeHexWithLength(r.PQData, fieldparams.BuilderPQDataLength); err != nil {
 			return nil, server.NewDecodeError(err, fmt.Sprintf("ExecutionRequests.BuilderPQRegistrations[%d].PQData", i))
 		}
 	}
@@ -121,7 +132,13 @@ func (e *ExecutionRequestsHeze) ToConsensus() (*enginev1.ExecutionRequestsHeze, 
 func ValidatorPQRegistrationsFromConsensus(regs []*eth.ValidatorPQRegistration) []*ValidatorPQRegistration {
 	out := make([]*ValidatorPQRegistration, len(regs))
 	for i, r := range regs {
-		out[i] = &ValidatorPQRegistration{ValidatorIndex: fmt.Sprintf("%d", r.ValidatorIndex), PQData: hexutil.Encode(r.PqData)}
+		out[i] = &ValidatorPQRegistration{
+			ValidatorIndex: fmt.Sprintf("%d", r.ValidatorIndex),
+			PQData:         hexutil.Encode(r.PqData),
+			TargetIndex:    fmt.Sprintf("%d", r.TargetIndex),
+			SweepThreshold: sweepThresholdToString(r.SweepThreshold),
+			Slot:           fmt.Sprintf("%d", r.Slot),
+		}
 	}
 	return out
 }
@@ -129,7 +146,26 @@ func ValidatorPQRegistrationsFromConsensus(regs []*eth.ValidatorPQRegistration) 
 func BuilderPQRegistrationsFromConsensus(regs []*eth.BuilderPQRegistration) []*BuilderPQRegistration {
 	out := make([]*BuilderPQRegistration, len(regs))
 	for i, r := range regs {
-		out[i] = &BuilderPQRegistration{BuilderPubkey: hexutil.Encode(r.BuilderPubkey), PQData: hexutil.Encode(r.PqData)}
+		out[i] = &BuilderPQRegistration{BuilderPubkey: hexutil.Encode(r.BuilderPubkey), PQData: hexutil.Encode(r.PqData), Slot: fmt.Sprintf("%d", r.Slot)}
 	}
 	return out
+}
+
+// sweepThresholdToString renders a 2-byte little-endian SSZ Uint16 sweep threshold as a decimal string.
+func sweepThresholdToString(b []byte) string {
+	if len(b) != fieldparams.SweepThresholdLength {
+		return "0"
+	}
+
+	return strconv.FormatUint(uint64(binary.LittleEndian.Uint16(b)), 10)
+}
+
+// sweepThresholdFromString parses a decimal Uint16 sweep threshold into its 2-byte little-endian SSZ form.
+func sweepThresholdFromString(s string) ([]byte, error) {
+	v, err := strconv.ParseUint(s, 10, 16)
+	if err != nil {
+		return nil, fmt.Errorf("parse sweep threshold: %w", err)
+	}
+
+	return binary.LittleEndian.AppendUint16(nil, uint16(v)), nil
 }
