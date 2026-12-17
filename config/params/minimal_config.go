@@ -83,6 +83,9 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.MaxBlsToExecutionChanges = 16
 	minimalConfig.MaxValidatorsPerWithdrawalsSweep = 16
 	minimalConfig.MaxBuildersPerWithdrawalsSweep = 16
+	minimalConfig.MaxAttestationSignaturesPerBlock = 128
+	minimalConfig.MaxAttesterSlashingSignaturesPerBlock = 64
+	minimalConfig.MaxAttesterSlashingsPQ = 32
 
 	// Signature domains
 	minimalConfig.DomainBeaconProposer = bytesutil.ToBytes4(bytesutil.Bytes4(0))
