@@ -54,6 +54,14 @@ func validSigVerifier() verification.PayloadAttestationMsgVerifier {
 	return &verification.MockPayloadAttestation{}
 }
 
+func payloadAttVerifierAt(t *testing.T, genesis time.Time) verification.NewPayloadAttestationMsgVerifier {
+	gs := startup.NewClockSynchronizer()
+	require.NoError(t, gs.SetClock(startup.NewClock(genesis, [32]byte{})))
+	ini, err := verification.NewInitializerWaiter(gs, nil, nil, nil).WaitForInitializer(t.Context())
+	require.NoError(t, err)
+	return newPayloadAttestationMessageFromInitializer(ini)
+}
+
 func TestQueuePendingPayloadAttestation_Queues(t *testing.T) {
 	s := queueTestService(t)
 
@@ -151,6 +159,7 @@ func TestQueuePendingPayloadAttestation_DrainsWhenBlockInForkchoice(t *testing.T
 			payloadAttestationPool: pool,
 			operationNotifier:      &mock.MockOperationNotifier{},
 		},
+		newPayloadAttestationVerifier: payloadAttVerifierAt(t, genesisForSlot(0)),
 	}
 
 	att, _ := pendingPayloadAtt(t, []byte{'a'}, ptc[0], 0)
@@ -190,32 +199,48 @@ func TestPrunePendingPayloadAttestations(t *testing.T) {
 	require.Equal(t, true, freshExists)
 }
 
-func TestProcessPendingPayloadAttestation_DrainsAndProcesses(t *testing.T) {
+func TestProcessPendingPayloadAttestation(t *testing.T) {
 	st, _ := util.DeterministicGenesisStateGloas(t, 64)
 	ptc, err := st.PayloadCommitteeReadOnly(0)
 	require.NoError(t, err)
 	require.NotEmpty(t, ptc)
 
-	pool := payloadattestation.NewPool()
-	s := &Service{
-		payloadAttestationCache:    &cache.PayloadAttestationCache{},
-		pendingPayloadAttestations: make(map[[32]byte][]*ethpb.PayloadAttestationMessage),
-		cfg: &config{
-			chain:                  &mock.ChainService{State: st, Genesis: genesisForSlot(0)},
-			p2p:                    p2ptest.NewTestP2P(t),
-			clock:                  startup.NewClock(genesisForSlot(0), [32]byte{}),
-			payloadAttestationPool: pool,
-			operationNotifier:      &mock.MockOperationNotifier{},
-		},
+	tests := []struct {
+		name          string
+		currentSlot   primitives.Slot
+		wantPooled    int
+		wantBroadcast bool
+	}{
+		{name: "processes a vote for the current slot", currentSlot: 0, wantPooled: 1, wantBroadcast: true},
+		{name: "drops a vote whose slot has passed", currentSlot: 2, wantPooled: 0, wantBroadcast: false},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			genesis := genesisForSlot(tt.currentSlot)
+			pool := payloadattestation.NewPool()
+			p := p2ptest.NewTestP2P(t)
+			s := &Service{
+				payloadAttestationCache:    &cache.PayloadAttestationCache{},
+				pendingPayloadAttestations: make(map[[32]byte][]*ethpb.PayloadAttestationMessage),
+				cfg: &config{
+					chain:                  &mock.ChainService{State: st, Genesis: genesis},
+					p2p:                    p,
+					clock:                  startup.NewClock(genesis, [32]byte{}),
+					payloadAttestationPool: pool,
+					operationNotifier:      &mock.MockOperationNotifier{},
+				},
+				newPayloadAttestationVerifier: payloadAttVerifierAt(t, genesis),
+			}
 
-	root := []byte{'a'}
-	att, pa := pendingPayloadAtt(t, root, ptc[0], 0)
-	s.pendingPayloadAttestations[pa.BeaconBlockRoot()] = []*ethpb.PayloadAttestationMessage{att}
+			att, pa := pendingPayloadAtt(t, []byte{'a'}, ptc[0], 0)
+			s.pendingPayloadAttestations[pa.BeaconBlockRoot()] = []*ethpb.PayloadAttestationMessage{att}
 
-	s.processPendingPayloadAttestation(t.Context(), pa.BeaconBlockRoot())
+			s.processPendingPayloadAttestation(t.Context(), pa.BeaconBlockRoot())
 
-	_, stillQueued := s.pendingPayloadAttestations[pa.BeaconBlockRoot()]
-	require.Equal(t, false, stillQueued)
-	require.Equal(t, 1, len(pool.PendingPayloadAttestations(0)))
+			_, stillQueued := s.pendingPayloadAttestations[pa.BeaconBlockRoot()]
+			require.Equal(t, false, stillQueued)
+			require.Equal(t, tt.wantPooled, len(pool.PendingPayloadAttestations(0)))
+			require.Equal(t, tt.wantBroadcast, p.BroadcastCalled.Load())
+		})
+	}
 }
