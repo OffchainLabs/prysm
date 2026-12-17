@@ -2,6 +2,7 @@ package pqkeys
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"sync"
@@ -9,6 +10,11 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"golang.org/x/sync/errgroup"
+)
+
+var (
+	ErrUnknownXMSSKey  = errors.New("no local key has this XMSS public key")                   // The registered XMSS key is not a local key.
+	ErrVRFRootMismatch = errors.New("the registered VRF root is not the one of the local key") // The registered VRF root is not the local one.
 )
 
 type Config struct {
@@ -23,7 +29,8 @@ type Config struct {
 	XMSSCache  *PublishedCache // Nil for none.
 }
 
-// Registry holds the keys of the validators, by the 48 byte public key the validator client names them with.
+// Registry holds the keys of the validators, by the 48 byte public key the validator client names them with: the zero
+// XMSS_DEPOSIT_PREFIX then the XMSS public key.
 type Registry struct {
 	cfg Config
 
@@ -103,6 +110,7 @@ func (r *Registry) Load(ctx context.Context) error {
 	return nil
 }
 
+// Keys returns the keys named `pubkey`, the 48 byte form of their XMSS public key.
 func (r *Registry) Keys(pubkey Pubkey) (*Keys, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -111,7 +119,8 @@ func (r *Registry) Keys(pubkey Pubkey) (*Keys, bool) {
 	return keys, ok
 }
 
-// Pubkeys returns the public keys in account order, or in keystore file name order.
+// Pubkeys returns the 48 byte form of the XMSS public keys of every local key, in account order, or in keystore file
+// name order.
 func (r *Registry) Pubkeys() []Pubkey {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -119,6 +128,7 @@ func (r *Registry) Pubkeys() []Pubkey {
 	return append([]Pubkey(nil), r.pubkeys...)
 }
 
+// XMSSPubkey returns the XMSS public key of the keys named `pubkey`, if they are local.
 func (r *Registry) XMSSPubkey(pubkey Pubkey) (xmssPubkey, bool) {
 	if _, ok := r.Keys(pubkey); !ok {
 		return xmssPubkey{}, false
@@ -126,10 +136,26 @@ func (r *Registry) XMSSPubkey(pubkey Pubkey) (xmssPubkey, bool) {
 	return xmssPubkey(pubkey[len(pubkey)-len(xmssPubkey{}):]), true
 }
 
+// Pubkey returns the 48 byte form of the XMSS public key `xmss`, and whether a local key has it.
 func (r *Registry) Pubkey(xmss xmssPubkey) (Pubkey, bool) {
 	pubkey := ClientPubkey(xmss)
 	_, ok := r.Keys(pubkey)
 	return pubkey, ok
+}
+
+// CheckRegistration returns an error when no local key has the XMSS public key `xmss` and the VRF root `root` of an
+// EIP-8483 registration: the validator would then have no key to sign with from the PQ fork on.
+func (r *Registry) CheckRegistration(xmss xmssPubkey, root vrfRoot) error {
+	keys, ok := r.Keys(ClientPubkey(xmss))
+	if !ok {
+		return ErrUnknownXMSSKey
+	}
+
+	if keys.VRFRoot != root {
+		return fmt.Errorf("%w: registered %#x, local %#x", ErrVRFRootMismatch, root, keys.VRFRoot)
+	}
+
+	return nil
 }
 
 // CheckVRFRoot warns once when the state holds another VRF root than the derived one, since every block would be invalid.

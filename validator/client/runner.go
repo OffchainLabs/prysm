@@ -58,6 +58,8 @@ func newRunner(ctx context.Context, v *validator) (*runner, error) {
 	}
 	startCancel()
 
+	v.checkPQRegistrations(ctx, currentSlot)
+
 	// check if proposer settings is still nil
 	// Set properties on the beacon node like the fee recipient for validators that are being used & active.
 	if v.ProposerSettings() == nil {
@@ -127,6 +129,8 @@ func (r *runner) run(ctx context.Context) {
 					continue
 				}
 				dutiesCancel()
+
+				v.checkPQRegistrations(slotCtx, slot)
 			}
 
 			// Fetch the deferred next-epoch duties in the background. Pre-Gloas this
@@ -189,6 +193,8 @@ func onAccountsChanged(ctx context.Context, v *validator, current [][48]byte) {
 	if err != nil {
 		log.WithError(err).Error("Could not properly handle reloaded keys")
 	}
+
+	v.checkPQRegistrations(ctx, slots.CurrentSlot(v.GenesisTime()))
 	if !anyActive {
 		log.Warn("No active keys found. Waiting for activation...")
 		err := v.WaitForActivation(ctx)

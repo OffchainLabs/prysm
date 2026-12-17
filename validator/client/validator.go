@@ -129,10 +129,11 @@ type validator struct {
 	accountChangedSub            event.Subscription
 	ticker                       slots.Ticker
 	km                           keymanager.IKeymanager
-	pqKeys                       *pqkeys.Registry    // Set when the PQ fork is scheduled.
-	pqSigner                     *xmsssigner.Signer  // Set when the PQ fork is scheduled, once the keys are loaded.
-	pqSignerLock                 sync.Mutex          // Guards the creation of pqSigner.
-	pqSignedPreferences          pqSignedPreferences // Proposer preferences signed with XMSS keys, to submit them again.
+	pqKeys                       *pqkeys.Registry                             // Set when the PQ fork is scheduled.
+	pqSigner                     *xmsssigner.Signer                           // Set when the PQ fork is scheduled, once the keys are loaded.
+	pqSignerLock                 sync.Mutex                                   // Guards the creation of pqSigner.
+	pqSignedPreferences          pqSignedPreferences                          // Proposer preferences signed with XMSS keys, to submit them again.
+	pqRegistrationLogs           map[[fieldparams.BLSPubkeyLength]byte]string // Last logged registration status of each validator. Not guarded by a lock.
 	pqDataDir                    string
 	graffiti                     []byte
 	genesisTime                  time.Time
