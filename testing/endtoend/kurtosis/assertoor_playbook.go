@@ -17,41 +17,46 @@ const (
 //go:embed playbooks/*.yaml
 var assertoorPlaybooksFS embed.FS
 
-// RegisterPlaybooks registers and schedules the common Assertoor playbooks
-// under testing/endtoend/kurtosis/playbooks/*.yaml. config overrides the test
-// level `config:`.
-func (kw *KurtosisWrapper) RegisterPlaybooks(ctx context.Context, config map[string]any) error {
+// RegisterPlaybooks registers and schedules the given embedded Assertoor
+// playbooks (paths like "playbooks/metrics.yaml"), or every playbook under
+// testing/endtoend/kurtosis/playbooks/ if paths is empty. config overrides the
+// test level `config:`. It returns the number of scheduled runs.
+func (kw *KurtosisWrapper) RegisterPlaybooks(ctx context.Context, paths []string, config map[string]any) (int, error) {
 	baseURL, err := kw.NewAssertoorEndpoint()
 	if err != nil {
-		return fmt.Errorf("failed to get Assertoor endpoint: %w", err)
+		return 0, fmt.Errorf("failed to get Assertoor endpoint: %w", err)
 	}
 
 	// Gate on Assertoor readiness once, then every register/schedule below is a single request.
 	if err := waitForAssertoorReady(ctx, baseURL); err != nil {
-		return fmt.Errorf("failed to wait for Assertoor readiness: %w", err)
+		return 0, fmt.Errorf("failed to wait for Assertoor readiness: %w", err)
 	}
 
-	entries, err := assertoorPlaybooksFS.ReadDir("playbooks")
-	if err != nil {
-		return fmt.Errorf("failed to read Assertoor playbooks directory: %w", err)
-	}
-
-	for _, entry := range entries {
-		name := entry.Name()
-		data, err := assertoorPlaybooksFS.ReadFile("playbooks/" + name)
+	if len(paths) == 0 {
+		entries, err := assertoorPlaybooksFS.ReadDir("playbooks")
 		if err != nil {
-			return fmt.Errorf("failed to read Assertoor playbook %q: %w", name, err)
+			return 0, fmt.Errorf("failed to read Assertoor playbooks directory: %w", err)
+		}
+		for _, entry := range entries {
+			paths = append(paths, "playbooks/"+entry.Name())
+		}
+	}
+
+	for _, name := range paths {
+		data, err := assertoorPlaybooksFS.ReadFile(name)
+		if err != nil {
+			return 0, fmt.Errorf("failed to read Assertoor playbook %q: %w", name, err)
 		}
 
 		testID, err := registerAssertoorTest(ctx, baseURL, data)
 		if err != nil {
-			return fmt.Errorf("failed to register Assertoor playbook %q: %w", name, err)
+			return 0, fmt.Errorf("failed to register Assertoor playbook %q: %w", name, err)
 		}
 		if _, err := scheduleAssertoorTest(ctx, baseURL, testID, config); err != nil {
-			return fmt.Errorf("failed to schedule Assertoor playbook %q: %w", name, err)
+			return 0, fmt.Errorf("failed to schedule Assertoor playbook %q: %w", name, err)
 		}
 	}
-	return nil
+	return len(paths), nil
 }
 
 // waitForAssertoorReady blocks until the Assertoor API responds
