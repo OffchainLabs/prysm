@@ -28,8 +28,8 @@ const (
 	kindScenario            kind = "scenario"
 	kindStatediff           kind = "statediff"
 	kindMainnet             kind = "mainnet"
-	kindMulticlient         kind = "multiclient"
 	kindScenarioMulticlient kind = "scenario-multiclient"
+	kindKurtosisMulticlient kind = "kurtosis-multiclient"
 )
 
 const (
@@ -51,6 +51,7 @@ type spec struct {
 	needLighthouse bool
 	needWeb3signer bool
 	needPrysmSh    bool
+	kurtosis       bool // Run in Kurtosis enclave.
 }
 
 var kinds = map[kind]spec{
@@ -62,13 +63,13 @@ var kinds = map[kind]spec{
 	kindScenario:            {run: "^TestEndToEnd_MultiScenarioRun$", minimal: true},
 	kindStatediff:           {run: "^TestEndToEnd_MinimalConfig_WithStateDiff$", minimal: true},
 	kindMainnet:             {run: "^TestEndToEnd_MainnetConfig_ValidatorAtCurrentRelease$", needPrysmSh: true},
-	kindMulticlient:         {run: "^TestEndToEnd_MainnetConfig_MultiClient$", needLighthouse: true},
 	kindScenarioMulticlient: {run: "^TestEndToEnd_MultiScenarioRun_Multiclient$", needLighthouse: true},
+	kindKurtosisMulticlient: {run: "^TestEndToEnd_Kurtosis_MainnetMultiClient$", kurtosis: true},
 }
 
 var suites = map[suite][]kind{
 	suitePresubmit:     {kindMinimal, kindStatediff, kindSlashing, kindSlasher},
-	suitePostsubmit:    {kindBuilder, kindMainnet, kindMulticlient},
+	suitePostsubmit:    {kindBuilder, kindMainnet},
 	suiteScenarioTests: {kindScenario, kindScenarioMulticlient},
 }
 
@@ -122,13 +123,38 @@ func run() error {
 		os.Exit(130)
 	}()
 
-	if err := installGeth(goBin, dist); err != nil {
-		return fmt.Errorf("building geth: %w", err)
-	}
-
+	gethInstalled := false
+	kurtosisProvisioned := false
 	built := map[string]bool{}
 	for i, k := range targets {
 		cfg := kinds[k]
+		if cfg.kurtosis {
+			// The CI workflow builds the images in another job and sets E2E_SKIP_IMAGES.
+			if !kurtosisProvisioned && os.Getenv("E2E_SKIP_IMAGES") == "" {
+				if err := provisionKurtosis(); err != nil {
+					return fmt.Errorf("provisioning kurtosis: %w", err)
+				}
+			}
+
+			kurtosisProvisioned = true
+
+			fmt.Fprintf(os.Stderr, "e2e: [%d/%d] %s (run=%s, tags=kurtosis)\n", i+1, len(targets), k, cfg.run)
+			args := []string{"test", "-tags=kurtosis", "-run", cfg.run, "-timeout", e2eTimeout, "-v", "-count=1", "./testing/endtoend"}
+			if err := runGoTest(goBin, args, []string{colorEnv}); err != nil {
+				return fmt.Errorf("scenario %s failed: %w", k, err)
+			}
+
+			continue
+		}
+
+		if !gethInstalled {
+			if err := installGeth(goBin, dist); err != nil {
+				return fmt.Errorf("building geth: %w", err)
+			}
+
+			gethInstalled = true
+		}
+
 		binTags, testTags := "", "develop"
 		if cfg.minimal {
 			binTags, testTags = "minimal", "develop,minimal"
@@ -404,6 +430,33 @@ func provisionPrysmSh(dist string) error {
 	}
 
 	return symlink(filepath.Join(wd, "prysm.sh"), filepath.Join(dist, "prysm_sh"))
+}
+
+// provisionKurtosis starts the Kurtosis engine, then builds the Prysm images of this checkout
+// with the "ci" tag.
+func provisionKurtosis() error {
+	fmt.Fprintln(os.Stderr, "  start kurtosis engine")
+
+	cmd := exec.Command("kurtosis", "engine", "start")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("starting kurtosis engine: %w", err)
+	}
+
+	for _, bin := range []string{"beacon-chain", "validator"} {
+		fmt.Fprintf(os.Stderr, "  build %s image\n", bin)
+
+		// #nosec G204 -- bin is one of the two literals above.
+		cmd = exec.Command("docker", "build", "--build-arg", "BIN="+bin, "-t", "gcr.io/offchainlabs/prysm/"+bin+":ci", ".")
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("building %s image: %w", bin, err)
+		}
+	}
+
+	return nil
 }
 
 func symlink(src, dst string) error {

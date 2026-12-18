@@ -1,0 +1,79 @@
+name: E2E (Kurtosis)
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-4
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build Prysm images
+        run: |
+          mkdir dist
+          for bin in beacon-chain validator; do
+            docker build --build-arg BIN="$bin" -t "gcr.io/offchainlabs/prysm/$bin:ci" .
+            docker save -o "dist/$bin.tar" "gcr.io/offchainlabs/prysm/$bin:ci"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prysm-images
+          path: dist/*.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  multiclient:
+    needs: build
+    runs-on: ubuntu-4
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install Kurtosis
+        run: |
+          version=$(go list -m -f '{{.Version}}' github.com/kurtosis-tech/kurtosis/api/golang)
+          echo "deb [trusted=yes] https://sdk.kurtosis.com/kurtosis-cli-release-artifacts/ /" | sudo tee /etc/apt/sources.list.d/kurtosis.list
+          sudo apt update
+          sudo apt install -y "kurtosis-cli=${version#v}"
+          kurtosis analytics disable
+          kurtosis engine start
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: prysm-images
+          path: dist
+
+      - name: Load Prysm images
+        run: for image in dist/*.tar; do docker load -i "$image"; done
+
+      - name: Run
+        env:
+          E2E_SKIP_IMAGES: "1"
+        run: go run ./build/e2e kurtosis-multiclient
+
+      - name: Dump enclave
+        if: failure()
+        run: kurtosis enclave dump multiclient "$RUNNER_TEMP/dump"
+
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enclave-dump-multiclient
+          path: ${{ runner.temp }}/dump
+          if-no-files-found: ignore

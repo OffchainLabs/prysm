@@ -1,0 +1,46 @@
+# ethereum-package args for TestEndToEnd_Kurtosis_MainnetMultiClient (testing/endtoend/mainnet_kurtosis_e2e_test.go).
+# The Prysm images are built from the commit under test. All other images use the package defaults.
+
+participants:
+  # 1: Prysm supernode on geth
+  - el_type: geth
+    cl_type: prysm
+    cl_image: gcr.io/offchainlabs/prysm/beacon-chain:ci
+    vc_image: gcr.io/offchainlabs/prysm/validator:ci
+    supernode: true
+  # 2: Prysm supernode on geth
+  - el_type: geth
+    cl_type: prysm
+    cl_image: gcr.io/offchainlabs/prysm/beacon-chain:ci
+    vc_image: gcr.io/offchainlabs/prysm/validator:ci
+    supernode: true
+  # 3: Lighthouse on geth
+  - el_type: geth
+    cl_type: lighthouse
+  # 4: Lighthouse on geth
+  - el_type: geth
+    cl_type: lighthouse
+
+network_params:
+  preset: mainnet
+  slot_duration_ms: 12000
+  num_validator_keys_per_node: 64
+  electra_fork_epoch: 0
+  fulu_fork_epoch: 2
+  bpo_1_epoch: 3
+  bpo_1_max_blobs: 15
+  bpo_2_epoch: 4
+  bpo_2_max_blobs: 21
+  # Lets the voluntary-exits playbook exit genesis validators at epoch 1, so they exit at epoch 6.
+  shard_committee_period: 0
+
+additional_services:
+  - assertoor
+  - spamoor
+
+spamoor_params:
+  start_chainload: false
+
+assertoor_params:
+  run_stability_check: true
+  run_block_proposal_check: true
