@@ -624,6 +624,15 @@ func TestMaxSpanChunksSlice_StartEpoch(t *testing.T) {
 			},
 			wantEpoch: 2,
 		},
+		{
+			name:   "source_epoch older than the history starts at the oldest epoch of the history",
+			params: DefaultParams(),
+			args: args{
+				sourceEpoch:  1,
+				currentEpoch: 409600,
+			},
+			wantEpoch: 409600 - 4096 + 1,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -651,7 +660,7 @@ func TestMinSpanChunksSlice_NextChunkStartEpoch(t *testing.T) {
 				historyLength: 4096,
 			},
 			startEpoch: 0,
-			want:       2,
+			want:       0,
 		},
 		{
 			name: "Start epoch of chunk 1 returns last epoch of chunk 0",
@@ -670,6 +679,18 @@ func TestMinSpanChunksSlice_NextChunkStartEpoch(t *testing.T) {
 			},
 			startEpoch: 8,
 			want:       5,
+		},
+		{
+			name:       "Epoch above the history length returns the last epoch of the previous chunk",
+			params:     DefaultParams(),
+			startEpoch: 409600 + 7,
+			want:       409600 - 1,
+		},
+		{
+			name:       "Epoch above 2^16 returns the last epoch of the previous chunk",
+			params:     DefaultParams(),
+			startEpoch: 409600 + 16,
+			want:       409600 + 15,
 		},
 	}
 	for _, tt := range tests {
@@ -708,6 +729,18 @@ func TestMaxSpanChunksSlice_NextChunkStartEpoch(t *testing.T) {
 			startEpoch: 3,
 			want:       6,
 		},
+		{
+			name:       "Epoch above the history length returns the first epoch of the next chunk",
+			params:     DefaultParams(),
+			startEpoch: 409600 - 1,
+			want:       409600,
+		},
+		{
+			name:       "Epoch above 2^16 returns the first epoch of the next chunk",
+			params:     DefaultParams(),
+			startEpoch: 409600 + 7,
+			want:       409600 + 16,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -718,6 +751,22 @@ func TestMaxSpanChunksSlice_NextChunkStartEpoch(t *testing.T) {
 			assert.Equal(t, true, got == tt.want)
 		})
 	}
+}
+
+func Test_epochDistance(t *testing.T) {
+	distance, err := epochDistance(409600, 409600-4095)
+	require.NoError(t, err)
+	assert.Equal(t, uint16(4095), distance)
+
+	distance, err = epochDistance(math.MaxUint16, 0)
+	require.NoError(t, err)
+	assert.Equal(t, uint16(math.MaxUint16), distance)
+
+	_, err = epochDistance(math.MaxUint16+1, 0)
+	require.ErrorContains(t, "does not fit in a uint16", err)
+
+	_, err = epochDistance(0, 1)
+	require.ErrorContains(t, "cannot be less than epoch", err)
 }
 
 func Test_chunkDataAtEpoch_SetRetrieve(t *testing.T) {

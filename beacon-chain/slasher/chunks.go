@@ -571,7 +571,7 @@ func (m *MinSpanChunksSlice) StartEpoch(
 
 // StartEpoch given a source epoch and current epoch, determines the start epoch of
 // a max span chunk for use in chunk updates. The source epoch cannot be >= the current epoch.
-func (*MaxSpanChunksSlice) StartEpoch(
+func (m *MaxSpanChunksSlice) StartEpoch(
 	sourceEpoch, currentEpoch primitives.Epoch,
 ) (epoch primitives.Epoch, exists bool) {
 	if sourceEpoch >= currentEpoch {
@@ -581,12 +581,21 @@ func (*MaxSpanChunksSlice) StartEpoch(
 	// every attestation's source epoch must be < than its target epoch. So the start epoch
 	// for updates is given as source epoch + 1.
 	epoch = sourceEpoch.Add(1)
+	// Spans only keep the last H = historyLength epochs, so the update starts no
+	// earlier than the oldest epoch of that window.
+	if currentEpoch >= m.params.historyLength {
+		oldestEpoch := currentEpoch - m.params.historyLength + 1
+		if epoch < oldestEpoch {
+			epoch = oldestEpoch
+		}
+	}
 	exists = true
 	return
 }
 
 // NextChunkStartEpoch given an epoch, determines the start epoch of the next chunk. For min
-// span chunks, this will be the last epoch of chunk index = (current chunk - 1). For example:
+// span chunks, this will be the last epoch of the previous chunk, i.e. the epoch just before
+// the first epoch of the chunk containing startEpoch. For example:
 //
 //	                     chunk0     chunk1     chunk2
 //	                       |          |          |
@@ -595,21 +604,23 @@ func (*MaxSpanChunksSlice) StartEpoch(
 // If C = chunkSize is 3 epochs per chunk, and we input start epoch of chunk 1 which is 3 then the next start
 // epoch is the last epoch of chunk 0, which is epoch 2. This is computed as:
 //
-//	last_epoch(chunkIndex(startEpoch)-1)
-//	last_epoch(chunkIndex(3) - 1)
-//	last_epoch(1 - 1)
-//	last_epoch(0)
+//	startEpoch - (startEpoch % C) - 1
+//	3 - (3 % 3) - 1
 //	2
+//
+// The result is an epoch, not a position in the circular span history, so it stays correct
+// once epochs exceed the history length. There is no chunk before the one containing epoch 0,
+// so in that chunk the function returns 0.
 func (m *MinSpanChunksSlice) NextChunkStartEpoch(startEpoch primitives.Epoch) primitives.Epoch {
-	prevChunkIdx := m.params.chunkIndex(startEpoch)
-	if prevChunkIdx > 0 {
-		prevChunkIdx--
+	chunkStart := startEpoch - startEpoch.Mod(m.params.chunkSize)
+	if chunkStart == 0 {
+		return 0
 	}
-	return m.params.lastEpoch(prevChunkIdx)
+	return chunkStart - 1
 }
 
 // NextChunkStartEpoch given an epoch, determines the start epoch of the next chunk. For max
-// span chunks, this will be the start epoch of chunk index = (current chunk + 1). For example:
+// span chunks, this will be the first epoch of the chunk after the one containing startEpoch. For example:
 //
 //	                     chunk0     chunk1     chunk2
 //	                       |          |          |
@@ -618,13 +629,14 @@ func (m *MinSpanChunksSlice) NextChunkStartEpoch(startEpoch primitives.Epoch) pr
 // If C = chunkSize is 3 epochs per chunk, and we input start epoch of chunk 1 which is 3. The next start
 // epoch is the start epoch of chunk 2, which is epoch 6. This is computed as:
 //
-//	first_epoch(chunkIndex(startEpoch)+1)
-//	first_epoch(chunkIndex(3)+1)
-//	first_epoch(1 + 1)
-//	first_epoch(2)
+//	(startEpoch / C + 1) * C
+//	(3 / 3 + 1) * 3
 //	6
+//
+// The result is an epoch, not a position in the circular span history, so it stays correct
+// once epochs exceed the history length.
 func (m *MaxSpanChunksSlice) NextChunkStartEpoch(startEpoch primitives.Epoch) primitives.Epoch {
-	return m.params.firstEpoch(m.params.chunkIndex(startEpoch) + 1)
+	return startEpoch.Div(m.params.chunkSize).Add(1).Mul(m.params.chunkSize)
 }
 
 // Given a validator index and epoch, retrieves the target epoch at its specific
@@ -679,12 +691,16 @@ func setChunkRawDistance(
 	return nil
 }
 
-// Computes a distance between two epochs. Given the result stored in
-// min/max spans is at maximum WEAK_SUBJECTIVITY_PERIOD, we are guaranteed the
-// distance can be represented as a uint16 safely.
+// Computes a distance between two epochs. Spans only cover epochs within the
+// history length, so the distance fits in a uint16; a larger distance is an error
+// rather than a silently truncated value.
 func epochDistance(epoch, baseEpoch primitives.Epoch) (uint16, error) {
 	if baseEpoch > epoch {
 		return 0, fmt.Errorf("base epoch %d cannot be less than epoch %d", baseEpoch, epoch)
 	}
-	return uint16(epoch.Sub(uint64(baseEpoch))), nil
+	distance := epoch.Sub(uint64(baseEpoch))
+	if distance > math.MaxUint16 {
+		return 0, fmt.Errorf("distance %d between epoch %d and base epoch %d does not fit in a uint16", distance, epoch, baseEpoch)
+	}
+	return uint16(distance), nil
 }
