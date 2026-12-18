@@ -1,0 +1,62 @@
+name: "era sync"
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      era:
+        description: "Start era N (random when empty)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  ERA_COUNT: 1
+
+jobs:
+  sync:
+    runs-on: ubuntu-4
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        fork: >-
+          ${{ fromJSON(
+          inputs.era != ''
+          && '["any"]'
+          || '["phase0","altair","bellatrix","capella","deneb","electra","fulu"]'
+          ) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+      - name: Pick and download era files
+        # The era input goes through the environment: make would evaluate $(...) in a make variable.
+        env:
+          ERA: ${{ inputs.era }}
+          FORK: ${{ matrix.fork }}
+        # On Sunday, the last step crosses into the next fork, so the node runs the fork upgrade.
+        run: |
+          boundary=
+          if [ "$(date -u +%u)" = 7 ] && [ "$FORK" != any ] && [ "$FORK" != fulu ]; then boundary=1; fi
+          make testdata era dir="$RUNNER_TEMP/era" fork="$FORK" count="$ERA_COUNT" boundary="$boundary"
+      - name: Build beacon-chain
+        run: go build -o "$RUNNER_TEMP/beacon-chain" ./cmd/beacon-chain
+      - name: Sync
+        run: |
+          set -euo pipefail
+          PRYSM_ERA_DIR="$RUNNER_TEMP/era" PRYSM_BEACON_BINARY="$RUNNER_TEMP/beacon-chain" \
+            PRYSM_ERA_NUMBER="$ERA_N" PRYSM_ERA_COUNT="$ERA_K" PRYSM_ERA_WORK_DIR="$RUNNER_TEMP/work" \
+            go test ./testing/era/sync/ -run TestSyncMainnetEra -v -count=1 -timeout 0 2>&1 \
+            | tee "$RUNNER_TEMP/sync.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/sync.log"; then echo "The sync test skipped"; exit 1; fi
+      - name: Upload the node log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: beacon-log-${{ matrix.fork }}
+          path: ${{ runner.temp }}/work/*/beacon.log
+          if-no-files-found: ignore
