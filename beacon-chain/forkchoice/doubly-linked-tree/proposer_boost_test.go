@@ -4,10 +4,14 @@ import (
 	"testing"
 	"time"
 
+	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
+	"github.com/OffchainLabs/prysm/v7/testing/util"
 )
 
 // Helper function to simulate the block being on time or delayed for proposer
@@ -578,4 +582,42 @@ func TestForkChoice_missingProposerBoostRoots(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, blk.Root(), headRoot)
 	require.Equal(t, [32]byte{'p'}, f.store.proposerBoostRoot)
+}
+
+func TestForkChoice_BoostProposerRoot_StaleHeadAfterPrune(t *testing.T) {
+	f := setup(0, 0)
+	require.NotNil(t, f)
+	spe := params.BeaconConfig().SlotsPerEpoch
+	lastSlot := 3*spe + 4
+	f.SetGenesisTime(time.Now().Add(-time.Duration(lastSlot) * params.BeaconConfig().SlotDuration()))
+
+	var parent [32]byte
+	roots := make(map[primitives.Slot][32]byte)
+	chain := make([]*forkchoicetypes.BlockAndCheckpoints, 0, lastSlot)
+	for s := primitives.Slot(1); s <= lastSlot; s++ {
+		blk := util.NewBeaconBlock()
+		blk.Block.Slot = s
+		blk.Block.ParentRoot = parent[:]
+		root, err := blk.Block.HashTreeRoot()
+		require.NoError(t, err)
+		wsb, err := blocks.NewSignedBeaconBlock(blk)
+		require.NoError(t, err)
+		rob, err := blocks.NewROBlockWithRoot(wsb, root)
+		require.NoError(t, err)
+		roots[s] = root
+		jc := &ethpb.Checkpoint{Root: params.BeaconConfig().ZeroHash[:]}
+		fc := &ethpb.Checkpoint{Root: params.BeaconConfig().ZeroHash[:]}
+		if s > 3*spe {
+			jRoot, fRoot := roots[2*spe], roots[spe]
+			jc = &ethpb.Checkpoint{Epoch: 2, Root: jRoot[:]}
+			fc = &ethpb.Checkpoint{Epoch: 1, Root: fRoot[:]}
+		}
+		chain = append(chain, &forkchoicetypes.BlockAndCheckpoints{Block: rob, JustifiedCheckpoint: jc, FinalizedCheckpoint: fc})
+		parent = root
+	}
+	require.NoError(t, f.InsertChain(t.Context(), chain))
+	require.Equal(t, roots[spe], f.store.treeRootNode.root)
+	require.Equal(t, false, f.HasNode(params.BeaconConfig().ZeroHash))
+	assert.Equal(t, [32]byte{}, f.store.proposerBoostRoot)
+	assert.Equal(t, roots[lastSlot], f.store.highestReceivedNode.root)
 }

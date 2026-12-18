@@ -12,6 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	payloadattribute "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attribute"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	pb "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -171,8 +172,12 @@ func (s *Service) NewPayload(ctx context.Context, payload interfaces.ExecutionDa
 		return nil, errors.New("unknown execution data type")
 	}
 	if result.ValidationError != "" {
+		parentRoot := ""
+		if parentBlockRoot != nil {
+			parentRoot = bytesutil.ShortRoot(parentBlockRoot[:])
+		}
 		log.WithField("status", result.Status.String()).
-			WithField("parentRoot", fmt.Sprintf("%#x", parentBlockRoot)).
+			WithField("parentRoot", parentRoot).
 			WithError(errors.New(result.ValidationError)).
 			Error("Got a validation error in newPayload")
 	}

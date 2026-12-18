@@ -12,6 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/async/event"
 	"github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/io/file"
@@ -211,6 +212,10 @@ func (km *Keymanager) Sign(ctx context.Context, request *validatorpb.SignRequest
 	signRequest, err := getSignRequestJson(ctx, km.validator, request, km.genesisValidatorsRoot)
 	if err != nil {
 		return nil, err
+	}
+	// The signer may also hold keys of other validator clients, so only sign for our own keys.
+	if _, managed := km.keys.owner(bytesutil.ToBytes48(request.PublicKey)); !managed || len(request.PublicKey) != fieldparams.BLSPubkeyLength {
+		return nil, fmt.Errorf("public key %#x is not managed by this keymanager", request.PublicKey)
 	}
 	signature, err := km.client.Sign(ctx, hexutil.Encode(request.PublicKey), signRequest)
 	if err != nil {

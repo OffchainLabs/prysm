@@ -1195,6 +1195,55 @@ func TestIsSidecarSlotWithinBounds(t *testing.T) {
 	}
 }
 
+func TestAreSidecarsOrdered(t *testing.T) {
+	type entry struct {
+		slot  primitives.Slot
+		index uint64
+	}
+
+	// Every sidecar but the last must be accepted. The last one must return err.
+	testCases := []struct {
+		name     string
+		sidecars []entry
+		err      error
+	}{
+		{name: "ascending indices over two slots", sidecars: []entry{{1, 0}, {1, 3}, {2, 0}, {2, 3}}},
+		{name: "lower slot", sidecars: []entry{{2, 0}, {1, 0}}, err: errSidecarSlotsUnordered},
+		{name: "lower index in the same slot", sidecars: []entry{{1, 3}, {1, 2}}, err: errSidecarIndicesUnordered},
+		{name: "repeated index in the same slot", sidecars: []entry{{1, 3}, {1, 3}}, err: errSidecarIndicesUnordered},
+		{name: "repeated index 0 in the same slot", sidecars: []entry{{1, 0}, {1, 0}}, err: errSidecarIndicesUnordered},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			validator := areSidecarsOrdered()
+			for i, e := range tc.sidecars {
+				sidecar, err := blocks.NewRODataColumn(&ethpb.DataColumnSidecar{
+					SignedBlockHeader: &ethpb.SignedBeaconBlockHeader{
+						Header: &ethpb.BeaconBlockHeader{
+							Slot:       e.slot,
+							ParentRoot: make([]byte, fieldparams.RootLength),
+							StateRoot:  make([]byte, fieldparams.RootLength),
+							BodyRoot:   make([]byte, fieldparams.RootLength),
+						},
+						Signature: make([]byte, fieldparams.BLSSignatureLength),
+					},
+					KzgCommitmentsInclusionProof: make([][]byte, 4),
+					Index:                        e.index,
+				})
+				require.NoError(t, err)
+
+				err = validator(sidecar)
+				if i == len(tc.sidecars)-1 && tc.err != nil {
+					require.ErrorIs(t, err, tc.err)
+					continue
+				}
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestIsSidecarIndexRequested(t *testing.T) {
 	request := &ethpb.DataColumnSidecarsByRangeRequest{
 		Columns: []uint64{2, 9, 4},
@@ -1485,6 +1534,17 @@ func TestSendDataColumnSidecarsByRootRequest(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReadDataColumnSidecars(t *testing.T) {
+	t.Run("context done", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		actual, err := readDataColumnSidecars(DataColumnSidecarsParams{Ctx: ctx}, nil, "", 1)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, 0, len(actual))
+	})
 }
 
 func TestIsSidecarIndexRootRequested(t *testing.T) {

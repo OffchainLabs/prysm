@@ -106,6 +106,10 @@ var (
 		This is not a foolproof method to find duplicate instances in the network.
 		Your validator will still be vulnerable if it is being run in unsafe configurations.`,
 	}
+	disableGossipBlockHashCheck = &cli.BoolFlag{
+		Name:  "disable-gossip-block-hash-check",
+		Usage: "Disables locally computing and checking the execution block hash of payloads received over gossip.",
+	}
 	disableStakinContractCheck = &cli.BoolFlag{
 		Name:  "disable-staking-contract-check",
 		Usage: "Disables checking of staking contract deposits when proposing blocks, useful for devnets.",
@@ -181,6 +185,10 @@ var (
 	enableFastConfirmation = &cli.BoolFlag{
 		Name:  "enable-fast-confirmation",
 		Usage: "Enables the fast confirmation rule (FCR) for rapid block confirmation under synchrony assumptions.",
+	}
+	enableDataColumnCacheSnapshot = &cli.BoolFlag{
+		Name:  "enable-data-column-cache-snapshot",
+		Usage: "Writes the data column filesystem cache to disk at graceful shutdown, and loads it at the next startup instead of walking the whole data column storage.",
 	}
 	EnableStateDiff = &cli.BoolFlag{
 		Name:  "enable-state-diff",
@@ -290,6 +298,7 @@ var BeaconChainFlags = combinedFlags([]cli.Flag{
 	disablePeerScorer,
 	disableBroadcastSlashingFlag,
 	disableStakinContractCheck,
+	disableGossipBlockHashCheck,
 	SaveFullExecutionPayloads,
 	enableStartupOptimistic,
 	ignoreUnviableAttestations,
@@ -308,6 +317,7 @@ var BeaconChainFlags = combinedFlags([]cli.Flag{
 	EnableDiscoveryReboot,
 	enableExperimentalAttestationPool,
 	enableFastConfirmation,
+	enableDataColumnCacheSnapshot,
 	EnableStateDiff,
 	EnableArchive,
 	reorgLatePayloads,

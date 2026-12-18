@@ -436,7 +436,7 @@ func blockIndexedAttestations[T ethpb.IndexedAtt](
 		attState, err := stateGen.StateByRootNoCopy(ctx, targetRoot)
 		if err != nil && strings.Contains(err.Error(), "unknown state summary") {
 			// We shouldn't stop the request if we encounter an attestation we don't have the state for.
-			log.Debugf("Could not get state for attestation target root %#x", targetRoot)
+			log.WithField("targetRoot", bytesutil.ShortRoot(targetRoot)).Debug("Could not get state for attestation target root")
 			continue
 		} else if err != nil {
 			return nil, status.Errorf(

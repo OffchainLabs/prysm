@@ -239,6 +239,7 @@ func New(cliCtx *cli.Context, cancel context.CancelFunc, optFuncs []func(*cli.Co
 	}
 
 	if beacon.DataColumnStorage == nil {
+		beacon.DataColumnStorageOptions = append(beacon.DataColumnStorageOptions, filesystem.WithDataColumnCacheSnapshot(features.Get().EnableDataColumnCacheSnapshot))
 		dataColumnStorage, err := filesystem.NewDataColumnStorage(cliCtx.Context, beacon.DataColumnStorageOptions...)
 		if err != nil {
 			return nil, errors.Wrap(err, "new data column storage")
@@ -554,6 +555,13 @@ func (b *BeaconNode) Close() {
 
 	log.Info("Stopping beacon node")
 	b.services.StopAll()
+
+	if b.DataColumnStorage != nil {
+		if err := b.DataColumnStorage.Close(); err != nil {
+			log.WithError(err).Error("Failed to close data column storage")
+		}
+	}
+
 	if err := b.db.Close(); err != nil {
 		log.WithError(err).Error("Failed to close database")
 	}

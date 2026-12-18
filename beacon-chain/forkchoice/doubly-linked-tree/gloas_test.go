@@ -20,6 +20,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
 func setupGloas(t testing.TB, justified, finalized primitives.Epoch) *ForkChoice {
@@ -2617,4 +2618,84 @@ func TestInsertChain_SetsBuilderPubkey(t *testing.T) {
 	pk, err = f.BuilderPubkey(fullRoot)
 	require.NoError(t, err)
 	require.IsNil(t, pk)
+}
+
+func TestArrivedLate(t *testing.T) {
+	f := New()
+	f.store.genesisTime = time.Now().Truncate(time.Second).Add(-time.Hour)
+	slot := primitives.Slot(3)
+	slotStart, err := slots.StartTime(f.store.genesisTime, slot)
+	require.NoError(t, err)
+	due := params.BeaconConfig().SlotComponentDuration(params.BeaconConfig().AttestationDueBPSAtSlot(slot))
+	timely, late := [32]byte{'t'}, [32]byte{'l'}
+	f.store.emptyNodeByRoot[timely] = &PayloadNode{node: &Node{slot: slot}, timestamp: slotStart.Add(due - time.Second)}
+	f.store.emptyNodeByRoot[late] = &PayloadNode{node: &Node{slot: slot}, timestamp: slotStart.Add(due)}
+
+	require.Equal(t, false, f.ArrivedLate(timely))
+	require.Equal(t, true, f.ArrivedLate(late))
+	require.Equal(t, false, f.ArrivedLate([32]byte{'u'}))
+}
+
+func TestIsProposerEquivocation(t *testing.T) {
+	newStore := func(second *Node) *ForkChoice {
+		f := New()
+		f.store.emptyNodeByRoot[[32]byte{'a'}] = &PayloadNode{node: &Node{slot: 5, proposerIndex: 7}}
+		f.store.emptyNodeByRoot[[32]byte{'p'}] = &PayloadNode{node: &Node{slot: 4, proposerIndex: 7}}
+		if second != nil {
+			f.store.emptyNodeByRoot[[32]byte{'b'}] = &PayloadNode{node: second}
+		}
+		return f
+	}
+
+	require.Equal(t, false, newStore(nil).IsProposerEquivocation([32]byte{'a'}))
+	require.Equal(t, true, newStore(&Node{slot: 5, proposerIndex: 7}).IsProposerEquivocation([32]byte{'a'}))
+	require.Equal(t, false, newStore(&Node{slot: 5, proposerIndex: 8}).IsProposerEquivocation([32]byte{'a'}))
+	require.Equal(t, false, newStore(&Node{slot: 6, proposerIndex: 7}).IsProposerEquivocation([32]byte{'a'}))
+	require.Equal(t, false, newStore(nil).IsProposerEquivocation([32]byte{'u'}))
+}
+
+func TestForkChoice_ZeroRootCheckpointPayloadHash_Genesis(t *testing.T) {
+	elGenesis := [32]byte{'E'}
+	tests := []struct {
+		name           string
+		gloasForkEpoch primitives.Epoch
+		prepare        func(ctx context.Context) (state.BeaconState, blocks.ROBlock, error)
+	}{
+		{
+			name:           "gloas",
+			gloasForkEpoch: 0,
+			prepare: func(ctx context.Context) (state.BeaconState, blocks.ROBlock, error) {
+				return prepareGloasForkchoiceState(ctx, 0, [32]byte{'g'}, params.BeaconConfig().ZeroHash, params.BeaconConfig().ZeroHash, elGenesis, 0, 0)
+			},
+		},
+		{
+			name:           "pre-gloas",
+			gloasForkEpoch: 100,
+			prepare: func(ctx context.Context) (state.BeaconState, blocks.ROBlock, error) {
+				return prepareForkchoiceState(ctx, 0, [32]byte{'g'}, params.BeaconConfig().ZeroHash, elGenesis, 0, 0)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			params.SetupTestConfigCleanup(t)
+			cfg := params.BeaconConfig()
+			cfg.GloasForkEpoch = tt.gloasForkEpoch
+			params.OverrideBeaconConfig(cfg)
+			ctx := t.Context()
+			f := New()
+
+			st, blk, err := tt.prepare(ctx)
+			require.NoError(t, err)
+			require.NoError(t, f.InsertNode(ctx, st, blk))
+			require.Equal(t, [32]byte{'g'}, f.store.treeRootNode.root)
+			require.Equal(t, [32]byte{}, f.store.justifiedCheckpoint.Root)
+			require.Equal(t, [32]byte{}, f.store.unrealizedJustifiedCheckpoint.Root)
+			require.NoError(t, f.UpdateFinalizedCheckpoint(&forkchoicetypes.Checkpoint{}))
+
+			require.Equal(t, elGenesis, f.JustifiedPayloadBlockHash())
+			require.Equal(t, elGenesis, f.UnrealizedJustifiedPayloadBlockHash())
+			require.Equal(t, elGenesis, f.FinalizedPayloadBlockHash())
+		})
+	}
 }

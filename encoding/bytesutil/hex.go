@@ -9,7 +9,14 @@ import (
 	"github.com/pkg/errors"
 )
 
+const shortRootLength = 6 // Number of leading bytes kept by ShortRoot.
+
 var hexRegex = regexp.MustCompile("^0x[0-9a-fA-F]+$")
+
+// rootBytes is a root or hash, as a byte slice or a 32-byte array.
+type rootBytes interface {
+	[]byte | [32]byte
+}
 
 // IsHex checks whether the byte array is a hex number prefixed with '0x'.
 func IsHex(b []byte) bool {
@@ -67,4 +74,32 @@ func DecodeHex48(s string) ([48]byte, error) {
 	}
 
 	return ToBytes48(b), nil
+}
+
+// ShortRoot returns the 0x-prefixed hex of the first 6 bytes of a root or hash, followed by "...".
+// A value of 6 bytes or fewer is returned whole, without "...". An empty value gives an empty string.
+func ShortRoot[T rootBytes](r T) string {
+	b := rootSlice(r)
+	if len(b) <= shortRootLength {
+		return fmt.Sprintf("%#x", b)
+	}
+
+	return fmt.Sprintf("%#x...", b[:shortRootLength])
+}
+
+// FullRoot returns the 0x-prefixed hex of a whole root or hash. An empty value gives an empty string.
+func FullRoot[T rootBytes](r T) string {
+	return fmt.Sprintf("%#x", rootSlice(r))
+}
+
+// rootSlice returns r as a byte slice.
+func rootSlice[T rootBytes](r T) []byte {
+	switch v := any(r).(type) {
+	case [32]byte:
+		return v[:]
+	case []byte:
+		return v
+	}
+
+	return nil
 }

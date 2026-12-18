@@ -1,7 +1,6 @@
 package interfaces
 
 import (
-	"github.com/OffchainLabs/go-bitfield"
 	field_params "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 )
@@ -28,6 +27,5 @@ type ROExecutionPayloadBid interface {
 	BlobKzgCommitmentCount() uint64
 	FeeRecipient() [20]byte
 	ExecutionRequestsRoot() [32]byte
-	InclusionListBits() bitfield.Bitvector16
 	IsNil() bool
 }

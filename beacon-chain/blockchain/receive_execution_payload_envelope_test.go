@@ -199,6 +199,116 @@ func TestReceiveExecutionPayloadEnvelope_EnvelopeSavedBeforeAvailableEvent(t *te
 	}
 }
 
+// TestReceiveExecutionPayloadEnvelope_DuplicateKeepsImportedPayload verifies that another envelope
+// for an imported payload is ignored, so an engine error on it cannot delete the stored envelope.
+func TestReceiveExecutionPayloadEnvelope_DuplicateKeepsImportedPayload(t *testing.T) {
+	engine := &mockExecution.EngineClient{}
+	s, _ := setupGloasService(t, engine)
+	ctx := t.Context()
+
+	blockRoot := bytesutil.ToBytes32([]byte("envelope-root"))
+	base, blk, signedProto := gloasEnvelopeFixture(t, blockRoot)
+	insertGloasBlock(t, s, base, blk, blockRoot)
+
+	signed, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signedProto)
+	require.NoError(t, err)
+	require.NoError(t, s.ReceiveExecutionPayloadEnvelope(ctx, signed))
+	require.Equal(t, true, s.HasFullNode(blockRoot))
+
+	engine.ErrNewPayload = execution.ErrInvalidPayloadStatus
+	require.NoError(t, s.ReceiveExecutionPayloadEnvelope(ctx, signed))
+	require.Equal(t, true, s.cfg.BeaconDB.HasExecutionPayloadEnvelope(ctx, blockRoot))
+	require.Equal(t, true, s.HasFullNode(blockRoot))
+}
+
+func TestReceiveExecutionPayloadEnvelope(t *testing.T) {
+	t.Run("stored envelope survives an engine error and is imported on retry", func(t *testing.T) {
+		engine := &mockExecution.EngineClient{ErrNewPayload: execution.ErrHTTPTimeout}
+		s, _ := setupGloasService(t, engine)
+		ctx := t.Context()
+
+		blockRoot := bytesutil.ToBytes32([]byte("envelope-root"))
+		base, blk, signedProto := gloasEnvelopeFixture(t, blockRoot)
+		insertGloasBlock(t, s, base, blk, blockRoot)
+
+		db := s.cfg.BeaconDB
+		require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, signedProto))
+		stored, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
+		require.NoError(t, err)
+		require.DeepSSZEqual(t, signedProto.Signature, stored.Signature)
+
+		signed, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signedProto)
+		require.NoError(t, err)
+		require.ErrorIs(t, s.ReceiveExecutionPayloadEnvelope(ctx, signed), ErrUndefinedExecutionEngineError)
+		require.Equal(t, false, s.HasFullNode(blockRoot))
+		byRoot, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
+		require.NoError(t, err)
+		require.DeepSSZEqual(t, stored, byRoot)
+		blockHash := bytesutil.ToBytes32(signedProto.Message.Payload.BlockHash)
+		byHash, err := db.ExecutionPayloadEnvelopeByBlockHash(ctx, blockHash)
+		require.NoError(t, err)
+		require.DeepSSZEqual(t, stored, byHash)
+
+		engine.ErrNewPayload = nil
+		require.NoError(t, s.ReceiveExecutionPayloadEnvelope(ctx, signed))
+		require.Equal(t, true, s.HasFullNode(blockRoot))
+		byRoot, err = db.ExecutionPayloadEnvelope(ctx, blockRoot)
+		require.NoError(t, err)
+		require.DeepSSZEqual(t, stored, byRoot)
+	})
+
+	tests := []struct {
+		name        string
+		engineErr   error
+		storedSig   []byte
+		wantInvalid bool
+	}{
+		{
+			name:        "stored envelope survives an invalid payload verdict",
+			engineErr:   execution.ErrInvalidPayloadStatus,
+			wantInvalid: true,
+		},
+		{
+			name:      "stored envelope is not replaced by a different one on an engine error",
+			engineErr: execution.ErrHTTPTimeout,
+			storedSig: bytes.Repeat([]byte{0xaa}, 96),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := setupGloasService(t, &mockExecution.EngineClient{ErrNewPayload: tt.engineErr})
+			ctx := t.Context()
+
+			blockRoot := bytesutil.ToBytes32([]byte("envelope-root"))
+			base, blk, signedProto := gloasEnvelopeFixture(t, blockRoot)
+			insertGloasBlock(t, s, base, blk, blockRoot)
+
+			// A stored copy with its own signature can be told apart from the incoming envelope.
+			toStore := signedProto
+			if tt.storedSig != nil {
+				toStore = &ethpb.SignedExecutionPayloadEnvelope{Message: signedProto.Message, Signature: tt.storedSig}
+			}
+			db := s.cfg.BeaconDB
+			require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, toStore))
+			stored, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
+			require.NoError(t, err)
+			require.DeepSSZEqual(t, toStore.Signature, stored.Signature)
+
+			signed, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signedProto)
+			require.NoError(t, err)
+			err = s.ReceiveExecutionPayloadEnvelope(ctx, signed)
+			require.Equal(t, tt.wantInvalid, IsInvalidBlock(err))
+			if !tt.wantInvalid {
+				require.ErrorIs(t, err, ErrUndefinedExecutionEngineError)
+			}
+			require.Equal(t, false, s.HasFullNode(blockRoot))
+			byRoot, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
+			require.NoError(t, err)
+			require.DeepSSZEqual(t, stored, byRoot)
+		})
+	}
+}
+
 // TestReceiveExecutionPayloadEnvelope_EmitsHeadV2Event verifies the second head_v2
 // emission: importing the execution payload envelope for the current head flips its
 // fork-choice payload status from empty to full and emits a head_v2 event for the same

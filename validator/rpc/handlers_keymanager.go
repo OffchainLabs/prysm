@@ -642,6 +642,10 @@ func (s *Server) SetFeeRecipientByPubkey(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	feeRecipient := common.BytesToAddress(ethAddress)
+	if feeRecipient == (common.Address{}) {
+		httputil.HandleError(w, "Cannot set the zero fee recipient address", http.StatusBadRequest)
+		return
+	}
 	if err := s.validatorService.UpdateProposerSettings(ctx, func(settings *proposer.Settings) (*proposer.Settings, error) {
 		if settings == nil {
 			// API-created settings carry no v1 content: v2 once gloas is scheduled.
@@ -772,24 +776,18 @@ func (s *Server) DeleteGasLimit(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, "Validator service not ready", http.StatusServiceUnavailable)
 		return
 	}
-	rawPubkey, pubkey, ok := shared.HexFromRoute(w, r, "pubkey", fieldparams.BLSPubkeyLength)
+	_, pubkey, ok := shared.HexFromRoute(w, r, "pubkey", fieldparams.BLSPubkeyLength)
 	if !ok {
 		return
 	}
 
-	reset := false
 	if err := s.validatorService.UpdateProposerSettings(ctx, func(settings *proposer.Settings) (*proposer.Settings, error) {
 		if !settings.ResetGasLimit(bytesutil.ToBytes48(pubkey)) {
 			return nil, nil
 		}
-		reset = true
 		return settings, nil
 	}); err != nil {
 		httputil.HandleError(w, "Could not set proposer settings: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	if !reset {
-		httputil.HandleError(w, fmt.Sprintf("No gas limit found for pubkey %q", rawPubkey), http.StatusNotFound)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

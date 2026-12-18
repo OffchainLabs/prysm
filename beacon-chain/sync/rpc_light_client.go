@@ -9,6 +9,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/math"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
@@ -27,7 +28,6 @@ func (s *Service) lightClientBootstrapRPCHandler(ctx context.Context, msg any, s
 
 	SetRPCStreamDeadlines(stream)
 	if err := s.rateLimiter.validateRequest(stream, 1); err != nil {
-		logger.WithError(err).Error("Cannot validate request")
 		return err
 	}
 	s.rateLimiter.add(stream, 1)
@@ -42,7 +42,7 @@ func (s *Service) lightClientBootstrapRPCHandler(ctx context.Context, msg any, s
 	bootstrap, err := s.lcStore.LightClientBootstrap(ctx, blkRoot)
 	if errors.Is(err, lightClient.ErrLightClientBootstrapNotFound) || (err == nil && bootstrap == nil) {
 		s.writeErrorResponseToStream(responseCodeResourceUnavailable, types.ErrResourceUnavailable.Error(), stream)
-		logger.Debugf("No bootstrap available for root %#x", blkRoot)
+		logger.WithField("root", bytesutil.ShortRoot(blkRoot)).Debug("No bootstrap available")
 		return nil
 	}
 	if err != nil {
@@ -77,7 +77,6 @@ func (s *Service) lightClientUpdatesByRangeRPCHandler(ctx context.Context, msg a
 
 	SetRPCStreamDeadlines(stream)
 	if err := s.rateLimiter.validateRequest(stream, 1); err != nil {
-		logger.WithError(err).Error("Cannot validate request")
 		return err
 	}
 	s.rateLimiter.add(stream, 1)
@@ -162,7 +161,6 @@ func (s *Service) lightClientFinalityUpdateRPCHandler(ctx context.Context, _ any
 
 	SetRPCStreamDeadlines(stream)
 	if err := s.rateLimiter.validateRequest(stream, 1); err != nil {
-		logger.WithError(err).Error("Cannot validate request")
 		return err
 	}
 	s.rateLimiter.add(stream, 1)
@@ -200,7 +198,6 @@ func (s *Service) lightClientOptimisticUpdateRPCHandler(ctx context.Context, _ a
 
 	SetRPCStreamDeadlines(stream)
 	if err := s.rateLimiter.validateRequest(stream, 1); err != nil {
-		logger.WithError(err).Error("Cannot validate request")
 		return err
 	}
 	s.rateLimiter.add(stream, 1)

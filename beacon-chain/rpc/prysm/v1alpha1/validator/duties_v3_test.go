@@ -3,11 +3,12 @@
 package validator
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
 	mockChain "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/altair"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	dbutil "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
@@ -16,7 +17,6 @@ import (
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -240,30 +240,26 @@ func TestGetSyncCommitteeDuties_OK(t *testing.T) {
 	cfg.AltairForkEpoch = primitives.Epoch(0)
 	params.OverrideBeaconConfig(cfg)
 
-	deposits, _, err := util.DeterministicDepositsAndKeys(params.BeaconConfig().SyncCommitteeSize)
-	require.NoError(t, err)
-	eth1Data, err := util.DeterministicEth1Data(len(deposits))
-	require.NoError(t, err)
-	bs, err := util.GenesisBeaconState(t.Context(), deposits, 0, eth1Data)
-	require.NoError(t, err)
-
-	h := &ethpb.BeaconBlockHeader{
-		StateRoot:  bytesutil.PadTo([]byte{'a'}, fieldparams.RootLength),
-		ParentRoot: bytesutil.PadTo([]byte{'b'}, fieldparams.RootLength),
-		BodyRoot:   bytesutil.PadTo([]byte{'c'}, fieldparams.RootLength),
+	size := params.BeaconConfig().SyncCommitteeSize
+	bs, _ := util.DeterministicGenesisStateAltair(t, 4*size)
+	committee := func(firstValidator uint64) *ethpb.SyncCommittee {
+		pubkeys := make([][]byte, size)
+		for i := range pubkeys {
+			pk := bs.PubkeyAtIndex(primitives.ValidatorIndex(firstValidator + uint64(i)))
+			pubkeys[i] = pk[:]
+		}
+		return &ethpb.SyncCommittee{Pubkeys: pubkeys, AggregatePubkey: make([]byte, fieldparams.BLSPubkeyLength)}
 	}
-	require.NoError(t, bs.SetLatestBlockHeader(h))
-	syncCommittee, err := altair.NextSyncCommittee(t.Context(), bs)
-	require.NoError(t, err)
-	require.NoError(t, bs.SetCurrentSyncCommittee(syncCommittee))
-	require.NoError(t, bs.SetSlot(params.BeaconConfig().SlotsPerEpoch*primitives.Slot(params.BeaconConfig().EpochsPerSyncCommitteePeriod)-1))
-	require.NoError(t, helpers.UpdateSyncCommitteeCache(t.Context(), bs))
+	require.NoError(t, bs.SetCurrentSyncCommittee(committee(0)))
+	require.NoError(t, bs.SetNextSyncCommittee(committee(size)))
 
-	slot := uint64(params.BeaconConfig().SlotsPerEpoch) * uint64(params.BeaconConfig().EpochsPerSyncCommitteePeriod) * params.BeaconConfig().SecondsPerSlot
+	period := params.BeaconConfig().EpochsPerSyncCommitteePeriod
+	headSlot := params.BeaconConfig().SlotsPerEpoch*primitives.Slot(period) - 1
+	require.NoError(t, bs.SetSlot(headSlot))
+
 	genesisRoot := [32]byte{}
-	chain := &mockChain.ChainService{
-		State: bs, Root: genesisRoot[:], Genesis: time.Now().Add(time.Duration(-1*int64(slot-1)) * time.Second),
-	}
+	sinceGenesis := time.Duration(uint64(headSlot)*params.BeaconConfig().SecondsPerSlot) * time.Second
+	chain := &mockChain.ChainService{State: bs, Root: genesisRoot[:], Genesis: time.Now().Add(-sinceGenesis)}
 	vs := &Server{
 		HeadFetcher:           chain,
 		TimeFetcher:           chain,
@@ -272,18 +268,32 @@ func TestGetSyncCommitteeDuties_OK(t *testing.T) {
 		CoreService:           &core.Service{},
 	}
 
-	currentEpoch := primitives.Epoch(params.BeaconConfig().EpochsPerSyncCommitteePeriod - 1)
-	req := &ethpb.SyncCommitteeDutiesRequest{
-		Epoch:            currentEpoch,
-		ValidatorIndices: []primitives.ValidatorIndex{0, 1},
+	indices := make([]primitives.ValidatorIndex, bs.NumValidators())
+	for i := range indices {
+		indices[i] = primitives.ValidatorIndex(i)
 	}
-	res, err := vs.GetSyncCommitteeDuties(t.Context(), req)
-	require.NoError(t, err)
-	assert.Equal(t, 2, len(res.Duties))
-	assert.Equal(t, false, res.ExecutionOptimistic)
-	for _, d := range res.Duties {
-		assert.NotNil(t, d.Pubkey)
-		assert.Equal(t, true, len(d.ValidatorSyncCommitteeIndices) > 0)
+
+	tests := []struct {
+		name           string
+		epoch          primitives.Epoch
+		firstValidator uint64
+	}{
+		{name: "current period", epoch: period - 1, firstValidator: 0},
+		{name: "next period", epoch: period, firstValidator: size},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &ethpb.SyncCommitteeDutiesRequest{Epoch: tt.epoch, ValidatorIndices: indices}
+			res, err := vs.GetSyncCommitteeDuties(t.Context(), req)
+			require.NoError(t, err)
+			assert.Equal(t, false, res.ExecutionOptimistic)
+			require.Equal(t, int(size), len(res.Duties))
+			for i, d := range res.Duties {
+				assert.Equal(t, primitives.ValidatorIndex(tt.firstValidator+uint64(i)), d.ValidatorIndex)
+				require.Equal(t, 1, len(d.ValidatorSyncCommitteeIndices))
+				assert.Equal(t, uint64(i), d.ValidatorSyncCommitteeIndices[0])
+			}
+		})
 	}
 }
 
@@ -449,4 +459,83 @@ func TestGetPTCDuties_ForkBoundary(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, dependentRoot, [32]byte(res.DependentRoot))
 	})
+}
+
+var errHeadAdvanced = errors.New("head state advanced")
+
+// noAdvanceHeadFetcher fails HeadRoot, which stateForEpoch only calls when it advances the head state.
+type noAdvanceHeadFetcher struct {
+	*mockChain.ChainService
+}
+
+func (*noAdvanceHeadFetcher) HeadRoot(context.Context) ([]byte, error) {
+	return nil, errHeadAdvanced
+}
+
+func TestDuties_NextEpochUsesCurrentEpochState(t *testing.T) {
+	helpers.ClearCache()
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.AltairForkEpoch = 0
+	cfg.BellatrixForkEpoch = 0
+	cfg.CapellaForkEpoch = 0
+	cfg.DenebForkEpoch = 0
+	cfg.ElectraForkEpoch = 0
+	cfg.FuluForkEpoch = 0
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	bs, _ := util.DeterministicGenesisStateGloas(t, uint64(fieldparams.PTCSize+64))
+	headSlot := primitives.Slot(1)
+	require.NoError(t, bs.SetSlot(headSlot))
+
+	db := dbutil.SetupDB(t)
+	require.NoError(t, db.SaveGenesisBlockRoot(t.Context(), [32]byte{1}))
+
+	chain := &mockChain.ChainService{State: bs, Genesis: time.Now(), Slot: &headSlot}
+	vs := &Server{
+		HeadFetcher:           &noAdvanceHeadFetcher{chain},
+		TimeFetcher:           chain,
+		OptimisticModeFetcher: chain,
+		SyncChecker:           &mockSync.Sync{IsSyncing: false},
+		BeaconDB:              db,
+		CoreService:           &core.Service{},
+	}
+	indices := []primitives.ValidatorIndex{0, 1, 2, 3}
+
+	_, err := vs.GetAttesterDuties(t.Context(), &ethpb.AttesterDutiesRequest{Epoch: 1, ValidatorIndices: indices})
+	require.NoError(t, err)
+	_, err = vs.GetProposerDutiesV2(t.Context(), &ethpb.ProposerDutiesRequest{Epoch: 1})
+	require.NoError(t, err)
+	_, err = vs.GetSyncCommitteeDuties(t.Context(), &ethpb.SyncCommitteeDutiesRequest{Epoch: 1, ValidatorIndices: indices})
+	require.NoError(t, err)
+	_, err = vs.GetPTCDuties(t.Context(), &ethpb.PTCDutiesRequest{Epoch: 1, ValidatorIndices: indices})
+	require.NoError(t, err)
+}
+
+func TestGetPTCDuties_NextEpochAtGloasForkAdvancesState(t *testing.T) {
+	helpers.ClearCache()
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+	spe := params.BeaconConfig().SlotsPerEpoch
+
+	bs, _ := util.DeterministicGenesisStateFulu(t, uint64(fieldparams.PTCSize*2))
+	headSlot := spe - 1
+	require.NoError(t, bs.SetSlot(headSlot))
+
+	genesis := time.Now().Add(-params.EpochsDuration(1, params.BeaconConfig()) + 200*time.Millisecond)
+	chain := &mockChain.ChainService{State: bs, Genesis: genesis, Slot: &headSlot}
+	vs := &Server{
+		HeadFetcher:           &noAdvanceHeadFetcher{chain},
+		TimeFetcher:           chain,
+		OptimisticModeFetcher: chain,
+		SyncChecker:           &mockSync.Sync{IsSyncing: false},
+		CoreService:           &core.Service{},
+	}
+
+	_, err := vs.GetPTCDuties(t.Context(), &ethpb.PTCDutiesRequest{Epoch: 1, ValidatorIndices: []primitives.ValidatorIndex{0}})
+	assert.Equal(t, codes.Internal, status.Code(err))
+	assert.ErrorContains(t, errHeadAdvanced.Error(), err)
 }

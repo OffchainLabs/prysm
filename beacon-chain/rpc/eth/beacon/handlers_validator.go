@@ -97,19 +97,25 @@ func (s *Server) GetValidators(w http.ResponseWriter, r *http.Request) {
 
 	readOnlyVals, count := valsFromIds(st, ids)
 	epoch := slots.ToEpoch(st.Slot())
+	balanceAt := st.BalanceAtIndex
+	if len(ids) == 0 {
+		// The all-validators iterator holds the state read lock, so read balances before iterating.
+		balances := st.Balances()
+		balanceAt = func(idx primitives.ValidatorIndex) (uint64, error) { return balances[idx], nil }
+	}
 
 	// Exit early if no matching validators were found or we don't want to further filter validators by status.
 	if count == 0 || len(statuses) == 0 {
 		containers := make([]*structs.ValidatorContainer, 0, count)
 		for id, val := range readOnlyVals {
-			valStatus, err := helpers.ValidatorSubStatus(val, epoch)
-			if err != nil {
-				httputil.HandleError(w, "Could not get validator status: "+err.Error(), http.StatusInternalServerError)
-				return
-			}
-			balance, err := st.BalanceAtIndex(id)
+			balance, err := balanceAt(id)
 			if err != nil {
 				httputil.HandleError(w, "Could not get validator balance: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+			valStatus, err := helpers.ValidatorSubStatus(val, balance, epoch)
+			if err != nil {
+				httputil.HandleError(w, "Could not get validator status: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
 			containers = append(containers, valContainerFromReadOnlyVal(val, id, balance, valStatus))
@@ -134,22 +140,22 @@ func (s *Server) GetValidators(w http.ResponseWriter, r *http.Request) {
 	}
 	valContainers := make([]*structs.ValidatorContainer, 0, count)
 	for id, val := range readOnlyVals {
-		valStatus, err := helpers.ValidatorStatus(val, epoch)
+		balance, err := balanceAt(id)
+		if err != nil {
+			httputil.HandleError(w, "Could not get validator balance: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		valStatus, err := helpers.ValidatorStatus(val, balance, epoch)
 		if err != nil {
 			httputil.HandleError(w, "Could not get validator status: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		valSubStatus, err := helpers.ValidatorSubStatus(val, epoch)
+		valSubStatus, err := helpers.ValidatorSubStatus(val, balance, epoch)
 		if err != nil {
 			httputil.HandleError(w, "Could not get validator status: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		if filteredStatuses[valStatus] || filteredStatuses[valSubStatus] {
-			balance, err := st.BalanceAtIndex(id)
-			if err != nil {
-				httputil.HandleError(w, "Could not get validator balance: "+err.Error(), http.StatusInternalServerError)
-				return
-			}
 			valContainers = append(valContainers, valContainerFromReadOnlyVal(val, id, balance, valSubStatus))
 		}
 	}
@@ -197,14 +203,14 @@ func (s *Server) GetValidator(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, fmt.Sprintf("Could not get validator at index %d: %s", valIdx, err.Error()), http.StatusInternalServerError)
 		return
 	}
-	valSubStatus, err := helpers.ValidatorSubStatus(roVal, slots.ToEpoch(st.Slot()))
-	if err != nil {
-		httputil.HandleError(w, "Could not get validator status: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
 	bal, err := st.BalanceAtIndex(valIdx)
 	if err != nil {
 		httputil.HandleError(w, "Could not get validator balance: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	valSubStatus, err := helpers.ValidatorSubStatus(roVal, bal, slots.ToEpoch(st.Slot()))
+	if err != nil {
+		httputil.HandleError(w, "Could not get validator status: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	container := valContainerFromReadOnlyVal(roVal, valIdx, bal, valSubStatus)

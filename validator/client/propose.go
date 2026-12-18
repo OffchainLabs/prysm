@@ -25,7 +25,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/OffchainLabs/prysm/v7/validator/client/iface"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/golang/protobuf/ptypes/timestamp"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
@@ -246,8 +245,8 @@ func logProposedBlock(log *logrus.Entry, blk interfaces.SignedBeaconBlock, blkRo
 			return errors.Wrap(err, "failed to get execution payload")
 		}
 		log = log.WithFields(logrus.Fields{
-			"payloadHash": fmt.Sprintf("%#x", bytesutil.Trunc(p.BlockHash())),
-			"parentHash":  fmt.Sprintf("%#x", bytesutil.Trunc(p.ParentHash())),
+			"payloadHash": bytesutil.ShortRoot(p.BlockHash()),
+			"parentHash":  bytesutil.ShortRoot(p.ParentHash()),
 			"blockNumber": p.BlockNumber(),
 		})
 		if !blk.IsBlinded() {
@@ -285,8 +284,8 @@ func logProposedBlock(log *logrus.Entry, blk interfaces.SignedBeaconBlock, blkRo
 		log = log.WithFields(logrus.Fields{
 			"builderIndex": logs.BuilderIndexLabel(bid.BuilderIndex()),
 			"bidValue":     bid.Value(),
-			"blockHash":    fmt.Sprintf("%#x", bytesutil.Trunc(blockHash[:])),
-			"parentHash":   fmt.Sprintf("%#x", bytesutil.Trunc(parentHash[:])),
+			"blockHash":    bytesutil.ShortRoot(blockHash[:]),
+			"parentHash":   bytesutil.ShortRoot(parentHash[:]),
 			"gasLimit":     bid.GasLimit(),
 		})
 		if n := bid.BlobKzgCommitmentCount(); n != 0 {
@@ -299,7 +298,7 @@ func logProposedBlock(log *logrus.Entry, blk interfaces.SignedBeaconBlock, blkRo
 		log = log.WithField("payloadAttestationCount", len(payloadAtts))
 	}
 
-	br := fmt.Sprintf("%#x", bytesutil.Trunc(blkRoot))
+	br := bytesutil.ShortRoot(blkRoot)
 	graffiti := blk.Block().Body().Graffiti()
 	log.WithFields(logrus.Fields{
 		"slot":             blk.Block().Slot(),
@@ -622,11 +621,11 @@ func (v *validator) DeleteGraffiti(ctx context.Context, pubKey [fieldparams.BLSP
 
 	return v.UpdateProposerSettings(ctx, func(ps *proposer.Settings) (*proposer.Settings, error) {
 		if ps == nil || ps.ProposeConfig == nil {
-			return nil, errors.New("attempted to delete graffiti without proposer settings, graffiti will default to flag options")
+			return nil, nil
 		}
 		option, ok := ps.ProposeConfig[pubKey]
 		if !ok || option == nil {
-			return nil, fmt.Errorf("graffiti not found in proposer settings for pubkey:%s", hexutil.Encode(pubKey[:]))
+			return nil, nil
 		}
 		option.GraffitiConfig = nil
 		return ps, nil

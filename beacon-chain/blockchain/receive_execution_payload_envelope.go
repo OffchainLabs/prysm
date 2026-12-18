@@ -58,10 +58,16 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 
 	err = s.payloadBeingSynced.set(root)
 	if errors.Is(err, errBlockBeingSynced) {
-		log.WithField("blockRoot", fmt.Sprintf("%#x", root)).Debug("Ignoring payload envelope currently being synced")
+		log.WithField("blockRoot", bytesutil.ShortRoot(root[:])).Debug("Ignoring payload envelope currently being synced")
 		return nil
 	}
 	defer s.payloadBeingSynced.unset(root)
+
+	// Another envelope for an imported payload must not overwrite the stored one, or delete it on an engine error.
+	if s.HasFullNode(root) {
+		log.WithField("blockRoot", bytesutil.ShortRoot(root[:])).Debug("Ignoring payload envelope already imported")
+		return nil
+	}
 
 	blockState, err := s.getPayloadEnvelopePrestate(ctx, envelope)
 	if err != nil {
@@ -122,12 +128,18 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 		return err
 	}
 
+	// After a restart the DB can hold this envelope while fork choice has no full node for it.
+	// Such an envelope is not overwritten, and not deleted on an engine error.
+	stored := s.cfg.BeaconDB.HasExecutionPayloadEnvelope(ctx, root)
+
 	// Persist the envelope before announcing its availability so that consumers of the
 	// execution_payload_available event can immediately fetch it through the beacon API.
-	if err := s.savePostPayload(ctx, signed); err != nil {
-		cancelEL()
-		_ = elGroup.Wait()
-		return err
+	if !stored {
+		if err := s.savePostPayload(ctx, signed); err != nil {
+			cancelEL()
+			_ = elGroup.Wait()
+			return errors.Wrap(err, "could not save execution payload envelope")
+		}
 	}
 
 	// execution_payload_available is emitted when an execution payload
@@ -143,8 +155,10 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 
 	// Join EL validation group after firing availability event.
 	if err := elGroup.Wait(); err != nil {
-		if dErr := s.cfg.BeaconDB.DeleteExecutionPayloadEnvelope(ctx, root); dErr != nil {
-			log.WithError(dErr).WithField("blockRoot", fmt.Sprintf("%#x", root)).Error("Could not delete execution payload envelope after failed execution validation")
+		if !stored {
+			if dErr := s.cfg.BeaconDB.DeleteExecutionPayloadEnvelope(ctx, root); dErr != nil {
+				log.WithError(dErr).WithField("blockRoot", bytesutil.ShortRoot(root[:])).Error("Could not delete execution payload envelope after failed execution validation")
+			}
 		}
 		return err
 	}
@@ -193,9 +207,9 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 
 	fields := logrus.Fields{
 		"slot":       envelope.Slot(),
-		"blockRoot":  fmt.Sprintf("%#x", bytesutil.Trunc(root[:])),
-		"blockHash":  fmt.Sprintf("%#x", bytesutil.Trunc(execution.BlockHash())),
-		"parentHash": fmt.Sprintf("%#x", bytesutil.Trunc(execution.ParentHash())),
+		"blockRoot":  bytesutil.ShortRoot(root[:]),
+		"blockHash":  bytesutil.ShortRoot(execution.BlockHash()),
+		"parentHash": bytesutil.ShortRoot(execution.ParentHash()),
 	}
 
 	if gasLimit > 0 {
@@ -229,8 +243,8 @@ func (s *Service) postPayloadTasks(ctx context.Context, envelope interfaces.ROEx
 	if buildFull, reason := s.shouldBuildOnFull(st, root, proposingSlot); !buildFull {
 		bh := envelope.BlockHash()
 		log.WithFields(logrus.Fields{
-			"blockRoot": fmt.Sprintf("%#x", bytesutil.Trunc(root[:])),
-			"blockHash": fmt.Sprintf("%#x", bytesutil.Trunc(bh[:])),
+			"blockRoot": bytesutil.ShortRoot(root[:]),
+			"blockHash": bytesutil.ShortRoot(bh[:]),
 			"slot":      envelope.Slot(),
 			"reason":    reason,
 		}).Debug("Not building on payload")
@@ -304,7 +318,7 @@ func (s *Service) callNewPayload(
 		newPayloadOptimisticNodeCount.Inc()
 		log.WithFields(logrus.Fields{
 			"slot":             slot,
-			"payloadBlockHash": fmt.Sprintf("%#x", bytesutil.Trunc(payload.BlockHash())),
+			"payloadBlockHash": bytesutil.ShortRoot(payload.BlockHash()),
 		}).Info("Called new payload with optimistic envelope")
 		return false, nil
 	}
@@ -459,8 +473,8 @@ func (s *Service) notifyForkchoiceUpdateGloas(ctx context.Context, blockHash [32
 	switch {
 	case errors.Is(err, execution.ErrAcceptedSyncingPayloadStatus):
 		log.WithFields(logrus.Fields{
-			"headBlockHash":             fmt.Sprintf("%#x", bytesutil.Trunc(blockHash[:])),
-			"finalizedPayloadBlockHash": fmt.Sprintf("%#x", bytesutil.Trunc(finalizedHash[:])),
+			"headBlockHash":             bytesutil.ShortRoot(blockHash[:]),
+			"finalizedPayloadBlockHash": bytesutil.ShortRoot(finalizedHash[:]),
 		}).Info("Called forkchoice updated with optimistic block (Gloas)")
 		return payloadID, fcs, nil
 	case errors.Is(err, execution.ErrInvalidPayloadStatus):

@@ -44,7 +44,7 @@ func referenceOnboard(pendingDeposits []*ethpb.PendingDeposit, validators []*eth
 	kept := make([]*ethpb.PendingDeposit, 0, len(pendingDeposits))
 	var builders []*ethpb.Builder
 	for _, deposit := range pendingDeposits {
-		if hasPubkey(validatorPubkeys, deposit.PublicKey) >= 0 {
+		if !helpers.IsBuilderWithdrawalCredential(deposit.WithdrawalCredentials) {
 			kept = append(kept, deposit)
 			continue
 		}
@@ -54,33 +54,28 @@ func referenceOnboard(pendingDeposits []*ethpb.PendingDeposit, validators []*eth
 		}
 		idx := hasPubkey(builderPubkeys, deposit.PublicKey)
 		if idx < 0 {
-			if !helpers.IsBuilderWithdrawalCredential(deposit.WithdrawalCredentials) {
-				kept = append(kept, deposit)
-				continue
-			}
-			pending := false
-			for _, k := range kept {
-				if !bytes.Equal(k.PublicKey, deposit.PublicKey) {
-					continue
-				}
-				valid, err := isValid(k)
-				if err != nil {
-					return nil, nil, err
-				}
-				if valid {
-					pending = true
-					break
-				}
-			}
-			if pending {
-				kept = append(kept, deposit)
-				continue
-			}
 			valid, err := isValid(deposit)
 			if err != nil {
 				return nil, nil, err
 			}
 			if !valid {
+				pending := false
+				for _, k := range kept {
+					if !bytes.Equal(k.PublicKey, deposit.PublicKey) {
+						continue
+					}
+					valid, err := isValid(k)
+					if err != nil {
+						return nil, nil, err
+					}
+					if valid {
+						pending = true
+						break
+					}
+				}
+				if hasPubkey(validatorPubkeys, deposit.PublicKey) >= 0 || pending {
+					kept = append(kept, deposit)
+				}
 				continue
 			}
 			builders = append(builders, &ethpb.Builder{
@@ -116,10 +111,12 @@ func requireMatchesReference(t *testing.T, validators []*ethpb.Validator, deposi
 		require.Equal(t, wantBuilders[i].Balance, st.builders[i].Balance)
 		require.Equal(t, wantBuilders[i].DepositEpoch, st.builders[i].DepositEpoch)
 		require.DeepEqual(t, wantBuilders[i].ExecutionAddress, st.builders[i].ExecutionAddress)
+		require.DeepEqual(t, wantBuilders[i].Version, st.builders[i].Version)
+		require.Equal(t, wantBuilders[i].WithdrawableEpoch, st.builders[i].WithdrawableEpoch)
 	}
 }
 
-// Equivalence oracle for the onboarding loop, standing in for the upstream fork spectest vectors.
+// Equivalence oracle for the onboarding loop, with deposit orders the fork spectest vectors do not cover.
 func TestOnboardBuildersMatchesSpecReference(t *testing.T) {
 	cache.DepositSignature.Clear()
 	keys := make([]bls.SecretKey, 6)
@@ -170,7 +167,7 @@ func TestOnboardBuildersMatchesSpecReference(t *testing.T) {
 			},
 		},
 		{
-			name: "builder deposit then non builder credentials tops up",
+			name: "builder deposit then non builder credentials stays queued",
 			deposits: []*ethpb.PendingDeposit{
 				newPendingDeposit(t, keys[2], builderCreds, 9, 0, true),
 				newPendingDeposit(t, keys[2], valCreds, 3, 0, true),
@@ -402,4 +399,116 @@ func bytesutil48(b []byte) [fieldparams.BLSPubkeyLength]byte {
 	var out [fieldparams.BLSPubkeyLength]byte
 	copy(out[:], b)
 	return out
+}
+
+// TestOnboardBuildersRouting checks every combination of withdrawal credentials, signature,
+// validator and builder for the deposit's public key, as listed in the routing table of
+// https://github.com/ethereum/consensus-specs/pull/5736#discussion_r4268594640.
+func TestOnboardBuildersRouting(t *testing.T) {
+	type outcome int
+	const (
+		queued outcome = iota
+		created
+		toppedUp
+		discarded
+	)
+	type validatorKind int
+	const (
+		noValidator validatorKind = iota
+		existingValidator
+		pendingValidator
+	)
+	const (
+		builderBalance = 10
+		depositAmount  = 7
+	)
+
+	// want is indexed by (validator, builder): yes/yes, yes/no, no/yes, no/no.
+	rows := []struct {
+		name         string
+		builderCreds bool
+		valid        bool
+		want         [4]outcome
+	}{
+		{"non-builder credentials, valid", false, true, [4]outcome{queued, queued, queued, queued}},
+		{"non-builder credentials, invalid", false, false, [4]outcome{queued, queued, queued, queued}},
+		{"builder credentials, valid", true, true, [4]outcome{toppedUp, created, toppedUp, created}},
+		{"builder credentials, invalid", true, false, [4]outcome{toppedUp, queued, toppedUp, discarded}},
+	}
+	for _, row := range rows {
+		for _, v := range []validatorKind{existingValidator, pendingValidator, noValidator} {
+			for _, hasBuilder := range []bool{true, false} {
+				col := 0
+				if !hasBuilder {
+					col++
+				}
+				if v == noValidator {
+					col += 2
+				}
+				want := row.want[col]
+				name := fmt.Sprintf("%s, %s, builder %t", row.name, []string{"no validator", "existing validator", "pending validator"}[v], hasBuilder)
+				t.Run(name, func(t *testing.T) {
+					sk, err := bls.RandKey()
+					require.NoError(t, err)
+					pubkey := sk.PublicKey().Marshal()
+
+					var validators []*ethpb.Validator
+					var deposits []*ethpb.PendingDeposit
+					switch v {
+					case existingValidator:
+						validators = []*ethpb.Validator{{PublicKey: pubkey}}
+					case pendingValidator:
+						deposits = append(deposits, newPendingDeposit(t, sk, nonBuilderWithdrawalCredentials(), 5, 0, true))
+					}
+					var builders []*ethpb.Builder
+					if hasBuilder {
+						builders = []*ethpb.Builder{{
+							Pubkey:            pubkey,
+							Balance:           builderBalance,
+							WithdrawableEpoch: params.BeaconConfig().FarFutureEpoch,
+						}}
+					}
+					creds := nonBuilderWithdrawalCredentials()
+					if row.builderCreds {
+						creds = builderWithdrawalCredentials(0xE7)
+					}
+					deposit := newPendingDeposit(t, sk, creds, depositAmount, 0, row.valid)
+					deposits = append(deposits, deposit)
+
+					st := newGloasState(t, validators, builders, deposits, 0)
+					require.NoError(t, st.OnboardBuildersFromPendingDeposits())
+
+					pending := make([]uint64, 0, len(st.pendingDeposits))
+					for _, d := range st.pendingDeposits {
+						pending = append(pending, d.Amount)
+					}
+					wantPending := []uint64{}
+					if v == pendingValidator {
+						wantPending = append(wantPending, 5)
+					}
+					if want == queued {
+						wantPending = append(wantPending, depositAmount)
+					}
+					require.Equal(t, fmt.Sprint(wantPending), fmt.Sprint(pending))
+
+					idx, ok := st.builderIndexByPubkey(bytesutil48(pubkey))
+					switch want {
+					case created:
+						require.Equal(t, true, ok)
+						require.Equal(t, primitives.Gwei(depositAmount), st.builders[idx].Balance)
+					case toppedUp:
+						require.Equal(t, true, ok)
+						require.Equal(t, primitives.Gwei(builderBalance+depositAmount), st.builders[idx].Balance)
+					case queued:
+						require.Equal(t, hasBuilder, ok)
+						if ok {
+							require.Equal(t, primitives.Gwei(builderBalance), st.builders[idx].Balance)
+						}
+					case discarded:
+						require.Equal(t, false, ok)
+					}
+				})
+			}
+		}
+	}
 }
