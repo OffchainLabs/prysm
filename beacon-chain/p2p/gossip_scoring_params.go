@@ -12,6 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	coreTime "github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/pkg/errors"
@@ -123,7 +124,7 @@ func (s *Service) topicScoreParams(topic string) (*pubsub.TopicScoreParams, erro
 		if err != nil {
 			return nil, fmt.Errorf("failed to compute active validator count for topic %s: %w", GossipAttestationMessage, err)
 		}
-		return defaultAggregateSubnetTopicParams(activeValidators), nil
+		return defaultAggregateSubnetTopicParams(activeValidators, s.attestationSubnetCount()), nil
 	case strings.Contains(topic, GossipSyncCommitteeMessage):
 		activeValidators, err := s.retrieveActiveValidators()
 		if err != nil {
@@ -179,7 +180,7 @@ func (s *Service) retrieveActiveValidators() (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if minAtt := minActiveValidatorsForAttSubnetScoring(); activeVals < minAtt {
+	if minAtt := minActiveValidatorsForAttSubnetScoring(s.attestationSubnetCount()); activeVals < minAtt {
 		log.WithFields(logrus.Fields{
 			"activeValidators": activeVals,
 			"required":         minAtt,
@@ -315,9 +316,12 @@ func defaultSyncContributionTopicParams() *pubsub.TopicScoreParams {
 
 // minActiveValidatorsForAttSubnetScoring is the count below which the expected
 // per-subnet message rate truncates to zero and attestation subnet topics cannot be scored.
-func minActiveValidatorsForAttSubnetScoring() uint64 {
-	cfg := params.BeaconConfig()
-	return cfg.AttestationSubnetCount * uint64(cfg.SlotsPerEpoch) * gossipSubD / 2
+func minActiveValidatorsForAttSubnetScoring(subnetCount uint64) uint64 {
+	return subnetCount * uint64(params.BeaconConfig().SlotsPerEpoch) * gossipSubD / 2
+}
+
+func (s *Service) attestationSubnetCount() uint64 {
+	return params.BeaconConfig().AttestationSubnetCountAtEpoch(slots.ToEpoch(slots.CurrentSlot(s.genesisTime)))
 }
 
 // minActiveValidatorsForSyncSubnetScoring is the sync committee subnet equivalent.
@@ -325,12 +329,11 @@ func minActiveValidatorsForSyncSubnetScoring() uint64 {
 	return params.BeaconConfig().SyncCommitteeSubnetCount * gossipSubD / 2
 }
 
-func defaultAggregateSubnetTopicParams(activeValidators uint64) *pubsub.TopicScoreParams {
+func defaultAggregateSubnetTopicParams(activeValidators, subnetCount uint64) *pubsub.TopicScoreParams {
 	// Logged once in retrieveActiveValidators.
-	if activeValidators < minActiveValidatorsForAttSubnetScoring() {
+	if activeValidators < minActiveValidatorsForAttSubnetScoring(subnetCount) {
 		return nil
 	}
-	subnetCount := params.BeaconConfig().AttestationSubnetCount
 	// Get weight for each specific subnet.
 	topicWeight := attestationTotalWeight / float64(subnetCount)
 	subnetWeight := activeValidators / subnetCount

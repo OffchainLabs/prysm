@@ -16,6 +16,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
 
@@ -119,6 +120,46 @@ func (s *State) ActiveNonSlashedBalancesByRoot(ctx context.Context, blockRoot [3
 		}
 	}
 	return balances, nil
+}
+
+// Spec: get_fork_choice_indices
+func (s *State) VoterBalancesByRoot(ctx context.Context, blockRoot [32]byte, justified primitives.Epoch) ([]uint64, uint64, error) {
+	st, err := s.StateByRootNoCopy(ctx, blockRoot)
+	if err != nil {
+		return nil, 0, err
+	}
+	if st == nil || st.IsNil() {
+		return nil, 0, errNilState
+	}
+	start, err := slots.EpochStart(justified)
+	if err != nil {
+		return nil, 0, err
+	}
+	// The justified block can be from an earlier epoch, whose state does not hold the checkpoint epoch's core.
+	if st.Slot() < start {
+		st, err = ReplayProcessSlots(ctx, st.Copy(), start)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	set, err := st.AttestingSet(coretime.CurrentEpoch(st))
+	if err != nil {
+		return nil, 0, err
+	}
+	balances := make([]uint64, st.NumValidators())
+	// Spec: calculate_committee_fraction
+	var total uint64
+	for _, idx := range set.Core {
+		val, err := st.ValidatorAtIndexReadOnly(idx)
+		if err != nil {
+			return nil, 0, err
+		}
+		if !val.Slashed() {
+			balances[idx] = val.EffectiveBalance()
+			total += val.EffectiveBalance()
+		}
+	}
+	return balances, total / uint64(params.BeaconConfig().SlotsPerEpoch), nil
 }
 
 // StateByRootInitialSync retrieves the state from the DB for the initial syncing phase.

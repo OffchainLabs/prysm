@@ -12,6 +12,7 @@ import (
 	blockfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/block"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -22,6 +23,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
@@ -64,7 +66,10 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 	s.validateBlockLock.Lock()
 	defer s.validateBlockLock.Unlock()
 
+	attempt := cltel.AttemptFrom(ctx)
+	attempt.DecodeStarted()
 	m, err := s.decodePubsubMessage(msg)
+	attempt.DecodeFinished(err)
 	if err != nil {
 		tracing.AnnotateError(span, err)
 		return pubsub.ValidationReject, errors.Wrap(err, "Could not decode message")
@@ -79,8 +84,14 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 		return pubsub.ValidationReject, errors.New("block.Block is nil")
 	}
 
+	attempt.Validating(cltel.Block(blk.Block().Slot(), blk.Block().ProposerIndex(), [32]byte{}))
 	if blk.Version() >= version.Gloas && len(blk.Block().Body().Deposits()) != 0 {
 		return pubsub.ValidationReject, errors.New("block must not contain deposits")
+	}
+	if blk.Version() == version.PQ {
+		if err := pq.CheckBlockAttestations(blk.Block().Body().Attestations(), blk.Block().Body().AttesterSlashings()); err != nil {
+			return pubsub.ValidationReject, err
+		}
 	}
 
 	// Broadcast the block on a feed to notify other services in the beacon node
@@ -107,6 +118,7 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 
 	// Verify the block is the first block received for the proposer for the slot.
 	if s.hasSeenBlockIndexSlot(blk.Block().Slot(), blk.Block().ProposerIndex()) {
+		attempt.Duplicate()
 		// Attempt to detect and broadcast equivocation before ignoring
 		err = s.detectAndBroadcastEquivocation(ctx, blk, receivedTime)
 		if err != nil {
@@ -151,7 +163,9 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 		log.WithError(err).WithFields(getBlockFields(blk)).Debug("Ignored block")
 		return pubsub.ValidationIgnore, nil
 	}
+	attempt.Root(blockRoot)
 	if s.cfg.beaconDB.HasBlock(ctx, blockRoot) {
+		attempt.Duplicate()
 		return pubsub.ValidationIgnore, nil
 	}
 	// Check if parent is a bad block and then reject the block.
@@ -168,6 +182,7 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 	s.pendingQueueLock.RLock()
 	if s.hasPendingBlock(blockRoot) {
 		s.pendingQueueLock.RUnlock()
+		attempt.Duplicate()
 		return pubsub.ValidationIgnore, nil
 	}
 	s.pendingQueueLock.RUnlock()
@@ -192,6 +207,7 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 			return pubsub.ValidationIgnore, err
 		}
 		newlyQueued := !alreadyQueued && s.hasPendingBlock(blockRoot)
+		heldCLBlock(attempt, alreadyQueued, newlyQueued)
 		gap := firstMissingAncestor(s.seenPendingBlocks, parentLink{root: parentRoot, childSlot: blk.Block().Slot()})
 		s.pendingQueueLock.Unlock()
 
@@ -228,11 +244,13 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 			return sigRes, sigErr
 		}
 		s.pendingQueueLock.Lock()
+		pending := s.hasPendingBlock(blockRoot)
 		if qErr := s.insertBlockToPendingQueue(blk.Block().Slot(), blk, blockRoot); qErr != nil {
 			s.pendingQueueLock.Unlock()
 			log.WithError(qErr).WithFields(getBlockFields(blk)).Debug("Could not insert block to pending queue")
 			return pubsub.ValidationIgnore, qErr
 		}
+		heldCLBlock(attempt, pending, s.hasPendingBlock(blockRoot))
 		s.pendingQueueLock.Unlock()
 		go s.requestPayloadEnvelope(blk.Block().ParentRoot())
 		log.WithError(err).WithFields(getBlockFields(blk)).Debug("Parent payload not yet available, queuing block")
@@ -663,6 +681,10 @@ func getBlockFields(b interfaces.ReadOnlySignedBeaconBlock) logrus.Fields {
 // the head block. If the blocks are from the same slot and proposer but have different signatures,
 // it creates and broadcasts a proposer slashing object after verification.
 func (s *Service) detectAndBroadcastEquivocation(ctx context.Context, blk interfaces.ReadOnlySignedBeaconBlock, receivedTime time.Time) error {
+	// Proposer slashings are not built on PQ yet.
+	if blk.Version() == version.PQ {
+		return nil
+	}
 	slot := blk.Block().Slot()
 	proposerIndex := blk.Block().ProposerIndex()
 

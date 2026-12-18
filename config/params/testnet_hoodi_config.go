@@ -48,6 +48,7 @@ func HoodiConfig() *BeaconChainConfig {
 	cfg.FuluForkVersion = []byte{0x70, 0x00, 0x09, 0x10}
 	cfg.GloasForkEpoch = 143616 // 2026-12-15 19:12:24 UTC
 	cfg.GloasForkVersion = []byte{0x80, 0x00, 0x09, 0x10}
+	cfg.PQForkVersion = []byte{0xe0, 0x00, 0x09, 0x10}
 	cfg.HezeForkVersion = []byte{0x90, 0x00, 0x09, 0x10}
 	cfg.TerminalTotalDifficulty = "0"
 	cfg.DepositContractAddress = "0x00000000219ab540356cBB839Cbe05303d7705Fa"

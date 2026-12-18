@@ -13,12 +13,14 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/slasher/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -78,6 +80,7 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 		return pubsub.ValidationReject, wrapAttestationError(err, att)
 	}
 
+	cltel.VoteReceived(ctx, cltel.AttestationVote(att))
 	data := att.GetData()
 
 	// Do not process slot 0 attestations.
@@ -156,6 +159,14 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 		eventType feed.EventType
 		eventData any
 	)
+	if _, ok := att.(*eth.SingleAttestationPQ); ok {
+		if first := s.setSeenUnaggregatedAtt(attKey); !first {
+			return pubsub.ValidationIgnore, nil
+		}
+		msg.ValidatorData = attForValidation
+		return pubsub.ValidationAccept, nil
+	}
+
 	if singleAtt, ok := att.(*eth.SingleAttestation); ok {
 		eventType = operation.SingleAttReceived
 		eventData = &operation.SingleAttReceivedData{
@@ -222,6 +233,11 @@ func (s *Service) validateUnaggregatedAttWithTargetState(ctx context.Context, at
 	defer span.End()
 
 	data := att.GetData()
+	// The head state no longer holds the attesting set of a target two epochs before its own.
+	if data.Target.Epoch >= params.BeaconConfig().PQForkEpoch && data.Target.Epoch+1 < slots.ToEpoch(s.cfg.chain.HeadSlot()) {
+		return nil, pubsub.ValidationIgnore, nil
+	}
+
 	preState, err := s.cfg.chain.AttestationTargetState(ctx, data.Target)
 	if err != nil {
 		tracing.AnnotateError(span, err)
@@ -242,6 +258,14 @@ func (s *Service) validateUnaggregatedAttWithTargetState(ctx context.Context, at
 	validationRes, err = validateAttesterData(ctx, att, committee)
 	if validationRes != pubsub.ValidationAccept {
 		return nil, validationRes, wrapAttestationError(err, att)
+	}
+
+	if singlePQ, ok := att.(*eth.SingleAttestationPQ); ok {
+		if err := pq.VerifySingleAttestation(preState, singlePQ); err != nil {
+			attBadSignatureBatchCount.Inc()
+			return nil, pubsub.ValidationReject, wrapAttestationError(err, att)
+		}
+		return singlePQ, pubsub.ValidationAccept, nil
 	}
 
 	attForValidation := att
@@ -336,11 +360,10 @@ func validateAttesterData(
 	committee []primitives.ValidatorIndex,
 ) (pubsub.ValidationResult, error) {
 	if a.Version() >= version.Electra {
-		singleAtt, ok := a.(*eth.SingleAttestation)
-		if !ok {
-			return pubsub.ValidationIgnore, fmt.Errorf("attestation has wrong type (expected %T, got %T)", &eth.SingleAttestation{}, a)
+		if !a.IsSingle() {
+			return pubsub.ValidationIgnore, fmt.Errorf("attestation of type %T is not a single attestation", a)
 		}
-		return validateAttestingIndex(ctx, singleAtt.AttesterIndex, committee)
+		return validateAttestingIndex(ctx, a.GetAttestingIndex(), committee)
 	}
 
 	// Verify number of aggregation bits matches the committee size.

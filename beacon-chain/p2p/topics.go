@@ -164,11 +164,12 @@ func (s *Service) allTopics() []topic {
 	empty := [4]byte{0, 0, 0, 0} // empty digest for templates, replaced by real digests in per-fork copies.
 	templates := []topic{
 		newTopic(genesis, future, empty, GossipBlockMessage),
-		newTopic(genesis, future, empty, GossipAggregateAndProofMessage),
+		newTopic(genesis, cfg.PQForkEpoch, empty, GossipAggregateAndProofMessage),
 		newTopic(genesis, future, empty, GossipExitMessage),
 		newTopic(genesis, future, empty, GossipProposerSlashingMessage),
 		newTopic(genesis, future, empty, GossipAttesterSlashingMessage),
-		newSubnetTopic(genesis, future, empty, GossipAttestationMessage, cfg.AttestationSubnetCount),
+		newSubnetTopic(genesis, cfg.PQForkEpoch, empty, GossipAttestationMessage, cfg.AttestationSubnetCount),
+		newSubnetTopic(cfg.PQForkEpoch, future, empty, GossipAttestationMessage, cfg.AttestationSubnetCountPQ),
 		newSubnetTopic(altair, future, empty, GossipSyncCommitteeMessage, cfg.SyncCommitteeSubnetCount),
 		newTopic(altair, future, empty, GossipContributionAndProofMessage),
 		newTopic(altair, future, empty, GossipLightClientOptimisticUpdateMessage),

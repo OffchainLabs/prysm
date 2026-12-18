@@ -18,6 +18,10 @@ const (
 	RootLength                            = 32                // RootLength defines the byte length of a Merkle root.
 	BLSSignatureLength                    = 96                // BLSSignatureLength defines the byte length of a BLSSignature.
 	BLSPubkeyLength                       = 48                // BLSPubkeyLength defines the byte length of a BLSSignature.
+	XMSSSignatureLength                   = 2264              // XMSSSignatureLength defines the byte length of a leanXMSS signature.
+	XMSSPubkeyLength                      = 40                // XMSSPubkeyLength defines the byte length of a leanXMSS public key.
+	VRFProofLength                        = 33                // VRFProofLength defines the number of nodes of a VRF proof (VRF_TREE_DEPTH + 1).
+	VRFNodeLength                         = 40                // VRFNodeLength defines the byte length of a VRF tree node, secret or root.
 	MaxTxsPerPayloadLength                = 1048576           // MaxTxsPerPayloadLength defines the maximum number of transactions that can be included in a payload.
 	MaxBytesPerTxLength                   = 1073741824        // MaxBytesPerTxLength defines the maximum number of bytes that can be included in a transaction.
 	FeeRecipientLength                    = 20                // FeeRecipientLength defines the byte length of a fee recipient.
@@ -55,8 +59,9 @@ const (
 	CellsPerBlob    = 64  // CellsPerBlob refers to the number of cells in a (non-extended) blob.
 
 	// Introduced in Gloas network upgrade.
-	PTCSize                = 512 // PTCSize is the size of the payload timeliness committee.
-	MaxPayloadAttestations = 4   // MaxPayloadAttestations is the maximum number of payload attestations in a block.
+	PTCSize                = 32 // PTCSize is the size of the payload timeliness committee.
+	AttestingSetEpochs     = 3
+	MaxPayloadAttestations = 4 // MaxPayloadAttestations is the maximum number of payload attestations in a block.
 
 	// Type-specific SSZ bounds, introduced in Gloas network upgrade.
 	MaxSignedAggregateAndProofSize   = 16829   // MaxSignedAggregateAndProofSize is the maximum size of a signed aggregate and proof, ~16 KiB.

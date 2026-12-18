@@ -435,6 +435,40 @@ var (
 		Usage: "Enables stateless block production from Gloas onward: the validator requests the block and execution payload envelope together and republishes the envelope itself. Works over both the gRPC and REST validator clients. Forced on when several beacon nodes are configured, since only the node that built a block can reveal its payload.",
 		Value: false,
 	}
+	PQMnemonicFileFlag = &cli.StringFlag{
+		Name:  "pq-mnemonic-file",
+		Usage: "PQ fork only. File holding the mnemonic the leanXMSS and VRF keys of the validators are derived from (ERC-8517).",
+	}
+	PQAccountsFlag = &cli.StringFlag{
+		Name:  "pq-accounts",
+		Usage: "PQ fork only. Accounts of the mnemonic to validate with, as first:last, both included.",
+	}
+	XMSSKeysDirFlag = &cli.StringFlag{
+		Name:  "xmss-keys-dir",
+		Usage: "PQ fork only. Directory of the ERC-8519 keystores of the validators, each named 0x<XMSS public key>.json. Used in place of --pq-mnemonic-file, requires --xmss-secrets-dir.",
+	}
+	XMSSSecretsDirFlag = &cli.StringFlag{
+		Name:  "xmss-secrets-dir",
+		Usage: "PQ fork only. Directory of the passwords of the keystores of --xmss-keys-dir, each named 0x<XMSS public key>.txt.",
+	}
+	XMSSLeavesFlag = &cli.StringFlag{
+		Name:  "xmss-leaves",
+		Usage: "PQ fork only. Leaves the leanXMSS keys of the network are built over, as first:last or full. Must match the genesis tool.",
+		Value: "full",
+	}
+	VRFSlotsFlag = &cli.StringFlag{
+		Name:  "vrf-slots",
+		Usage: "PQ fork only. Slots the VRF keys of the network are built over, as first:last or full. Must match the genesis tool.",
+		Value: "full",
+	}
+	XMSSCacheURLFlag = &cli.StringFlag{
+		Name:  "xmss-cache-url",
+		Usage: "PQ fork only. Published leanXMSS tree caches of the keys of the network, one record per ERC-8517 account: an HTTP(S) URL, a file URI or a path. The keystores of --xmss-keys-dir load their trees from it in place of building them.",
+	}
+	InitSigningProtectionFlag = &cli.BoolFlag{
+		Name:  "init-signing-protection",
+		Usage: "PQ fork only. Before the PQ fork, an empty signing protection record is always created for a validator without one. Once the PQ fork is active, the validator client refuses to start instead, unless this flag is set. Only for new keys: a key that signed before may sign twice at one XMSS leaf.",
+	}
 	// DisableDutiesPolling disables the polling of duties on dependent root changes.
 	DisableDutiesPolling = &cli.BoolFlag{
 		Name:  "disable-duties-polling",

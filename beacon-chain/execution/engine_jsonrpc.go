@@ -13,6 +13,7 @@ import (
 	payloadattribute "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attribute"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	pb "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -181,6 +182,7 @@ func (s *Service) NewPayload(ctx context.Context, payload interfaces.ExecutionDa
 			WithError(errors.New(result.ValidationError)).
 			Error("Got a validation error in newPayload")
 	}
+	cltel.ExecutionFrom(ctx).Status(result.Status.String())
 	switch result.Status {
 	case pb.PayloadStatus_INVALID_BLOCK_HASH:
 		return nil, ErrInvalidBlockHashPayloadStatus
@@ -250,7 +252,7 @@ func (s *Service) ForkchoiceUpdated(
 		if err != nil {
 			return nil, nil, handleRPCError(err)
 		}
-	case version.Gloas, version.Heze:
+	case version.Gloas, version.Heze, version.PQ:
 		a, err := attrs.PbV4()
 		if err != nil {
 			return nil, nil, err

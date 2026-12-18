@@ -44,6 +44,8 @@ import (
 	validatorHelpers "github.com/OffchainLabs/prysm/v7/validator/helpers"
 	"github.com/OffchainLabs/prysm/v7/validator/keymanager"
 	remoteweb3signer "github.com/OffchainLabs/prysm/v7/validator/keymanager/remote-web3signer"
+	"github.com/OffchainLabs/prysm/v7/validator/pqkeys"
+	"github.com/OffchainLabs/prysm/v7/validator/xmsssigner"
 	"github.com/dgraph-io/ristretto/v2"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -67,6 +69,7 @@ var (
 
 type validator struct {
 	distributed                  bool
+	pqInitSigningProtection      bool
 	enableAPI                    bool
 	disableDutiesPolling         bool
 	emitAccountMetrics           bool
@@ -126,6 +129,13 @@ type validator struct {
 	accountChangedSub            event.Subscription
 	ticker                       slots.Ticker
 	km                           keymanager.IKeymanager
+	kmLock                       sync.RWMutex                                 // Guards km, which changes at the PQ fork.
+	pqKeys                       *pqkeys.Registry                             // Set when the PQ fork is scheduled.
+	pqSigner                     *xmsssigner.Signer                           // Set when the PQ fork is scheduled, once the keys are loaded.
+	pqSignerLock                 sync.Mutex                                   // Guards the creation of pqSigner.
+	pqSignedPreferences          pqSignedPreferences                          // Proposer preferences signed with XMSS keys, to submit them again.
+	pqRegistrationLogs           map[[fieldparams.BLSPubkeyLength]byte]string // Last logged registration status of each validator. Not guarded by a lock.
+	pqDataDir                    string
 	graffiti                     []byte
 	genesisTime                  time.Time
 	genesisTimeLock              sync.RWMutex // guards genesisTime writes against GenesisTime readers
@@ -186,7 +196,15 @@ func (v *validator) WaitForKeymanagerInitialization(ctx context.Context) error {
 	ctx, span := trace.StartSpan(ctx, "validator.WaitForKeymanagerInitialization")
 	defer span.End()
 
+	var km keymanager.IKeymanager
 	switch {
+	// From the PQ fork on, the validators are named by their XMSS keys. Before it, the post-quantum keys are loaded
+	// next to the BLS keymanager, below.
+	case v.usesPQKeymanager():
+		if err := v.pqKeys.Load(ctx); err != nil {
+			return fmt.Errorf("load post-quantum keys: %w", err)
+		}
+		km = pqKeymanager{keys: v.pqKeys}
 	// When Web3Signer is configured, initialize the keymanager separately.
 	case v.web3SignerConfig != nil:
 		gvr, err := v.db.GenesisValidatorsRoot(ctx)
@@ -199,35 +217,56 @@ func (v *validator) WaitForKeymanagerInitialization(ctx context.Context) error {
 		if err != nil {
 			return errors.Wrap(err, "could not initialize web3signer keymanager")
 		}
-		v.km = keyManager
+		km = keyManager
 	case v.wallet != nil:
 		keyManager, err := v.wallet.InitializeKeymanager(ctx, accountsiface.InitKeymanagerConfig{ListenForChanges: true})
 		if err != nil {
 			return errors.Wrap(err, "could not initialize key manager")
 		}
-		v.km = keyManager
+		km = keyManager
 	case v.enableAPI:
-		km, err := waitForWebWalletInitialization(ctx, v.walletInitializedFeed, v.walletInitializedChan)
+		webKm, err := waitForWebWalletInitialization(ctx, v.walletInitializedFeed, v.walletInitializedChan)
 		if err != nil {
 			return err
 		}
-		v.km = km
+		km = webKm
 	default:
 		return wallet.ErrNoWalletFound
 	}
 
-	if v.km == nil {
+	if km == nil {
 		return errors.New("key manager not set")
 	}
-	recheckKeys(ctx, v.db, v.km)
+	v.setKeymanager(km)
+	recheckKeys(ctx, v.db, km)
+	if err := v.loadPQKeys(ctx); err != nil {
+		return fmt.Errorf("load post-quantum keys: %w", err)
+	}
 	if err := v.snapshotBootKeysForDoppelGanger(ctx); err != nil {
 		return err
 	}
 	if v.accountChangedSub != nil {
 		v.accountChangedSub.Unsubscribe()
 	}
-	v.accountChangedSub = v.km.SubscribeAccountChanges(v.accountsChangedChannel)
+	v.accountChangedSub = km.SubscribeAccountChanges(v.accountsChangedChannel)
 	return nil
+}
+
+// currentKeymanager returns the keymanager of the validators. It changes at the PQ fork, from the BLS keymanager to
+// the post-quantum one.
+func (v *validator) currentKeymanager() keymanager.IKeymanager {
+	v.kmLock.RLock()
+	defer v.kmLock.RUnlock()
+
+	return v.km
+}
+
+// setKeymanager sets the keymanager of the validators to `km`.
+func (v *validator) setKeymanager(km keymanager.IKeymanager) {
+	v.kmLock.Lock()
+	defer v.kmLock.Unlock()
+
+	v.km = km
 }
 
 // subscribe to channel for when the wallet is initialized
@@ -506,7 +545,7 @@ func (v *validator) RolesAt(ctx context.Context, slot primitives.Slot) (map[[fie
 		if duty.AttesterSlot == slot {
 			roles = append(roles, roleAttester)
 
-			aggregator, err := v.isAggregator(ctx, duty.CommitteeLength, slot, pk)
+			aggregator, err := v.isAggregator(ctx, duty.CommitteeLength, slot, pk, duty.ValidatorIndex)
 			if err != nil {
 				aggregator = false
 				log.WithError(err).Errorf("Could not check if validator %#x is an aggregator", bytesutil.Trunc(duty.PublicKey))
@@ -561,22 +600,29 @@ func (v *validator) RolesAt(ctx context.Context, slot primitives.Slot) (map[[fie
 
 // Keymanager returns the underlying validator's keymanager.
 func (v *validator) Keymanager() (keymanager.IKeymanager, error) {
-	if v.km == nil {
+	km := v.currentKeymanager()
+	if km == nil {
 		return nil, errors.New("keymanager is not initialized")
 	}
-	return v.km, nil
+	return km, nil
 }
 
 // isAggregator checks if a validator is an aggregator of a given slot and committee,
 // it uses a modulo calculated by validator count in committee and samples randomness around it.
+// In the PQ fork, it returns whether the beacon node selected the validator of index `validatorIndex`.
 func (v *validator) isAggregator(
 	ctx context.Context,
 	committeeLength uint64,
 	slot primitives.Slot,
 	pubKey [fieldparams.BLSPubkeyLength]byte,
+	validatorIndex primitives.ValidatorIndex,
 ) (bool, error) {
 	ctx, span := trace.StartSpan(ctx, "validator.isAggregator")
 	defer span.End()
+
+	if isPQSlot(slot) {
+		return false, nil
+	}
 
 	modulo := uint64(1)
 	if committeeLength/params.BeaconConfig().TargetAggregatorsPerCommittee > 1 {
@@ -868,6 +914,12 @@ func (v *validator) pushPreferences(ctx context.Context, km keymanager.IKeymanag
 		// Nothing was reserved in the dedup cache, so there is no suppressed
 		// batch to retry; safe to consume the switch signal.
 		v.connTracker.confirm(proposerPrefsPush, connGen)
+	}
+
+	// The builder preferences are signed with BLS keys: the PQ fork has none.
+	if isPQSlot(slot) {
+		v.connTracker.confirm(builderPrefsPush, connGen)
+		return
 	}
 
 	if entries := v.warmBuilderRequestAuths(ctx, km, slot, forceFullPush || builderPrefsChanged); len(entries) > 0 {
@@ -1454,7 +1506,8 @@ func (v *validator) warmBuilderRequestAuthsForDuties(ctx context.Context, km key
 			continue
 		}
 		for _, proposalSlot := range duty.ProposerSlots {
-			if proposalSlot <= slot {
+			// The builder preferences are signed with BLS keys: the PQ fork has none.
+			if proposalSlot <= slot || isPQSlot(proposalSlot) {
 				continue
 			}
 			if !v.submittedBuilderPrefSlots.reserve(proposalSlot) {
@@ -1486,15 +1539,43 @@ func (v *validator) warmBuilderRequestAuthsForDuties(ctx context.Context, km key
 // submitProposerPreferenceBatch submits a batch, un-reserving its slots on
 // failure so a later build retries them. Reports whether the RPC succeeded.
 func (v *validator) submitProposerPreferenceBatch(ctx context.Context, prefs []*ethpb.SignedProposerPreferences) bool {
-	if _, err := v.validatorClient.SubmitSignedProposerPreferences(ctx, &ethpb.SubmitSignedProposerPreferencesRequest{
-		SignedProposerPreferences: prefs,
-	}); err != nil {
+	if err := v.submitProposerPreferences(ctx, prefs); err != nil {
 		log.WithError(err).Warn("Failed to submit proposer preferences")
 		v.releasePrefSlots(prefs)
 		return false
 	}
 	log.WithField("count", len(prefs)).Debug("Submitted proposer preferences")
 	return true
+}
+
+// submitProposerPreferences submits the signed proposer preferences `prefs` to the beacon node.
+// The preferences of a proposal slot in the PQ fork are signed with XMSS keys, and submitted apart from the others.
+func (v *validator) submitProposerPreferences(ctx context.Context, prefs []*ethpb.SignedProposerPreferences) error {
+	blsPrefs := make([]*ethpb.SignedProposerPreferences, 0, len(prefs))
+	pqPrefs := make([]*ethpb.SignedProposerPreferences, 0, len(prefs))
+	for _, pref := range prefs {
+		if isPQSlot(pref.Message.ProposalSlot) {
+			pqPrefs = append(pqPrefs, pref)
+			continue
+		}
+
+		blsPrefs = append(blsPrefs, pref)
+	}
+
+	if len(blsPrefs) > 0 {
+		request := &ethpb.SubmitSignedProposerPreferencesRequest{SignedProposerPreferences: blsPrefs}
+		if _, err := v.validatorClient.SubmitSignedProposerPreferences(ctx, request); err != nil {
+			return fmt.Errorf("submit signed proposer preferences: %w", err)
+		}
+	}
+
+	if len(pqPrefs) > 0 {
+		if err := v.submitProposerPreferencesPQ(ctx, pqPrefs); err != nil {
+			return fmt.Errorf("submit PQ proposer preferences: %w", err)
+		}
+	}
+
+	return nil
 }
 
 // submitBuilderPreferenceBatch submits a batch, un-reserving its slots on

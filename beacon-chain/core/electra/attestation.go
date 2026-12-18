@@ -59,6 +59,7 @@ func GetProposerRewardNumerator(
 	}
 
 	cfg := params.BeaconConfig()
+	sourceWeight, targetWeight, headWeight := helpers.FlagWeights(st.Version())
 	var rewardNumerator uint64
 	for _, index := range indices {
 		if index >= uint64(participation.Len()) {
@@ -74,9 +75,9 @@ func GetProposerRewardNumerator(
 			flagIndex uint8
 			weight    uint64
 		}{
-			{cfg.TimelySourceFlagIndex, cfg.TimelySourceWeight},
-			{cfg.TimelyTargetFlagIndex, cfg.TimelyTargetWeight},
-			{cfg.TimelyHeadFlagIndex, cfg.TimelyHeadWeight},
+			{cfg.TimelySourceFlagIndex, sourceWeight},
+			{cfg.TimelyTargetFlagIndex, targetWeight},
+			{cfg.TimelyHeadFlagIndex, headWeight},
 		} {
 			if flags[entry.flagIndex] { // If set, the validator voted correctly for the attestation given flag index.
 				hasVoted, err := altair.HasValidatorFlag(participation.At(index), entry.flagIndex)

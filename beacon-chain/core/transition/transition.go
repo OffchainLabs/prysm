@@ -78,6 +78,11 @@ func ExecuteStateTransition(
 		return nil, errors.Wrap(err, "could not execute state transition")
 	}
 
+	// An empty BLS batch verifies as false.
+	if signed.Block().Version() == version.PQ {
+		return postState, nil
+	}
+
 	var valid bool
 	if features.Get().EnableVerboseSigVerification {
 		valid, err = set.VerifyVerbosely()
@@ -482,6 +487,9 @@ func VerifyOperationLengths(_ context.Context, state state.BeaconState, b interf
 	maxAttestations := params.BeaconConfig().MaxAttestations
 	if body.Version() >= version.Electra {
 		maxAttestations = params.BeaconConfig().MaxAttestationsElectra
+	}
+	if body.Version() >= version.PQ {
+		maxAttestations = params.BeaconConfig().MaxAttestationsPQ
 	}
 	if uint64(len(body.Attestations())) > maxAttestations {
 		return nil, fmt.Errorf(

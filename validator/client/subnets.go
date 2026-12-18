@@ -30,13 +30,16 @@ func (v *validator) subscribeToSubnets(ctx context.Context, duties *ethpb.Valida
 		CommitteesAtSlot: make([]uint64, 0, total),
 	}
 
-	if err := v.aggSelector.RefreshSelectionProofs(ctx); err != nil {
-		return fmt.Errorf("could not prepare aggregated selection proofs: %w", err)
+	// In the PQ fork, there is no selection proof: the beacon node tells which validators aggregate.
+	if !v.isPQForkActive() {
+		if err := v.aggSelector.RefreshSelectionProofs(ctx); err != nil {
+			return fmt.Errorf("could not prepare aggregated selection proofs: %w", err)
+		}
 	}
 
 	for _, set := range [][]*ethpb.ValidatorDuty{duties.CurrentEpochDuties, duties.NextEpochDuties} {
 		for _, duty := range set {
-			if duty.Status != ethpb.ValidatorStatus_ACTIVE && duty.Status != ethpb.ValidatorStatus_EXITING {
+			if (duty.Status != ethpb.ValidatorStatus_ACTIVE && duty.Status != ethpb.ValidatorStatus_EXITING) || !hasAttesterDuty(duty) {
 				continue
 			}
 			subscribeDuties = append(subscribeDuties, duty)
@@ -54,7 +57,9 @@ func (v *validator) subscribeToSubnets(ctx context.Context, duties *ethpb.Valida
 	req.IsAggregator = make([]bool, len(subscribeDuties))
 	for i, duty := range subscribeDuties {
 		g.Go(func() error {
-			agg, err := v.isAggregator(gctx, duty.CommitteeLength, duty.AttesterSlot, bytesutil.ToBytes48(duty.PublicKey))
+			// In the PQ fork, the beacon node proves the aggregate of a committee only if one of its aggregators
+			// subscribed to it.
+			agg, err := v.isAggregator(gctx, duty.CommitteeLength, duty.AttesterSlot, bytesutil.ToBytes48(duty.PublicKey), duty.ValidatorIndex)
 			if err != nil {
 				return fmt.Errorf("could not check if validator is an aggregator: %w", err)
 			}
@@ -66,6 +71,10 @@ func (v *validator) subscribeToSubnets(ctx context.Context, duties *ethpb.Valida
 		return fmt.Errorf("could not check if a validator is an aggregator: %w", err)
 	}
 
+	// At PQ every key can be outside the attesting set, and the beacon node rejects an empty request.
+	if len(subscribeDuties) == 0 {
+		return nil
+	}
 	if _, err := v.validatorClient.SubscribeCommitteeSubnets(ctx, req); err != nil {
 		return fmt.Errorf("could not subscribe to committee subnets: %w", err)
 	}

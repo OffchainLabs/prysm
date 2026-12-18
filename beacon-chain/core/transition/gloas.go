@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/electra"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/epoch/precompute"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -66,6 +67,10 @@ func gloasOperations(ctx context.Context, st state.BeaconState, block interfaces
 
 	bb := block.Body()
 	st, err = blocks.ProcessProposerSlashings(ctx, st, bb.ProposerSlashings(), nil /* post-Electra */)
+	if err != nil {
+		return nil, errors.Wrap(ErrProcessProposerSlashingsFailed, err.Error())
+	}
+	st, err = blocks.ProcessProposerSlashingsPQ(ctx, st, bb.ProposerSlashingsPQ())
 	if err != nil {
 		return nil, errors.Wrap(ErrProcessProposerSlashingsFailed, err.Error())
 	}
@@ -191,12 +196,25 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 	if err != nil {
 		return err
 	}
-	_, err = electra.ProcessSyncCommitteeUpdates(ctx, state)
-	if err != nil {
-		return err
+	if state.Version() != version.PQ {
+		_, err = electra.ProcessSyncCommitteeUpdates(ctx, state)
+		if err != nil {
+			return err
+		}
 	}
 	if err := gloas.ProcessProposerLookahead(ctx, state); err != nil {
 		return err
 	}
-	return gloas.ProcessPTCWindow(ctx, state)
+	if state.Version() == version.PQ {
+		if err := pq.ProcessAttestingSetUpdate(state); err != nil {
+			return errors.Wrap(err, "could not update attesting set")
+		}
+	}
+	if err := gloas.ProcessPTCWindow(ctx, state); err != nil {
+		return err
+	}
+	if state.Version() == version.PQ {
+		return errors.Wrap(gloas.ProcessPreregistrationExpiry(state), "could not process preregistration expiry")
+	}
+	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/shared"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/validator"
@@ -21,6 +22,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/pkg/errors"
@@ -118,7 +120,9 @@ func (s *Server) GetValidators(w http.ResponseWriter, r *http.Request) {
 				httputil.HandleError(w, "Could not get validator status: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
-			containers = append(containers, valContainerFromReadOnlyVal(val, id, balance, valStatus))
+			c := valContainerFromReadOnlyVal(val, id, balance, valStatus)
+			setValidatorPQFields(st, c, id)
+			containers = append(containers, c)
 		}
 		resp := &structs.GetValidatorsResponse{
 			Data:                containers,
@@ -156,7 +160,9 @@ func (s *Server) GetValidators(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if filteredStatuses[valStatus] || filteredStatuses[valSubStatus] {
-			valContainers = append(valContainers, valContainerFromReadOnlyVal(val, id, balance, valSubStatus))
+			c := valContainerFromReadOnlyVal(val, id, balance, valSubStatus)
+			setValidatorPQFields(st, c, id)
+			valContainers = append(valContainers, c)
 		}
 	}
 
@@ -214,6 +220,7 @@ func (s *Server) GetValidator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	container := valContainerFromReadOnlyVal(roVal, valIdx, bal, valSubStatus)
+	setValidatorPQFields(st, container, valIdx)
 
 	isOptimistic, err := helpers.IsOptimistic(ctx, []byte(stateId), s.OptimisticModeFetcher, s.Stater, s.ChainInfoFetcher, s.BeaconDB)
 	if err != nil {
@@ -526,6 +533,9 @@ func decodeIds(w http.ResponseWriter, st state.BeaconState, rawIds []string, ign
 	for _, rawId := range rawIds {
 		pubkey, err := hexutil.Decode(rawId)
 		if err == nil {
+			if st.Version() >= version.PQ && len(pubkey) == fieldparams.XMSSPubkeyLength {
+				pubkey = append(make([]byte, stateutil.XMSSPubkeyPrefixLength), pubkey...)
+			}
 			if len(pubkey) != fieldparams.BLSPubkeyLength {
 				httputil.HandleError(w, fmt.Sprintf("Pubkey length is %d instead of %d", len(pubkey), fieldparams.BLSPubkeyLength), http.StatusBadRequest)
 				return nil, false

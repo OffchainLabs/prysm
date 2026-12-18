@@ -58,6 +58,9 @@ func newRunner(ctx context.Context, v *validator) (*runner, error) {
 	}
 	startCancel()
 
+	v.logMissingPQKeys(currentSlot)
+	v.checkPQRegistrations(ctx, currentSlot)
+
 	// check if proposer settings is still nil
 	// Set properties on the beacon node like the fee recipient for validators that are being used & active.
 	if v.ProposerSettings() == nil {
@@ -116,6 +119,11 @@ func (r *runner) run(ctx context.Context) {
 
 			// Refresh assignments at the epoch boundary.
 			if slots.IsEpochStart(slot) {
+				// From the PQ fork on, the duties are the ones of the XMSS names of the validators.
+				if err := v.switchToPQKeymanager(slotCtx, slot); err != nil {
+					log.WithError(err).Error("Could not name the validators by their XMSS keys at the PQ fork")
+				}
+
 				dutiesDeadline := v.SlotDeadline(slot + params.BeaconConfig().SlotsPerEpoch - 1)
 				dutiesCtx, dutiesCancel := context.WithDeadline(ctx, dutiesDeadline)
 				if err := v.UpdateDuties(dutiesCtx); err != nil {
@@ -127,6 +135,9 @@ func (r *runner) run(ctx context.Context) {
 					continue
 				}
 				dutiesCancel()
+
+				v.logMissingPQKeys(slot)
+				v.checkPQRegistrations(slotCtx, slot)
 			}
 
 			// Fetch the deferred next-epoch duties in the background. Pre-Gloas this
@@ -181,10 +192,16 @@ func onAccountsChanged(ctx context.Context, v *validator, current [][48]byte) {
 	ctx, span := prysmTrace.StartSpan(ctx, "validator.accountsChanged")
 	defer span.End()
 
+	if err := v.loadPQKeys(ctx); err != nil {
+		log.WithError(err).Error("Could not derive the post-quantum keys of the reloaded keys")
+	}
+
 	anyActive, err := v.HandleKeyReload(ctx, current)
 	if err != nil {
 		log.WithError(err).Error("Could not properly handle reloaded keys")
 	}
+
+	v.checkPQRegistrations(ctx, slots.CurrentSlot(v.GenesisTime()))
 	if !anyActive {
 		log.Warn("No active keys found. Waiting for activation...")
 		err := v.WaitForActivation(ctx)
@@ -279,6 +296,11 @@ func performRoles(slotCtx context.Context, allRoles map[[48]byte][]validatorRole
 			wg.Go(func() {
 				if rewarded {
 					defer rewardedWg.Done()
+				}
+
+				if isPQSlot(slot) {
+					v.performRolePQ(slotCtx, role, slot, pubKey)
+					return
 				}
 
 				switch role {
