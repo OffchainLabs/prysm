@@ -3,21 +3,17 @@ package blocks
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sort"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/validators"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
-	"github.com/OffchainLabs/prysm/v7/config/features"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/attestation"
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/slashings"
-	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -201,24 +197,4 @@ func SlashableAttesterIndices(slashing ethpb.AttSlashing) []uint64 {
 	indices1 := slashing.FirstAttestation().GetAttestingIndices()
 	indices2 := slashing.SecondAttestation().GetAttestingIndices()
 	return slice.IntersectionUint64(indices1, indices2)
-}
-
-func RejectsMultiIndexAttesterSlashings(v int) bool {
-	return features.Get().RejectAttesterSlashings && v >= version.Gloas
-}
-
-func IsSingleIndexAttesterSlashing(slashing ethpb.AttSlashing) bool {
-	if slashing == nil || slashing.IsNil() {
-		return false
-	}
-	return len(slashing.FirstAttestation().GetAttestingIndices()) == 1 && len(slashing.SecondAttestation().GetAttestingIndices()) == 1
-}
-
-func HasRejectedAttesterSlashing(b interfaces.ReadOnlyBeaconBlock) bool {
-	if !RejectsMultiIndexAttesterSlashings(b.Version()) {
-		return false
-	}
-	return slices.ContainsFunc(b.Body().AttesterSlashings(), func(s ethpb.AttSlashing) bool {
-		return !IsSingleIndexAttesterSlashing(s)
-	})
 }

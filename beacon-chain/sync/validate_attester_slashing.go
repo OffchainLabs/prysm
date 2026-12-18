@@ -49,9 +49,6 @@ func (s *Service) validateAttesterSlashing(ctx context.Context, pid peer.ID, msg
 	if slashedVals == nil {
 		return pubsub.ValidationReject, errNilMessage
 	}
-	if blocks.RejectsMultiIndexAttesterSlashings(slots.ToForkVersion(s.cfg.clock.CurrentSlot())) && !blocks.IsSingleIndexAttesterSlashing(slashing) {
-		return pubsub.ValidationIgnore, nil
-	}
 	if s.hasSeenAttesterSlashingIndices(slashedVals) {
 		return pubsub.ValidationIgnore, nil
 	}

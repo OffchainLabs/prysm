@@ -15,7 +15,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
-	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
@@ -326,75 +325,6 @@ func TestValidateAttesterSlashing_CanFilter(t *testing.T) {
 	_ = err
 	ignored = res == pubsub.ValidationIgnore
 	assert.Equal(t, true, ignored)
-}
-
-func TestValidateAttesterSlashing_MultipleIndices(t *testing.T) {
-	one, two := []primitives.ValidatorIndex{5}, []primitives.ValidatorIndex{5, 6}
-	tests := []struct {
-		name     string
-		gloas    bool
-		disabled bool
-		indices1 []primitives.ValidatorIndex
-		indices2 []primitives.ValidatorIndex
-		want     pubsub.ValidationResult
-	}{
-		{name: "gloas one index in each attestation", gloas: true, indices1: one, indices2: one, want: pubsub.ValidationAccept},
-		{name: "gloas two indices in each attestation", gloas: true, indices1: two, indices2: two, want: pubsub.ValidationIgnore},
-		{name: "gloas two indices in the first attestation", gloas: true, indices1: two, indices2: one, want: pubsub.ValidationIgnore},
-		{name: "gloas two indices in the second attestation", gloas: true, indices1: one, indices2: two, want: pubsub.ValidationIgnore},
-		{name: "gloas two indices in the first attestation with the feature disabled", gloas: true, disabled: true, indices1: two, indices2: one, want: pubsub.ValidationAccept},
-		{name: "pre-gloas two indices in the first attestation", indices1: two, indices2: one, want: pubsub.ValidationAccept},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: !tt.disabled})
-			defer resetCfg()
-			params.SetupTestConfigCleanup(t)
-			cfg := params.BeaconConfig().Copy()
-			cfg.FuluForkEpoch = 0
-			genesis := util.DeterministicGenesisStateFulu
-			if tt.gloas {
-				cfg.GloasForkEpoch = 0
-				genesis = util.DeterministicGenesisStateGloas
-			}
-			params.OverrideBeaconConfig(cfg)
-
-			st, keys := genesis(t, 64)
-			slashing, err := util.GenerateAttesterSlashingForIndices(st, keys, tt.indices1, tt.indices2)
-			require.NoError(t, err)
-
-			p := p2ptest.NewTestP2P(t)
-			chain := &mock.ChainService{State: st, Genesis: time.Now()}
-			r := &Service{
-				cfg: &config{
-					p2p:               p,
-					chain:             chain,
-					clock:             startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
-					initialSync:       &mockSync.Sync{IsSyncing: false},
-					operationNotifier: chain.OperationNotifier(),
-				},
-				seenAttesterSlashingCache: make(map[uint64]bool),
-				subHandler:                newSubTopicHandler(),
-			}
-
-			buf := new(bytes.Buffer)
-			_, err = p.Encoding().EncodeGossip(buf, slashing.(*ethpb.AttesterSlashingElectra))
-			require.NoError(t, err)
-			topic := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.AttesterSlashingElectra]()]
-			topic = r.addDigestToTopic(topic, r.currentForkDigest())
-			msg := &pubsub.Message{
-				Message: &pubsubpb.Message{
-					Data:  buf.Bytes(),
-					Topic: &topic,
-				},
-			}
-
-			res, err := r.validateAttesterSlashing(t.Context(), "foobar", msg)
-			require.NoError(t, err)
-			require.Equal(t, tt.want, res)
-			require.Equal(t, tt.want == pubsub.ValidationAccept, msg.ValidatorData != nil)
-		})
-	}
 }
 
 func TestValidateAttesterSlashing_ContextTimeout(t *testing.T) {

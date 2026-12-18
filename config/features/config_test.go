@@ -116,21 +116,12 @@ func TestConfigureBeaconConfig_RejectAttesterSlashings(t *testing.T) {
 	set := flag.NewFlagSet("test", 0)
 	context := cli.NewContext(&app, set, nil)
 	require.NoError(t, ConfigureBeaconChain(context))
-	assert.Equal(t, true, Get().RejectAttesterSlashings)
-	assert.Equal(t, true, rejectAttesterSlashings.Value)
+	assert.Equal(t, false, Get().RejectAttesterSlashings)
 	assert.Equal(t, true, rejectAttesterSlashings.Hidden)
 
 	set = flag.NewFlagSet("test", 0)
-	require.NoError(t, rejectAttesterSlashings.Apply(set))
+	set.Bool(rejectAttesterSlashings.Name, true, "test")
 	context = cli.NewContext(&app, set, nil)
-	require.NoError(t, ConfigureBeaconChain(context))
-	assert.Equal(t, true, Get().RejectAttesterSlashings)
-
-	require.NoError(t, context.Set(rejectAttesterSlashings.Name, "false"))
-	require.NoError(t, ConfigureBeaconChain(context))
-	assert.Equal(t, false, Get().RejectAttesterSlashings)
-
-	require.NoError(t, context.Set(rejectAttesterSlashings.Name, "true"))
 	require.NoError(t, ConfigureBeaconChain(context))
 	assert.Equal(t, true, Get().RejectAttesterSlashings)
 }

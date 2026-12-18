@@ -11,7 +11,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/das"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
-	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
@@ -58,7 +57,7 @@ func gloasGenesisForBatch(t *testing.T) (state.BeaconState, []bls.SecretKey, [32
 
 // gloasBlock builds a signed self-build block at slot with the envelope revealing its payload.
 // parentFull selects whether the bid declares the parent payload delivered.
-func gloasBlock(t *testing.T, parent state.BeaconState, parentRoot [32]byte, slot primitives.Slot, blockHash [32]byte, parentFull bool, keys []bls.SecretKey, slashings ...*ethpb.AttesterSlashingGloas) gloasChainLink {
+func gloasBlock(t *testing.T, parent state.BeaconState, parentRoot [32]byte, slot primitives.Slot, blockHash [32]byte, parentFull bool, keys []bls.SecretKey) gloasChainLink {
 	t.Helper()
 	ctx := t.Context()
 	cfg := params.BeaconConfig()
@@ -88,8 +87,7 @@ func gloasBlock(t *testing.T, parent state.BeaconState, parentRoot [32]byte, slo
 		ProposerIndex: proposerIdx,
 		ParentRoot:    parentRoot[:],
 		Body: &ethpb.BeaconBlockBodyGloas{
-			RandaoReveal:      reveal,
-			AttesterSlashings: slashings,
+			RandaoReveal: reveal,
 			SyncAggregate: &ethpb.SyncAggregate{
 				SyncCommitteeBits:      make([]byte, fieldparams.SyncAggregateSyncCommitteeBytesLength),
 				SyncCommitteeSignature: common.InfiniteSignature[:],
@@ -299,57 +297,6 @@ func TestOnBlockBatchGloasEnvelopes(t *testing.T) {
 			} else {
 				require.ErrorContains(t, tc.wantErr, err)
 			}
-		})
-	}
-}
-
-func TestOnBlockBatchGloasAttesterSlashings(t *testing.T) {
-	genesisState, keys, genesisRoot := gloasGenesisForBatch(t)
-	slashing := func(t *testing.T, indices1, indices2 []primitives.ValidatorIndex) *ethpb.AttesterSlashingGloas {
-		s, err := util.GenerateAttesterSlashingForIndices(genesisState, keys, indices1, indices2)
-		require.NoError(t, err)
-		gs, ok := ethpb.AttesterSlashingGloasFromAttSlashing(s)
-		require.Equal(t, true, ok)
-		return gs
-	}
-
-	one, two := []primitives.ValidatorIndex{5}, []primitives.ValidatorIndex{5, 6}
-	tests := []struct {
-		name     string
-		indices1 []primitives.ValidatorIndex
-		indices2 []primitives.ValidatorIndex
-		disabled bool
-		rejected bool
-	}{
-		{name: "one index in each attestation", indices1: one, indices2: one},
-		{name: "two indices in each attestation", indices1: two, indices2: two, rejected: true},
-		{name: "two indices in the first attestation", indices1: two, indices2: one, rejected: true},
-		{name: "two indices in the second attestation", indices1: one, indices2: two, rejected: true},
-		{name: "two indices in the first attestation with the feature disabled", disabled: true, indices1: two, indices2: one},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: !tc.disabled})
-			defer resetCfg()
-			link := gloasBlock(t, genesisState, genesisRoot, 1, bytesutil.ToBytes32([]byte("payload")), true, keys, slashing(t, tc.indices1, tc.indices2))
-			require.Equal(t, 1, len(link.block.Block().Body().AttesterSlashings()))
-
-			service, tr := minimalTestService(t)
-			require.NoError(t, service.saveGenesisData(tr.ctx, genesisState))
-			service.cfg.ForkChoiceStore.Lock()
-			service.cfg.ForkChoiceStore.MarkFullNode(genesisRoot, 0)
-			service.cfg.ForkChoiceStore.Unlock()
-
-			err := service.onBlockBatch(tr.ctx, []consensusblocks.ROBlock{link.block}, nil, &das.MockAvailabilityStore{})
-			if !tc.rejected {
-				require.NoError(t, err)
-				require.Equal(t, true, service.InForkchoice(link.block.Root()))
-				return
-			}
-			require.ErrorIs(t, err, errAttesterSlashingsRejected)
-			require.Equal(t, true, IsInvalidBlock(err))
-			require.Equal(t, link.block.Root(), InvalidBlockRoot(err))
-			require.Equal(t, false, service.InForkchoice(link.block.Root()))
 		})
 	}
 }

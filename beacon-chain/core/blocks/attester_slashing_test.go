@@ -10,10 +10,7 @@ import (
 	v "github.com/OffchainLabs/prysm/v7/beacon-chain/core/validators"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
-	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
@@ -406,65 +403,4 @@ func TestProcessAttesterSlashing_ExitEpochGetsUpdated(t *testing.T) {
 	val, err := st.ValidatorAtIndexReadOnly(3)
 	require.NoError(t, err)
 	assert.Equal(t, primitives.Epoch(6), val.ExitEpoch())
-}
-
-func TestHasRejectedAttesterSlashing(t *testing.T) {
-	slashing := func(indices1, indices2 []uint64) *ethpb.AttesterSlashingElectra {
-		return &ethpb.AttesterSlashingElectra{
-			Attestation_1: util.HydrateIndexedAttestationElectra(&ethpb.IndexedAttestationElectra{AttestingIndices: indices1}),
-			Attestation_2: util.HydrateIndexedAttestationElectra(&ethpb.IndexedAttestationElectra{AttestingIndices: indices2}),
-		}
-	}
-	gloas := func(t *testing.T, slashings ...*ethpb.AttesterSlashingElectra) interfaces.ReadOnlyBeaconBlock {
-		b := util.NewBeaconBlockGloas()
-		for _, s := range slashings {
-			b.Block.Body.AttesterSlashings = append(b.Block.Body.AttesterSlashings, ethpb.AttesterSlashingElectraToGloas(s))
-		}
-		wsb, err := consensusblocks.NewSignedBeaconBlock(b)
-		require.NoError(t, err)
-		return wsb.Block()
-	}
-	fulu := func(t *testing.T, slashings ...*ethpb.AttesterSlashingElectra) interfaces.ReadOnlyBeaconBlock {
-		b := util.NewBeaconBlockFulu()
-		b.Block.Body.AttesterSlashings = slashings
-		wsb, err := consensusblocks.NewSignedBeaconBlock(b)
-		require.NoError(t, err)
-		return wsb.Block()
-	}
-	single := slashing([]uint64{7}, []uint64{7})
-	disjoint := slashing([]uint64{7}, []uint64{8})
-	firstDouble := slashing([]uint64{7, 8}, []uint64{7})
-	secondDouble := slashing([]uint64{7}, []uint64{7, 8})
-	overlap := slashing([]uint64{1, 2, 7}, []uint64{7, 8, 9})
-	double := slashing([]uint64{7, 8}, []uint64{7, 8})
-	empty := slashing(nil, nil)
-	missing := &ethpb.AttesterSlashingElectra{Attestation_1: single.Attestation_1}
-
-	tests := []struct {
-		name     string
-		block    func(*testing.T, ...*ethpb.AttesterSlashingElectra) interfaces.ReadOnlyBeaconBlock
-		slashing []*ethpb.AttesterSlashingElectra
-		disabled bool
-		want     bool
-	}{
-		{name: "gloas without slashings", block: gloas},
-		{name: "gloas one index in each attestation", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{single}},
-		{name: "gloas one index in each attestation for different validators", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{disjoint}},
-		{name: "gloas two indices in the first attestation", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{firstDouble}, want: true},
-		{name: "gloas two indices in the second attestation", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{secondDouble}, want: true},
-		{name: "gloas one validator in the intersection of larger attestations", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{overlap}, want: true},
-		{name: "gloas two indices in each attestation", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{double}, want: true},
-		{name: "gloas no indices", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{empty}, want: true},
-		{name: "gloas missing attestation", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{missing}, want: true},
-		{name: "gloas second of two slashings has two indices", block: gloas, slashing: []*ethpb.AttesterSlashingElectra{single, double}, want: true},
-		{name: "fulu two indices in each attestation", block: fulu, slashing: []*ethpb.AttesterSlashingElectra{double}},
-		{name: "gloas two indices in each attestation with the feature disabled", disabled: true, block: gloas, slashing: []*ethpb.AttesterSlashingElectra{double}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: !tt.disabled})
-			defer resetCfg()
-			require.Equal(t, tt.want, blocks.HasRejectedAttesterSlashing(tt.block(t, tt.slashing...)))
-		})
-	}
 }
