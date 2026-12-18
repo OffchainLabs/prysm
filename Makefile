@@ -13,13 +13,13 @@ GEN_KINDS := proto ssz mocks logs
 TEST_KINDS := mainnet mainnet-spectest minimal minimal-spectest
 LINT_KINDS := fix
 
-E2E_SCENARIOS := minimal builder web3signer slasher slashing scenario scenario-multiclient postmerge statediff mainnet multiclient
+E2E_SCENARIOS := minimal builder web3signer slasher slashing scenario scenario-multiclient postmerge statediff mainnet kurtosis-multiclient
 E2E_SUITES    := presubmit postsubmit scenario_tests
 E2E_KINDS     := $(E2E_SCENARIOS) $(E2E_SUITES)
 
 # Suite -> scenario(s) mapping (keep in sync with the `suites` map in build/e2e/main.go).
 E2E_SUITE_presubmit      := minimal statediff slashing slasher
-E2E_SUITE_postsubmit     := builder postmerge mainnet multiclient
+E2E_SUITE_postsubmit     := builder postmerge mainnet
 E2E_SUITE_scenario_tests := scenario scenario-multiclient
 
 POSITIONAL := $(sort $(GEN_KINDS) $(TEST_KINDS) $(LINT_KINDS) $(E2E_KINDS) $(BINARIES))

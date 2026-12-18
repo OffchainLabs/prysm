@@ -11,6 +11,7 @@ go_library(
         "wrapper.go",
     ],
     embedsrcs = [
+        "multiclient-playbooks/peers-connect.yaml",
         "playbooks/blob-limits.yaml",
         "playbooks/blobs-included.yaml",
         "playbooks/block-graffiti.yaml",

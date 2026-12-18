@@ -14,7 +14,7 @@ const (
 	READINESS_CHECK_INTERVAL  = 2 * time.Second
 )
 
-//go:embed playbooks/*.yaml
+//go:embed playbooks/*.yaml multiclient-playbooks/*.yaml
 var assertoorPlaybooksFS embed.FS
 
 // RegisterPlaybooks registers and schedules the given embedded Assertoor
