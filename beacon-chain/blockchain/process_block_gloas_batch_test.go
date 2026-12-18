@@ -316,9 +316,9 @@ func TestOnBlockBatchGloasAttesterSlashings(t *testing.T) {
 	one, two := []primitives.ValidatorIndex{5}, []primitives.ValidatorIndex{5, 6}
 	tests := []struct {
 		name     string
-		disabled bool
 		indices1 []primitives.ValidatorIndex
 		indices2 []primitives.ValidatorIndex
+		disabled bool
 		rejected bool
 	}{
 		{name: "one index in each attestation", indices1: one, indices2: one},

@@ -442,9 +442,9 @@ func TestHasRejectedAttesterSlashing(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		disabled bool
 		block    func(*testing.T, ...*ethpb.AttesterSlashingElectra) interfaces.ReadOnlyBeaconBlock
 		slashing []*ethpb.AttesterSlashingElectra
+		disabled bool
 		want     bool
 	}{
 		{name: "gloas without slashings", block: gloas},
