@@ -38,10 +38,10 @@ type GetValidatorsResponsePQ struct {
 // The three containers below belong to a made up validator PQ registrations endpoint: the beacon API specification
 // has no such endpoint, and no beacon API proposal defines it.
 
-// ValidatorPQRegistration is the EIP-8483 registration of a validator in the beacon state: the leanXMSS public key
+// ValidatorPQRegistrationInfo is the EIP-8483 registration of a validator in the beacon state: the leanXMSS public key
 // and VRF root, together `pq_data`, that the validator of index `ValidatorIndex` and BLS public key `ValidatorPubkey`
 // switches to at the PQ fork. `SourceAddress` is the execution address that sent the registration.
-type ValidatorPQRegistration struct {
+type ValidatorPQRegistrationInfo struct {
 	ValidatorIndex  string `json:"validator_index"`
 	ValidatorPubkey string `json:"validator_pubkey"`
 	SourceAddress   string `json:"source_address"`
@@ -55,9 +55,9 @@ type GetValidatorPQRegistrationsRequest struct {
 
 // GetValidatorPQRegistrationsResponse holds EIP-8483 registrations. A validator without one is absent from `Data`.
 type GetValidatorPQRegistrationsResponse struct {
-	ExecutionOptimistic bool                       `json:"execution_optimistic"`
-	Finalized           bool                       `json:"finalized"`
-	Data                []*ValidatorPQRegistration `json:"data"`
+	ExecutionOptimistic bool                           `json:"execution_optimistic"`
+	Finalized           bool                           `json:"finalized"`
+	Data                []*ValidatorPQRegistrationInfo `json:"data"`
 }
 
 type GetValidatorResponsePQ struct {
@@ -97,18 +97,6 @@ type BuilderPreregistrationRequest struct {
 
 type VoluntaryExitRequest struct {
 	Pubkey string `json:"pubkey"`
-}
-
-type ValidatorPQRegistrationRequest struct {
-	SourceAddress   string `json:"source_address"`
-	ValidatorPubkey string `json:"validator_pubkey"`
-	PqData          string `json:"pq_data"`
-}
-
-type BuilderPQRegistrationRequest struct {
-	SourceAddress string `json:"source_address"`
-	BuilderPubkey string `json:"builder_pubkey"`
-	PqData        string `json:"pq_data"`
 }
 
 type ExecutionRequestsPQ struct {

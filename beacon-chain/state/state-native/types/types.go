@@ -335,8 +335,8 @@ const (
 	LatestBlockHash               // Gloas: EIP-7732
 	PayloadExpectedWithdrawals    // Gloas: EIP-7732
 	PTCWindow                     // Gloas: EIP-7732
-	ValidatorPQRegistrations
-	BuilderPQRegistrations
+	ValidatorPQRegistrations      // Heze: EIP-8483
+	BuilderPQRegistrations        // Heze: EIP-8483
 	ValidatorPreregistrations
 	BuilderPreregistrations
 	AggregationCommitteeWindow

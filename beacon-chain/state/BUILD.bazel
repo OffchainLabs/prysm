@@ -6,6 +6,7 @@ go_library(
         "error.go",
         "interfaces.go",
         "interfaces_gloas.go",
+        "interfaces_heze.go",
         "interfaces_pq.go",
         "prometheus.go",
     ],

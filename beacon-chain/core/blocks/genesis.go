@@ -268,7 +268,7 @@ func hezeGenesisBlock(root [fieldparams.RootLength]byte, latestBid *ethpb.Execut
 			SyncAggregate:             g.Body.SyncAggregate,
 			SignedExecutionPayloadBid: g.Body.SignedExecutionPayloadBid,
 			PayloadAttestations:       g.Body.PayloadAttestations,
-			ParentExecutionRequests:   g.Body.ParentExecutionRequests,
+			ParentExecutionRequests:   &enginev1.ExecutionRequestsHeze{},
 		},
 	}
 }

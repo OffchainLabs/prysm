@@ -61,7 +61,7 @@ func (c *beaconApiValidatorClient) ValidatorPQRegistrations(
 }
 
 // validatorPQRegistrationFromJSON decodes `registration`. Its `pq_data` is the leanXMSS public key, then the VRF root.
-func validatorPQRegistrationFromJSON(registration *structs.ValidatorPQRegistration) (*iface.ValidatorPQRegistration, error) {
+func validatorPQRegistrationFromJSON(registration *structs.ValidatorPQRegistrationInfo) (*iface.ValidatorPQRegistration, error) {
 	if registration == nil {
 		return nil, fmt.Errorf("nil registration")
 	}

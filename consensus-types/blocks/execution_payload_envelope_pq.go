@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -81,6 +82,22 @@ func (*executionPayloadEnvelopePQ) ExecutionRequests() *enginev1.ExecutionReques
 
 func (p *executionPayloadEnvelopePQ) ExecutionRequestsPQ() *enginev1.ExecutionRequestsPQ {
 	return ethpb.CopyExecutionRequestsPQ(p.p.ExecutionRequests)
+}
+
+func (*executionPayloadEnvelopePQ) ExecutionRequestsHeze() *enginev1.ExecutionRequestsHeze {
+	return nil
+}
+
+func (p *executionPayloadEnvelopePQ) ExecutionRequestsRoot() ([32]byte, error) {
+	return p.p.ExecutionRequests.HashTreeRoot()
+}
+
+func (p *executionPayloadEnvelopePQ) ExecutionRequester() enginev1.ExecutionRequester {
+	return p.p.ExecutionRequests
+}
+
+func (*executionPayloadEnvelopePQ) Version() int {
+	return version.PQ
 }
 
 func (p *executionPayloadEnvelopePQ) BuilderIndex() primitives.BuilderIndex {

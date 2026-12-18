@@ -531,7 +531,8 @@ func ExecutionRequestsPQFromConsensus(r *enginev1.ExecutionRequestsPQ) *Executio
 		validatorPQRegistrations[i] = &ValidatorPQRegistrationRequest{
 			SourceAddress:   hexutil.Encode(request.SourceAddress),
 			ValidatorPubkey: hexutil.Encode(request.ValidatorPubkey),
-			PqData:          hexutil.Encode(request.PqData),
+			PQData:          hexutil.Encode(request.PqData),
+			SweepThreshold:  sweepThresholdToString(request.SweepThreshold),
 		}
 	}
 
@@ -540,7 +541,7 @@ func ExecutionRequestsPQFromConsensus(r *enginev1.ExecutionRequestsPQ) *Executio
 		builderPQRegistrations[i] = &BuilderPQRegistrationRequest{
 			SourceAddress: hexutil.Encode(request.SourceAddress),
 			BuilderPubkey: hexutil.Encode(request.BuilderPubkey),
-			PqData:        hexutil.Encode(request.PqData),
+			PQData:        hexutil.Encode(request.PqData),
 		}
 	}
 
@@ -636,15 +637,21 @@ func (r *ValidatorPQRegistrationRequest) ToConsensus() (*enginev1.ValidatorPQReg
 		return nil, server.NewDecodeError(err, "ValidatorPubkey")
 	}
 
-	pqData, err := bytesutil.DecodeHexWithLength(r.PqData, fieldparams.XMSSPubkeyLength+fieldparams.VRFNodeLength)
+	pqData, err := bytesutil.DecodeHexWithLength(r.PQData, fieldparams.ValidatorPQDataLength)
 	if err != nil {
-		return nil, server.NewDecodeError(err, "PqData")
+		return nil, server.NewDecodeError(err, "PQData")
+	}
+
+	sweepThreshold, err := sweepThresholdFromString(r.SweepThreshold)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "SweepThreshold")
 	}
 
 	return &enginev1.ValidatorPQRegistrationRequest{
 		SourceAddress:   sourceAddress,
 		ValidatorPubkey: validatorPubkey,
 		PqData:          pqData,
+		SweepThreshold:  sweepThreshold,
 	}, nil
 }
 
@@ -663,9 +670,9 @@ func (r *BuilderPQRegistrationRequest) ToConsensus() (*enginev1.BuilderPQRegistr
 		return nil, server.NewDecodeError(err, "BuilderPubkey")
 	}
 
-	pqData, err := bytesutil.DecodeHexWithLength(r.PqData, fieldparams.XMSSPubkeyLength)
+	pqData, err := bytesutil.DecodeHexWithLength(r.PQData, fieldparams.BuilderPQDataLength)
 	if err != nil {
-		return nil, server.NewDecodeError(err, "PqData")
+		return nil, server.NewDecodeError(err, "PQData")
 	}
 
 	return &enginev1.BuilderPQRegistrationRequest{

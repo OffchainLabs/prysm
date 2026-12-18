@@ -286,6 +286,13 @@ func (s *Service) ForkchoiceUpdated(
 
 func getPayloadMethodAndMessage(slot primitives.Slot) (string, proto.Message) {
 	epoch := slots.ToEpoch(slot)
+	// The Gloas bundle also decodes the PQ request types.
+	if epoch >= params.BeaconConfig().PQForkEpoch {
+		return GetPayloadMethodV6, &pb.ExecutionBundleGloas{}
+	}
+	if epoch >= params.BeaconConfig().HezeForkEpoch {
+		return GetPayloadMethodV6, &pb.ExecutionBundleHeze{}
+	}
 	if epoch >= params.BeaconConfig().GloasForkEpoch {
 		return GetPayloadMethodV6, &pb.ExecutionBundleGloas{}
 	}

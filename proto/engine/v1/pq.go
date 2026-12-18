@@ -8,8 +8,6 @@ import (
 )
 
 const (
-	ValidatorPQRegistrationRequestType  = 5
-	BuilderPQRegistrationRequestType    = 6
 	ValidatorPreregistrationRequestType = 7
 	BuilderPreregistrationRequestType   = 8
 	VoluntaryExitRequestType            = 9
@@ -17,7 +15,7 @@ const (
 
 const (
 	maxPQRegistrationRequestsPerPayload = 1024
-	validatorPQRegistrationRequestSize  = 148
+	validatorPQRegistrationRequestSize  = 150
 	builderPQRegistrationRequestSize    = 108
 	validatorPreregistrationRequestSize = 112
 	builderPreregistrationRequestSize   = 72

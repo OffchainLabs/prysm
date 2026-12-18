@@ -78,6 +78,7 @@ type ReadOnlyBeaconBlockBody interface {
 	ProposerSlashingsPQ() []*ethpb.ProposerSlashingPQ
 	ParentExecutionRequestsPQ() *enginev1.ExecutionRequestsPQ
 	XMSSBidSignature() []byte
+	ParentExecutionRequestsHeze() (*enginev1.ExecutionRequestsHeze, error)
 }
 
 type SignedBeaconBlock interface {
@@ -106,6 +107,7 @@ type SignedBeaconBlock interface {
 	SetProposerSlashingsPQ([]*ethpb.ProposerSlashingPQ)
 	SetParentExecutionRequestsPQ(*enginev1.ExecutionRequestsPQ)
 	SetSignedExecutionPayloadBidPQ(*ethpb.SignedExecutionPayloadBidPQ)
+	SetParentExecutionRequestsHeze(r *enginev1.ExecutionRequestsHeze) error
 	Unblind(e ExecutionData) error
 }
 

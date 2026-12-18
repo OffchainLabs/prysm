@@ -21,6 +21,12 @@ type ROSignedExecutionPayloadEnvelope interface {
 type ROBlindedExecutionPayloadEnvelope interface {
 	ExecutionRequests() *enginev1.ExecutionRequestsGloas
 	ExecutionRequestsPQ() *enginev1.ExecutionRequestsPQ
+	// Heze view of the requests, with empty PQ lists for a Gloas envelope.
+	ExecutionRequestsHeze() *enginev1.ExecutionRequestsHeze
+	// Root and requester follow the requests type the envelope carries.
+	ExecutionRequestsRoot() ([32]byte, error)
+	ExecutionRequester() enginev1.ExecutionRequester
+	Version() int
 	BuilderIndex() primitives.BuilderIndex
 	BeaconBlockRoot() [field_params.RootLength]byte
 	ParentBeaconBlockRoot() [field_params.RootLength]byte

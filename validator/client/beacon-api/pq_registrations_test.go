@@ -26,8 +26,8 @@ func TestBeaconApiValidatorClient_ValidatorPQRegistrations(t *testing.T) {
 	)
 
 	// registration returns the JSON registration of the validator of index `index`, with `pqData` as its PQ data.
-	registration := func(index, pqData string) *structs.ValidatorPQRegistration {
-		return &structs.ValidatorPQRegistration{
+	registration := func(index, pqData string) *structs.ValidatorPQRegistrationInfo {
+		return &structs.ValidatorPQRegistrationInfo{
 			ValidatorIndex:  index,
 			ValidatorPubkey: hexutil.Encode(blsPubkey[:]),
 			SourceAddress:   hexutil.Encode(sourceAddress[:]),
@@ -60,7 +60,7 @@ func TestBeaconApiValidatorClient_ValidatorPQRegistrations(t *testing.T) {
 
 	t.Run("registrations", func(t *testing.T) {
 		// Validator 5 has no registration: it is absent from the response.
-		response := &structs.GetValidatorPQRegistrationsResponse{Data: []*structs.ValidatorPQRegistration{registration("3", validPQData)}}
+		response := &structs.GetValidatorPQRegistrationsResponse{Data: []*structs.ValidatorPQRegistrationInfo{registration("3", validPQData)}}
 		client := &beaconApiValidatorClient{handler: expectRequest(t, []string{"3", "5"}, response, nil)}
 
 		registrations, err := client.ValidatorPQRegistrations(t.Context(), []primitives.ValidatorIndex{3, 5})
@@ -100,7 +100,7 @@ func TestBeaconApiValidatorClient_ValidatorPQRegistrations(t *testing.T) {
 	t.Run("invalid PQ data", func(t *testing.T) {
 		// The PQ data holds the leanXMSS public key only, without the VRF root.
 		response := &structs.GetValidatorPQRegistrationsResponse{
-			Data: []*structs.ValidatorPQRegistration{registration("3", hexutil.Encode(xmssPubkey[:]))},
+			Data: []*structs.ValidatorPQRegistrationInfo{registration("3", hexutil.Encode(xmssPubkey[:]))},
 		}
 		client := &beaconApiValidatorClient{handler: expectRequest(t, []string{"3"}, response, nil)}
 
@@ -109,7 +109,7 @@ func TestBeaconApiValidatorClient_ValidatorPQRegistrations(t *testing.T) {
 	})
 
 	t.Run("invalid validator index", func(t *testing.T) {
-		response := &structs.GetValidatorPQRegistrationsResponse{Data: []*structs.ValidatorPQRegistration{registration("three", validPQData)}}
+		response := &structs.GetValidatorPQRegistrationsResponse{Data: []*structs.ValidatorPQRegistrationInfo{registration("three", validPQData)}}
 		client := &beaconApiValidatorClient{handler: expectRequest(t, []string{"3"}, response, nil)}
 
 		_, err := client.ValidatorPQRegistrations(t.Context(), []primitives.ValidatorIndex{3})

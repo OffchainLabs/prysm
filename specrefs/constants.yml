@@ -74,6 +74,20 @@
     BUILDER_PAYMENT_THRESHOLD_NUMERATOR: Uint64 = 6
     </spec>
 
+- name: BUILDER_PQ_REGISTRATION_REQUEST_TYPE#heze
+  sources: []
+  spec: |
+    <spec constant_var="BUILDER_PQ_REGISTRATION_REQUEST_TYPE" fork="heze" hash="bb69a7ad">
+    BUILDER_PQ_REGISTRATION_REQUEST_TYPE: Bytes1 = "0x06"
+    </spec>
+
+- name: BUILDER_PREREGISTRATION_REQUEST_TYPE#izar
+  sources: []
+  spec: |
+    <spec constant_var="BUILDER_PREREGISTRATION_REQUEST_TYPE" fork="izar" hash="e3d32a40">
+    BUILDER_PREREGISTRATION_REQUEST_TYPE: Bytes1 = "0x08"
+    </spec>
+
 - name: BUILDER_WITHDRAWAL_PREFIX#gloas
   sources: []
   spec: |
@@ -106,6 +120,13 @@
   spec: |
     <spec constant_var="CONSOLIDATION_REQUEST_TYPE" fork="electra" hash="6acee2fa">
     CONSOLIDATION_REQUEST_TYPE: Bytes1 = "0x02"
+    </spec>
+
+- name: DATA_AVAILABILITY_THRESHOLD_DENOMINATOR#gloas
+  sources: []
+  spec: |
+    <spec constant_var="DATA_AVAILABILITY_THRESHOLD_DENOMINATOR" fork="gloas" hash="c31bd80f">
+    DATA_AVAILABILITY_THRESHOLD_DENOMINATOR: Uint64 = 2
     </spec>
 
 - name: DEPOSIT_CONTRACT_TREE_DEPTH#phase0
@@ -210,13 +231,6 @@
   spec: |
     <spec constant_var="DOMAIN_DEPOSIT" fork="phase0" hash="062bb506">
     DOMAIN_DEPOSIT: DomainType = "0x03000000"
-    </spec>
-
-- name: DOMAIN_INCLUSION_LIST_COMMITTEE#heze
-  sources: []
-  spec: |
-    <spec constant_var="DOMAIN_INCLUSION_LIST_COMMITTEE" fork="heze" hash="8346e582">
-    DOMAIN_INCLUSION_LIST_COMMITTEE: DomainType = "0x10000000"
     </spec>
 
 - name: DOMAIN_PROPOSER_PREFERENCES#gloas
@@ -380,6 +394,27 @@
     JUSTIFICATION_BITS_LENGTH: Uint64 = 4
     </spec>
 
+- name: LEGACY_DEPOSIT_PUBKEY_DOMAIN#izar
+  sources: []
+  spec: |
+    <spec constant_var="LEGACY_DEPOSIT_PUBKEY_DOMAIN" fork="izar" hash="36262e8b">
+    LEGACY_DEPOSIT_PUBKEY_DOMAIN: Bytes1 = "0x02"
+    </spec>
+
+- name: LEGACY_VRF_ROOT_DOMAIN#izar
+  sources: []
+  spec: |
+    <spec constant_var="LEGACY_VRF_ROOT_DOMAIN" fork="izar" hash="a3745fe0">
+    LEGACY_VRF_ROOT_DOMAIN: Bytes1 = "0x01"
+    </spec>
+
+- name: LEGACY_XMSS_PUBKEY_DOMAIN#izar
+  sources: []
+  spec: |
+    <spec constant_var="LEGACY_XMSS_PUBKEY_DOMAIN" fork="izar" hash="0a008f52">
+    LEGACY_XMSS_PUBKEY_DOMAIN: Bytes1 = "0x00"
+    </spec>
+
 - name: MAX_CONCURRENT_REQUESTS#phase0
   sources: []
   spec: |
@@ -419,6 +454,13 @@
   spec: |
     <spec constant_var="PARTICIPATION_FLAG_WEIGHTS" fork="altair" hash="0068cac2">
     PARTICIPATION_FLAG_WEIGHTS = [TIMELY_SOURCE_WEIGHT, TIMELY_TARGET_WEIGHT, TIMELY_HEAD_WEIGHT]
+    </spec>
+
+- name: PARTICIPATION_FLAG_WEIGHTS_IZAR#izar
+  sources: []
+  spec: |
+    <spec constant_var="PARTICIPATION_FLAG_WEIGHTS_IZAR" fork="izar" hash="5f27f8a9">
+    PARTICIPATION_FLAG_WEIGHTS_IZAR = [TIMELY_SOURCE_WEIGHT_IZAR, TIMELY_TARGET_WEIGHT, TIMELY_HEAD_WEIGHT_IZAR]
     </spec>
 
 - name: PAYLOAD_BUILDER_VERSION#gloas
@@ -470,6 +512,13 @@
     PAYLOAD_STATUS_VALID: PayloadValidationStatus = 0
     </spec>
 
+- name: PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR#gloas
+  sources: []
+  spec: |
+    <spec constant_var="PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR" fork="gloas" hash="07dc3ce5">
+    PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR: Uint64 = 2
+    </spec>
+
 - name: PROPOSER_WEIGHT#altair
   sources:
     - file: config/params/config.go
@@ -502,6 +551,13 @@
   spec: |
     <spec constant_var="SAFE_SLOTS_TO_IMPORT_OPTIMISTICALLY" fork="bellatrix" hash="ea89f23b">
     SAFE_SLOTS_TO_IMPORT_OPTIMISTICALLY: Slot = 128
+    </spec>
+
+- name: SWEEP_THRESHOLD_REQUEST_TYPE#izar
+  sources: []
+  spec: |
+    <spec constant_var="SWEEP_THRESHOLD_REQUEST_TYPE" fork="izar" hash="84da3263">
+    SWEEP_THRESHOLD_REQUEST_TYPE: Bytes1 = "0x0a"
     </spec>
 
 - name: SYNC_COMMITTEE_SUBNET_COUNT#altair
@@ -564,6 +620,13 @@
     TIMELY_HEAD_WEIGHT: Uint64 = 14
     </spec>
 
+- name: TIMELY_HEAD_WEIGHT_IZAR#izar
+  sources: []
+  spec: |
+    <spec constant_var="TIMELY_HEAD_WEIGHT_IZAR" fork="izar" hash="ae4e8c03">
+    TIMELY_HEAD_WEIGHT_IZAR: Uint64 = 15
+    </spec>
+
 - name: TIMELY_SOURCE_FLAG_INDEX#altair
   sources:
     - file: config/params/config.go
@@ -582,6 +645,13 @@
   spec: |
     <spec constant_var="TIMELY_SOURCE_WEIGHT" fork="altair" hash="0fa0a586">
     TIMELY_SOURCE_WEIGHT: Uint64 = 14
+    </spec>
+
+- name: TIMELY_SOURCE_WEIGHT_IZAR#izar
+  sources: []
+  spec: |
+    <spec constant_var="TIMELY_SOURCE_WEIGHT_IZAR" fork="izar" hash="cc5a756f">
+    TIMELY_SOURCE_WEIGHT_IZAR: Uint64 = 15
     </spec>
 
 - name: TIMELY_TARGET_FLAG_INDEX#altair
@@ -635,6 +705,20 @@
     UNSET_DEPOSIT_REQUESTS_START_INDEX: Uint64 = 2**64 - 1
     </spec>
 
+- name: VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE#heze
+  sources: []
+  spec: |
+    <spec constant_var="VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE" fork="heze" hash="c506cb0f">
+    VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE: Bytes1 = "0x05"
+    </spec>
+
+- name: VALIDATOR_PREREGISTRATION_REQUEST_TYPE#izar
+  sources: []
+  spec: |
+    <spec constant_var="VALIDATOR_PREREGISTRATION_REQUEST_TYPE" fork="izar" hash="e2fec236">
+    VALIDATOR_PREREGISTRATION_REQUEST_TYPE: Bytes1 = "0x07"
+    </spec>
+
 - name: VERSIONED_HASH_VERSION_KZG#deneb
   sources:
     - file: consensus-types/primitives/kzg.go
@@ -643,6 +727,41 @@
   spec: |
     <spec constant_var="VERSIONED_HASH_VERSION_KZG" fork="deneb" hash="21d86f8b">
     VERSIONED_HASH_VERSION_KZG: Bytes1 = "0x01"
+    </spec>
+
+- name: VOLUNTARY_EXIT_REQUEST_TYPE#izar
+  sources: []
+  spec: |
+    <spec constant_var="VOLUNTARY_EXIT_REQUEST_TYPE" fork="izar" hash="30b86609">
+    VOLUNTARY_EXIT_REQUEST_TYPE: Bytes1 = "0x09"
+    </spec>
+
+- name: VRF_LEAF_DOMAIN#izar
+  sources: []
+  spec: |
+    <spec constant_var="VRF_LEAF_DOMAIN" fork="izar" hash="3b80501d">
+    VRF_LEAF_DOMAIN = b"VRF_LEAF"
+    </spec>
+
+- name: VRF_SECRET_BATCH_SIZE#izar
+  sources: []
+  spec: |
+    <spec constant_var="VRF_SECRET_BATCH_SIZE" fork="izar" hash="63ddaa37">
+    VRF_SECRET_BATCH_SIZE: Uint64 = 2**10
+    </spec>
+
+- name: VRF_SECRET_DOMAIN#izar
+  sources: []
+  spec: |
+    <spec constant_var="VRF_SECRET_DOMAIN" fork="izar" hash="b3e2c8fe">
+    VRF_SECRET_DOMAIN = b"VRF_SECRET"
+    </spec>
+
+- name: VRF_TREE_DEPTH#izar
+  sources: []
+  spec: |
+    <spec constant_var="VRF_TREE_DEPTH" fork="izar" hash="929796c2">
+    VRF_TREE_DEPTH: Uint64 = 32
     </spec>
 
 - name: WEIGHT_DENOMINATOR#altair
@@ -663,4 +782,25 @@
   spec: |
     <spec constant_var="WITHDRAWAL_REQUEST_TYPE" fork="electra" hash="8f2dd062">
     WITHDRAWAL_REQUEST_TYPE: Bytes1 = "0x01"
+    </spec>
+
+- name: XMSS_DEPOSIT_PREFIX#izar
+  sources: []
+  spec: |
+    <spec constant_var="XMSS_DEPOSIT_PREFIX" fork="izar" hash="8b6354d5">
+    XMSS_DEPOSIT_PREFIX: Bytes8 =
+    </spec>
+
+- name: XMSS_KEY_LEAVES#izar
+  sources: []
+  spec: |
+    <spec constant_var="XMSS_KEY_LEAVES" fork="izar" hash="ee2cf823">
+    XMSS_KEY_LEAVES: Uint64 = 2**32
+    </spec>
+
+- name: XMSS_SIGNATURE_SIZE#izar
+  sources: []
+  spec: |
+    <spec constant_var="XMSS_SIGNATURE_SIZE" fork="izar" hash="85e3da2d">
+    XMSS_SIGNATURE_SIZE: Uint64 = 2264
     </spec>

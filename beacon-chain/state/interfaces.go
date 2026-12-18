@@ -66,6 +66,7 @@ type ReadOnlyBeaconState interface {
 	ReadOnlyConsolidations
 	ReadOnlyProposerLookahead
 	readOnlyGloasFields
+	readOnlyHezeFields
 	readOnlyPQFields
 	ToContainerUnsafe() any
 	ToContainer() any
@@ -105,6 +106,7 @@ type WriteOnlyBeaconState interface {
 	WriteOnlyDeposits
 	WriteOnlyProposerLookahead
 	writeOnlyGloasFields
+	writeOnlyHezeFields
 	writeOnlyPQFields
 	SetGenesisTime(val time.Time) error
 	SetGenesisValidatorsRoot(val []byte) error

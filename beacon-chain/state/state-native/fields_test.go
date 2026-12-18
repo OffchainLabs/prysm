@@ -32,10 +32,10 @@ func TestHezeProgressiveStateSchema(t *testing.T) {
 	schema, ok := ProgressiveStateSchemaForVersion(version.Heze)
 	require.Equal(t, true, ok)
 	require.Equal(t, params.BeaconConfig().BeaconStateHezeFieldCount, len(schema.fields))
-	require.Equal(t, params.BeaconConfig().BeaconStateGloasFieldCount, len(schema.activeFields))
+	require.Equal(t, params.BeaconConfig().BeaconStateGloasFieldCount+2, len(schema.activeFields))
 	require.DeepEqual(t, hezeFields, schema.fields)
 
-	// Spec: active_fields(width=46, gaps=(8, 9, 10, 28)).
+	// Spec: active_fields(width=48, gaps=(8, 9, 10, 28)).
 	gaps := map[int]bool{8: true, 9: true, 10: true, 28: true}
 	for i, active := range schema.activeFields {
 		require.Equal(t, !gaps[i], active, "unexpected active flag at position %d", i)

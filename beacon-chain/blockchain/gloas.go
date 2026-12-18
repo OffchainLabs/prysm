@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	coregloas "github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -141,12 +142,22 @@ func (s *Service) computePayloadWithdrawals(ctx context.Context, st state.Beacon
 		return st.PayloadExpectedWithdrawals()
 	}
 	// TODO: replace DB lookup with a single-entry cache (blockroot → envelope).
-	requests, err := s.parentExecutionRequests(ctx, st, parentRoot)
-	if err != nil {
-		return nil, errors.Wrap(err, "could not get parent execution payload envelope")
-	}
-	if err := coregloas.ApplyParentExecutionPayload(ctx, st, requests); err != nil {
-		return nil, errors.Wrap(err, "could not apply parent execution payload")
+	if st.Version() >= version.PQ {
+		requests, err := s.parentExecutionRequests(ctx, st, parentRoot)
+		if err != nil {
+			return nil, errors.Wrap(err, "could not get parent execution payload envelope")
+		}
+		if err := coregloas.ApplyParentExecutionPayload(ctx, st, requests); err != nil {
+			return nil, errors.Wrap(err, "could not apply parent execution payload")
+		}
+	} else {
+		envelope, err := s.cfg.BeaconDB.ExecutionPayloadEnvelope(ctx, parentRoot)
+		if err != nil {
+			return nil, errors.Wrap(err, "could not get parent execution payload envelope")
+		}
+		if err := heze.ApplyParentEnvelope(ctx, st, envelope.Message); err != nil {
+			return nil, errors.Wrap(err, "could not apply parent execution payload")
+		}
 	}
 	result, err := st.ExpectedWithdrawalsGloas()
 	if err != nil {

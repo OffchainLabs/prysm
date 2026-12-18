@@ -135,13 +135,12 @@ func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envel
 		return errors.Errorf("envelope builder index does not match committed bid builder index: envelope=%d, bid=%d", envelope.BuilderIndex(), latestBid.BuilderIndex())
 	}
 
-	// Verify execution_requests_root matches the bid commitment.
-	var executionRequestsRoot [32]byte
-	if st.Version() == version.PQ {
-		executionRequestsRoot, err = envelope.ExecutionRequestsPQ().HashTreeRoot()
-	} else {
-		executionRequestsRoot, err = envelope.ExecutionRequests().HashTreeRoot()
+	if (envelope.Version() >= version.Heze) != (slots.ToForkVersion(envelope.Slot()) >= version.Heze) {
+		return errors.New("execution requests do not match the fork of the envelope slot")
 	}
+
+	// Verify execution_requests_root matches the bid commitment.
+	executionRequestsRoot, err := envelope.ExecutionRequestsRoot()
 	if err != nil {
 		return errors.Wrap(err, "could not compute execution requests root")
 	}
