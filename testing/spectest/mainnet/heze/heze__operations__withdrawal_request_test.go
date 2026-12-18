@@ -7,6 +7,5 @@ import (
 )
 
 func TestMainnet_Heze_Operations_WithdrawalRequest(t *testing.T) {
-	t.Skip(hezeVectorsSkip)
 	operations.RunWithdrawalRequestTest(t, "mainnet")
 }

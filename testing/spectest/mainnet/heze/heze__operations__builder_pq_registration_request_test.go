@@ -7,6 +7,5 @@ import (
 )
 
 func TestMainnet_Heze_Operations_BuilderPQRegistrationRequest(t *testing.T) {
-	t.Skip(hezeVectorsSkip)
 	operations.RunBuilderPQRegistrationRequestTest(t, "mainnet")
 }

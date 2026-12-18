@@ -7,6 +7,5 @@ import (
 )
 
 func TestMinimal_Heze_Operations_BuilderExitRequest(t *testing.T) {
-	t.Skip(hezeVectorsSkip)
 	operations.RunBuilderExitRequestTest(t, "minimal")
 }

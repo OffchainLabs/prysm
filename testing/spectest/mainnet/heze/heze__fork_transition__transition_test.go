@@ -7,6 +7,5 @@ import (
 )
 
 func TestMainnet_Heze_Transition(t *testing.T) {
-	t.Skip(hezeVectorsSkip)
 	fork.RunForkTransitionTest(t, "mainnet")
 }

@@ -7,6 +7,5 @@ import (
 )
 
 func TestMainnet_Heze_Operations_Consolidation(t *testing.T) {
-	t.Skip(hezeVectorsSkip)
 	operations.RunConsolidationTest(t, "mainnet")
 }

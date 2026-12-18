@@ -21,11 +21,31 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 	var obj any
 
 	switch folderName {
-	// Heze types still match Gloas, so skip the types that the Heze EIPs change.
-	case "ExecutionPayloadBid", "SignedExecutionPayloadBid", "InclusionList", "SignedInclusionList",
-		"BeaconBlock", "BeaconBlockBody", "BeaconState", "SignedBeaconBlock",
-		"ExecutionRequests", "ExecutionPayloadEnvelope", "SignedExecutionPayloadEnvelope":
-		t.Skip("Heze types match Gloas until the Heze EIPs are implemented")
+	case "AggregationBits", "Attestations", "AttesterSlashings", "AttestingIndices", "BLSToExecutionChanges",
+		"BlobKZGCommitments", "BuilderDepositRequests", "BuilderExitRequests", "CellsBitList", "ConsolidationRequests",
+		"DataColumn", "Deposits", "KZGProofs", "PayloadAttestations", "ProposerSlashings", "Transactions",
+		"VoluntaryExits", "WithdrawalRequests", "Withdrawals",
+		"BuilderPQRegistrationRequests", "ValidatorPQRegistrationRequests":
+		t.Skip("Standalone list type without a Go type")
+
+	case "BeaconBlock":
+		obj = &ethpb.BeaconBlockHeze{}
+	case "BeaconBlockBody":
+		obj = &ethpb.BeaconBlockBodyHeze{}
+	case "BeaconState":
+		obj = &ethpb.BeaconStateHeze{}
+	case "SignedBeaconBlock":
+		obj = &ethpb.SignedBeaconBlockHeze{}
+	case "ExecutionRequests":
+		obj = &enginev1.ExecutionRequestsHeze{}
+	case "ExecutionPayloadEnvelope":
+		obj = &ethpb.ExecutionPayloadEnvelope{}
+	case "SignedExecutionPayloadEnvelope":
+		obj = &ethpb.SignedExecutionPayloadEnvelope{}
+	case "ExecutionPayloadBid":
+		obj = &ethpb.ExecutionPayloadBid{}
+	case "SignedExecutionPayloadBid":
+		obj = &ethpb.SignedExecutionPayloadBid{}
 
 	case "PayloadAttestationData":
 		obj = &ethpb.PayloadAttestationData{}

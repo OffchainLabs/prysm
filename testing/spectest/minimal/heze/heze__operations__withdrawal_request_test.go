@@ -7,6 +7,5 @@ import (
 )
 
 func TestMinimal_Heze_Operations_WithdrawalRequest(t *testing.T) {
-	t.Skip(hezeVectorsSkip)
 	operations.RunWithdrawalRequestTest(t, "minimal")
 }

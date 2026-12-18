@@ -7,6 +7,5 @@ import (
 )
 
 func TestMinimal_Heze_Operations_ParentExecutionPayload(t *testing.T) {
-	t.Skip(hezeVectorsSkip)
 	operations.RunParentExecutionPayloadTest(t, "minimal")
 }

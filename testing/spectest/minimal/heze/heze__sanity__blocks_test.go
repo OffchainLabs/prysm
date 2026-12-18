@@ -7,6 +7,5 @@ import (
 )
 
 func TestMinimal_Heze_Sanity_Blocks(t *testing.T) {
-	t.Skip(hezeVectorsSkip)
 	sanity.RunBlockProcessingTest(t, "minimal", "sanity/blocks/pyspec_tests")
 }

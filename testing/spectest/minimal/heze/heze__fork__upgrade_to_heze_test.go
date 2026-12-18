@@ -7,6 +7,5 @@ import (
 )
 
 func TestMinimal_UpgradeToHeze(t *testing.T) {
-	t.Skip(hezeVectorsSkip)
 	fork.RunUpgradeToHeze(t, "minimal")
 }
