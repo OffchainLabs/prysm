@@ -38,11 +38,14 @@ type envChain struct {
 	builders   []*ethpb.Builder
 	vr         []byte
 	domain     *domainCache
+	txs        [][]byte
 }
 
 type envChainCfg struct {
 	start primitives.Slot
 	n     int
+	// txs are the transactions every payload in the chain carries.
+	txs [][]byte
 	// withheld marks block indices whose payload is withheld: the child block's bid then
 	// commits to the last revealed hash instead of the parent's block hash.
 	withheld map[int]bool
@@ -75,7 +78,7 @@ func makeEnvChain(t *testing.T, cfg envChainCfg) *envChain {
 	reqRoot, err := (&enginev1.ExecutionRequestsGloas{}).HashTreeRoot()
 	require.NoError(t, err)
 
-	c := &envChain{sks: sks, keys: keys, builderSks: builderSks, builders: builders, vr: vr, domain: dc}
+	c := &envChain{sks: sks, keys: keys, builderSks: builderSks, builders: builders, vr: vr, domain: dc, txs: cfg.txs}
 	prevRoot := [32]byte{}
 	prevEffHash := testEnvHash("genesis-el", 0)
 	for i := 0; i < cfg.n; i++ {
@@ -83,10 +86,10 @@ func makeEnvChain(t *testing.T, cfg envChainCfg) *envChain {
 		blk.Block.Slot = cfg.start + primitives.Slot(i)
 		blk.Block.ProposerIndex = primitives.ValidatorIndex(i)
 		blk.Block.ParentRoot = bytesutil.SafeCopyBytes(prevRoot[:])
-		// Bids commit to the hash the fixture payload's contents actually produce.
-		payload := testGloasPayload(blk.Block.Slot, nil, bytesutil.SafeCopyBytes(prevEffHash[:]))
-		bh, err := executionBlockHashGloas(payload, &enginev1.ExecutionRequestsGloas{}, prevRoot)
-		require.NoError(t, err)
+		// Bids commit to the hash the fixture payload's contents actually produce, derived
+		// independently of the production helper that verifies envelopes against them.
+		payload := c.payload(t, blk.Block.Slot, nil, bytesutil.SafeCopyBytes(prevEffHash[:]))
+		bh := [32]byte(handRolledHeaderHash(t, payload, &enginev1.ExecutionRequestsGloas{}, prevRoot))
 		bid := blk.Block.Body.SignedExecutionPayloadBid.Message
 		bid.Slot = blk.Block.Slot
 		bid.BuilderIndex = params.BeaconConfig().BuilderIndexSelfBuild
@@ -110,6 +113,14 @@ func makeEnvChain(t *testing.T, cfg envChainCfg) *envChain {
 	return c
 }
 
+// payload builds the fixture payload for a slot, carrying the chain's transactions.
+func (c *envChain) payload(t *testing.T, slot primitives.Slot, blockHash, parentHash []byte) *enginev1.ExecutionPayloadGloas {
+	t.Helper()
+	p := testGloasPayload(slot, blockHash, parentHash)
+	p.Transactions = util.TransactionList(t, c.txs...)
+	return p
+}
+
 // envelope builds a signed envelope for block i, signed by signer over the builder domain for
 // the block's epoch. Passing a nil signer selects the correct signer for the bid's builder index.
 func (c *envChain) envelope(t *testing.T, i int, signer bls.SecretKey) *ethpb.SignedExecutionPayloadEnvelope {
@@ -123,7 +134,7 @@ func (c *envChain) envelope(t *testing.T, i int, signer bls.SecretKey) *ethpb.Si
 	blockHash := bid.BlockHash()
 	parentBlockHash := bid.ParentBlockHash()
 	msg := &ethpb.ExecutionPayloadEnvelope{
-		Payload:               testGloasPayload(b.Block().Slot(), blockHash[:], parentBlockHash[:]),
+		Payload:               c.payload(t, b.Block().Slot(), blockHash[:], parentBlockHash[:]),
 		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 		BuilderIndex:          bid.BuilderIndex(),
 		BeaconBlockRoot:       root[:],
@@ -484,7 +495,7 @@ func TestEnvelopeFetchAndVerify(t *testing.T) {
 		require.NotNil(t, es.pending[10]) // retryable from another peer
 		require.Equal(t, 0, len(es.held))
 	})
-	t.Run("undecodable transaction bytes are a peer offense", func(t *testing.T) {
+	t.Run("transaction bytes the bid does not commit to are a peer offense", func(t *testing.T) {
 		c := makeEnvChain(t, envChainCfg{start: 10, n: 2})
 		ds := &downscoreRecorder{}
 		es, err := newEnvelopeSync(ctx, c.blks, testEnvSyncCfg(t, c, ds))
@@ -497,6 +508,35 @@ func TestEnvelopeFetchAndVerify(t *testing.T) {
 		require.Equal(t, 1, len(ds.calls))
 		require.NotNil(t, es.pending[10]) // retryable from another peer
 		require.Equal(t, 0, len(es.held))
+	})
+	t.Run("a zero-length transaction is a peer offense", func(t *testing.T) {
+		c := makeEnvChain(t, envChainCfg{start: 10, n: 2})
+		ds := &downscoreRecorder{}
+		es, err := newEnvelopeSync(ctx, c.blks, testEnvSyncCfg(t, c, ds))
+		require.NoError(t, err)
+		env := c.envelope(t, 0, nil)
+		// The trie builder drops a zero-length value, so without an explicit rejection this
+		// payload would hash to the bid of the payload without the transaction.
+		env.Message.Payload.Transactions = util.TransactionList(t, []byte{})
+		c.resign(t, env, 0)
+		f := &scriptedFetcher{responses: [][]*ethpb.SignedExecutionPayloadEnvelope{{env}}}
+		es.fetchPass(ctx, "peer-a", f.fetch)
+		require.Equal(t, 1, len(ds.calls))
+		require.NotNil(t, es.pending[10]) // retryable from another peer
+		require.Equal(t, 0, len(es.held))
+	})
+	t.Run("a transaction type go-ethereum cannot decode verifies", func(t *testing.T) {
+		// Transactions are opaque to the consensus layer, so an honest peer serving one of a type
+		// go-ethereum does not know must not be downscored.
+		c := makeEnvChain(t, envChainCfg{start: 10, n: 2, txs: [][]byte{frameTransaction(t)}})
+		ds := &downscoreRecorder{}
+		es, err := newEnvelopeSync(ctx, c.blks, testEnvSyncCfg(t, c, ds))
+		require.NoError(t, err)
+		f := &scriptedFetcher{responses: [][]*ethpb.SignedExecutionPayloadEnvelope{{c.envelope(t, 0, nil)}}}
+		es.fetchPass(ctx, "peer-a", f.fetch)
+		require.Equal(t, 0, len(ds.calls))
+		require.IsNil(t, es.pending[10])
+		require.NotNil(t, es.held[10])
 	})
 	t.Run("peer exhaustion takes a terminal skip after bounded attempts", func(t *testing.T) {
 		c := makeEnvChain(t, envChainCfg{start: 10, n: 3})
