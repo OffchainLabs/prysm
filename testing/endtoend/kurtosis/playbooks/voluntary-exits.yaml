@@ -71,7 +71,7 @@ tasks:
   
   - name: run_task_matrix
     title: "Wait for exited validators"
-    timeout: 30m
+    timeout: 45m
     configVars:
       matrixValues: "tasks.exit_batch.outputs.exitedValidators"
     config:

@@ -79,6 +79,30 @@ func waitForAssertoorRunsMatching(ctx context.Context, baseURL string, deadline 
 	}
 }
 
+// CheckAssertoorRuns logs every Assertoor test run and returns an error unless
+// there are exactly want runs and all of them succeeded.
+func (kw *KurtosisWrapper) CheckAssertoorRuns(ctx context.Context, want int) error {
+	baseURL, err := kw.NewAssertoorEndpoint()
+	if err != nil {
+		return fmt.Errorf("get Assertoor endpoint: %w", err)
+	}
+	runs, err := assertoorRuns(ctx, baseURL)
+	if err != nil {
+		return fmt.Errorf("list Assertoor runs: %w", err)
+	}
+	passed := 0
+	for _, r := range runs {
+		kw.t.Logf("%s\t%s", r.Status, r.label())
+		if r.Status == statusSuccess {
+			passed++
+		}
+	}
+	if len(runs) != want || passed != want {
+		return fmt.Errorf("want %d successful Assertoor test runs, got %d of %d", want, passed, len(runs))
+	}
+	return nil
+}
+
 // DumpFailedAssertoorLogs writes each failed Assertoor task's log lines to the
 // test log.
 func (kw *KurtosisWrapper) DumpFailedAssertoorLogs() {
@@ -96,7 +120,7 @@ func (kw *KurtosisWrapper) DumpFailedAssertoorLogs() {
 		return
 	}
 	for _, r := range runs {
-		if !r.failed() {
+		if r.Status == statusSuccess {
 			continue
 		}
 		var detail struct {

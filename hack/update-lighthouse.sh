@@ -59,4 +59,4 @@ echo
 echo "✅ pinned lighthouse $version in testing/endtoend/deps.bzl:"
 git -C "$root" --no-pager diff -- testing/endtoend/deps.bzl
 echo
-echo "Now run the multiclient e2e tests: make e2e multiclient"
+echo "Now run the multiclient e2e tests: make e2e scenario-multiclient"
