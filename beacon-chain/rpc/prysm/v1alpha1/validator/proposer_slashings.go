@@ -9,13 +9,14 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 )
 
 func (vs *Server) getSlashings(ctx context.Context, head state.BeaconState) ([]*ethpb.ProposerSlashing, []ethpb.AttSlashing) {
 	var err error
 	proposerSlashings := vs.SlashingsPool.PendingProposerSlashings(ctx, head, false /*noLimit*/)
 	var attSlashings []ethpb.AttSlashing
-	if !features.Get().RejectAttesterSlashings {
+	if !features.Get().RejectAttesterSlashings || head.Version() < version.Gloas {
 		attSlashings = vs.SlashingsPool.PendingAttesterSlashings(ctx, head, false /*noLimit*/)
 	}
 	validProposerSlashings := make([]*ethpb.ProposerSlashing, 0, len(proposerSlashings))

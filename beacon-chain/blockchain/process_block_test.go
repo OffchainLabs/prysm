@@ -197,7 +197,7 @@ func TestStore_OnBlockBatch_NotifyNewPayload(t *testing.T) {
 	require.NoError(t, service.onBlockBatch(ctx, blks, nil, &das.MockAvailabilityStore{}))
 }
 
-func TestStore_OnBlockBatch_RejectAttesterSlashings(t *testing.T) {
+func TestStore_OnBlockBatch_RejectAttesterSlashings_PreGloas(t *testing.T) {
 	resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
 	defer resetCfg()
 	service, tr := minimalTestService(t)
@@ -224,12 +224,10 @@ func TestStore_OnBlockBatch_RejectAttesterSlashings(t *testing.T) {
 		require.NoError(t, service.saveInitSyncBlock(ctx, rwsb.Root(), wsb))
 		blks = append(blks, rwsb)
 	}
-	err := service.onBlockBatch(ctx, blks, nil, &das.MockAvailabilityStore{})
-	require.ErrorIs(t, err, errAttesterSlashingsRejected)
-	require.Equal(t, true, IsInvalidBlock(err))
-	require.Equal(t, blks[1].Root(), InvalidBlockRoot(err))
+	require.Equal(t, 1, len(blks[1].Block().Body().AttesterSlashings()))
+	require.NoError(t, service.onBlockBatch(ctx, blks, nil, &das.MockAvailabilityStore{}))
 	for _, b := range blks {
-		require.Equal(t, false, service.InForkchoice(b.Root()))
+		require.Equal(t, true, service.InForkchoice(b.Root()))
 	}
 }
 

@@ -78,7 +78,7 @@ func (s *Service) ReceiveBlock(ctx context.Context, block interfaces.ReadOnlySig
 	if features.BlacklistedBlock(blockRoot) {
 		return errBlacklistedRoot
 	}
-	if features.Get().RejectAttesterSlashings && len(block.Block().Body().AttesterSlashings()) > 0 {
+	if features.Get().RejectAttesterSlashings && block.Version() >= version.Gloas && len(block.Block().Body().AttesterSlashings()) > 0 {
 		return invalidBlock{error: errAttesterSlashingsRejected, root: blockRoot}
 	}
 	// Return early if the block has been synced

@@ -561,75 +561,99 @@ func TestValidateBeaconBlockPubSub_ValidProposerSignature(t *testing.T) {
 }
 
 func TestValidateBeaconBlockPubSub_RejectAttesterSlashings(t *testing.T) {
-	resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
-	defer resetCfg()
-	db := dbtest.SetupDB(t)
-	p := p2ptest.NewTestP2P(t)
-	ctx := t.Context()
-	beaconState, privKeys := util.DeterministicGenesisState(t, 100)
-	parentBlock := util.NewBeaconBlock()
-	util.SaveBlock(t, ctx, db, parentBlock)
-	bRoot, err := parentBlock.Block.HashTreeRoot()
-	require.NoError(t, err)
-	require.NoError(t, db.SaveState(ctx, beaconState, bRoot))
-	require.NoError(t, db.SaveStateSummary(ctx, &ethpb.StateSummary{Root: bRoot[:]}))
-	copied := beaconState.Copy()
-	require.NoError(t, copied.SetSlot(1))
-	proposerIdx, err := helpers.BeaconProposerIndex(ctx, copied)
-	require.NoError(t, err)
-	slashing, err := util.GenerateAttesterSlashingForValidator(beaconState, privKeys[0], 0)
-	require.NoError(t, err)
-	msg := util.NewBeaconBlock()
-	msg.Block.ParentRoot = bRoot[:]
-	msg.Block.Slot = 1
-	msg.Block.ProposerIndex = proposerIdx
-	msg.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashing{slashing.(*ethpb.AttesterSlashing)}
-	msg.Signature, err = signing.ComputeDomainAndSign(beaconState, 0, msg.Block, params.BeaconConfig().DomainBeaconProposer, privKeys[proposerIdx])
-	require.NoError(t, err)
-	root, err := msg.Block.HashTreeRoot()
-	require.NoError(t, err)
+	att := func() *ethpb.IndexedAttestationElectra {
+		return util.HydrateIndexedAttestationElectra(&ethpb.IndexedAttestationElectra{AttestingIndices: []uint64{5}})
+	}
+	slashing := &ethpb.AttesterSlashingElectra{Attestation_1: att(), Attestation_2: att()}
 
-	chainService := &mock.ChainService{Genesis: time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
-		State: beaconState,
-		FinalizedCheckPoint: &ethpb.Checkpoint{
-			Epoch: 0,
-			Root:  make([]byte, 32),
-		},
-		DB: db,
+	tests := []struct {
+		name     string
+		gloas    bool
+		disabled bool
+		reject   bool
+	}{
+		{name: "gloas", gloas: true, reject: true},
+		{name: "gloas with the feature disabled", gloas: true, disabled: true},
+		{name: "pre-gloas"},
 	}
-	r := &Service{
-		cfg: &config{
-			beaconDB:          db,
-			p2p:               p,
-			initialSync:       &mockSync.Sync{IsSyncing: false},
-			chain:             chainService,
-			clock:             startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot),
-			blockNotifier:     chainService.BlockNotifier(),
-			operationNotifier: chainService.OperationNotifier(),
-			stateGen:          stategen.New(db, doublylinkedtree.New()),
-		},
-		seenBlockCache:      lruwrpr.New(10),
-		badBlockCache:       lruwrpr.New(10),
-		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]parentLink),
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: !tt.disabled})
+			defer resetCfg()
+			params.SetupTestConfigCleanup(t)
+			cfg := params.BeaconConfig().Copy()
+			cfg.FuluForkEpoch = 0
+			if tt.gloas {
+				cfg.GloasForkEpoch = 0
+			}
+			params.OverrideBeaconConfig(cfg)
 
-	buf := new(bytes.Buffer)
-	_, err = p.Encoding().EncodeGossip(buf, msg)
-	require.NoError(t, err)
-	topic := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.SignedBeaconBlock]()]
-	topic = r.addDigestToTopic(topic, r.currentForkDigest())
-	m := &pubsub.Message{
-		Message: &pubsubpb.Message{
-			Data:  buf.Bytes(),
-			Topic: &topic,
-		},
+			db := dbtest.SetupDB(t)
+			p := p2ptest.NewTestP2P(t)
+			chainService := &mock.ChainService{
+				Genesis: time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
+				FinalizedCheckPoint: &ethpb.Checkpoint{
+					Epoch: 0,
+					Root:  make([]byte, 32),
+				},
+				DB: db,
+			}
+			r := &Service{
+				cfg: &config{
+					beaconDB:          db,
+					p2p:               p,
+					initialSync:       &mockSync.Sync{IsSyncing: false},
+					chain:             chainService,
+					clock:             startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot),
+					blockNotifier:     chainService.BlockNotifier(),
+					operationNotifier: chainService.OperationNotifier(),
+				},
+				chainStarted:        &atomic.Bool{},
+				seenBlockCache:      lruwrpr.New(10),
+				badBlockCache:       lruwrpr.New(10),
+				slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
+				seenPendingBlocks:   make(map[[32]byte]parentLink),
+			}
+
+			var msg any
+			if tt.gloas {
+				b := util.NewBeaconBlockGloas()
+				b.Block.Slot = 1
+				b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashingGloas{ethpb.AttesterSlashingElectraToGloas(slashing)}
+				msg = b
+			} else {
+				b := util.NewBeaconBlockFulu()
+				b.Block.Slot = 1
+				b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashingElectra{slashing}
+				msg = b
+			}
+			wsb, err := blocks.NewSignedBeaconBlock(msg)
+			require.NoError(t, err)
+			require.Equal(t, 1, len(wsb.Block().Body().AttesterSlashings()))
+			root, err := wsb.Block().HashTreeRoot()
+			require.NoError(t, err)
+			r.setBadBlock(t.Context(), wsb.Block().ParentRoot())
+			buf := new(bytes.Buffer)
+			_, err = p.Encoding().EncodeGossip(buf, wsb)
+			require.NoError(t, err)
+			topic := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.SignedBeaconBlock]()]
+			topic = r.addDigestToTopic(topic, r.currentForkDigest())
+			m := &pubsub.Message{
+				Message: &pubsubpb.Message{
+					Data:  buf.Bytes(),
+					Topic: &topic,
+				},
+			}
+
+			res, err := r.validateBeaconBlockPubSub(t.Context(), "", m)
+			require.Equal(t, pubsub.ValidationReject, res)
+			require.Equal(t, true, r.hasBadBlock(root))
+			require.Equal(t, tt.reject, errors.Is(err, errRejectAttesterSlashings))
+			if !tt.reject {
+				require.ErrorContains(t, "has an invalid parent", err)
+			}
+		})
 	}
-	res, err := r.validateBeaconBlockPubSub(ctx, "", m)
-	require.ErrorIs(t, err, errRejectAttesterSlashings)
-	assert.Equal(t, pubsub.ValidationReject, res)
-	assert.Equal(t, true, r.hasBadBlock(root))
-	assert.Equal(t, false, r.hasSeenBlockIndexSlot(msg.Block.Slot, msg.Block.ProposerIndex))
 }
 
 func TestValidateBeaconBlockPubSub_WithLookahead(t *testing.T) {
