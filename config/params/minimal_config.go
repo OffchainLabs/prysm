@@ -147,6 +147,7 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.PresetBase = "minimal"
 
 	minimalConfig.BlobSchedule = make([]BlobScheduleEntry, 0)
+	minimalConfig.GasLimitSchedule = make([]GasLimitScheduleEntry, 0)
 
 	minimalConfig.InitializeForkSchedule()
 	return minimalConfig

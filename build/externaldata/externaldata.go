@@ -67,7 +67,7 @@ func buildManifest() []archive {
 		{ConsensusSpecTestsGeneral, specRel + "/general.tar.gz", specTestHash("general"), ".", 0, ""},
 		{ConsensusSpecTestsMinimal, specRel + "/minimal.tar.gz", specTestHash("minimal"), ".", 0, ""},
 		{ConsensusSpecTestsMainnet, specRel + "/mainnet.tar.gz", specTestHash("mainnet"), ".", 0, ""},
-		{ConsensusSpec, "https://github.com/ethereum/consensus-specs/archive/refs/tags/" + consensusSpecVersion() + ".tar.gz", archiveHash(workspaceContent(), workspaceFile, ConsensusSpec), "external/consensus_spec", 1, ""},
+		{ConsensusSpec, "https://github.com/ethereum/consensus-specs/archive/refs/tags/" + consensusSpecConfigVersion() + ".tar.gz", archiveHash(workspaceContent(), workspaceFile, ConsensusSpec), "external/consensus_spec", 1, ""},
 		{Mainnet, archiveURL(workspaceContent(), workspaceFile, Mainnet), archiveHash(workspaceContent(), workspaceFile, Mainnet), "external/mainnet", 1, ""},
 		{HoleskyTestnet, archiveURL(workspaceContent(), workspaceFile, HoleskyTestnet), archiveHash(workspaceContent(), workspaceFile, HoleskyTestnet), "external/holesky_testnet", 1, ""},
 		{SepoliaTestnet, archiveURL(workspaceContent(), workspaceFile, SepoliaTestnet), archiveHash(workspaceContent(), workspaceFile, SepoliaTestnet), "external/sepolia_testnet", 1, ""},
