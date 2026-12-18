@@ -8,7 +8,7 @@
 #   docker build [--build-arg BIN=beacon-chain|validator|prysmctl] -t <name> .
 #   Default BIN is beacon-chain.
 
-FROM golang:1.26-bookworm AS build
+FROM golang:1.26.10-bookworm AS build
 ARG BIN=beacon-chain
 ARG TAG=dev
 
@@ -19,10 +19,11 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
   CGO_ENABLED=1 CGO_CFLAGS="-D__BLST_PORTABLE__" \
   go build \
   -ldflags "-X github.com/OffchainLabs/prysm/v7/runtime/version.gitTag=$TAG" \
-  -o "/out/$BIN" "./cmd/$BIN"
+  -o "/out/$BIN" "./cmd/$BIN" \
+  && ln -s "/$BIN" /out/entrypoint
 
 FROM gcr.io/distroless/cc-debian12
-ARG BIN=beacon-chain
 LABEL org.opencontainers.image.source="https://github.com/OffchainLabs/prysm"
-COPY --from=build /out/${BIN} /entrypoint
+COPY --from=build /out/ /
+COPY --from=build /bin/dash /bin/sh
 ENTRYPOINT ["/entrypoint"]
