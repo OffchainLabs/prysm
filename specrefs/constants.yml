@@ -74,6 +74,13 @@
     BUILDER_PAYMENT_THRESHOLD_NUMERATOR: Uint64 = 6
     </spec>
 
+- name: BUILDER_PQ_REGISTRATION_REQUEST_TYPE#heze
+  sources: []
+  spec: |
+    <spec constant_var="BUILDER_PQ_REGISTRATION_REQUEST_TYPE" fork="heze" hash="bb69a7ad">
+    BUILDER_PQ_REGISTRATION_REQUEST_TYPE: Bytes1 = "0x06"
+    </spec>
+
 - name: BUILDER_WITHDRAWAL_PREFIX#gloas
   sources: []
   spec: |
@@ -106,6 +113,13 @@
   spec: |
     <spec constant_var="CONSOLIDATION_REQUEST_TYPE" fork="electra" hash="6acee2fa">
     CONSOLIDATION_REQUEST_TYPE: Bytes1 = "0x02"
+    </spec>
+
+- name: DATA_AVAILABILITY_THRESHOLD_DENOMINATOR#gloas
+  sources: []
+  spec: |
+    <spec constant_var="DATA_AVAILABILITY_THRESHOLD_DENOMINATOR" fork="gloas" hash="c31bd80f">
+    DATA_AVAILABILITY_THRESHOLD_DENOMINATOR: Uint64 = 2
     </spec>
 
 - name: DEPOSIT_CONTRACT_TREE_DEPTH#phase0
@@ -210,13 +224,6 @@
   spec: |
     <spec constant_var="DOMAIN_DEPOSIT" fork="phase0" hash="062bb506">
     DOMAIN_DEPOSIT: DomainType = "0x03000000"
-    </spec>
-
-- name: DOMAIN_INCLUSION_LIST_COMMITTEE#heze
-  sources: []
-  spec: |
-    <spec constant_var="DOMAIN_INCLUSION_LIST_COMMITTEE" fork="heze" hash="8346e582">
-    DOMAIN_INCLUSION_LIST_COMMITTEE: DomainType = "0x10000000"
     </spec>
 
 - name: DOMAIN_PROPOSER_PREFERENCES#gloas
@@ -470,6 +477,13 @@
     PAYLOAD_STATUS_VALID: PayloadValidationStatus = 0
     </spec>
 
+- name: PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR#gloas
+  sources: []
+  spec: |
+    <spec constant_var="PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR" fork="gloas" hash="07dc3ce5">
+    PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR: Uint64 = 2
+    </spec>
+
 - name: PROPOSER_WEIGHT#altair
   sources:
     - file: config/params/config.go
@@ -633,6 +647,13 @@
   spec: |
     <spec constant_var="UNSET_DEPOSIT_REQUESTS_START_INDEX" fork="electra" hash="8365c845">
     UNSET_DEPOSIT_REQUESTS_START_INDEX: Uint64 = 2**64 - 1
+    </spec>
+
+- name: VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE#heze
+  sources: []
+  spec: |
+    <spec constant_var="VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE" fork="heze" hash="c506cb0f">
+    VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE: Bytes1 = "0x05"
     </spec>
 
 - name: VERSIONED_HASH_VERSION_KZG#deneb

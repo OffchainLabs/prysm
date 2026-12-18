@@ -178,13 +178,6 @@
     INACTIVITY_PENALTY_QUOTIENT_BELLATRIX: Uint64 = 16777216
     </spec>
 
-- name: INCLUSION_LIST_COMMITTEE_SIZE#heze
-  sources: []
-  spec: |
-    <spec preset_var="INCLUSION_LIST_COMMITTEE_SIZE" fork="heze" hash="514829ec">
-    INCLUSION_LIST_COMMITTEE_SIZE: Uint64 = 16
-    </spec>
-
 - name: KZG_COMMITMENTS_INCLUSION_PROOF_DEPTH#fulu
   sources:
     - file: proto/ssz_proto_library.bzl
@@ -245,13 +238,6 @@
     MAX_ATTESTER_SLASHINGS_ELECTRA: Uint64 = 1
     </spec>
 
-- name: MAX_ATTESTER_SLASHING_SIZE#gloas
-  sources: []
-  spec: |
-    <spec preset_var="MAX_ATTESTER_SLASHING_SIZE" fork="gloas" hash="76e0362f">
-    MAX_ATTESTER_SLASHING_SIZE: Uint64 = 2097616
-    </spec>
-
 - name: MAX_BLOB_COMMITMENTS_PER_BLOCK#deneb
   sources:
     - file: config/fieldparams/mainnet.go
@@ -291,6 +277,13 @@
   spec: |
     <spec preset_var="MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD" fork="gloas" hash="d46cb337">
     MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD: Uint64 = 16
+    </spec>
+
+- name: MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
+  sources: []
+  spec: |
+    <spec preset_var="MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD" fork="heze" hash="c1d59c27">
+    MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD: Uint64 = 1024
     </spec>
 
 - name: MAX_BYTES_PER_TRANSACTION#bellatrix
@@ -430,34 +423,6 @@
     MAX_SEED_LOOKAHEAD: Epoch = 4
     </spec>
 
-- name: MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE#gloas
-  sources: []
-  spec: |
-    <spec preset_var="MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE" fork="gloas" hash="935e9fff">
-    MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE: Uint64 = 16829
-    </spec>
-
-- name: MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE#gloas
-  sources: []
-  spec: |
-    <spec preset_var="MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE" fork="gloas" hash="f5051abf">
-    MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE: Uint64 = 196932
-    </spec>
-
-- name: MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE#heze
-  sources: []
-  spec: |
-    <spec preset_var="MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE" fork="heze" hash="ebb32b2b">
-    MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE: Uint64 = 196934
-    </spec>
-
-- name: MAX_SIGNED_INCLUSION_LIST_SIZE#heze
-  sources: []
-  spec: |
-    <spec preset_var="MAX_SIGNED_INCLUSION_LIST_SIZE" fork="heze" hash="fa4d8ca8">
-    MAX_SIGNED_INCLUSION_LIST_SIZE: Uint64 = 41112
-    </spec>
-
 - name: MAX_TRANSACTIONS_PER_PAYLOAD#bellatrix
   sources:
     - file: config/params/config.go
@@ -496,6 +461,13 @@
   spec: |
     <spec preset_var="MAX_VALIDATORS_PER_WITHDRAWALS_SWEEP" fork="capella" hash="adeefd90">
     MAX_VALIDATORS_PER_WITHDRAWALS_SWEEP: Uint64 = 16384
+    </spec>
+
+- name: MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
+  sources: []
+  spec: |
+    <spec preset_var="MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD" fork="heze" hash="fbabd17c">
+    MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD: Uint64 = 1024
     </spec>
 
 - name: MAX_VOLUNTARY_EXITS#phase0
