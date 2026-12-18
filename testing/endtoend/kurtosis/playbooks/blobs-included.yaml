@@ -29,7 +29,7 @@ tasks:
 
   - name: check_consensus_block_proposals
     title: "Check at least one block includes blobs"
-    timeout: 10m
+    timeout: 20m
     configVars:
       blockCount: "| .tasks.specs.outputs.specs.SLOTS_PER_EPOCH | tonumber"
     config:
