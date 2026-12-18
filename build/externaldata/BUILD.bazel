@@ -4,6 +4,7 @@ go_library(
     name = "go_default_library",
     srcs = [
         "bazelsource.go",
+        "era.go",
         "externaldata.go",
         "lock_other.go",
         "lock_unix.go",
@@ -54,42 +55,10 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = ["lock_unix_test.go"],
+    srcs = [
+        "era_test.go",
+        "lock_unix_test.go",
+    ],
     embed = [":go_default_library"],
-    deps = select({
-        "@io_bazel_rules_go//go/platform:aix": [
-            "//testing/require:go_default_library",
-        ],
-        "@io_bazel_rules_go//go/platform:android": [
-            "//testing/require:go_default_library",
-        ],
-        "@io_bazel_rules_go//go/platform:darwin": [
-            "//testing/require:go_default_library",
-        ],
-        "@io_bazel_rules_go//go/platform:dragonfly": [
-            "//testing/require:go_default_library",
-        ],
-        "@io_bazel_rules_go//go/platform:freebsd": [
-            "//testing/require:go_default_library",
-        ],
-        "@io_bazel_rules_go//go/platform:illumos": [
-            "//testing/require:go_default_library",
-        ],
-        "@io_bazel_rules_go//go/platform:ios": [
-            "//testing/require:go_default_library",
-        ],
-        "@io_bazel_rules_go//go/platform:linux": [
-            "//testing/require:go_default_library",
-        ],
-        "@io_bazel_rules_go//go/platform:netbsd": [
-            "//testing/require:go_default_library",
-        ],
-        "@io_bazel_rules_go//go/platform:openbsd": [
-            "//testing/require:go_default_library",
-        ],
-        "@io_bazel_rules_go//go/platform:solaris": [
-            "//testing/require:go_default_library",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = ["//testing/require:go_default_library"],
 )

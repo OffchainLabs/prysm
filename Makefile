@@ -12,6 +12,7 @@ BINARIES := $(notdir $(patsubst %/,%,$(dir $(wildcard cmd/*/main.go))))
 GEN_KINDS := proto ssz mocks logs
 TEST_KINDS := mainnet mainnet-spectest minimal minimal-spectest
 LINT_KINDS := fix
+TESTDATA_KINDS := era
 
 E2E_SCENARIOS := minimal builder web3signer slasher slashing scenario scenario-multiclient statediff mainnet multiclient
 E2E_SUITES    := presubmit postsubmit scenario_tests
@@ -22,7 +23,7 @@ E2E_SUITE_presubmit      := minimal statediff slashing slasher
 E2E_SUITE_postsubmit     := builder mainnet multiclient
 E2E_SUITE_scenario_tests := scenario scenario-multiclient
 
-POSITIONAL := $(sort $(GEN_KINDS) $(TEST_KINDS) $(LINT_KINDS) $(E2E_KINDS) $(BINARIES))
+POSITIONAL := $(sort $(GEN_KINDS) $(TEST_KINDS) $(LINT_KINDS) $(E2E_KINDS) $(TESTDATA_KINDS) $(BINARIES))
 COMMANDS := run build gen clean help test testdata e2e dist lint
 
 TAGS ?=
@@ -30,7 +31,7 @@ TAGFLAG := $(if $(TAGS),-tags=$(TAGS),)
 
 flags ?=
 
-ALLOWED_VARS := GO DIST TAGS flags mode bls platform SOURCE_DATE_EPOCH DOCKER_REGISTRY DOCKER_TAG
+ALLOWED_VARS := GO DIST TAGS flags mode bls platform era count fork boundary dir SOURCE_DATE_EPOCH DOCKER_REGISTRY DOCKER_TAG
 BAD_VARS := $(strip $(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $(v))),$(filter-out $(ALLOWED_VARS),$(v)))))
 ifneq ($(BAD_VARS),)
 $(error unknown variable(s): $(BAD_VARS)  (allowed: $(ALLOWED_VARS)))
@@ -52,6 +53,11 @@ LINT_BAD  := $(filter-out $(LINT_KINDS),$(LINT_ARGS))
 
 E2E_ARGS := $(filter-out $(COMMANDS),$(MAKECMDGOALS))
 E2E_BAD  := $(filter-out $(E2E_KINDS),$(E2E_ARGS))
+
+TESTDATA_ARGS := $(filter-out $(COMMANDS),$(MAKECMDGOALS))
+TESTDATA_BAD  := $(filter-out $(TESTDATA_KINDS),$(TESTDATA_ARGS))
+FETCH_ERA_FLAGS = $(strip $(if $(era),-era='$(era)') $(if $(count),-count='$(count)') $(if $(fork),-fork='$(fork)') \
+	$(if $(boundary),-boundary='$(boundary)') $(if $(dir),-dir='$(patsubst ~/%,$(HOME)/%,$(dir))'))
 
 # Goals left over after `run` and the binary name are the program's arguments.
 # A leading `--` ends make's option parsing so `--flag value` reaches us as goals
@@ -160,9 +166,16 @@ test:
 
 	@GO="$(GO)" $(GO) run ./build/test $(if $(filter race,$(TEST_MODE)),-race,) -bls=$(TEST_BLS) $(TEST_ARGS)
 
+# Without a kind, testdata fetches the spec-test archives. `era` fetches only mainnet era files.
 .PHONY: testdata
 testdata:
+ifneq ($(TESTDATA_BAD),)
+	@echo "❌ testdata: unknown kind(s): $(TESTDATA_BAD)  (one of: $(TESTDATA_KINDS))" >&2; exit 1
+else ifneq ($(filter era,$(TESTDATA_ARGS)),)
+	$(GO) run ./tools/cmd/fetch-era $(FETCH_ERA_FLAGS)
+else
 	$(GO) run ./tools/cmd/fetch-testdata
+endif
 
 # ---------------------------------------------------------------------------
 # Static analysis
@@ -306,7 +319,7 @@ help: ## Show this help
 	@printf "  \033[36m%-58s\033[0m %s\n" "make lint [fix]"                                            "Run static analysis (prysm-vet). 'fix' auto-fixes findings"
 	@printf "  \033[36m%-58s\033[0m %s\n" "make e2e [<scenario>|<suite>...]"                           "Run end-to-end tests (default: presubmit)"
 	@printf "  \033[36m%-58s\033[0m %s\n" "make dist [<bin>...] [platform=...]"                        "Build official release binaries (default: all bins, all platforms)"
-	@printf "  \033[36m%-58s\033[0m %s\n" "make testdata"                                              "Pre-fetch external spec-test data"
+	@printf "  \033[36m%-58s\033[0m %s\n" "make testdata [era] [<var>=...]"                            "Pre-fetch external spec-test data, or mainnet era files with 'era' (vars: era, count, fork, boundary, dir)"
 	@printf "  \033[36m%-58s\033[0m %s\n" "make clean"                                                 "Clean everything"
 	@printf "  \033[36m%-58s\033[0m %s\n" "make help"                                                  "Show this help"
 	@echo ""
@@ -321,6 +334,7 @@ help: ## Show this help
 	@printf "    \033[36m%-16s\033[0m %s\n" "scenario_tests:" "$(E2E_SUITE_scenario_tests)"
 	@printf "  \033[36m%-16s\033[0m %s\n" "dist <bin>:"     "$(CROSS_BINARIES)"
 	@printf "  \033[36m%-16s\033[0m %s\n" "dist platform (comma separated):"  "$(ALL_PLATFORMS)"
+	@printf "  \033[36m%-16s\033[0m %s\n" "testdata <kind>:" "$(TESTDATA_KINDS)"
 	@echo ""
 	@printf '\033[1mNotes:\033[0m\n'
 	@echo "  After '--', pass '--flag value' (not '--flag=value')"
