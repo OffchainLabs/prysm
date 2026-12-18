@@ -43,8 +43,8 @@ def prysm_deps():
     go_repository(
         name = "com_connectrpc_connect",
         importpath = "connectrpc.com/connect",
-        sum = "h1:6TNDAB+WeNd2uolWNlYczB5E0KNNaVMNUEx8JEUsPmQ=",
-        version = "v1.20.0",
+        sum = "h1:LhqSJt7jHf5NJBo9Jq/t/9FjcYAideif0mg+qe2jCUs=",
+        version = "v1.21.0",
     )
     go_repository(
         name = "com_github_0xpolygonhermez_zisk_ziskasm_lang_go",
@@ -990,8 +990,8 @@ def prysm_deps():
     go_repository(
         name = "com_github_getkin_kin_openapi",
         importpath = "github.com/getkin/kin-openapi",
-        sum = "h1:JFn675aXRFjyiZKa/BFWploGldQlI0gobp4J5k0EZ2g=",
-        version = "v0.140.0",
+        sum = "h1:ZbhmVJ4yq5RZDUsyP8lcBcGMsjsaTqXEFt6isdtMDfA=",
+        version = "v0.149.0",
     )
     go_repository(
         name = "com_github_getsentry_sentry_go",
@@ -1460,8 +1460,8 @@ def prysm_deps():
     go_repository(
         name = "com_github_googleapis_enterprise_certificate_proxy",
         importpath = "github.com/googleapis/enterprise-certificate-proxy",
-        sum = "h1:vAe81Msw+8tKUxi2Dqh/NZMz7475yUvmRIkXr4oN2ao=",
-        version = "v0.3.11",
+        sum = "h1:xolVQTEXusUcAA5UgtyRLjelpFFHWlPQ4XfWGc7MBas=",
+        version = "v0.3.15",
     )
     go_repository(
         name = "com_github_googleapis_gax_go",
@@ -1472,14 +1472,14 @@ def prysm_deps():
     go_repository(
         name = "com_github_googleapis_gax_go_v2",
         importpath = "github.com/googleapis/gax-go/v2",
-        sum = "h1:RksgfBpxqff0EZkDWYuz9q/uWsTVz+kf43LsZ1J6SMc=",
-        version = "v2.17.0",
+        sum = "h1:PjIWBpgGIVKGoCXuiCoP64altEJCj3/Ei+kSU5vlZD4=",
+        version = "v2.22.0",
     )
     go_repository(
         name = "com_github_googlecloudplatform_opentelemetry_operations_go_detectors_gcp",
         importpath = "github.com/GoogleCloudPlatform/opentelemetry-operations-go/detectors/gcp",
-        sum = "h1:l7+6kwRMJNwdCvYdDl7Eax+wzEYHSnNY7zrrfbhDdTA=",
-        version = "v1.33.0",
+        sum = "h1:yzIYdwuro811Z27D3T80Wkd3rqZzb0K43nner7Eh1yE=",
+        version = "v1.34.0",
     )
     go_repository(
         name = "com_github_gopherjs_gopherjs",
@@ -2074,8 +2074,8 @@ def prysm_deps():
     go_repository(
         name = "com_github_kurtosis_tech_kurtosis_api_golang",
         importpath = "github.com/kurtosis-tech/kurtosis/api/golang",
-        sum = "h1:zXmd4KRoP1Qub5g/J5L374faKQ7HIe47vcyx65ITR0I=",
-        version = "v1.20.0",
+        sum = "h1:nLaLiXHYWwKUgA8vM2YpofzyY0ynoFI9uo7dUpaoEho=",
+        version = "v1.23.0",
     )
     go_repository(
         name = "com_github_kurtosis_tech_kurtosis_cloud_api_golang",
@@ -2128,8 +2128,8 @@ def prysm_deps():
     go_repository(
         name = "com_github_labstack_echo_v4",
         importpath = "github.com/labstack/echo/v4",
-        sum = "h1:nnh2sCzGCVYnU+wCisMPiYapEg/QVo/gcI9ePKg5/T4=",
-        version = "v4.15.2",
+        sum = "h1:h05NuF1GvNu6jSAZxOv++AdjD/NJK+mZdGy0thiiuns=",
+        version = "v4.16.1",
     )
     go_repository(
         name = "com_github_labstack_gommon",
@@ -2319,8 +2319,8 @@ def prysm_deps():
     go_repository(
         name = "com_github_mattn_go_colorable",
         importpath = "github.com/mattn/go-colorable",
-        sum = "h1:9A9LHSqF/7dyVVX6g0U9cwm9pG3kP9gSzcuIPHPsaIE=",
-        version = "v0.1.14",
+        sum = "h1:+u9SLTRGnXv73cEsnsmoZBom+dMU88B2M0aDcWy0/jY=",
+        version = "v0.1.15",
     )
     go_repository(
         name = "com_github_mattn_go_isatty",
@@ -2640,20 +2640,20 @@ def prysm_deps():
     go_repository(
         name = "com_github_oapi_codegen_runtime",
         importpath = "github.com/oapi-codegen/runtime",
-        sum = "h1:7Xx+GlueD6nRuyKoCPzL434Jfi3BetbiJOrzCHp/VPU=",
-        version = "v1.6.0",
+        sum = "h1:t7358VYPvNbWJ9gdAkIK/smVeHpBf6yp8VTsaZsb/7k=",
+        version = "v1.7.0",
     )
     go_repository(
         name = "com_github_oasdiff_yaml",
         importpath = "github.com/oasdiff/yaml",
-        sum = "h1:0bqZjfKc/8S9urj4JuwepX41WX9EoA6ifhU3SV06cXg=",
-        version = "v0.1.0",
+        sum = "h1:6nHx+pn9gBRM6YpBlFZFQGCCd1nuvqOBtTD3KKTgGxY=",
+        version = "v0.1.1",
     )
     go_repository(
         name = "com_github_oasdiff_yaml3",
         importpath = "github.com/oasdiff/yaml3",
-        sum = "h1:06svmvOHOVBqF81+sY2EUScvUI/iS/vl2VIeUUxZQwg=",
-        version = "v0.0.13",
+        sum = "h1:aLJee3hxBK2H5wdXd9iPcIXb93Nty1Ge0pT171eHtkw=",
+        version = "v0.0.14",
     )
     go_repository(
         name = "com_github_offchainlabs_hashtree",
@@ -3204,8 +3204,8 @@ def prysm_deps():
     go_repository(
         name = "com_github_santhosh_tekuri_jsonschema_v6",
         importpath = "github.com/santhosh-tekuri/jsonschema/v6",
-        sum = "h1:KRzFb2m7YtdldCEkzs6KqmJw4nqEVZGK7IN2kJkjTuQ=",
-        version = "v6.0.2",
+        sum = "h1:1EYB5IzjZawrrnELUi78f9fPu57HuXjmddZPjrls/28=",
+        version = "v6.0.3",
     )
     go_repository(
         name = "com_github_satori_go_uuid",
@@ -3264,8 +3264,8 @@ def prysm_deps():
     go_repository(
         name = "com_github_sirupsen_logrus",
         importpath = "github.com/sirupsen/logrus",
-        sum = "h1:TsZE7l11zFCLZnZ+teH4Umoq5BhEIfIzfRDZ1Uzql2w=",
-        version = "v1.9.4",
+        sum = "h1:G2SED73/qrAu6YwbdxOD6peLkCBI3z7L+ykJFTXJBBo=",
+        version = "v1.10.2",
     )
     go_repository(
         name = "com_github_smartystreets_assertions",
@@ -3342,8 +3342,8 @@ def prysm_deps():
     go_repository(
         name = "com_github_spiffe_go_spiffe_v2",
         importpath = "github.com/spiffe/go-spiffe/v2",
-        sum = "h1:uXe1MflJoHw58wAUvxVlcM7WpKtijWG7I1UidcGh6g4=",
-        version = "v2.7.0",
+        sum = "h1:eXZMLsu+3MLEPJyGJkolqtVrteZfQdUpOWj6LTiDl/E=",
+        version = "v2.8.1",
     )
     go_repository(
         name = "com_github_starry_s_zip",
@@ -3744,8 +3744,8 @@ def prysm_deps():
     go_repository(
         name = "com_google_cloud_go_auth",
         importpath = "cloud.google.com/go/auth",
-        sum = "h1:+Nbt5Ev0xEqxlNjd6c+yYUeosQ5TtEUaNcN/3FozlaM=",
-        version = "v0.18.2",
+        sum = "h1:kXTssoVb4azsVDoUiF8KvxAqrsQcQtB53DcSgta74CA=",
+        version = "v0.20.0",
     )
     go_repository(
         name = "com_google_cloud_go_automl",
@@ -4786,8 +4786,8 @@ def prysm_deps():
     go_repository(
         name = "org_golang_google_api",
         importpath = "google.golang.org/api",
-        sum = "h1:0q95w+VuFtv4PAx4PZVQdBMmYbaCHbnfKaEiDIcVyag=",
-        version = "v0.17.0",
+        sum = "h1:W7jiRvRi53VYFfZ/HoZjQBtJk7gOFbHD8ot1RzVZU6E=",
+        version = "v0.278.0",
     )
     go_repository(
         name = "org_golang_google_appengine",
@@ -4817,8 +4817,8 @@ def prysm_deps():
         name = "org_golang_google_grpc",
         build_file_proto_mode = "disable",
         importpath = "google.golang.org/grpc",
-        sum = "h1:HIO0+BEtBP6soyqvqC8sNUjZ7bTs+0hFQuFF+RAy++Y=",
-        version = "v1.83.1",
+        sum = "h1:soMyaPJ8pAak5PIQ0DGBUir0XRo2fRoMqhNWMLlLxO0=",
+        version = "v1.84.0",
     )
     go_repository(
         name = "org_golang_google_protobuf",
