@@ -2762,3 +2762,52 @@ func TestForkChoice_ZeroRootCheckpointPayloadHash_Genesis(t *testing.T) {
 		})
 	}
 }
+
+func TestSetOptimisticToValid_DescendantsBuildingOnValidatedPayload(t *testing.T) {
+	f := setupGloas(t, 0, 0)
+	ctx := t.Context()
+	zero := params.BeaconConfig().ZeroHash
+
+	insertBlock := func(slot primitives.Slot, root, parentRoot, blockHash, parentBlockHash [32]byte) {
+		st, roblock, err := prepareGloasForkchoiceState(ctx, slot, root, parentRoot, blockHash, parentBlockHash, 0, 0)
+		require.NoError(t, err)
+		require.NoError(t, f.InsertNode(ctx, st, roblock))
+	}
+	insertPayload := func(root [32]byte) {
+		pe, err := prepareGloasForkchoicePayload(root)
+		require.NoError(t, err)
+		require.NoError(t, f.InsertPayload(pe))
+	}
+
+	rootA, rootB, rootC, rootD := indexToHash(1), indexToHash(2), indexToHash(3), indexToHash(4)
+	rootE, rootF, rootG := indexToHash(5), indexToHash(6), indexToHash(7)
+	hashA, hashB := indexToHash(101), indexToHash(102)
+
+	//  genesis(full) - A(full) - B(full) - E
+	//         A(empty) - F    B(empty) - C(empty) - D
+	//                                    C(full) - G
+	insertBlock(1, rootA, zero, hashA, zero)
+	insertPayload(rootA)
+	insertBlock(2, rootB, rootA, hashB, hashA)
+	insertPayload(rootB)
+	insertBlock(3, rootC, rootB, indexToHash(103), hashA)
+	insertBlock(4, rootD, rootC, indexToHash(104), hashA)
+	insertBlock(3, rootE, rootB, indexToHash(105), hashB)
+	insertBlock(2, rootF, rootA, indexToHash(106), zero)
+	insertPayload(rootC)
+	insertBlock(4, rootG, rootC, indexToHash(107), indexToHash(103))
+
+	require.NoError(t, f.SetOptimisticToValid(ctx, rootB))
+
+	for name, root := range map[string][32]byte{"direct child": rootC, "grandchild": rootD, "child of full": rootE, "cousin": rootF} {
+		opt := f.store.emptyNodeByRoot[root].optimistic
+		assert.Equal(t, false, opt, name)
+	}
+	optimistic, err := f.IsOptimistic(rootD)
+	require.NoError(t, err)
+	assert.Equal(t, false, optimistic)
+
+	// C's own payload has no verdict yet, so neither it nor a block built on it is validated.
+	assert.Equal(t, true, f.store.fullNodeByRoot[rootC].optimistic)
+	assert.Equal(t, true, f.store.emptyNodeByRoot[rootG].optimistic)
+}
