@@ -332,7 +332,10 @@ func (s *Service) receiveAndBroadCastBlock(ctx context.Context, b interfaces.Rea
 		return errors.Wrap(err, "receive block")
 	}
 
-	s.setSeenBlockIndexSlot(blockSlot, b.Block().ProposerIndex())
+	// Only the first block of a proposer and slot is forwarded.
+	if s.checkAndSetSeenBlockIndexSlot(blockSlot, b.Block().ProposerIndex()) {
+		return nil
+	}
 
 	pb, err := b.Proto()
 	if err != nil {

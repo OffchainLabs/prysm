@@ -1243,6 +1243,65 @@ func TestService_ProcessPendingBlocks_BroadcastsOnBlockForkDigest(t *testing.T) 
 	require.DeepEqual(t, []primitives.Epoch{0}, p.epochs, "block must be broadcast on its own fork digest, not the current one")
 }
 
+func TestService_ReceiveAndBroadCastBlock_SkipsSeenProposerSlot(t *testing.T) {
+	tests := []struct {
+		name          string
+		seenBefore    bool
+		wantBroadcast int
+	}{
+		{name: "first block of the proposer and slot is broadcast", seenBefore: false, wantBroadcast: 1},
+		{name: "conflicting block of the proposer and slot is not broadcast", seenBefore: true, wantBroadcast: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			db := dbtest.SetupDB(t)
+			beaconState, privKeys := util.DeterministicGenesisState(t, 100)
+			parent := util.NewBeaconBlock()
+			util.SaveBlock(t, ctx, db, parent)
+			parentRoot, err := parent.Block.HashTreeRoot()
+			require.NoError(t, err)
+
+			clock := startup.NewClock(time.Now(), [32]byte{})
+			p := &blockBroadcastRecorder{P2P: p2ptest.NewTestP2P(t), current: clock.CurrentEpoch()}
+			r := &Service{
+				cfg: &config{
+					p2p:      p,
+					beaconDB: db,
+					chain:    &mock.ChainService{Root: parentRoot[:], State: beaconState, FinalizedCheckPoint: &ethpb.Checkpoint{}},
+					clock:    clock,
+					stateGen: stategen.New(db, doublylinkedtree.New()),
+				},
+				slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
+				seenPendingBlocks:   make(map[[32]byte]parentLink),
+			}
+			r.initCaches()
+
+			copied := beaconState.Copy()
+			require.NoError(t, copied.SetSlot(1))
+			proposerIdx, err := helpers.BeaconProposerIndex(ctx, copied)
+			require.NoError(t, err)
+			b := util.NewBeaconBlock()
+			b.Block.Slot = 1
+			b.Block.ParentRoot = parentRoot[:]
+			b.Block.ProposerIndex = proposerIdx
+			b.Signature, err = signing.ComputeDomainAndSign(beaconState, 0, b.Block, params.BeaconConfig().DomainBeaconProposer, privKeys[proposerIdx])
+			require.NoError(t, err)
+			root, err := b.Block.HashTreeRoot()
+			require.NoError(t, err)
+			wsb, err := blocks.NewSignedBeaconBlock(b)
+			require.NoError(t, err)
+
+			if tt.seenBefore {
+				r.setSeenBlockIndexSlot(b.Block.Slot, b.Block.ProposerIndex)
+			}
+			require.NoError(t, r.receiveAndBroadCastBlock(ctx, wsb, root, b.Block.Slot))
+			require.Equal(t, tt.wantBroadcast, len(p.epochs))
+			require.Equal(t, true, r.hasSeenBlockIndexSlot(b.Block.Slot, b.Block.ProposerIndex), "proposer and slot must be seen")
+		})
+	}
+}
+
 func TestRequestBlocksAccountable(t *testing.T) {
 	genesisState, keys := util.DeterministicGenesisState(t, 64)
 	require.NoError(t, genesisState.SetSlot(10))
