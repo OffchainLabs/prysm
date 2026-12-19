@@ -4795,8 +4795,8 @@ def prysm_deps():
         importpath = "leanvm.org/go",
         patch_args = ["-p1"],
         patches = ["//third_party:org_leanvm_go.patch"],
-        sum = "h1:fO2aLaWCzcwWevmVek2aHRJYxeTKd4hJJToWwA0CGNo=",
-        version = "v0.24.0-beta.1",
+        sum = "h1:jYlfQzt5Mp4q12wK8R8M9uMS4mAFsSGnSXhEf8WVUPE=",
+        version = "v0.24.0",
     )
     go_repository(
         name = "org_uber_go_atomic",
