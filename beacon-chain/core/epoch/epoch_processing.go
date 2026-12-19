@@ -226,6 +226,11 @@ func ProcessSlashings(ctx context.Context, st state.BeaconState) error {
 		}
 	}
 
+	// Every penalty is zero.
+	if totalSlashing == 0 {
+		return nil
+	}
+
 	// a callback is used here to apply the following actions to all validators
 	// below equally.
 	increment := params.BeaconConfig().EffectiveBalanceIncrement

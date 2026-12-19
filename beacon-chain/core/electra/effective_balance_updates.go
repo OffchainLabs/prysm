@@ -3,9 +3,10 @@ package electra
 import (
 	"fmt"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/epoch/precompute"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 )
 
 // ProcessEffectiveBalanceUpdates processes effective balance updates during epoch processing.
@@ -29,7 +30,7 @@ import (
 //	            or validator.effective_balance + UPWARD_THRESHOLD < balance
 //	        ):
 //	            validator.effective_balance = min(balance - balance % EFFECTIVE_BALANCE_INCREMENT, EFFECTIVE_BALANCE_LIMIT)
-func ProcessEffectiveBalanceUpdates(st state.BeaconState) error {
+func ProcessEffectiveBalanceUpdates(st state.BeaconState, vp []precompute.Validator) error {
 	effBalanceInc := params.BeaconConfig().EffectiveBalanceIncrement
 	hysteresisInc := effBalanceInc / params.BeaconConfig().HysteresisQuotient
 	downwardThreshold := hysteresisInc * params.BeaconConfig().HysteresisDownwardMultiplier
@@ -37,10 +38,21 @@ func ProcessEffectiveBalanceUpdates(st state.BeaconState) error {
 
 	bals := st.Balances()
 
+	// A frozen validator has a zero effective balance, so a zero balance crosses neither threshold.
+	keep := func(idx primitives.ValidatorIndex) bool {
+		return uint64(idx) >= uint64(len(vp)) || !vp[idx].IsFrozen || uint64(idx) >= uint64(len(bals)) || bals[idx] != 0
+	}
+
+	type update struct {
+		idx              primitives.ValidatorIndex
+		effectiveBalance uint64
+	}
+	var updates []update
+
 	// Update effective balances with hysteresis.
-	validatorFunc := func(idx int, val state.ReadOnlyValidator) (newVal *ethpb.Validator, err error) {
-		if idx >= len(bals) {
-			return nil, fmt.Errorf("validator index exceeds validator length in state %d >= %d", idx, len(st.Balances()))
+	for idx, val := range st.ValidatorsReadOnlySeqWhere(keep) {
+		if uint64(idx) >= uint64(len(bals)) {
+			return fmt.Errorf("validator index exceeds validator length in state %d >= %d", idx, len(bals))
 		}
 		balance := bals[idx]
 
@@ -52,12 +64,21 @@ func ProcessEffectiveBalanceUpdates(st state.BeaconState) error {
 		if balance+downwardThreshold < val.EffectiveBalance() || val.EffectiveBalance()+upwardThreshold < balance {
 			effectiveBal := min(balance-balance%effBalanceInc, effectiveBalanceLimit)
 			if effectiveBal != val.EffectiveBalance() {
-				newVal = val.Copy()
-				newVal.EffectiveBalance = effectiveBal
+				updates = append(updates, update{idx: idx, effectiveBalance: effectiveBal})
 			}
 		}
-		return newVal, nil
 	}
 
-	return st.ApplyToEveryValidator(validatorFunc)
+	for _, u := range updates {
+		v, err := st.ValidatorAtIndex(u.idx)
+		if err != nil {
+			return fmt.Errorf("get validator %d: %w", u.idx, err)
+		}
+		v.EffectiveBalance = u.effectiveBalance
+		if err := st.UpdateValidatorAtIndex(u.idx, v); err != nil {
+			return fmt.Errorf("update validator %d: %w", u.idx, err)
+		}
+	}
+
+	return nil
 }
