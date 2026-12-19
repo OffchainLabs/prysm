@@ -372,18 +372,25 @@ func HashFile(filePath string) ([]byte, error) {
 // Directory prefix will not be included as a part of returned file string i.e. for a file located
 // in "dir/foo/bar" only "foo/bar" part will be returned.
 func DirFiles(dir string) ([]string, error) {
-	var files []string
 	dir = filepath.Clean(dir)
-	err := filepath.Walk(dir, func(file string, info os.FileInfo, err error) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", dir)
+	}
+	var files []string
+	err = filepath.Walk(dir, func(file string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
 		if info.IsDir() {
 			return nil
 		}
-		relFile := file
-		if dir != "." {
-			relFile = file[len(dir)+1:]
+		relFile, err := filepath.Rel(dir, file)
+		if err != nil {
+			return err
 		}
 		files = append(files, filepath.ToSlash(relFile))
 		return nil
