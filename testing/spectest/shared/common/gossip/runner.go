@@ -147,7 +147,6 @@ var skipCases = map[string]string{
 	"gossip_sync_committee_contribution_and_proof__missed_period_boundary_slot":           "validator outside the sync committee is ignored",
 	"gossip_sync_committee_contribution_and_proof__reject_aggregator_not_in_subcommittee": "validator outside the sync committee is ignored",
 	"gossip_data_column_sidecar__reject_block_failed_validation":                          "unseen block is checked before failed block",
-	"gossip_execution_payload_envelope__reject_withdrawals_mismatch":                      "withdrawals are checked on import, not on gossip",
 	"gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation":            "parent state only from the next slot cache",
 	"gossip_execution_payload_bid__valid_on_head_parent_uses_parent_randao":               "parent state only from the next slot cache",
 	"gossip_execution_payload_bid__valid_requires_state_advanced_across_epoch":            "parent state only from the next slot cache",
