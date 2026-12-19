@@ -14,27 +14,29 @@ option go_package = "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1;eth";
 // Spec: https://github.com/ethereum/consensus-specs/blob/a4d16c5be5e8bf8c5a3fb323ee1cb0293efecb1c/specs/_features/pq/beacon-chain.md
 
 message ValidatorPQ {
-  bytes public_key = 1 [
+  bytes version = 1 [ (ethereum.eth.ext.ssz_size) = "1" ];
+  bytes public_key = 2 [
     (ethereum.eth.ext.ssz_size) = "40",
     (ethereum.eth.ext.spec_name) = "pubkey"
   ];
-  bytes vrf_root = 2 [ (ethereum.eth.ext.ssz_size) = "40" ];
-  bytes withdrawal_credentials = 3 [ (ethereum.eth.ext.ssz_size) = "32" ];
-  uint64 effective_balance = 4;
-  bool slashed = 5;
-  uint64 activation_eligibility_epoch = 6 [
+  bytes vrf_root = 3 [ (ethereum.eth.ext.ssz_size) = "40" ];
+  bytes execution_address = 4 [ (ethereum.eth.ext.ssz_size) = "20" ];
+  uint64 max_effective_balance = 5;
+  uint64 effective_balance = 6;
+  bool slashed = 7;
+  uint64 activation_eligibility_epoch = 8 [
     (ethereum.eth.ext.cast_type) =
         "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Epoch"
   ];
-  uint64 activation_epoch = 7 [
+  uint64 activation_epoch = 9 [
     (ethereum.eth.ext.cast_type) =
         "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Epoch"
   ];
-  uint64 exit_epoch = 8 [
+  uint64 exit_epoch = 10 [
     (ethereum.eth.ext.cast_type) =
         "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Epoch"
   ];
-  uint64 withdrawable_epoch = 9 [
+  uint64 withdrawable_epoch = 11 [
     (ethereum.eth.ext.cast_type) =
         "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Epoch"
   ];

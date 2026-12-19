@@ -222,9 +222,11 @@ func TestSignedProposerPreferences_ToConsensusPQ(t *testing.T) {
 
 func TestValidatorPQ_ToConsensus(t *testing.T) {
 	expected := &eth.ValidatorPQ{
+		Version:                    []byte{0},
 		PublicKey:                  fillByteSlice(fieldparams.XMSSPubkeyLength, 0x7b),
-		VrfRoot:                    fillByteSlice(fieldparams.RootLength, 0x7c),
-		WithdrawalCredentials:      fillByteSlice(fieldparams.RootLength, 0x7d),
+		VrfRoot:                    fillByteSlice(fieldparams.VRFNodeLength, 0x7c),
+		ExecutionAddress:           fillByteSlice(fieldparams.FeeRecipientLength, 0x7d),
+		MaxEffectiveBalance:        8192_000_000_000,
 		EffectiveBalance:           32_000_000_000,
 		ActivationEligibilityEpoch: 1,
 		ActivationEpoch:            2,
@@ -298,7 +300,7 @@ func testExecutionRequestsPQProto() *enginev1.ExecutionRequestsPQ {
 		ValidatorPreregistrations: []*enginev1.ValidatorPreregistrationRequest{{
 			Pubkey:                fillByteSlice(fieldparams.XMSSPubkeyLength, 0x51),
 			WithdrawalCredentials: fillByteSlice(fieldparams.RootLength, 0x52),
-			VrfRoot:               fillByteSlice(fieldparams.RootLength, 0x53),
+			VrfRoot:               fillByteSlice(fieldparams.VRFNodeLength, 0x53),
 		}},
 		BuilderPreregistrations: []*enginev1.BuilderPreregistrationRequest{{
 			Pubkey:                fillByteSlice(fieldparams.XMSSPubkeyLength, 0x54),

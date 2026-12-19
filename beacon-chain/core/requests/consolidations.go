@@ -120,7 +120,7 @@ func ProcessConsolidationRequests(ctx context.Context, st state.BeaconState, req
 			return fmt.Errorf("cannot process consolidation requests: %w", ctx.Err())
 		}
 
-		if electra.IsValidSwitchToCompoundingRequest(st, cr) {
+		if st.Version() < version.PQ && electra.IsValidSwitchToCompoundingRequest(st, cr) {
 			srcIdx, ok := st.ValidatorIndexByPubkey(bytesutil.ToBytes48(cr.SourcePubkey))
 			if !ok {
 				log.Error("Failed to find source validator index")
@@ -178,7 +178,7 @@ func ProcessConsolidationRequests(ctx context.Context, st state.BeaconState, req
 		}
 
 		// Verify source withdrawal credentials.
-		if !roSrcV.HasExecutionWithdrawalCredentials() {
+		if st.Version() < version.PQ && !roSrcV.HasExecutionWithdrawalCredentials() {
 			continue
 		}
 		// Confirm source_validator.withdrawal_credentials[12:] == consolidation_request.source_address.
@@ -187,7 +187,19 @@ func ProcessConsolidationRequests(ctx context.Context, st state.BeaconState, req
 		}
 
 		// Target validator must have their withdrawal credentials set appropriately.
-		if !tgtV.HasCompoundingWithdrawalCredentials() {
+		if st.Version() >= version.PQ {
+			srcBal, err := st.BalanceAtIndex(srcIdx)
+			if err != nil {
+				return fmt.Errorf("failed to fetch source balance: %w", err)
+			}
+			tgtBal, err := st.BalanceAtIndex(tgtIdx)
+			if err != nil {
+				return fmt.Errorf("failed to fetch target balance: %w", err)
+			}
+			if srcBal+tgtBal > tgtV.MaxEffectiveBalance()+params.BeaconConfig().EffectiveBalanceIncrement {
+				continue
+			}
+		} else if !tgtV.HasCompoundingWithdrawalCredentials() {
 			continue
 		}
 

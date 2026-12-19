@@ -48,6 +48,7 @@ func TestLightClientGeneralizedIndicesForVersion(t *testing.T) {
 			tests = append(tests, test{name: version.String(v), version: v, finalized: 169, current: 86, next: 87, committees: true})
 		case version.Gloas, version.Heze:
 			tests = append(tests, test{name: version.String(v), version: v, finalized: 735, current: 2945, next: 2946, committees: true})
+		case version.PQ:
 		default:
 			t.Fatalf("unsupported version: %d", v)
 		}

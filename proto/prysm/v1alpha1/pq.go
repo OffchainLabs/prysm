@@ -25,9 +25,11 @@ func (v *ValidatorPQ) Copy() *ValidatorPQ {
 		return nil
 	}
 	return &ValidatorPQ{
+		Version:                    bytesutil.SafeCopyBytes(v.Version),
 		PublicKey:                  bytesutil.SafeCopyBytes(v.PublicKey),
 		VrfRoot:                    bytesutil.SafeCopyBytes(v.VrfRoot),
-		WithdrawalCredentials:      bytesutil.SafeCopyBytes(v.WithdrawalCredentials),
+		ExecutionAddress:           bytesutil.SafeCopyBytes(v.ExecutionAddress),
+		MaxEffectiveBalance:        v.MaxEffectiveBalance,
 		EffectiveBalance:           v.EffectiveBalance,
 		Slashed:                    v.Slashed,
 		ActivationEligibilityEpoch: v.ActivationEligibilityEpoch,

@@ -10,6 +10,8 @@ type Validator struct {
 	ExitEpoch                  string `json:"exit_epoch"`
 	WithdrawableEpoch          string `json:"withdrawable_epoch"`
 	VrfRoot                    string `json:"vrf_root,omitempty"`
+	ExecutionAddress           string `json:"execution_address,omitempty"`
+	MaxEffectiveBalance        string `json:"max_effective_balance,omitempty"`
 }
 
 type PendingAttestation struct {

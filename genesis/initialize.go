@@ -52,7 +52,7 @@ func initializeFromProviders(ctx context.Context, dir string, providers ...Provi
 		if err := blocks.SetPQGenesisBodyRoot(ctx, gd.State); err != nil {
 			return errors.Wrap(err, "set pq genesis body root")
 		}
-		if err := pq.SetGenesisAttestingSets(gd.State); err != nil {
+		if err := pq.InitializeAttestingSets(gd.State); err != nil {
 			return errors.Wrap(err, "set pq genesis attesting sets")
 		}
 		if gd.State.Version() == version.PQ {

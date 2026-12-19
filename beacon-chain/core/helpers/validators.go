@@ -331,6 +331,10 @@ func ComputeProposerIndex(bState state.ReadOnlyBeaconState, activeIndices []prim
 	cfg := params.BeaconConfig()
 	seedBuffer := make([]byte, len(seed)+8)
 	copy(seedBuffer, seed[:])
+	maxEffectiveBalance := cfg.MaxEffectiveBalanceElectra
+	if bState.Version() >= version.PQ {
+		maxEffectiveBalance = cfg.MaxEffectiveBalanceIzar
+	}
 
 	for i := uint64(0); ; i++ {
 		candidateIndex, err := ComputeShuffledIndex(primitives.ValidatorIndex(i%length), length, seed, true /* shuffle */)
@@ -353,7 +357,7 @@ func ComputeProposerIndex(bState state.ReadOnlyBeaconState, activeIndices []prim
 			offset := (i % 16) * 2
 			randomValue := uint64(randomBytes[offset]) | uint64(randomBytes[offset+1])<<8
 
-			if effectiveBal*fieldparams.MaxRandomValueElectra >= cfg.MaxEffectiveBalanceElectra*randomValue {
+			if effectiveBal*fieldparams.MaxRandomValueElectra >= maxEffectiveBalance*randomValue {
 				return candidateIndex, nil
 			}
 		} else {
@@ -552,6 +556,9 @@ func isPartiallyWithdrawableValidatorCapella(val state.ReadOnlyValidator, balanc
 //	    else:
 //	        return MIN_ACTIVATION_BALANCE
 func ValidatorMaxEffectiveBalance(val state.ReadOnlyValidator) uint64 {
+	if maxEffectiveBalance := val.MaxEffectiveBalance(); maxEffectiveBalance != 0 {
+		return maxEffectiveBalance
+	}
 	if val.HasCompoundingWithdrawalCredentials() {
 		return params.BeaconConfig().MaxEffectiveBalanceElectra
 	}

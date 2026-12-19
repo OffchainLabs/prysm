@@ -4,12 +4,15 @@ import (
 	"context"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
 
 // Spec: process_parent_execution_payload
-func processParentExecutionPayloadPQ(ctx context.Context, st state.BeaconState, reqs *enginev1.ExecutionRequestsPQ, isParentFull bool, bidRequestsRoot [32]byte) error {
+func processParentExecutionPayloadPQ(ctx context.Context, st state.BeaconState, reqs *enginev1.ExecutionRequestsPQ, isParentFull bool, parentBid interfaces.ROExecutionPayloadBid) error {
 	if reqs == nil {
 		reqs = &enginev1.ExecutionRequestsPQ{}
 	}
@@ -20,12 +23,20 @@ func processParentExecutionPayloadPQ(ctx context.Context, st state.BeaconState, 
 		}
 		return nil
 	}
-	root, err := reqs.HashTreeRoot()
+	var hashed interface{ HashTreeRoot() ([32]byte, error) } = reqs
+	// Spec: compute_pre_fork_execution_requests_root, a bid from before the fork commits to the Heze type
+	if slots.ToEpoch(parentBid.Slot()) < params.BeaconConfig().PQForkEpoch {
+		if len(reqs.ValidatorPreregistrations) != 0 || len(reqs.BuilderPreregistrations) != 0 || len(reqs.VoluntaryExits) != 0 {
+			return errors.New("parent from before the fork carries post-fork execution requests")
+		}
+		hashed = reqs.Heze()
+	}
+	root, err := hashed.HashTreeRoot()
 	if err != nil {
 		return errors.Wrap(err, "could not compute parent execution requests root")
 	}
-	if root != bidRequestsRoot {
-		return errors.Errorf("parent execution requests root mismatch: block=%#x, bid=%#x", root, bidRequestsRoot)
+	if bidRoot := parentBid.ExecutionRequestsRoot(); root != bidRoot {
+		return errors.Errorf("parent execution requests root mismatch: block=%#x, bid=%#x", root, bidRoot)
 	}
 	return ApplyParentExecutionPayloadPQ(ctx, st, reqs)
 }

@@ -140,8 +140,6 @@ func (f FieldIndex) String() string {
 		return "validatorPreregistrations"
 	case BuilderPreregistrations:
 		return "builderPreregistrations"
-	case AggregationCommitteeWindow:
-		return "aggregationCommitteeWindow"
 	case AttestingSets:
 		return "attestingSets"
 	case CoreEntryBalance:
@@ -255,12 +253,10 @@ func (f FieldIndex) RealPosition() int {
 		return 48
 	case BuilderPreregistrations:
 		return 49
-	case AggregationCommitteeWindow:
-		return 50
 	case AttestingSets:
-		return 51
+		return 50
 	case CoreEntryBalance:
-		return 52
+		return 51
 	default:
 		return -1
 	}
@@ -339,7 +335,6 @@ const (
 	BuilderPQRegistrations        // Heze: EIP-8483
 	ValidatorPreregistrations
 	BuilderPreregistrations
-	AggregationCommitteeWindow
 	AttestingSets
 	CoreEntryBalance
 )

@@ -56,10 +56,16 @@ func VRFProofToConsensus(nodes []string) ([]byte, error) {
 // ----------------------------------------------------------------------------
 
 func ValidatorPQFromConsensus(v *eth.ValidatorPQ) *ValidatorPQ {
+	var validatorVersion uint8
+	if len(v.Version) == 1 {
+		validatorVersion = v.Version[0]
+	}
 	return &ValidatorPQ{
+		Version:                    strconv.FormatUint(uint64(validatorVersion), 10),
 		Pubkey:                     hexutil.Encode(v.PublicKey),
 		VrfRoot:                    hexutil.Encode(v.VrfRoot),
-		WithdrawalCredentials:      hexutil.Encode(v.WithdrawalCredentials),
+		ExecutionAddress:           hexutil.Encode(v.ExecutionAddress),
+		MaxEffectiveBalance:        fmt.Sprintf("%d", v.MaxEffectiveBalance),
 		EffectiveBalance:           fmt.Sprintf("%d", v.EffectiveBalance),
 		Slashed:                    v.Slashed,
 		ActivationEligibilityEpoch: fmt.Sprintf("%d", v.ActivationEligibilityEpoch),
@@ -84,9 +90,19 @@ func (v *ValidatorPQ) ToConsensus() (*eth.ValidatorPQ, error) {
 		return nil, server.NewDecodeError(err, "VrfRoot")
 	}
 
-	withdrawalCredentials, err := bytesutil.DecodeHexWithLength(v.WithdrawalCredentials, fieldparams.RootLength)
+	validatorVersion, err := strconv.ParseUint(v.Version, 10, 8)
 	if err != nil {
-		return nil, server.NewDecodeError(err, "WithdrawalCredentials")
+		return nil, server.NewDecodeError(err, "Version")
+	}
+
+	executionAddress, err := bytesutil.DecodeHexWithLength(v.ExecutionAddress, fieldparams.FeeRecipientLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "ExecutionAddress")
+	}
+
+	maxEffectiveBalance, err := strconv.ParseUint(v.MaxEffectiveBalance, 10, 64)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "MaxEffectiveBalance")
 	}
 
 	effectiveBalance, err := strconv.ParseUint(v.EffectiveBalance, 10, 64)
@@ -115,9 +131,11 @@ func (v *ValidatorPQ) ToConsensus() (*eth.ValidatorPQ, error) {
 	}
 
 	return &eth.ValidatorPQ{
+		Version:                    []byte{byte(validatorVersion)},
 		PublicKey:                  pubkey,
 		VrfRoot:                    vrfRoot,
-		WithdrawalCredentials:      withdrawalCredentials,
+		ExecutionAddress:           executionAddress,
+		MaxEffectiveBalance:        maxEffectiveBalance,
 		EffectiveBalance:           effectiveBalance,
 		Slashed:                    v.Slashed,
 		ActivationEligibilityEpoch: primitives.Epoch(activationEligibilityEpoch),

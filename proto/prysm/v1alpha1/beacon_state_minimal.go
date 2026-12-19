@@ -293,6 +293,11 @@ type BeaconStateGloas struct {
 	PtcWindow                     []*PTCs                `ssz-size:"24"`
 }
 
+// Spec: PayloadTimelinessCommittee at Izar
+type PTCsPQ struct {
+	ValidatorIndices []primitives.ValidatorIndex `ssz-size:"8"`
+}
+
 // BeaconStatePQ is the PQ SSZ state.
 type BeaconStatePQ struct {
 	GenesisTime                   uint64
@@ -334,7 +339,7 @@ type BeaconStatePQ struct {
 	BuilderPendingWithdrawals     []*BuilderPendingWithdrawal `ssz-max:"1048576"`
 	LatestExecutionPayloadBid     *ExecutionPayloadBid
 	PayloadExpectedWithdrawals    []*enginev1.Withdrawal      `ssz-max:"4"`
-	PtcWindow                     []*PTCs                     `ssz-size:"24"`
+	PtcWindow                     []*PTCsPQ                   `ssz-size:"24"`
 	ValidatorPreregistrations     []*ValidatorPreregistration `ssz-max:"1099511627776"`
 	BuilderPreregistrations       []*BuilderPreregistration   `ssz-max:"1099511627776"`
 	AttestingSets                 []*AttestingSet             `ssz-size:"3"`
@@ -382,7 +387,7 @@ type BeaconStatePQGenesis struct {
 	BuilderPendingWithdrawals     []*BuilderPendingWithdrawal `ssz-max:"1048576"`
 	LatestExecutionPayloadBid     *ExecutionPayloadBid
 	PayloadExpectedWithdrawals    []*enginev1.Withdrawal      `ssz-max:"4"`
-	PtcWindow                     []*PTCs                     `ssz-size:"24"`
+	PtcWindow                     []*PTCsPQ                   `ssz-size:"24"`
 	ValidatorPreregistrations     []*ValidatorPreregistration `ssz-max:"1099511627776"`
 	BuilderPreregistrations       []*BuilderPreregistration   `ssz-max:"1099511627776"`
 	AggregationCommitteeWindow    []*AggregationCommittees    `ssz-size:"24"`

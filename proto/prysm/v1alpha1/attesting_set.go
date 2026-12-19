@@ -84,3 +84,23 @@ func (st *BeaconStatePQGenesis) ToBeaconStatePQ() *BeaconStatePQ {
 		AttestingSets:                 []*AttestingSet{{}, {}, {}},
 	}
 }
+
+func PTCWindowToPQ(window []*PTCs) []*PTCsPQ {
+	out := make([]*PTCsPQ, len(window))
+	for i, ptc := range window {
+		if ptc != nil {
+			out[i] = &PTCsPQ{ValidatorIndices: ptc.ValidatorIndices}
+		}
+	}
+	return out
+}
+
+func PTCWindowFromPQ(window []*PTCsPQ) []*PTCs {
+	out := make([]*PTCs, len(window))
+	for i, ptc := range window {
+		if ptc != nil {
+			out[i] = &PTCs{ValidatorIndices: ptc.ValidatorIndices}
+		}
+	}
+	return out
+}

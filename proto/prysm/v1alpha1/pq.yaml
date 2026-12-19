@@ -20,7 +20,7 @@ types:
   - name: "BeaconBlockPQ"
   - name: "BeaconStatePQ"
     progressive:
-      inactive_indices: [8, 9, 10, 22, 23, 28, 46, 47, 50]
+      inactive_indices: [8, 9, 10, 22, 23, 28, 46, 47]
     fields:
       Validators:                 {type: "ProgressiveList"}
       Balances:                   {type: "ProgressiveList"}
@@ -55,6 +55,7 @@ types:
   - name: "BlindedExecutionPayloadEnvelopePQ"
   - name: "BuilderPQ"
   - name: "BuilderPreregistration"
+  - name: "PTCsPQ"
   - name: "ExecutionPayloadEnvelopePQ"
     progressive: {}
   - name: "IndexedAttestationPQ"
@@ -72,4 +73,5 @@ types:
   - name: "SignedProposerPreferencesPQ"
   - name: "SingleAttestationPQ"
   - name: "ValidatorPQ"
+    progressive: {}
   - name: "ValidatorPreregistration"

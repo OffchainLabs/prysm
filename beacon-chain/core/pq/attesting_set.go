@@ -224,14 +224,19 @@ func ProcessAttestingSetUpdate(st state.BeaconState) error {
 	return st.SetAttestingSet(set)
 }
 
-// Spec: initialize_attesting_sets, run at genesis because this chain starts at PQ.
-func SetGenesisAttestingSets(st state.BeaconState) error {
+// Spec: initialize_attesting_sets
+func InitializeAttestingSets(st state.BeaconState) error {
 	if st.Version() != version.PQ {
 		return nil
 	}
 	current := time.CurrentEpoch(st)
 	if set, err := st.AttestingSet(current); err == nil && len(set.Core) > 0 {
 		return nil
+	}
+	if current > 0 {
+		if err := st.SetAttestingSet(&ethpb.AttestingSet{Epoch: current - 1}); err != nil {
+			return err
+		}
 	}
 	candidates, err := attestingCandidates(st, current)
 	if err != nil {

@@ -307,7 +307,7 @@ func (st *BeaconStatePQ) Copy() *BeaconStatePQ {
 	cp.BuilderPendingWithdrawals = CopySlice(st.BuilderPendingWithdrawals)
 	cp.LatestExecutionPayloadBid = st.LatestExecutionPayloadBid.Copy()
 	cp.PayloadExpectedWithdrawals = CopySlice(st.PayloadExpectedWithdrawals)
-	cp.PtcWindow = CopyPTCWindow(st.PtcWindow)
+	cp.PtcWindow = PTCWindowToPQ(CopyPTCWindow(PTCWindowFromPQ(st.PtcWindow)))
 	cp.ValidatorPreregistrations = CopySlice(st.ValidatorPreregistrations)
 	cp.BuilderPreregistrations = CopySlice(st.BuilderPreregistrations)
 	cp.AttestingSets = CopyAttestingSets(st.AttestingSets)

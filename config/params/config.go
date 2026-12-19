@@ -217,6 +217,7 @@ type BeaconChainConfig struct {
 	GloasForkVersion     []byte           `yaml:"GLOAS_FORK_VERSION" spec:"true"`     // GloasForkVersion is used to represent the fork version for gloas.
 	GloasForkEpoch       primitives.Epoch `yaml:"GLOAS_FORK_EPOCH" spec:"true"`       // GloasForkEpoch is used to represent the assigned fork epoch for gloas.
 	PQForkVersion        []byte           `yaml:"PQ_FORK_VERSION" spec:"true"`
+	IzarForkVersion      []byte           `yaml:"IZAR_FORK_VERSION" spec:"true"`
 	PQForkEpoch          primitives.Epoch `yaml:"PQ_FORK_EPOCH" spec:"true"`
 	HezeForkVersion      []byte           `yaml:"HEZE_FORK_VERSION" spec:"true"` // HezeForkVersion is used to represent the fork version for heze.
 	HezeForkEpoch        primitives.Epoch `yaml:"HEZE_FORK_EPOCH" spec:"true"`   // HezeForkEpoch is used to represent the assigned fork epoch for heze.
@@ -358,6 +359,7 @@ type BeaconChainConfig struct {
 	MaxOrbitAttestationSignaturesPerBlock         uint64           `yaml:"MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
 	MaxAttesterSlashingsPQ                        uint64           `yaml:"MAX_ATTESTER_SLASHINGS_PQ" spec:"true"`
 	CoreSize                                      uint64           `yaml:"CORE_SIZE" spec:"true"`
+	MaxEffectiveBalanceIzar                       uint64           `yaml:"MAX_EFFECTIVE_BALANCE_IZAR" spec:"true"`
 	OrbitSize                                     uint64           `yaml:"ORBIT_SIZE" spec:"true"`
 	MaxAttesterSlashingSizePQ                     uint64           `yaml:"MAX_ATTESTER_SLASHING_SIZE_PQ" spec:"true"`
 	MaxSignedExecutionPayloadBidSizePQ            uint64           `yaml:"MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_PQ" spec:"true"`

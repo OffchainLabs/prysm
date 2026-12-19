@@ -61,7 +61,7 @@ func processValidatorPreregistrationRequests(st state.BeaconState, requests []*e
 		pending[stateutil.PadXMSSPubkey(request.GetPubkey())] = false
 	}
 	if err := st.ForEachPendingDeposit(func(deposit *ethpb.PendingDeposit) error {
-		pubkey := helpers.ValidatorDepositPubkeyPQ(deposit.PublicKey, deposit.WithdrawalCredentials)
+		pubkey := helpers.DepositPubkeyPQ(deposit.PublicKey, deposit.WithdrawalCredentials)
 		if _, ok := pending[pubkey]; ok {
 			pending[pubkey] = true
 		}

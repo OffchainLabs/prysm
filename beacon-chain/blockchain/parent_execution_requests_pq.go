@@ -19,7 +19,12 @@ func (s *Service) parentExecutionRequests(ctx context.Context, st state.ReadOnly
 	}
 	envelope, err := s.cfg.BeaconDB.ExecutionPayloadEnvelopePQ(ctx, parentRoot)
 	if err != nil {
-		return nil, err
+		// The parent of the first PQ block is a Heze block, and its PQ registration requests are not applied after the fork.
+		heze, hezeErr := s.cfg.BeaconDB.ExecutionPayloadEnvelope(ctx, parentRoot)
+		if hezeErr != nil {
+			return nil, err
+		}
+		return enginev1.ExecutionRequestsPQFromHeze(heze.Message.ExecutionRequestsHeze).Gloas(), nil
 	}
 	reqs := envelope.Message.ExecutionRequests
 	return &enginev1.ExecutionRequestsGloas{

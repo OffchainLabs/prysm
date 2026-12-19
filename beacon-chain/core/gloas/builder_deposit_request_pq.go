@@ -25,7 +25,7 @@ func processBuilderDepositRequestsPQ(ctx context.Context, st state.BeaconState, 
 		if request == nil || !helpers.IsBuilderWithdrawalCredential(request.WithdrawalCredentials) {
 			continue
 		}
-		pubkey := helpers.DepositPubkeyPQ(request.Pubkey)
+		pubkey := helpers.DepositPubkeyPQ(request.Pubkey, request.WithdrawalCredentials)
 		key := toXMSSPubkey(pubkey[stateutil.XMSSPubkeyPrefixLength:])
 		if p, ok := byPubkey[key]; ok {
 			if !bytes.Equal(request.WithdrawalCredentials, p.WithdrawalCredentials) {
@@ -33,7 +33,17 @@ func processBuilderDepositRequestsPQ(ctx context.Context, st state.BeaconState, 
 			}
 			delete(byPubkey, key)
 		}
-		_, known := st.BuilderIndexByPubkey(pubkey)
+		index, known := st.BuilderIndexByPubkey(pubkey)
+		if known && helpers.IsLegacyPubkey(request.Pubkey) {
+			builder, err := st.Builder(index)
+			if err != nil {
+				return errors.Wrap(err, "could not get builder")
+			}
+			// A legacy deposit tops up only a builder with its own address, so nobody can claim its key first.
+			if !bytes.HasSuffix(request.WithdrawalCredentials, builder.ExecutionAddress) {
+				continue
+			}
+		}
 		padded := &enginev1.BuilderDepositRequest{
 			Pubkey:                pubkey[:],
 			WithdrawalCredentials: request.WithdrawalCredentials,

@@ -11,9 +11,12 @@ package structs
 //   - a VRF proof, `Vector[Bytes32, VRF_TREE_DEPTH + 1]`, is a list of hex strings.
 
 type ValidatorPQ struct {
+	Version                    string `json:"version"`
 	Pubkey                     string `json:"pubkey"`
 	VrfRoot                    string `json:"vrf_root"`
-	WithdrawalCredentials      string `json:"withdrawal_credentials"`
+	WithdrawalCredentials      string `json:"withdrawal_credentials,omitempty"`
+	ExecutionAddress           string `json:"execution_address"`
+	MaxEffectiveBalance        string `json:"max_effective_balance"`
 	EffectiveBalance           string `json:"effective_balance"`
 	Slashed                    bool   `json:"slashed"`
 	ActivationEligibilityEpoch string `json:"activation_eligibility_epoch"`

@@ -124,6 +124,7 @@ type WriteOnlyBeaconState interface {
 // ReadOnlyValidator defines a struct which only has read access to validator methods.
 type ReadOnlyValidator interface {
 	EffectiveBalance() uint64
+	MaxEffectiveBalance() uint64
 	ActivationEligibilityEpoch() primitives.Epoch
 	ActivationEpoch() primitives.Epoch
 	WithdrawableEpoch() primitives.Epoch

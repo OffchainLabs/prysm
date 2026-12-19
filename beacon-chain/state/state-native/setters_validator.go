@@ -57,6 +57,7 @@ func (b *BeaconState) ApplyToEveryValidator(f func(idx int, val state.ReadOnlyVa
 		if newVal != nil {
 			compactValidator := stateutil.CompactValidatorFromProto(newVal)
 			compactValidator.PQ, compactValidator.VrfRoot = v.PQ, v.VrfRoot
+			compactValidator.Version, compactValidator.MaxEffectiveBalance = v.Version, v.MaxEffectiveBalance
 			if err := b.validatorsMultiValue.UpdateAt(b, uint64(i), compactValidator); err != nil {
 				return errors.Wrapf(err, "could not update validator at index %d", i)
 			}
@@ -77,6 +78,7 @@ func (b *BeaconState) UpdateValidatorAtIndex(idx primitives.ValidatorIndex, val 
 			return errors.Wrap(err, "could not read validator")
 		}
 		compactValidator.PQ, compactValidator.VrfRoot = current.PQ, current.VrfRoot
+		compactValidator.Version, compactValidator.MaxEffectiveBalance = current.Version, current.MaxEffectiveBalance
 	}
 	if err := b.validatorsMultiValue.UpdateAt(b, uint64(idx), compactValidator); err != nil {
 		return errors.Wrap(err, "could not update validator")

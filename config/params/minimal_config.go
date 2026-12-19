@@ -112,6 +112,7 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.GloasForkEpoch = minimalConfig.FarFutureEpoch
 	minimalConfig.PQForkVersion = []byte{0xe0, 0, 0, 1}
 	minimalConfig.PQForkEpoch = minimalConfig.FarFutureEpoch
+	minimalConfig.IzarForkVersion = []byte{9, 0, 0, 1}
 	minimalConfig.PreregistrationsLimit = 64
 	minimalConfig.PreregistrationExpiryEpochs = 8
 	minimalConfig.MaxAttesterSlashingSizePQ = 2228504

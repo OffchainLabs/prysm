@@ -1006,7 +1006,7 @@ func (c *BeaconBlockPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 func (c *BeaconStatePQ) SizeSSZ() int {
 	size := 9629
 	size += len(c.HistoricalRoots) * 32
-	size += len(c.Validators) * 153
+	size += len(c.Validators) * 150
 	size += len(c.Balances) * 8
 	size += len(c.PreviousEpochParticipation)
 	size += len(c.CurrentEpochParticipation)
@@ -1098,7 +1098,7 @@ func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 
 	// Field 8: Validators
 	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.Validators) * 153
+	offset += len(c.Validators) * 150
 
 	// Field 9: Balances
 	dst = ssz.WriteOffset(dst, offset)
@@ -1620,10 +1620,10 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 
 	// Field 8: Validators
 	{
-		if len(sszSlice8)%153 != 0 {
-			return fmt.Errorf("misaligned bytes: c.Validators length is %d, which is not a multiple of 153: %w", len(sszSlice8), ssz.ErrIncorrectListSize)
+		if len(sszSlice8)%150 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Validators length is %d, which is not a multiple of 150: %w", len(sszSlice8), ssz.ErrIncorrectListSize)
 		}
-		numElem := len(sszSlice8) / 153
+		numElem := len(sszSlice8) / 150
 		if numElem > 1099511627776 {
 			return fmt.Errorf("ssz-max exceeded: c.Validators has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
 		}
@@ -1631,7 +1631,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < numElem; i++ {
 			var tmp *ValidatorPQ
 			tmp = new(ValidatorPQ)
-			tmpSlice := sszSlice8[i*153 : (1+i)*153]
+			tmpSlice := sszSlice8[i*150 : (1+i)*150]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("Validators: %w", err)
 			}
@@ -1959,10 +1959,10 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 
 	// Field 39: PtcWindow
 	{
-		c.PtcWindow = make([]*PTCs, 24)
+		c.PtcWindow = make([]*PTCsPQ, 24)
 		for i := 0; i < 24; i++ {
-			var tmp *PTCs
-			tmp = new(PTCs)
+			var tmp *PTCsPQ
+			tmp = new(PTCsPQ)
 			tmpSlice := sszSlice39[i*64 : (1+i)*64]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("PtcWindow: %w", err)
@@ -2062,7 +2062,7 @@ func (c *BeaconStatePQ) HashTreeRootWith(hh *ssz.Hasher) error {
 	return c.ProgressiveHashTreeRootWith(hh)
 }
 
-var activeFieldsBeaconStatePQ = []byte{0b11111111, 0b11111000, 0b00111111, 0b11101111, 0b11111111, 0b00111111, 0b00011011}
+var activeFieldsBeaconStatePQ = []byte{0b11111111, 0b11111000, 0b00111111, 0b11101111, 0b11111111, 0b00111111, 0b00001111}
 
 func (c *BeaconStatePQ) ProgressiveHashTreeRoot() ([32]byte, error) {
 	hh := ssz.DefaultHasherPool.Get()
@@ -2410,9 +2410,7 @@ func (c *BeaconStatePQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) 
 		}
 		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BuilderPreregistrations)))
 	}
-	// Position 50: inactive (zero chunk)
-	hh.PutBool(false)
-	// Position 51: AttestingSets
+	// Position 50: AttestingSets
 	{
 		if len(c.AttestingSets) != 3 {
 			return ssz.ErrVectorLength
@@ -2425,7 +2423,7 @@ func (c *BeaconStatePQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) 
 		}
 		hh.Merkleize(subIndx)
 	}
-	// Position 52: CoreEntryBalance
+	// Position 51: CoreEntryBalance
 	if err := c.CoreEntryBalance.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("CoreEntryBalance: %w", err)
 	}
@@ -2436,7 +2434,7 @@ func (c *BeaconStatePQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) 
 func (c *BeaconStatePQGenesis) SizeSSZ() int {
 	size := 9621
 	size += len(c.HistoricalRoots) * 32
-	size += len(c.Validators) * 153
+	size += len(c.Validators) * 150
 	size += len(c.Balances) * 8
 	size += len(c.PreviousEpochParticipation)
 	size += len(c.CurrentEpochParticipation)
@@ -2528,7 +2526,7 @@ func (c *BeaconStatePQGenesis) MarshalSSZTo(dst []byte) ([]byte, error) {
 
 	// Field 8: Validators
 	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.Validators) * 153
+	offset += len(c.Validators) * 150
 
 	// Field 9: Balances
 	dst = ssz.WriteOffset(dst, offset)
@@ -3044,10 +3042,10 @@ func (c *BeaconStatePQGenesis) UnmarshalSSZ(buf []byte) error {
 
 	// Field 8: Validators
 	{
-		if len(sszSlice8)%153 != 0 {
-			return fmt.Errorf("misaligned bytes: c.Validators length is %d, which is not a multiple of 153: %w", len(sszSlice8), ssz.ErrIncorrectListSize)
+		if len(sszSlice8)%150 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Validators length is %d, which is not a multiple of 150: %w", len(sszSlice8), ssz.ErrIncorrectListSize)
 		}
-		numElem := len(sszSlice8) / 153
+		numElem := len(sszSlice8) / 150
 		if numElem > 1099511627776 {
 			return fmt.Errorf("ssz-max exceeded: c.Validators has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
 		}
@@ -3055,7 +3053,7 @@ func (c *BeaconStatePQGenesis) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < numElem; i++ {
 			var tmp *ValidatorPQ
 			tmp = new(ValidatorPQ)
-			tmpSlice := sszSlice8[i*153 : (1+i)*153]
+			tmpSlice := sszSlice8[i*150 : (1+i)*150]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("Validators: %w", err)
 			}
@@ -3383,10 +3381,10 @@ func (c *BeaconStatePQGenesis) UnmarshalSSZ(buf []byte) error {
 
 	// Field 39: PtcWindow
 	{
-		c.PtcWindow = make([]*PTCs, 24)
+		c.PtcWindow = make([]*PTCsPQ, 24)
 		for i := 0; i < 24; i++ {
-			var tmp *PTCs
-			tmp = new(PTCs)
+			var tmp *PTCsPQ
+			tmp = new(PTCsPQ)
 			tmpSlice := sszSlice39[i*64 : (1+i)*64]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("PtcWindow: %w", err)
@@ -4241,6 +4239,86 @@ func (c *BuilderPreregistration) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	// Field 2: ExpiryEpoch
 	if err := c.ExpiryEpoch.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("ExpiryEpoch: %w", err)
+	}
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *PTCsPQ) SizeSSZ() int {
+	size := 64
+
+	return size
+}
+
+func (c *PTCsPQ) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *PTCsPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: ValidatorIndices
+	if len(c.ValidatorIndices) != 8 {
+		return nil, ssz.ErrBytesLength
+	}
+	for _, o := range c.ValidatorIndices {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("ValidatorIndices: %w", err)
+		}
+	}
+
+	return dst, err
+}
+
+func (c *PTCsPQ) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 64 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:64] // c.ValidatorIndices
+
+	// Field 0: ValidatorIndices
+	{
+		c.ValidatorIndices = make([]primitives.ValidatorIndex, 8)
+		for i := 0; i < 8; i++ {
+			var tmp primitives.ValidatorIndex
+
+			tmpSlice := sszSlice0[i*8 : (1+i)*8]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("ValidatorIndices: %w", err)
+			}
+			c.ValidatorIndices[i] = tmp
+		}
+	}
+	return err
+}
+
+func (c *PTCsPQ) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *PTCsPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: ValidatorIndices
+	{
+		if len(c.ValidatorIndices) != 8 {
+			return ssz.ErrVectorLength
+		}
+		subIndx := hh.Index()
+		for _, o := range c.ValidatorIndices {
+			hh.AppendUint64(uint64(o))
+		}
+		hh.Merkleize(subIndx)
 	}
 	hh.Merkleize(indx)
 	return nil
@@ -5400,7 +5478,7 @@ func (c *SingleAttestationPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 }
 
 func (c *ValidatorPQ) SizeSSZ() int {
-	size := 153
+	size := 150
 
 	return size
 }
@@ -5413,50 +5491,59 @@ func (c *ValidatorPQ) MarshalSSZ() ([]byte, error) {
 func (c *ValidatorPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
 
-	// Field 0: PublicKey
+	// Field 0: Version
+	if len(c.Version) != 1 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.Version...)
+
+	// Field 1: PublicKey
 	if len(c.PublicKey) != 40 {
 		return nil, ssz.ErrBytesLength
 	}
 	dst = append(dst, c.PublicKey...)
 
-	// Field 1: VrfRoot
+	// Field 2: VrfRoot
 	if len(c.VrfRoot) != 40 {
 		return nil, ssz.ErrBytesLength
 	}
 	dst = append(dst, c.VrfRoot...)
 
-	// Field 2: WithdrawalCredentials
-	if len(c.WithdrawalCredentials) != 32 {
+	// Field 3: ExecutionAddress
+	if len(c.ExecutionAddress) != 20 {
 		return nil, ssz.ErrBytesLength
 	}
-	dst = append(dst, c.WithdrawalCredentials...)
+	dst = append(dst, c.ExecutionAddress...)
 
-	// Field 3: EffectiveBalance
+	// Field 4: MaxEffectiveBalance
+	dst = binary.LittleEndian.AppendUint64(dst, c.MaxEffectiveBalance)
+
+	// Field 5: EffectiveBalance
 	dst = binary.LittleEndian.AppendUint64(dst, c.EffectiveBalance)
 
-	// Field 4: Slashed
+	// Field 6: Slashed
 	if c.Slashed {
 		dst = append(dst, 1)
 	} else {
 		dst = append(dst, 0)
 	}
 
-	// Field 5: ActivationEligibilityEpoch
+	// Field 7: ActivationEligibilityEpoch
 	if dst, err = c.ActivationEligibilityEpoch.MarshalSSZTo(dst); err != nil {
 		return nil, fmt.Errorf("ActivationEligibilityEpoch: %w", err)
 	}
 
-	// Field 6: ActivationEpoch
+	// Field 8: ActivationEpoch
 	if dst, err = c.ActivationEpoch.MarshalSSZTo(dst); err != nil {
 		return nil, fmt.Errorf("ActivationEpoch: %w", err)
 	}
 
-	// Field 7: ExitEpoch
+	// Field 9: ExitEpoch
 	if dst, err = c.ExitEpoch.MarshalSSZTo(dst); err != nil {
 		return nil, fmt.Errorf("ExitEpoch: %w", err)
 	}
 
-	// Field 8: WithdrawableEpoch
+	// Field 10: WithdrawableEpoch
 	if dst, err = c.WithdrawableEpoch.MarshalSSZTo(dst); err != nil {
 		return nil, fmt.Errorf("WithdrawableEpoch: %w", err)
 	}
@@ -5467,70 +5554,89 @@ func (c *ValidatorPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *ValidatorPQ) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size != 153 {
+	if size != 150 {
 		return ssz.ErrSize
 	}
 
-	sszSlice0 := buf[0:40]    // c.PublicKey
-	sszSlice1 := buf[40:80]   // c.VrfRoot
-	sszSlice2 := buf[80:112]  // c.WithdrawalCredentials
-	sszSlice3 := buf[112:120] // c.EffectiveBalance
-	sszSlice4 := buf[120:121] // c.Slashed
-	sszSlice5 := buf[121:129] // c.ActivationEligibilityEpoch
-	sszSlice6 := buf[129:137] // c.ActivationEpoch
-	sszSlice7 := buf[137:145] // c.ExitEpoch
-	sszSlice8 := buf[145:153] // c.WithdrawableEpoch
+	sszSlice0 := buf[0:1]      // c.Version
+	sszSlice1 := buf[1:41]     // c.PublicKey
+	sszSlice2 := buf[41:81]    // c.VrfRoot
+	sszSlice3 := buf[81:101]   // c.ExecutionAddress
+	sszSlice4 := buf[101:109]  // c.MaxEffectiveBalance
+	sszSlice5 := buf[109:117]  // c.EffectiveBalance
+	sszSlice6 := buf[117:118]  // c.Slashed
+	sszSlice7 := buf[118:126]  // c.ActivationEligibilityEpoch
+	sszSlice8 := buf[126:134]  // c.ActivationEpoch
+	sszSlice9 := buf[134:142]  // c.ExitEpoch
+	sszSlice10 := buf[142:150] // c.WithdrawableEpoch
 
-	// Field 0: PublicKey
+	// Field 0: Version
+	c.Version = make([]byte, 0, 1)
+	c.Version = append(c.Version, sszSlice0...)
+
+	// Field 1: PublicKey
 	c.PublicKey = make([]byte, 0, 40)
-	c.PublicKey = append(c.PublicKey, sszSlice0...)
+	c.PublicKey = append(c.PublicKey, sszSlice1...)
 
-	// Field 1: VrfRoot
+	// Field 2: VrfRoot
 	c.VrfRoot = make([]byte, 0, 40)
-	c.VrfRoot = append(c.VrfRoot, sszSlice1...)
+	c.VrfRoot = append(c.VrfRoot, sszSlice2...)
 
-	// Field 2: WithdrawalCredentials
-	c.WithdrawalCredentials = make([]byte, 0, 32)
-	c.WithdrawalCredentials = append(c.WithdrawalCredentials, sszSlice2...)
+	// Field 3: ExecutionAddress
+	c.ExecutionAddress = make([]byte, 0, 20)
+	c.ExecutionAddress = append(c.ExecutionAddress, sszSlice3...)
 
-	// Field 3: EffectiveBalance
-	c.EffectiveBalance = binary.LittleEndian.Uint64(sszSlice3)
+	// Field 4: MaxEffectiveBalance
+	c.MaxEffectiveBalance = binary.LittleEndian.Uint64(sszSlice4)
 
-	// Field 4: Slashed
-	if sszSlice4[0] > 1 {
+	// Field 5: EffectiveBalance
+	c.EffectiveBalance = binary.LittleEndian.Uint64(sszSlice5)
+
+	// Field 6: Slashed
+	if sszSlice6[0] > 1 {
 		return ssz.ErrInvalidSerialization
 	}
-	if sszSlice4[0] == 1 {
+	if sszSlice6[0] == 1 {
 		c.Slashed = true
 	} else {
 		c.Slashed = false
 	}
 
-	// Field 5: ActivationEligibilityEpoch
-	if err = c.ActivationEligibilityEpoch.UnmarshalSSZ(sszSlice5); err != nil {
+	// Field 7: ActivationEligibilityEpoch
+	if err = c.ActivationEligibilityEpoch.UnmarshalSSZ(sszSlice7); err != nil {
 		return fmt.Errorf("ActivationEligibilityEpoch: %w", err)
 	}
 
-	// Field 6: ActivationEpoch
-	if err = c.ActivationEpoch.UnmarshalSSZ(sszSlice6); err != nil {
+	// Field 8: ActivationEpoch
+	if err = c.ActivationEpoch.UnmarshalSSZ(sszSlice8); err != nil {
 		return fmt.Errorf("ActivationEpoch: %w", err)
 	}
 
-	// Field 7: ExitEpoch
-	if err = c.ExitEpoch.UnmarshalSSZ(sszSlice7); err != nil {
+	// Field 9: ExitEpoch
+	if err = c.ExitEpoch.UnmarshalSSZ(sszSlice9); err != nil {
 		return fmt.Errorf("ExitEpoch: %w", err)
 	}
 
-	// Field 8: WithdrawableEpoch
-	if err = c.WithdrawableEpoch.UnmarshalSSZ(sszSlice8); err != nil {
+	// Field 10: WithdrawableEpoch
+	if err = c.WithdrawableEpoch.UnmarshalSSZ(sszSlice10); err != nil {
 		return fmt.Errorf("WithdrawableEpoch: %w", err)
 	}
 	return err
 }
 
 func (c *ValidatorPQ) HashTreeRoot() ([32]byte, error) {
+	return c.ProgressiveHashTreeRoot()
+}
+
+func (c *ValidatorPQ) HashTreeRootWith(hh *ssz.Hasher) error {
+	return c.ProgressiveHashTreeRootWith(hh)
+}
+
+var activeFieldsValidatorPQ = []byte{0b11111111, 0b00000111}
+
+func (c *ValidatorPQ) ProgressiveHashTreeRoot() ([32]byte, error) {
 	hh := ssz.DefaultHasherPool.Get()
-	if err := c.HashTreeRootWith(hh); err != nil {
+	if err := c.ProgressiveHashTreeRootWith(hh); err != nil {
 		ssz.DefaultHasherPool.Put(hh)
 		return [32]byte{}, err
 	}
@@ -5539,44 +5645,51 @@ func (c *ValidatorPQ) HashTreeRoot() ([32]byte, error) {
 	return root, err
 }
 
-func (c *ValidatorPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+func (c *ValidatorPQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) {
 	indx := hh.Index()
-	// Field 0: PublicKey
+	// Position 0: Version
+	if len(c.Version) != 1 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.Version)
+	// Position 1: PublicKey
 	if len(c.PublicKey) != 40 {
 		return ssz.ErrBytesLength
 	}
 	hh.PutBytes(c.PublicKey)
-	// Field 1: VrfRoot
+	// Position 2: VrfRoot
 	if len(c.VrfRoot) != 40 {
 		return ssz.ErrBytesLength
 	}
 	hh.PutBytes(c.VrfRoot)
-	// Field 2: WithdrawalCredentials
-	if len(c.WithdrawalCredentials) != 32 {
+	// Position 3: ExecutionAddress
+	if len(c.ExecutionAddress) != 20 {
 		return ssz.ErrBytesLength
 	}
-	hh.PutBytes(c.WithdrawalCredentials)
-	// Field 3: EffectiveBalance
+	hh.PutBytes(c.ExecutionAddress)
+	// Position 4: MaxEffectiveBalance
+	hh.PutUint64(c.MaxEffectiveBalance)
+	// Position 5: EffectiveBalance
 	hh.PutUint64(c.EffectiveBalance)
-	// Field 4: Slashed
+	// Position 6: Slashed
 	hh.PutBool(c.Slashed)
-	// Field 5: ActivationEligibilityEpoch
+	// Position 7: ActivationEligibilityEpoch
 	if err := c.ActivationEligibilityEpoch.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("ActivationEligibilityEpoch: %w", err)
 	}
-	// Field 6: ActivationEpoch
+	// Position 8: ActivationEpoch
 	if err := c.ActivationEpoch.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("ActivationEpoch: %w", err)
 	}
-	// Field 7: ExitEpoch
+	// Position 9: ExitEpoch
 	if err := c.ExitEpoch.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("ExitEpoch: %w", err)
 	}
-	// Field 8: WithdrawableEpoch
+	// Position 10: WithdrawableEpoch
 	if err := c.WithdrawableEpoch.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("WithdrawableEpoch: %w", err)
 	}
-	hh.Merkleize(indx)
+	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsValidatorPQ)
 	return nil
 }
 

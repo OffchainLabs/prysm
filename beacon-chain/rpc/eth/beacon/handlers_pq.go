@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server"
@@ -234,6 +235,10 @@ func setValidatorPQFields(st state.ReadOnlyBeaconState, c *structs.ValidatorCont
 	c.Validator.Pubkey = hexutil.Encode(pubkey[stateutil.XMSSPubkeyPrefixLength:])
 	if root, err := st.VrfRootAtIndex(idx); err == nil {
 		c.Validator.VrfRoot = hexutil.Encode(root[:])
+	}
+	if val, err := st.ValidatorAtIndexReadOnly(idx); err == nil {
+		c.Validator.ExecutionAddress = hexutil.Encode(val.GetWithdrawalCredentials()[12:])
+		c.Validator.MaxEffectiveBalance = strconv.FormatUint(val.MaxEffectiveBalance(), 10)
 	}
 }
 

@@ -150,7 +150,6 @@ func init() {
 			types.BuilderPQRegistrations,
 			types.ValidatorPreregistrations,
 			types.BuilderPreregistrations,
-			types.AggregationCommitteeWindow,
 			types.AttestingSets,
 			types.CoreEntryBalance,
 		}),
@@ -163,7 +162,6 @@ func init() {
 			types.DepositRequestsStartIndex,
 			types.ValidatorPQRegistrations,
 			types.BuilderPQRegistrations,
-			types.AggregationCommitteeWindow,
 		},
 		params.BeaconConfig().BeaconStatePQFieldCount,
 	)

@@ -27,12 +27,12 @@ func (b *BeaconState) VrfRootAtIndex(idx primitives.ValidatorIndex) ([fieldparam
 	return v.VrfRoot, nil
 }
 
-func (b *BeaconState) AppendValidatorPQ(val *ethpb.Validator, vrfRoot [fieldparams.VRFNodeLength]byte) error {
+func (b *BeaconState) AppendValidatorPQ(val *ethpb.Validator, vrfRoot [fieldparams.VRFNodeLength]byte, maxEffectiveBalance uint64) error {
 	if b.version != version.PQ {
 		return errNotSupported("AppendValidatorPQ", b.version)
 	}
 	compactValidator := stateutil.CompactValidatorFromProto(val)
-	compactValidator.PQ, compactValidator.VrfRoot = true, vrfRoot
+	compactValidator.PQ, compactValidator.VrfRoot, compactValidator.MaxEffectiveBalance = true, vrfRoot, maxEffectiveBalance
 	b.validatorsMultiValue.Append(b, compactValidator)
 	valIdx := primitives.ValidatorIndex(b.validatorsMultiValue.Len(b) - 1)
 

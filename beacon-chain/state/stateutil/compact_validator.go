@@ -25,8 +25,10 @@ type CompactValidator struct {
 	ExitEpoch                  primitives.Epoch                  // 8 bytes
 	WithdrawableEpoch          primitives.Epoch                  // 8 bytes
 	VrfRoot                    [fieldparams.VRFNodeLength]byte
+	MaxEffectiveBalance        uint64
 	Slashed                    bool // 1 byte
 	PQ                         bool
+	Version                    uint8
 }
 
 // CompactValidatorsFromProto converts a slice of protobuf Validators to CompactValidators.
@@ -98,6 +100,10 @@ func (cv *CompactValidator) Root() ([32]byte, error) {
 		return [32]byte{}, fmt.Errorf("fieldRoots: %w", err)
 	}
 
+	if cv.PQ {
+		return ssz.ContainerRootProgressive(fieldRoots, validatorPQActiveFields)
+	}
+
 	return ssz.BitwiseMerkleize(fieldRoots, uint64(len(fieldRoots)), uint64(len(fieldRoots)))
 }
 
@@ -140,8 +146,13 @@ func (cv *CompactValidator) fieldRoots() ([][32]byte, error) {
 	binary.LittleEndian.PutUint64(withdrawalBuf[:8], uint64(cv.WithdrawableEpoch))
 
 	if cv.PQ {
+		var versionBuf, addressBuf, maxEffectiveBalanceBuf [32]byte
+		versionBuf[0] = cv.Version
+		copy(addressBuf[:], cv.WithdrawalCredentials[executionAddressOffset:])
+		binary.LittleEndian.PutUint64(maxEffectiveBalanceBuf[:8], cv.MaxEffectiveBalance)
 		return [][32]byte{
-			bytes40Root(cv.PublicKey[XMSSPubkeyPrefixLength:]), bytes40Root(cv.VrfRoot[:]), withdrawCreds, effectiveBalanceBuf, slashBuf,
+			versionBuf, bytes40Root(cv.PublicKey[XMSSPubkeyPrefixLength:]), bytes40Root(cv.VrfRoot[:]), addressBuf,
+			maxEffectiveBalanceBuf, effectiveBalanceBuf, slashBuf,
 			activationEligibilityBuf, activationBuf, exitBuf, withdrawalBuf,
 		}, nil
 	}
@@ -152,7 +163,23 @@ func (cv *CompactValidator) fieldRoots() ([][32]byte, error) {
 	}, nil
 }
 
-const XMSSPubkeyPrefixLength = fieldparams.BLSPubkeyLength - fieldparams.XMSSPubkeyLength
+const (
+	XMSSPubkeyPrefixLength = fieldparams.BLSPubkeyLength - fieldparams.XMSSPubkeyLength
+	executionAddressOffset = 32 - fieldparams.FeeRecipientLength
+)
+
+var validatorPQActiveFields = []bool{true, true, true, true, true, true, true, true, true, true, true}
+
+// A PQ validator keeps its address as 0x01 credentials so the shared withdrawal and request code reads it unchanged.
+func ExecutionAddressCredentials(address []byte) [32]byte {
+	var creds [32]byte
+	if bytes.Equal(address, make([]byte, fieldparams.FeeRecipientLength)) {
+		return creds
+	}
+	creds[0] = 0x01
+	copy(creds[executionAddressOffset:], address)
+	return creds
+}
 
 func bytes40Root(b []byte) [32]byte {
 	var chunks [64]byte
@@ -173,13 +200,17 @@ func CompactValidatorsFromProtoPQ(validators []*ethpb.ValidatorPQ) []CompactVali
 		if v == nil {
 			continue
 		}
-		var withdrawalCredentials [32]byte
 		var vrfRoot [fieldparams.VRFNodeLength]byte
-		copy(withdrawalCredentials[:], v.WithdrawalCredentials)
 		copy(vrfRoot[:], v.VrfRoot)
+		var validatorVersion uint8
+		if len(v.Version) == 1 {
+			validatorVersion = v.Version[0]
+		}
 		compactValidators[i] = CompactValidator{
 			PublicKey:                  PadXMSSPubkey(v.PublicKey),
-			WithdrawalCredentials:      withdrawalCredentials,
+			WithdrawalCredentials:      ExecutionAddressCredentials(v.ExecutionAddress),
+			Version:                    validatorVersion,
+			MaxEffectiveBalance:        v.MaxEffectiveBalance,
 			EffectiveBalance:           v.EffectiveBalance,
 			Slashed:                    v.Slashed,
 			ActivationEligibilityEpoch: v.ActivationEligibilityEpoch,
@@ -198,9 +229,11 @@ func CompactValidatorsToProtoPQ(compactValidators []CompactValidator) []*ethpb.V
 	for i := range compactValidators {
 		cv := &compactValidators[i]
 		validators[i] = &ethpb.ValidatorPQ{
+			Version:                    []byte{cv.Version},
 			PublicKey:                  bytes.Clone(cv.PublicKey[XMSSPubkeyPrefixLength:]),
 			VrfRoot:                    bytes.Clone(cv.VrfRoot[:]),
-			WithdrawalCredentials:      bytes.Clone(cv.WithdrawalCredentials[:]),
+			ExecutionAddress:           bytes.Clone(cv.WithdrawalCredentials[executionAddressOffset:]),
+			MaxEffectiveBalance:        cv.MaxEffectiveBalance,
 			EffectiveBalance:           cv.EffectiveBalance,
 			Slashed:                    cv.Slashed,
 			ActivationEligibilityEpoch: cv.ActivationEligibilityEpoch,

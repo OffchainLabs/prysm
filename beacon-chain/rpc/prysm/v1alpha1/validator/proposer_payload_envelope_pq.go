@@ -64,7 +64,12 @@ func (vs *Server) parentExecutionRequestsPQ(ctx context.Context, parentRoot [32]
 	}
 	signedEnvelope, err := vs.BeaconDB.ExecutionPayloadEnvelopePQ(ctx, parentRoot)
 	if err != nil {
-		return nil, errors.Wrap(err, "could not get parent execution payload envelope")
+		// The parent of the first PQ block is a Heze block.
+		heze, hezeErr := vs.BeaconDB.ExecutionPayloadEnvelope(ctx, parentRoot)
+		if hezeErr != nil {
+			return nil, errors.Wrap(err, "could not get parent execution payload envelope")
+		}
+		return enginev1.ExecutionRequestsPQFromHeze(heze.Message.ExecutionRequestsHeze), nil
 	}
 	return signedEnvelope.Message.ExecutionRequests, nil
 }

@@ -19,6 +19,7 @@ go_library(
         "preregistration_pq.go",
         "proposer_lookahead.go",
         "upgrade.go",
+        "upgrade_pq.go",
         "voluntary_exit_request_pq.go",
         "withdrawals.go",
     ],

@@ -861,7 +861,7 @@ func newPQ(st *ethpb.BeaconStatePQ) (state.BeaconState, error) {
 		builderPendingWithdrawals:     st.BuilderPendingWithdrawals,
 		latestBlockHash:               st.LatestBlockHash,
 		payloadExpectedWithdrawals:    st.PayloadExpectedWithdrawals,
-		ptcWindow:                     st.PtcWindow,
+		ptcWindow:                     ethpb.PTCWindowFromPQ(st.PtcWindow),
 		validatorPreregistrations:     st.ValidatorPreregistrations,
 		builderPreregistrations:       st.BuilderPreregistrations,
 		attestingSets:                 st.AttestingSets,
@@ -1663,7 +1663,7 @@ func (b *BeaconState) rootSelector(ctx context.Context, field types.FieldIndex) 
 	case types.PayloadExpectedWithdrawals:
 		return stateutil.PayloadExpectedWithdrawalsRoot(b.version, b.payloadExpectedWithdrawals)
 	case types.PTCWindow:
-		return stateutil.PTCWindowRoot(b.ptcWindow)
+		return stateutil.PTCWindowRoot(b.version, b.ptcWindow)
 	case types.ValidatorPQRegistrations:
 		return ssz.SliceRootProgressive(b.validatorPQRegistrations)
 	case types.BuilderPQRegistrations:

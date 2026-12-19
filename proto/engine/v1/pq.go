@@ -37,6 +37,31 @@ func (e *ExecutionRequestsPQ) Gloas() *ExecutionRequestsGloas {
 	}
 }
 
+// Spec: compute_pre_fork_execution_requests_root hashes this type
+func (e *ExecutionRequestsPQ) Heze() *ExecutionRequestsHeze {
+	return &ExecutionRequestsHeze{
+		Deposits:                 e.Deposits,
+		Withdrawals:              e.Withdrawals,
+		Consolidations:           e.Consolidations,
+		BuilderDeposits:          e.BuilderDeposits,
+		BuilderExits:             e.BuilderExits,
+		ValidatorPqRegistrations: e.ValidatorPqRegistrations,
+		BuilderPqRegistrations:   e.BuilderPqRegistrations,
+	}
+}
+
+func ExecutionRequestsPQFromHeze(e *ExecutionRequestsHeze) *ExecutionRequestsPQ {
+	return &ExecutionRequestsPQ{
+		Deposits:                 e.GetDeposits(),
+		Withdrawals:              e.GetWithdrawals(),
+		Consolidations:           e.GetConsolidations(),
+		BuilderDeposits:          e.GetBuilderDeposits(),
+		BuilderExits:             e.GetBuilderExits(),
+		ValidatorPqRegistrations: e.GetValidatorPqRegistrations(),
+		BuilderPqRegistrations:   e.GetBuilderPqRegistrations(),
+	}
+}
+
 // Spec: get_execution_requests_list
 func EncodeExecutionRequestsPQ(requests *ExecutionRequestsPQ) ([]hexutil.Bytes, error) {
 	if requests == nil {
