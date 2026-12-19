@@ -118,7 +118,7 @@ func (r *runner) run(ctx context.Context) {
 			log.WithField("deadline", deadline).Debug("Set deadline for proposals and attestations")
 
 			// Refresh assignments at the epoch boundary.
-			if slots.IsEpochStart(slot) {
+			if slots.IsEpochStart(slot) || v.retryPQKeyReload(slotCtx) {
 				// From the PQ fork on, the duties are the ones of the XMSS names of the validators.
 				if err := v.switchToPQKeymanager(slotCtx, slot); err != nil {
 					log.WithError(err).Error("Could not name the validators by their XMSS keys at the PQ fork")

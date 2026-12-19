@@ -27,6 +27,7 @@ go_library(
         "pending_blocks_queue.go",
         "pending_payload_attestation.go",
         "pending_payload_envelope.go",
+        "pq_verifying_state.go",
         "rate_limiter.go",
         "rpc.go",
         "rpc_beacon_blocks_by_range.go",

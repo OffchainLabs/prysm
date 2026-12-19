@@ -13,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -126,6 +127,10 @@ func (s *Service) validateSignedProposerPreferencesGossip(ctx context.Context, p
 	// [REJECT] signed_proposer_preferences.signature is valid with respect to the
 	// validator's public key.
 	if pqPreferences != nil {
+		// Proposers and keys of the fork epoch are only known once the head state has crossed the upgrade.
+		if st.Version() < version.PQ {
+			return pubsub.ValidationIgnore, nil
+		}
 		if err := pq.VerifyProposerPreferences(st, pqPreferences); err != nil {
 			return pubsub.ValidationReject, err
 		}

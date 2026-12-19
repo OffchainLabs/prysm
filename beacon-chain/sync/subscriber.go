@@ -255,14 +255,22 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 		globalTopic{p2p.AttesterSlashingSubnetTopicFormat, s.validateAttesterSlashing, s.attesterSlashingSubscriber},
 	)
 
+	// A digest registered ahead of its fork joins the subnets of its own epoch, the subnet count changes at PQ.
+	digestSlot := func(currentSlot primitives.Slot) primitives.Slot {
+		return max(currentSlot, slots.UnsafeEpochStart(nse.Epoch))
+	}
 	s.spawn(func() {
 		s.subscribeWithParameters(subscribeParameters{
-			topicFormat:              p2p.AttestationSubnetTopicFormat,
-			validate:                 s.validateCommitteeIndexBeaconAttestation,
-			handle:                   s.committeeIndexBeaconAttestationSubscriber,
-			getSubnetsToJoin:         s.persistentAndAggregatorSubnetIndices,
-			getSubnetsRequiringPeers: attesterSubnetIndices,
-			nse:                      nse,
+			topicFormat: p2p.AttestationSubnetTopicFormat,
+			validate:    s.validateCommitteeIndexBeaconAttestation,
+			handle:      s.committeeIndexBeaconAttestationSubscriber,
+			getSubnetsToJoin: func(currentSlot primitives.Slot) map[uint64]bool {
+				return s.persistentAndAggregatorSubnetIndices(digestSlot(currentSlot))
+			},
+			getSubnetsRequiringPeers: func(currentSlot primitives.Slot) map[uint64]bool {
+				return attesterSubnetIndices(digestSlot(currentSlot))
+			},
+			nse: nse,
 		})
 	})
 

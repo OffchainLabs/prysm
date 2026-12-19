@@ -575,7 +575,7 @@ func (s *Service) isExpectedProposer(ctx context.Context, blk interfaces.ReadOnl
 
 // Verifies the signature of the pending block with respect to the current head state.
 func (s *Service) verifyPendingBlockSignature(ctx context.Context, pid peer.ID, blk interfaces.ReadOnlySignedBeaconBlock, blkRoot [32]byte) (pubsub.ValidationResult, error) {
-	roState, err := s.cfg.chain.HeadStateReadOnly(ctx)
+	roState, err := s.pqVerifyingState(ctx, blk.Block().Slot())
 	if err != nil {
 		return pubsub.ValidationIgnore, err
 	}

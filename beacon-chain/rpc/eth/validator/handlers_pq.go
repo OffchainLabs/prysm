@@ -31,6 +31,15 @@ func isPQEpoch(epoch primitives.Epoch) bool {
 	return epoch >= params.BeaconConfig().PQForkEpoch
 }
 
+// The upgrade redraws committees, proposers and the PTC, so a state from before it cannot answer for the fork epoch.
+func pqForkDutiesUnavailable(w http.ResponseWriter, requestedEpoch, currentEpoch primitives.Epoch) bool {
+	if requestedEpoch != params.BeaconConfig().PQForkEpoch || currentEpoch >= requestedEpoch {
+		return false
+	}
+	httputil.HandleError(w, fmt.Sprintf("Duties for the PQ fork epoch %d are not available until the fork", requestedEpoch), http.StatusBadRequest)
+	return true
+}
+
 // The registry stores XMSS keys with a zero prefix, the API shows the 40 byte key.
 func dutyPubkey(epoch primitives.Epoch, pubkey []byte) string {
 	if isPQEpoch(epoch) && len(pubkey) == fieldparams.BLSPubkeyLength {
@@ -152,6 +161,13 @@ func (s *Server) submitProposerPreferencesPQ(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	currentEpoch := slots.ToEpoch(s.TimeFetcher.CurrentSlot())
+	// The head state keeps BLS keys until the first PQ block, the XMSS keys come from it advanced over the upgrade.
+	if st.Version() < version.PQ && isPQEpoch(currentEpoch) {
+		if st, err = s.Stater.StateByEpoch(ctx, currentEpoch); err != nil {
+			httputil.HandleError(w, "Could not get state: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	for i, signed := range prefs {
 		if signed == nil || signed.Message == nil {
 			continue

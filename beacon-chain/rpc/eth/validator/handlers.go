@@ -1016,6 +1016,9 @@ func (s *Server) GetAttesterDuties(w http.ResponseWriter, r *http.Request) {
 	cs := s.TimeFetcher.CurrentSlot()
 	currentEpoch := slots.ToEpoch(cs)
 	nextEpoch := currentEpoch + 1
+	if pqForkDutiesUnavailable(w, requestedEpoch, currentEpoch) {
+		return
+	}
 	if requestedEpoch > nextEpoch {
 		httputil.HandleError(
 			w,
@@ -1104,6 +1107,9 @@ func (s *Server) GetProposerDuties(w http.ResponseWriter, r *http.Request) {
 	cs := s.TimeFetcher.CurrentSlot()
 	currentEpoch := slots.ToEpoch(cs)
 	nextEpoch := currentEpoch + 1
+	if pqForkDutiesUnavailable(w, requestedEpoch, currentEpoch) {
+		return
+	}
 	var nextEpochLookahead bool
 	if requestedEpoch > nextEpoch {
 		httputil.HandleError(
@@ -1193,6 +1199,9 @@ func (s *Server) GetProposerDutiesV2(w http.ResponseWriter, r *http.Request) {
 	cs := s.TimeFetcher.CurrentSlot()
 	currentEpoch := slots.ToEpoch(cs)
 	nextEpoch := currentEpoch + 1
+	if pqForkDutiesUnavailable(w, requestedEpoch, currentEpoch) {
+		return
+	}
 	var nextEpochLookahead bool
 	if requestedEpoch > nextEpoch {
 		httputil.HandleError(
@@ -1489,6 +1498,9 @@ func (s *Server) GetPTCDuties(w http.ResponseWriter, r *http.Request) {
 	cs := s.TimeFetcher.CurrentSlot()
 	currentEpoch := slots.ToEpoch(cs)
 	nextEpoch := currentEpoch.Add(1)
+	if pqForkDutiesUnavailable(w, requestedEpoch, currentEpoch) {
+		return
+	}
 	if requestedEpoch > nextEpoch {
 		httputil.HandleError(w,
 			fmt.Sprintf("Request epoch %d can not be greater than next epoch %d", requestedEpoch, nextEpoch),

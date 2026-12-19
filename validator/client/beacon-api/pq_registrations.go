@@ -18,7 +18,6 @@ import (
 // The request is a POST, as for the validators of a state: thousands of indices do not fit in a URL.
 //
 // This endpoint is made up: it is not part of the beacon API specification, and no beacon API proposal defines it.
-// No beacon node serves it yet, Prysm included.
 const pqRegistrationsEndpoint = "/eth/v1/beacon/states/head/validator_pq_registrations"
 
 // ValidatorPQRegistrations returns the EIP-8483 registrations, in the head state, of the validators of indices

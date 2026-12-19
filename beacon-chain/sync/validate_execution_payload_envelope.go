@@ -161,10 +161,11 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 
 	var pubkey [fieldparams.BLSPubkeyLength]byte
 	if env.BuilderIndex() == params.BeaconConfig().BuilderIndexSelfBuild {
-		pubkey, err = s.cfg.chain.HeadValidatorIndexToPublicKey(ctx, block.Block().ProposerIndex())
+		keyState, err := s.pqVerifyingState(ctx, env.Slot())
 		if err != nil {
 			return pubsub.ValidationIgnore, err
 		}
+		pubkey = keyState.PubkeyAtIndex(block.Block().ProposerIndex())
 	} else {
 		pk, err := s.cfg.chain.BuilderPubkey(root)
 		if err != nil {
@@ -227,7 +228,7 @@ func (s *Service) queuePendingPayloadEnvelope(
 		log.WithField("envelopeSlot", env.Slot()).WithField("currentSlot", currentSlot).Debug("Ignoring payload envelope not for current slot")
 		return pubsub.ValidationIgnore, nil
 	}
-	st, err := s.cfg.chain.HeadStateReadOnly(ctx)
+	st, err := s.pqVerifyingState(ctx, currentSlot)
 	if err != nil {
 		return pubsub.ValidationIgnore, err
 	}

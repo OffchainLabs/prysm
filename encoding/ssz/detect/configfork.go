@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
@@ -227,16 +228,15 @@ func (cf *VersionedUnmarshaler) UnmarshalBeaconState(marshaled []byte) (s state.
 	return s, nil
 }
 
-var beaconBlockSlot = fieldSpec{
-	// ssz variable length offset (not to be confused with the fieldSpec offset) is a uint32
-	// variable length. Offsets come before fixed length data, so that's 4 bytes at the beginning
-	// then signature is 96 bytes, 4+96 = 100
-	offset: 100,
-	t:      typeUint64,
-}
-
 func slotFromBlock(marshaled []byte) (primitives.Slot, error) {
-	slot, err := beaconBlockSlot.uint64(marshaled)
+	// The leading offset points at the block message, which follows a 96 byte BLS or a longer XMSS signature.
+	messageOffset := fieldSpec{offset: 0, t: typeBytes4}
+	raw, err := messageOffset.bytes4(marshaled)
+	if err != nil {
+		return 0, err
+	}
+	blockSlot := fieldSpec{offset: int(binary.LittleEndian.Uint32(raw[:])), t: typeUint64} // lint:ignore uintcast -- A uint32 fits in an int.
+	slot, err := blockSlot.uint64(marshaled)
 	if err != nil {
 		return 0, err
 	}

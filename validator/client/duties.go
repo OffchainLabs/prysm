@@ -510,6 +510,10 @@ func (v *validator) ensureNextEpochDuties(ctx context.Context) error {
 		return nil
 	}
 	nextEpoch := snap.epoch().AddEpoch(1)
+	// The PQ upgrade redraws every duty, so the fork epoch is fetched whole once it starts.
+	if nextEpoch == params.BeaconConfig().PQForkEpoch {
+		return nil
+	}
 
 	var (
 		next        []*ethpb.ValidatorDuty

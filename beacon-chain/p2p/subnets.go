@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -492,8 +493,12 @@ func (s *Service) saveSequenceNumberIfNeeded() error {
 }
 
 func initializePersistentSubnets(id enode.ID, epoch primitives.Epoch) error {
-	_, ok, expTime := cache.SubnetIDs.GetPersistentSubnets()
-	if ok && expTime.After(time.Now()) {
+	cached, ok, expTime := cache.SubnetIDs.GetPersistentSubnets()
+	// The subnet count shrinks at PQ, so a set drawn before the fork is redrawn once it no longer fits.
+	fits := !slices.ContainsFunc(cached, func(subnet uint64) bool {
+		return subnet >= params.BeaconConfig().AttestationSubnetCountAtEpoch(epoch)
+	})
+	if ok && fits && expTime.After(time.Now()) {
 		return nil
 	}
 	subs, err := computeSubscribedSubnets(id, epoch)

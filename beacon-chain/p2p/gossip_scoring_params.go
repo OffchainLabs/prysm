@@ -124,7 +124,14 @@ func (s *Service) topicScoreParams(topic string) (*pubsub.TopicScoreParams, erro
 		if err != nil {
 			return nil, fmt.Errorf("failed to compute active validator count for topic %s: %w", GossipAttestationMessage, err)
 		}
-		return defaultAggregateSubnetTopicParams(activeValidators, s.attestationSubnetCount()), nil
+		subnetCount := s.attestationSubnetCount()
+		// A topic joined ahead of its fork is scored with the subnet count of its own digest.
+		if digest, err := ExtractGossipDigest(topic); err == nil {
+			if _, epoch, err := params.ForkDataFromDigest(digest); err == nil {
+				subnetCount = params.BeaconConfig().AttestationSubnetCountAtEpoch(epoch)
+			}
+		}
+		return defaultAggregateSubnetTopicParams(activeValidators, subnetCount), nil
 	case strings.Contains(topic, GossipSyncCommitteeMessage):
 		activeValidators, err := s.retrieveActiveValidators()
 		if err != nil {

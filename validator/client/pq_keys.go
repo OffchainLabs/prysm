@@ -144,6 +144,7 @@ func (v *validator) switchToPQKeymanager(ctx context.Context, slot primitives.Sl
 
 	v.renameKeysForDoppelGanger(keys)
 	if _, err := v.HandleKeyReload(ctx, keys); err != nil {
+		v.pqReloadPending = true
 		return fmt.Errorf("reload the keys: %w", err)
 	}
 
@@ -153,6 +154,25 @@ func (v *validator) switchToPQKeymanager(ctx context.Context, slot primitives.Sl
 	}).Info("Named the validators by their XMSS keys at the PQ fork")
 
 	return nil
+}
+
+// The node cannot resolve XMSS names until its state crosses the fork, so a reload that failed at the switch is retried each slot.
+func (v *validator) retryPQKeyReload(ctx context.Context) bool {
+	if !v.pqReloadPending {
+		return false
+	}
+	keys, err := v.currentKeymanager().FetchValidatingPublicKeys(ctx)
+	if err != nil {
+		log.WithError(err).Debug("Could not fetch the post-quantum keys")
+		return false
+	}
+	if _, err := v.HandleKeyReload(ctx, keys); err != nil {
+		log.WithError(err).Debug("Could not reload the keys under their XMSS names")
+		return false
+	}
+	v.pqReloadPending = false
+	log.WithField("count", len(keys)).Info("Named the validators by their XMSS keys at the PQ fork")
+	return true
 }
 
 // logMissingPQKeys logs that the PQ fork is scheduled while no post-quantum key is configured: as a warning when

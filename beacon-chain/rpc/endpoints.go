@@ -938,6 +938,16 @@ func (s *Service) beaconEndpoints(
 			methods: []string{http.MethodPost},
 		},
 		{
+			template: "/eth/v1/beacon/states/{state_id}/validator_pq_registrations",
+			name:     namespace + ".GetValidatorPQRegistrations",
+			middleware: []middleware.Middleware{
+				middleware.ContentTypeHandler([]string{api.JsonMediaType}),
+				middleware.AcceptHeaderHandler([]string{api.JsonMediaType}),
+			},
+			handler: server.GetValidatorPQRegistrations,
+			methods: []string{http.MethodPost},
+		},
+		{
 			template: "/eth/v1/beacon/states/{state_id}/pending_deposits",
 			name:     namespace + ".GetPendingDeposits",
 			middleware: []middleware.Middleware{
