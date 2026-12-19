@@ -76,6 +76,8 @@ go_library(
         "//encoding/bytesutil:go_default_library",
         "//io/file:go_default_library",
         "//math:go_default_library",
+        "//monitoring/telemetry/cl:go_default_library",
+        "//monitoring/telemetry/orbit:go_default_library",
         "//monitoring/tracing:go_default_library",
         "//monitoring/tracing/trace:go_default_library",
         "//network:go_default_library",

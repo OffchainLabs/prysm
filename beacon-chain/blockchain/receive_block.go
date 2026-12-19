@@ -20,6 +20,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -71,9 +72,12 @@ type SlashingReceiver interface {
 //  1. Validate block, apply state transition and update checkpoints
 //  2. Apply fork choice to the processed block
 //  3. Save latest head info
-func (s *Service) ReceiveBlock(ctx context.Context, block interfaces.ReadOnlySignedBeaconBlock, blockRoot [32]byte, avs das.AvailabilityChecker) error {
+func (s *Service) ReceiveBlock(ctx context.Context, block interfaces.ReadOnlySignedBeaconBlock, blockRoot [32]byte, avs das.AvailabilityChecker) (importErr error) {
 	ctx, span := trace.StartSpan(ctx, "blockChain.ReceiveBlock")
 	defer span.End()
+	// Registered before the fork choice lock is taken, so the import is reported once the lock is released.
+	var imported *cltel.Stage
+	defer func() { imported.Done(importErr, IsInvalidBlock(importErr)) }()
 	// Return early if the block is blacklisted
 	if features.BlacklistedBlock(blockRoot) {
 		return errBlacklistedRoot
@@ -100,14 +104,18 @@ func (s *Service) ReceiveBlock(ctx context.Context, block interfaces.ReadOnlySig
 	if err != nil {
 		return errors.Wrap(err, "new ro block with root")
 	}
+	imported = cltel.Import(ctx, cltel.Block(roblock.Block().Slot(), roblock.Block().ProposerIndex(), blockRoot))
 
+	verifyCtx, verification := orbitVerification(ctx, roblock, false)
 	preState, err := s.GetBlockPreState(ctx, roblock)
 	if err != nil {
+		verification.Done(ctx.Err())
 		return errors.Wrap(err, "could not get block's prestate")
 	}
 
 	currentCheckpoints := s.saveCurrentCheckpoints(preState)
-	postState, isValidPayload, err := s.validateExecutionAndConsensus(ctx, preState, roblock)
+	postState, isValidPayload, err := s.validateExecutionAndConsensus(verifyCtx, preState, roblock)
+	verification.Done(ctx.Err())
 	if err != nil {
 		return errors.Wrap(err, "validator execution and consensus")
 	}
@@ -438,11 +446,7 @@ func (s *Service) ReceiveBlockBatch(ctx context.Context, blocks []blocks.ROBlock
 		return err
 	}
 	for _, e := range envelopes {
-		protoEnv, ok := e.Proto().(*ethpb.SignedExecutionPayloadEnvelope)
-		if !ok {
-			return errors.New("could not type assert signed envelope to proto")
-		}
-		if err := s.cfg.BeaconDB.SaveExecutionPayloadEnvelope(ctx, protoEnv); err != nil {
+		if err := s.savePostPayload(ctx, e); err != nil {
 			return errors.Wrap(err, "could not save execution payload envelope")
 		}
 	}

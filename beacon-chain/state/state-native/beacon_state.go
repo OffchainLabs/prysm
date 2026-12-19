@@ -82,6 +82,12 @@ type BeaconState struct {
 	latestBlockHash              []byte
 	payloadExpectedWithdrawals   []*enginev1.Withdrawal
 	ptcWindow                    []*ethpb.PTCs
+	validatorPQRegistrations     []*ethpb.ValidatorPQRegistration
+	builderPQRegistrations       []*ethpb.BuilderPQRegistration
+	validatorPreregistrations    []*ethpb.ValidatorPreregistration
+	builderPreregistrations      []*ethpb.BuilderPreregistration
+	attestingSets                []*ethpb.AttestingSet
+	coreEntryBalance             primitives.Gwei
 
 	id                    uint64
 	lock                  sync.RWMutex

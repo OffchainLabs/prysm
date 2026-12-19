@@ -293,6 +293,106 @@ type BeaconStateGloas struct {
 	PtcWindow                     []*PTCs                `ssz-size:"96"`
 }
 
+// Spec: PayloadTimelinessCommittee at Izar
+type PTCsPQ struct {
+	ValidatorIndices []primitives.ValidatorIndex `ssz-size:"32"`
+}
+
+// BeaconStatePQ is the PQ SSZ state.
+type BeaconStatePQ struct {
+	GenesisTime                   uint64
+	GenesisValidatorsRoot         []byte `ssz-size:"32"`
+	Slot                          primitives.Slot
+	Fork                          *Fork
+	LatestBlockHeader             *BeaconBlockHeader
+	BlockRoots                    [][]byte            `ssz-size:"8192,32"`
+	StateRoots                    [][]byte            `ssz-size:"8192,32"`
+	HistoricalRoots               [][]byte            `ssz-max:"16777216" ssz-size:"?,32"`
+	Validators                    []*ValidatorPQ      `ssz-max:"1099511627776"`
+	Balances                      []uint64            `ssz-max:"1099511627776"`
+	RandaoMixes                   [][]byte            `ssz-size:"65536,32"`
+	Slashings                     []uint64            `ssz-size:"8192"`
+	PreviousEpochParticipation    []byte              `ssz-max:"1099511627776"`
+	CurrentEpochParticipation     []byte              `ssz-max:"1099511627776"`
+	JustificationBits             bitfield.Bitvector4 `ssz-size:"1"`
+	PreviousJustifiedCheckpoint   *Checkpoint
+	CurrentJustifiedCheckpoint    *Checkpoint
+	FinalizedCheckpoint           *Checkpoint
+	InactivityScores              []uint64 `ssz-max:"1099511627776"`
+	LatestBlockHash               []byte   `ssz-size:"32"`
+	NextWithdrawalIndex           uint64
+	NextWithdrawalValidatorIndex  primitives.ValidatorIndex
+	HistoricalSummaries           []*HistoricalSummary `ssz-max:"16777216"`
+	DepositBalanceToConsume       primitives.Gwei
+	ExitBalanceToConsume          primitives.Gwei
+	EarliestExitEpoch             primitives.Epoch
+	ConsolidationBalanceToConsume primitives.Gwei
+	EarliestConsolidationEpoch    primitives.Epoch
+	PendingDeposits               []*PendingDeposit           `ssz-max:"134217728"`
+	PendingPartialWithdrawals     []*PendingPartialWithdrawal `ssz-max:"134217728"`
+	PendingConsolidations         []*PendingConsolidation     `ssz-max:"262144"`
+	ProposerLookahead             []primitives.ValidatorIndex `ssz-size:"64"`
+	Builders                      []*BuilderPQ                `ssz-max:"1099511627776"`
+	NextWithdrawalBuilderIndex    primitives.BuilderIndex
+	ExecutionPayloadAvailability  []byte                      `ssz-size:"1024"`
+	BuilderPendingPayments        []*BuilderPendingPayment    `ssz-size:"64"`
+	BuilderPendingWithdrawals     []*BuilderPendingWithdrawal `ssz-max:"1048576"`
+	LatestExecutionPayloadBid     *ExecutionPayloadBid
+	PayloadExpectedWithdrawals    []*enginev1.Withdrawal      `ssz-max:"16"`
+	PtcWindow                     []*PTCsPQ                   `ssz-size:"96"`
+	ValidatorPreregistrations     []*ValidatorPreregistration `ssz-max:"1099511627776"`
+	BuilderPreregistrations       []*BuilderPreregistration   `ssz-max:"1099511627776"`
+	AttestingSets                 []*AttestingSet             `ssz-size:"3"`
+	CoreEntryBalance              primitives.Gwei
+}
+
+// The genesis tool still writes this shape, kept only to decode its file.
+type BeaconStatePQGenesis struct {
+	GenesisTime                   uint64
+	GenesisValidatorsRoot         []byte `ssz-size:"32"`
+	Slot                          primitives.Slot
+	Fork                          *Fork
+	LatestBlockHeader             *BeaconBlockHeader
+	BlockRoots                    [][]byte            `ssz-size:"8192,32"`
+	StateRoots                    [][]byte            `ssz-size:"8192,32"`
+	HistoricalRoots               [][]byte            `ssz-max:"16777216" ssz-size:"?,32"`
+	Validators                    []*ValidatorPQ      `ssz-max:"1099511627776"`
+	Balances                      []uint64            `ssz-max:"1099511627776"`
+	RandaoMixes                   [][]byte            `ssz-size:"65536,32"`
+	Slashings                     []uint64            `ssz-size:"8192"`
+	PreviousEpochParticipation    []byte              `ssz-max:"1099511627776"`
+	CurrentEpochParticipation     []byte              `ssz-max:"1099511627776"`
+	JustificationBits             bitfield.Bitvector4 `ssz-size:"1"`
+	PreviousJustifiedCheckpoint   *Checkpoint
+	CurrentJustifiedCheckpoint    *Checkpoint
+	FinalizedCheckpoint           *Checkpoint
+	InactivityScores              []uint64 `ssz-max:"1099511627776"`
+	LatestBlockHash               []byte   `ssz-size:"32"`
+	NextWithdrawalIndex           uint64
+	NextWithdrawalValidatorIndex  primitives.ValidatorIndex
+	HistoricalSummaries           []*HistoricalSummary `ssz-max:"16777216"`
+	DepositBalanceToConsume       primitives.Gwei
+	ExitBalanceToConsume          primitives.Gwei
+	EarliestExitEpoch             primitives.Epoch
+	ConsolidationBalanceToConsume primitives.Gwei
+	EarliestConsolidationEpoch    primitives.Epoch
+	PendingDeposits               []*PendingDeposit           `ssz-max:"134217728"`
+	PendingPartialWithdrawals     []*PendingPartialWithdrawal `ssz-max:"134217728"`
+	PendingConsolidations         []*PendingConsolidation     `ssz-max:"262144"`
+	ProposerLookahead             []primitives.ValidatorIndex `ssz-size:"64"`
+	Builders                      []*BuilderPQ                `ssz-max:"1099511627776"`
+	NextWithdrawalBuilderIndex    primitives.BuilderIndex
+	ExecutionPayloadAvailability  []byte                      `ssz-size:"1024"`
+	BuilderPendingPayments        []*BuilderPendingPayment    `ssz-size:"64"`
+	BuilderPendingWithdrawals     []*BuilderPendingWithdrawal `ssz-max:"1048576"`
+	LatestExecutionPayloadBid     *ExecutionPayloadBid
+	PayloadExpectedWithdrawals    []*enginev1.Withdrawal      `ssz-max:"16"`
+	PtcWindow                     []*PTCsPQ                   `ssz-size:"96"`
+	ValidatorPreregistrations     []*ValidatorPreregistration `ssz-max:"1099511627776"`
+	BuilderPreregistrations       []*BuilderPreregistration   `ssz-max:"1099511627776"`
+	AggregationCommitteeWindow    []*AggregationCommittees    `ssz-size:"96"`
+}
+
 // BeaconStateHeze is the Heze SSZ state.
 type BeaconStateHeze struct {
 	GenesisTime                   uint64
@@ -335,6 +435,8 @@ type BeaconStateHeze struct {
 	BuilderPendingPayments        []*BuilderPendingPayment    `ssz-size:"64"`
 	BuilderPendingWithdrawals     []*BuilderPendingWithdrawal `ssz-max:"1048576"`
 	LatestExecutionPayloadBid     *ExecutionPayloadBid
-	PayloadExpectedWithdrawals    []*enginev1.Withdrawal `ssz-max:"16"`
-	PtcWindow                     []*PTCs                `ssz-size:"96"`
+	PayloadExpectedWithdrawals    []*enginev1.Withdrawal     `ssz-max:"16"`
+	PtcWindow                     []*PTCs                    `ssz-size:"96"`
+	ValidatorPqRegistrations      []*ValidatorPQRegistration `ssz-max:"1099511627776"`
+	BuilderPqRegistrations        []*BuilderPQRegistration   `ssz-max:"1099511627776"`
 }

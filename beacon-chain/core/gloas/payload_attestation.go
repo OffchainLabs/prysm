@@ -22,6 +22,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -128,6 +129,15 @@ func indexedPayloadAttestation(ctx context.Context, st state.ReadOnlyBeaconState
 //	        )
 //	    )
 //	</spec>
+//
+// Spec: PTC_SIZE and PTC_SIZE_IZAR
+func PTCSize(stateVersion int) uint64 {
+	if stateVersion >= version.PQ {
+		return fieldparams.PTCSizePQ
+	}
+	return fieldparams.PTCSize
+}
+
 func computePTC(ctx context.Context, st state.ReadOnlyBeaconState, slot primitives.Slot) ([]primitives.ValidatorIndex, error) {
 	epoch := slots.ToEpoch(slot)
 	seed, err := ptcSeed(st, epoch, slot)
@@ -142,15 +152,16 @@ func computePTC(ctx context.Context, st state.ReadOnlyBeaconState, slot primitiv
 
 	committeesPerSlot := helpers.SlotCommitteeCount(activeCount)
 
-	selected := make([]primitives.ValidatorIndex, 0, fieldparams.PTCSize)
+	size := PTCSize(st.Version())
+	selected := make([]primitives.ValidatorIndex, 0, size)
 	var i uint64
-	for uint64(len(selected)) < fieldparams.PTCSize {
+	for uint64(len(selected)) < size {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 
 		for committeeIndex := primitives.CommitteeIndex(0); committeeIndex < primitives.CommitteeIndex(committeesPerSlot); committeeIndex++ {
-			if uint64(len(selected)) >= fieldparams.PTCSize {
+			if uint64(len(selected)) >= size {
 				break
 			}
 
@@ -269,6 +280,9 @@ func selectByBalanceFill(
 	var buf [40]byte
 	copy(buf[:], seed[:])
 	maxBalance := params.BeaconConfig().MaxEffectiveBalanceElectra
+	if st.Version() >= version.PQ {
+		maxBalance = params.BeaconConfig().MaxEffectiveBalanceIzar
+	}
 
 	var randomBytes [32]byte
 	cachedBlock := uint64(math.MaxUint64)
@@ -294,7 +308,7 @@ func selectByBalanceFill(
 		if eb*fieldparams.MaxRandomValueElectra >= maxBalance*randomValue {
 			selected = append(selected, idx)
 		}
-		if uint64(len(selected)) == fieldparams.PTCSize {
+		if uint64(len(selected)) == PTCSize(st.Version()) {
 			break
 		}
 		i++

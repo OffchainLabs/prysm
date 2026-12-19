@@ -41,6 +41,12 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 	var obj any
 
 	switch folderName {
+	case "AggregationBits", "Attestations", "AttesterSlashings", "AttestingIndices", "BLSToExecutionChanges",
+		"BlobKZGCommitments", "BuilderDepositRequests", "BuilderExitRequests", "CellsBitList", "ConsolidationRequests",
+		"DataColumn", "Deposits", "KZGProofs", "PayloadAttestations", "ProposerSlashings", "Transactions",
+		"VoluntaryExits", "WithdrawalRequests", "Withdrawals":
+		t.Skip("Standalone list type without a Go type")
+
 	// Gloas specific types
 	case "ExecutionPayloadBid":
 		obj = &ethpb.ExecutionPayloadBid{}

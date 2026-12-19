@@ -29,4 +29,8 @@ types:
       Builders:                   {type: "ProgressiveList"}
       BuilderPendingWithdrawals:  {type: "ProgressiveList"}
       PayloadExpectedWithdrawals: {type: "ProgressiveList"}
+      ValidatorPqRegistrations:   {type: "ProgressiveList"}
+      BuilderPqRegistrations:     {type: "ProgressiveList"}
+  - name: "BuilderPQRegistration"
+  - name: "ValidatorPQRegistration"
   - name: "SignedBeaconBlockHeze"

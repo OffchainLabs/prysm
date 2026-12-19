@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/electra"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/epoch/precompute"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -20,27 +21,17 @@ import (
 //
 // Spec definition:
 //
-//	<spec fn="process_operations" fork="gloas" hash="52aee81b">
+//	<spec fn="process_operations" fork="gloas" hash="d3a6e772">
 //	def process_operations(
 //	    state: BeaconState,
 //	    body: BeaconBlockBody,
 //	    # [New in Gloas:EIP7732]
 //	    parent_slot: Slot,
 //	) -> None:
-//	    assert len(body.deposits) == 0
-//
 //	    # [Modified in Gloas:EIP7732]
 //	    def for_ops(operations: Sequence[Any], fn: Callable[..., None], *args: Any) -> None:
 //	        for operation in operations:
 //	            fn(state, operation, *args)
-//
-//	    # [New in Gloas:EIP7688]
-//	    assert len(body.proposer_slashings) <= MAX_PROPOSER_SLASHINGS
-//	    assert len(body.attester_slashings) <= MAX_ATTESTER_SLASHINGS_ELECTRA
-//	    assert len(body.attestations) <= MAX_ATTESTATIONS_ELECTRA
-//	    assert len(body.voluntary_exits) <= MAX_VOLUNTARY_EXITS
-//	    assert len(body.bls_to_execution_changes) <= MAX_BLS_TO_EXECUTION_CHANGES
-//	    assert len(body.payload_attestations) <= MAX_PAYLOAD_ATTESTATIONS
 //
 //	    # [Modified in Gloas:EIP7732]
 //	    for_ops(body.proposer_slashings, process_proposer_slashing)
@@ -66,6 +57,10 @@ func gloasOperations(ctx context.Context, st state.BeaconState, block interfaces
 
 	bb := block.Body()
 	st, err = blocks.ProcessProposerSlashings(ctx, st, bb.ProposerSlashings(), nil /* post-Electra */)
+	if err != nil {
+		return nil, errors.Wrap(ErrProcessProposerSlashingsFailed, err.Error())
+	}
+	st, err = blocks.ProcessProposerSlashingsPQ(ctx, st, bb.ProposerSlashingsPQ())
 	if err != nil {
 		return nil, errors.Wrap(ErrProcessProposerSlashingsFailed, err.Error())
 	}
@@ -191,12 +186,25 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 	if err != nil {
 		return err
 	}
-	_, err = electra.ProcessSyncCommitteeUpdates(ctx, state)
-	if err != nil {
-		return err
+	if state.Version() != version.PQ {
+		_, err = electra.ProcessSyncCommitteeUpdates(ctx, state)
+		if err != nil {
+			return err
+		}
 	}
 	if err := gloas.ProcessProposerLookahead(ctx, state); err != nil {
 		return err
 	}
-	return gloas.ProcessPTCWindow(ctx, state)
+	if state.Version() == version.PQ {
+		if err := pq.ProcessAttestingSetUpdate(state); err != nil {
+			return errors.Wrap(err, "could not update attesting set")
+		}
+	}
+	if err := gloas.ProcessPTCWindow(ctx, state); err != nil {
+		return err
+	}
+	if state.Version() == version.PQ {
+		return errors.Wrap(gloas.ProcessPreregistrationExpiry(state), "could not process preregistration expiry")
+	}
+	return nil
 }

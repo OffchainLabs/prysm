@@ -187,6 +187,7 @@ func BlindEnvelope(env *ethpb.SignedExecutionPayloadEnvelope) *ethpb.SignedBlind
 		Message: &ethpb.BlindedExecutionPayloadEnvelope{
 			BlockHash:             env.Message.Payload.BlockHash,
 			ExecutionRequests:     env.Message.ExecutionRequests,
+			ExecutionRequestsHeze: env.Message.ExecutionRequestsHeze,
 			BuilderIndex:          env.Message.BuilderIndex,
 			BeaconBlockRoot:       env.Message.BeaconBlockRoot,
 			Slot:                  primitives.Slot(env.Message.Payload.SlotNumber),
@@ -211,6 +212,13 @@ func decodeBlindedEnvelope(enc []byte) (*ethpb.SignedBlindedExecutionPayloadEnve
 	dec, err := snappy.Decode(nil, enc)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not snappy decode envelope")
+	}
+	if hasPQKey(dec) {
+		pq, err := decodeBlindedEnvelopePQ(dec)
+		if err != nil {
+			return nil, err
+		}
+		return blindedEnvelopeFromPQ(pq), nil
 	}
 	blinded := &ethpb.SignedBlindedExecutionPayloadEnvelope{}
 	if err := blinded.UnmarshalSSZ(dec); err != nil {

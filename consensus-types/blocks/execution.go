@@ -46,6 +46,8 @@ func NewWrappedExecutionData(v proto.Message) (interfaces.ExecutionData, error) 
 		return WrappedExecutionPayloadGloas(pbStruct)
 	case *enginev1.ExecutionBundleGloas:
 		return WrappedExecutionPayloadGloas(pbStruct.Payload)
+	case *enginev1.ExecutionBundleHeze:
+		return WrappedExecutionPayloadGloas(pbStruct.Payload)
 	case *enginev1.ExecutionPayloadHeader:
 		return WrappedExecutionPayloadHeader(pbStruct)
 	case *enginev1.ExecutionPayloadHeaderCapella:
