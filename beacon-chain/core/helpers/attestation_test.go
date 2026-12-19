@@ -111,9 +111,8 @@ func Test_ValidateAttestationTime(t *testing.T) {
 	params.OverrideBeaconConfig(cfg)
 	params.SetupTestConfigCleanup(t)
 
-	if params.BeaconConfig().MaximumGossipClockDisparityDuration() < 200*time.Millisecond {
-		t.Fatal("This test expects the maximum clock disparity to be at least 200ms")
-	}
+	slot := params.BeaconConfig().SlotDuration()
+	disparity := params.BeaconConfig().MaximumGossipClockDisparityDuration()
 
 	type args struct {
 		attSlot     primitives.Slot
@@ -128,7 +127,7 @@ func Test_ValidateAttestationTime(t *testing.T) {
 			name: "attestation.slot == current_slot",
 			args: args{
 				attSlot:     15,
-				genesisTime: prysmTime.Now().Add(-15 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second),
+				genesisTime: prysmTime.Now().Add(-15 * slot),
 			},
 		},
 		{
@@ -136,8 +135,8 @@ func Test_ValidateAttestationTime(t *testing.T) {
 			args: args{
 				attSlot: 15,
 				genesisTime: prysmTime.Now().Add(
-					-15 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second,
-				).Add(-(time.Duration(params.BeaconConfig().SecondsPerSlot/2) * time.Second)),
+					-15 * slot,
+				).Add(-(slot / 2)),
 			},
 		},
 		{
@@ -145,23 +144,23 @@ func Test_ValidateAttestationTime(t *testing.T) {
 			args: args{
 				attSlot: 16,
 				genesisTime: prysmTime.Now().Add(
-					-16 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second,
-				).Add(-200 * time.Millisecond),
+					-16 * slot,
+				).Add(-disparity / 2),
 			},
 		},
 		{
 			name: "attestation.slot > current_slot",
 			args: args{
 				attSlot:     16,
-				genesisTime: prysmTime.Now().Add(-15 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second),
+				genesisTime: prysmTime.Now().Add(-15 * slot),
 			},
 			wantedErr: "not within attestation propagation range",
 		},
 		{
-			name: "attestation.slot < current_slot-ATTESTATION_PROPAGATION_SLOT_RANGE",
+			name: "attestation.slot < current_slot-ATTESTATION_PROPAGATION_SLOT_RANGE-1",
 			args: args{
-				attSlot:     100 - params.BeaconConfig().AttestationPropagationSlotRange - 1,
-				genesisTime: prysmTime.Now().Add(-100 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second),
+				attSlot:     100 - params.BeaconConfig().AttestationPropagationSlotRange - 2,
+				genesisTime: prysmTime.Now().Add(-100 * slot),
 			},
 			wantedErr: "not within attestation propagation range",
 		},
@@ -169,7 +168,7 @@ func Test_ValidateAttestationTime(t *testing.T) {
 			name: "attestation.slot = current_slot-ATTESTATION_PROPAGATION_SLOT_RANGE",
 			args: args{
 				attSlot:     100 - params.BeaconConfig().AttestationPropagationSlotRange,
-				genesisTime: prysmTime.Now().Add(-100 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second),
+				genesisTime: prysmTime.Now().Add(-100 * slot),
 			},
 		},
 		{
@@ -177,22 +176,60 @@ func Test_ValidateAttestationTime(t *testing.T) {
 			args: args{
 				attSlot: 100 - params.BeaconConfig().AttestationPropagationSlotRange,
 				genesisTime: prysmTime.Now().Add(
-					-100 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second,
-				).Add(200 * time.Millisecond),
+					-100 * slot,
+				).Add(disparity / 2),
 			},
+		},
+		{
+			name: "attestation.slot = current_slot-ATTESTATION_PROPAGATION_SLOT_RANGE-1, within clock disparity",
+			args: args{
+				attSlot: 100 - params.BeaconConfig().AttestationPropagationSlotRange - 1,
+				genesisTime: prysmTime.Now().Add(
+					-100 * slot,
+				).Add(-disparity / 2),
+			},
+		},
+		{
+			name: "attestation.slot = current_slot-ATTESTATION_PROPAGATION_SLOT_RANGE-1, past clock disparity",
+			args: args{
+				attSlot: 100 - params.BeaconConfig().AttestationPropagationSlotRange - 1,
+				genesisTime: prysmTime.Now().Add(
+					-100 * slot,
+				).Add(-disparity * 3 / 2),
+			},
+			wantedErr: "not within attestation propagation range",
+		},
+		{
+			name: "attestation epoch = current_epoch-2, within clock disparity in deneb",
+			args: args{
+				attSlot: 8 * params.BeaconConfig().SlotsPerEpoch,
+				genesisTime: prysmTime.Now().Add(
+					-time.Duration(10*params.BeaconConfig().SlotsPerEpoch) * slot,
+				).Add(-disparity / 2),
+			},
+		},
+		{
+			name: "attestation epoch = current_epoch-2, past clock disparity in deneb",
+			args: args{
+				attSlot: 8 * params.BeaconConfig().SlotsPerEpoch,
+				genesisTime: prysmTime.Now().Add(
+					-time.Duration(10*params.BeaconConfig().SlotsPerEpoch) * slot,
+				).Add(-disparity * 3 / 2),
+			},
+			wantedErr: "attestation epoch 8 not within current epoch 10 or previous epoch",
 		},
 		{
 			name: "attestation.slot < current_slot-ATTESTATION_PROPAGATION_SLOT_RANGE in deneb",
 			args: args{
 				attSlot:     300 - params.BeaconConfig().AttestationPropagationSlotRange - 1,
-				genesisTime: prysmTime.Now().Add(-300 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second),
+				genesisTime: prysmTime.Now().Add(-300 * slot),
 			},
 		},
 		{
 			name: "attestation.slot = current_slot-ATTESTATION_PROPAGATION_SLOT_RANGE in deneb",
 			args: args{
 				attSlot:     300 - params.BeaconConfig().AttestationPropagationSlotRange,
-				genesisTime: prysmTime.Now().Add(-300 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second),
+				genesisTime: prysmTime.Now().Add(-300 * slot),
 			},
 		},
 		{
@@ -200,8 +237,15 @@ func Test_ValidateAttestationTime(t *testing.T) {
 			args: args{
 				attSlot: 300 - params.BeaconConfig().AttestationPropagationSlotRange,
 				genesisTime: prysmTime.Now().Add(
-					-300 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second,
-				).Add(200 * time.Millisecond),
+					-300 * slot,
+				).Add(disparity / 2),
+			},
+		},
+		{
+			name: "attestation in the deneb fork epoch uses the epoch window",
+			args: args{
+				attSlot:     5 * params.BeaconConfig().SlotsPerEpoch,
+				genesisTime: prysmTime.Now().Add(-time.Duration(5*params.BeaconConfig().SlotsPerEpoch+40) * slot),
 			},
 		},
 		{
@@ -209,8 +253,8 @@ func Test_ValidateAttestationTime(t *testing.T) {
 			args: args{
 				attSlot: 300 - params.BeaconConfig().AttestationPropagationSlotRange,
 				genesisTime: prysmTime.Now().Add(
-					-500 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second,
-				).Add(200 * time.Millisecond),
+					-500 * slot,
+				).Add(disparity / 2),
 			},
 			wantedErr: "attestation epoch 8 not within current epoch 15 or previous epoch",
 		},
@@ -218,7 +262,7 @@ func Test_ValidateAttestationTime(t *testing.T) {
 			name: "attestation.slot is well beyond current slot",
 			args: args{
 				attSlot:     1024,
-				genesisTime: time.Now().Add(-15 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second),
+				genesisTime: time.Now().Add(-15 * slot),
 			},
 			wantedErr: "attestation slot 1024 not within attestation propagation range of 0 to 15 (current slot)",
 		},
