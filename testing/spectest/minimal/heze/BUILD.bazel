@@ -2,12 +2,28 @@ load("@prysm//tools/go:def.bzl", "go_test")
 
 go_test(
     name = "go_default_test",
-    srcs = ["heze__ssz_static__ssz_static_test.go"],
+    srcs = [
+        "heze__fork__upgrade_to_heze_test.go",
+        "heze__fork_transition__transition_test.go",
+        "heze__operations__builder_exit_request_test.go",
+        "heze__operations__builder_pq_registration_request_test.go",
+        "heze__operations__consolidation_test.go",
+        "heze__operations__parent_execution_payload_test.go",
+        "heze__operations__validator_pq_registration_request_test.go",
+        "heze__operations__withdrawal_request_test.go",
+        "heze__sanity__blocks_test.go",
+        "heze__ssz_static__ssz_static_test.go",
+    ],
     data = ["@consensus_spec_tests//:test_data"],
     eth_network = "minimal",
     tags = [
         "minimal",
         "spectest",
     ],
-    deps = ["//testing/spectest/shared/heze/ssz_static:go_default_library"],
+    deps = [
+        "//testing/spectest/shared/heze/fork:go_default_library",
+        "//testing/spectest/shared/heze/operations:go_default_library",
+        "//testing/spectest/shared/heze/sanity:go_default_library",
+        "//testing/spectest/shared/heze/ssz_static:go_default_library",
+    ],
 )

@@ -19,6 +19,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/logging"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -163,7 +164,13 @@ func bindEnvelope(env *ethpb.SignedExecutionPayloadEnvelope, exp *envelopeExpect
 	if bytesutil.ToBytes32(m.Payload.ParentHash) != exp.bid.ParentBlockHash() {
 		return errors.Wrapf(errInvalidEnvelopeResponse, "payload parent_hash=%#x does not match bid parent_block_hash=%#x", m.Payload.ParentHash, exp.bid.ParentBlockHash())
 	}
-	reqRoot, err := m.ExecutionRequests.HashTreeRoot()
+	var reqRoot [32]byte
+	var err error
+	if m.ExecutionRequestsHeze != nil {
+		reqRoot, err = m.ExecutionRequestsHeze.HashTreeRoot()
+	} else {
+		reqRoot, err = m.ExecutionRequests.HashTreeRoot()
+	}
 	if err != nil {
 		return errors.Wrapf(errInvalidEnvelopeResponse, "execution_requests hash tree root: %v", err)
 	}
@@ -483,7 +490,7 @@ func (es *envelopeSync) processResponse(pid peer.ID, envs []*ethpb.SignedExecuti
 	cands := make([]candidate, 0, len(envs))
 	for _, env := range envs {
 		// The RPC helper rejects structurally invalid envelopes before they get here.
-		if env == nil || env.Message == nil || env.Message.Payload == nil || env.Message.ExecutionRequests == nil {
+		if env == nil || env.Message == nil || env.Message.Payload == nil || (env.Message.ExecutionRequests == nil && env.Message.ExecutionRequestsHeze == nil) {
 			continue
 		}
 		slot := env.Message.Payload.SlotNumber
@@ -524,7 +531,11 @@ func (es *envelopeSync) processResponse(pid peer.ID, envs []*ethpb.SignedExecuti
 
 	for _, c := range cands {
 		parentRoot := c.exp.block.Block().ParentRoot()
-		computed, err := executionBlockHashGloas(c.env.Message.Payload, c.env.Message.ExecutionRequests, parentRoot)
+		var requests enginev1.ExecutionRequester = c.env.Message.ExecutionRequests
+		if c.env.Message.ExecutionRequestsHeze != nil {
+			requests = c.env.Message.ExecutionRequestsHeze
+		}
+		computed, err := executionBlockHashGloas(c.env.Message.Payload, requests, parentRoot)
 		if err != nil {
 			// A decode failure or a mismatch below is a peer offense; the slot stays unresolved.
 			es.cfg.downscore(pid, "undecodable ExecutionPayloadEnvelope payload", errors.Wrap(errInvalidEnvelopeResponse, err.Error()))

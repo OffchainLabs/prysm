@@ -178,13 +178,6 @@
     INACTIVITY_PENALTY_QUOTIENT_BELLATRIX: Uint64 = 16777216
     </spec>
 
-- name: INCLUSION_LIST_COMMITTEE_SIZE#heze
-  sources: []
-  spec: |
-    <spec preset_var="INCLUSION_LIST_COMMITTEE_SIZE" fork="heze" hash="514829ec">
-    INCLUSION_LIST_COMMITTEE_SIZE: Uint64 = 16
-    </spec>
-
 - name: KZG_COMMITMENTS_INCLUSION_PROOF_DEPTH#fulu
   sources:
     - file: proto/ssz_proto_library.bzl
@@ -245,13 +238,6 @@
     MAX_ATTESTER_SLASHINGS_ELECTRA: Uint64 = 1
     </spec>
 
-- name: MAX_ATTESTER_SLASHING_SIZE#gloas
-  sources: []
-  spec: |
-    <spec preset_var="MAX_ATTESTER_SLASHING_SIZE" fork="gloas" hash="76e0362f">
-    MAX_ATTESTER_SLASHING_SIZE: Uint64 = 2097616
-    </spec>
-
 - name: MAX_BLOB_COMMITMENTS_PER_BLOCK#deneb
   sources:
     - file: config/fieldparams/mainnet.go
@@ -291,6 +277,20 @@
   spec: |
     <spec preset_var="MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD" fork="gloas" hash="d46cb337">
     MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD: Uint64 = 16
+    </spec>
+
+- name: MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
+  sources: []
+  spec: |
+    <spec preset_var="MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD" fork="heze" hash="c1d59c27">
+    MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD: Uint64 = 1024
+    </spec>
+
+- name: MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD#izar
+  sources: []
+  spec: |
+    <spec preset_var="MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD" fork="izar" hash="9575042d">
+    MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD: Uint64 = 4
     </spec>
 
 - name: MAX_BYTES_PER_TRANSACTION#bellatrix
@@ -373,6 +373,13 @@
     MAX_EFFECTIVE_BALANCE_ELECTRA: Gwei = 2048000000000
     </spec>
 
+- name: MAX_EFFECTIVE_BALANCE_IZAR#izar
+  sources: []
+  spec: |
+    <spec preset_var="MAX_EFFECTIVE_BALANCE_IZAR" fork="izar" hash="f68ac22f">
+    MAX_EFFECTIVE_BALANCE_IZAR: Gwei = 8192000000000
+    </spec>
+
 - name: MAX_EXTRA_DATA_BYTES#bellatrix
   sources:
     - file: config/params/config.go
@@ -430,32 +437,11 @@
     MAX_SEED_LOOKAHEAD: Epoch = 4
     </spec>
 
-- name: MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE#gloas
+- name: MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD#izar
   sources: []
   spec: |
-    <spec preset_var="MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE" fork="gloas" hash="935e9fff">
-    MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE: Uint64 = 16829
-    </spec>
-
-- name: MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE#gloas
-  sources: []
-  spec: |
-    <spec preset_var="MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE" fork="gloas" hash="f5051abf">
-    MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE: Uint64 = 196932
-    </spec>
-
-- name: MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE#heze
-  sources: []
-  spec: |
-    <spec preset_var="MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE" fork="heze" hash="ebb32b2b">
-    MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE: Uint64 = 196934
-    </spec>
-
-- name: MAX_SIGNED_INCLUSION_LIST_SIZE#heze
-  sources: []
-  spec: |
-    <spec preset_var="MAX_SIGNED_INCLUSION_LIST_SIZE" fork="heze" hash="fa4d8ca8">
-    MAX_SIGNED_INCLUSION_LIST_SIZE: Uint64 = 41112
+    <spec preset_var="MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD" fork="izar" hash="c2608ca6">
+    MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD: Uint64 = 16
     </spec>
 
 - name: MAX_TRANSACTIONS_PER_PAYLOAD#bellatrix
@@ -498,6 +484,20 @@
     MAX_VALIDATORS_PER_WITHDRAWALS_SWEEP: Uint64 = 16384
     </spec>
 
+- name: MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
+  sources: []
+  spec: |
+    <spec preset_var="MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD" fork="heze" hash="fbabd17c">
+    MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD: Uint64 = 1024
+    </spec>
+
+- name: MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD#izar
+  sources: []
+  spec: |
+    <spec preset_var="MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD" fork="izar" hash="ea4fcf2e">
+    MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD: Uint64 = 64
+    </spec>
+
 - name: MAX_VOLUNTARY_EXITS#phase0
   sources:
     - file: config/params/config.go
@@ -506,6 +506,13 @@
   spec: |
     <spec preset_var="MAX_VOLUNTARY_EXITS" fork="phase0" hash="f318373b">
     MAX_VOLUNTARY_EXITS: Uint64 = 16
+    </spec>
+
+- name: MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD#izar
+  sources: []
+  spec: |
+    <spec preset_var="MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD" fork="izar" hash="f4ff9f33">
+    MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD: Uint64 = 16
     </spec>
 
 - name: MAX_WITHDRAWALS_PER_PAYLOAD#capella
@@ -668,6 +675,20 @@
     PENDING_PARTIAL_WITHDRAWALS_LIMIT: Uint64 = 134217728
     </spec>
 
+- name: PREREGISTRATIONS_LIMIT#izar
+  sources: []
+  spec: |
+    <spec preset_var="PREREGISTRATIONS_LIMIT" fork="izar" hash="67f3c00e">
+    PREREGISTRATIONS_LIMIT: Uint64 = 524288
+    </spec>
+
+- name: PREREGISTRATION_EXPIRY_EPOCHS#izar
+  sources: []
+  spec: |
+    <spec preset_var="PREREGISTRATION_EXPIRY_EPOCHS" fork="izar" hash="5afcfd4f">
+    PREREGISTRATION_EXPIRY_EPOCHS: Epoch = 8192
+    </spec>
+
 - name: PROPORTIONAL_SLASHING_MULTIPLIER#phase0
   sources:
     - file: config/params/config.go
@@ -713,6 +734,13 @@
   spec: |
     <spec preset_var="PTC_SIZE" fork="gloas" hash="fab28199">
     PTC_SIZE: Uint64 = 512
+    </spec>
+
+- name: PTC_SIZE_IZAR#izar
+  sources: []
+  spec: |
+    <spec preset_var="PTC_SIZE_IZAR" fork="izar" hash="82f4d42d">
+    PTC_SIZE_IZAR: Uint64 = 32
     </spec>
 
 - name: SHUFFLE_ROUND_COUNT#phase0

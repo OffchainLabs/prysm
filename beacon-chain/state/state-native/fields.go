@@ -142,7 +142,7 @@ func init() {
 	gloasFields = gloasProgressiveSchema.fields
 
 	hezeProgressiveSchema, err = newProgressiveStateFieldsSchema(
-		gloasFields,
+		slices.Concat(gloasFields, []types.FieldIndex{types.ValidatorPQRegistrations, types.BuilderPQRegistrations}),
 		[]types.FieldIndex{types.Eth1Data, types.Eth1DataVotes, types.Eth1DepositIndex, types.DepositRequestsStartIndex},
 		params.BeaconConfig().BeaconStateHezeFieldCount,
 	)

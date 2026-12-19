@@ -52,12 +52,14 @@
 - name: AggregationBits#gloas
   sources: []
   spec: |
-    <spec ssz_object="AggregationBits" fork="gloas" hash="f78b17ab">
+    <spec ssz_object="AggregationBits" fork="gloas" hash="f7f8aad3">
     class AggregationBits(ProgressiveBitList):
         """
         The participation bits of all committees participating in an attestation,
         concatenated in committee order.
         """
+
+        LIMIT = MAX_VALIDATORS_PER_COMMITTEE * MAX_COMMITTEES_PER_SLOT
     </spec>
 
 - name: Attestation#phase0
@@ -102,6 +104,21 @@
         committee_bits: CommitteeBits
     </spec>
 
+- name: Attestation#izar
+  sources: []
+  spec: |
+    <spec ssz_object="Attestation" fork="izar" hash="87bc1d3c">
+    class Attestation(ProgressiveContainer):
+        ACTIVE_FIELDS = active_fields(width=4, gaps=(2,))
+
+        aggregation_bits: AggregationBits
+        data: AttestationData
+        # [Modified in Izar:EIP8530]
+        # Removed `signature`
+        # TODO: Add a field that proves the signatures of the attesters
+        committee_bits: CommitteeBits
+    </spec>
+
 - name: AttestationData#phase0
   sources:
     - file: proto/eth/v1/attestation.proto
@@ -143,11 +160,13 @@
 - name: Attestations#gloas
   sources: []
   spec: |
-    <spec ssz_object="Attestations" fork="gloas" hash="7687a79a">
+    <spec ssz_object="Attestations" fork="gloas" hash="395339c8">
     class Attestations(ProgressiveList[Attestation]):
         """
         The attestations included in a beacon block.
         """
+
+        LIMIT = MAX_ATTESTATIONS_ELECTRA
     </spec>
 
 - name: AttesterSlashing#phase0
@@ -201,11 +220,13 @@
 - name: AttesterSlashings#gloas
   sources: []
   spec: |
-    <spec ssz_object="AttesterSlashings" fork="gloas" hash="84747a80">
+    <spec ssz_object="AttesterSlashings" fork="gloas" hash="11fa9a43">
     class AttesterSlashings(ProgressiveList[AttesterSlashing]):
         """
         The attester slashings included in a beacon block.
         """
+
+        LIMIT = MAX_ATTESTER_SLASHINGS_ELECTRA
     </spec>
 
 - name: AttestingIndices#phase0
@@ -235,11 +256,13 @@
 - name: AttestingIndices#gloas
   sources: []
   spec: |
-    <spec ssz_object="AttestingIndices" fork="gloas" hash="42569463">
+    <spec ssz_object="AttestingIndices" fork="gloas" hash="8b0a9d7e">
     class AttestingIndices(ProgressiveList[ValidatorIndex]):
         """
         The indices of the validators participating in an attestation.
         """
+
+        LIMIT = MAX_VALIDATORS_PER_COMMITTEE * MAX_COMMITTEES_PER_SLOT
     </spec>
 
 - name: Attnets#phase0
@@ -282,12 +305,14 @@
 - name: BLSToExecutionChanges#gloas
   sources: []
   spec: |
-    <spec ssz_object="BLSToExecutionChanges" fork="gloas" hash="01736e3a">
+    <spec ssz_object="BLSToExecutionChanges" fork="gloas" hash="251950f8">
     class BLSToExecutionChanges(ProgressiveList[SignedBLSToExecutionChange]):
         """
         The signed BLS-to-execution credential changes included in a beacon
         block.
         """
+
+        LIMIT = MAX_BLS_TO_EXECUTION_CHANGES
     </spec>
 
 - name: Balances#phase0
@@ -305,11 +330,14 @@
 - name: Balances#gloas
   sources: []
   spec: |
-    <spec ssz_object="Balances" fork="gloas" hash="ee949cce">
+    <spec ssz_object="Balances" fork="gloas" hash="ffb3ec0e">
     class Balances(ProgressiveList[Gwei]):
         """
         The balances of all validators.
         """
+
+        # [Modified in Gloas:EIP7688]
+        LIMIT = None
     </spec>
 
 - name: BeaconBlock#phase0
@@ -491,7 +519,7 @@
 - name: BeaconBlockBody#heze
   sources: []
   spec: |
-    <spec ssz_object="BeaconBlockBody" fork="heze" hash="7137bf03">
+    <spec ssz_object="BeaconBlockBody" fork="heze" hash="f66374e2">
     class BeaconBlockBody(ProgressiveContainer):
         ACTIVE_FIELDS = active_fields(width=13, gaps=(1, 6))
 
@@ -507,9 +535,33 @@
         voluntary_exits: VoluntaryExits
         sync_aggregate: SyncAggregate
         bls_to_execution_changes: BLSToExecutionChanges
-        # [Modified in Heze:EIP7805]
         signed_execution_payload_bid: SignedExecutionPayloadBid
         payload_attestations: PayloadAttestations
+        parent_execution_requests: ExecutionRequests
+    </spec>
+
+- name: BeaconBlockBody#izar
+  sources: []
+  spec: |
+    <spec ssz_object="BeaconBlockBody" fork="izar" hash="bc3bd65b">
+    class BeaconBlockBody(ProgressiveContainer):
+        ACTIVE_FIELDS = active_fields(width=13, gaps=(1, 6, 7, 8, 9, 11))
+
+        # [Modified in Izar:EIP8530]
+        randao_reveal: VRFProof
+        graffiti: Bytes32
+        proposer_slashings: ProposerSlashings
+        attester_slashings: AttesterSlashings
+        attestations: Attestations
+        # [Modified in Izar:EIP8531]
+        # Removed `voluntary_exits`
+        # [Modified in Izar:EIP8390]
+        # Removed `sync_aggregate`
+        # [Modified in Izar:EIP8530]
+        # Removed `bls_to_execution_changes`
+        signed_execution_payload_bid: SignedExecutionPayloadBid
+        # [Modified in Izar:EIP8530]
+        # Removed `payload_attestations`
         parent_execution_requests: ExecutionRequests
     </spec>
 
@@ -913,9 +965,9 @@
 - name: BeaconState#heze
   sources: []
   spec: |
-    <spec ssz_object="BeaconState" fork="heze" hash="8cb5718d">
+    <spec ssz_object="BeaconState" fork="heze" hash="4364833a">
     class BeaconState(ProgressiveContainer):
-        ACTIVE_FIELDS = active_fields(width=46, gaps=(8, 9, 10, 28))
+        ACTIVE_FIELDS = active_fields(width=48, gaps=(8, 9, 10, 28))
 
         genesis_time: Uint64
         genesis_validators_root: Root
@@ -964,18 +1016,21 @@
         execution_payload_availability: ExecutionPayloadAvailability
         builder_pending_payments: BuilderPendingPayments
         builder_pending_withdrawals: BuilderPendingWithdrawals
-        # [Modified in Heze:EIP7805]
         latest_execution_payload_bid: ExecutionPayloadBid
         payload_expected_withdrawals: Withdrawals
         ptc_window: PayloadTimelinessCommitteeWindow
+        # [New in Heze:EIP8483]
+        validator_pq_registrations: ValidatorPQRegistrations
+        # [New in Heze:EIP8483]
+        builder_pq_registrations: BuilderPQRegistrations
     </spec>
 
 - name: BeaconState#heze
   sources: []
   spec: |
-    <spec ssz_object="BeaconState" fork="heze" hash="8cb5718d">
+    <spec ssz_object="BeaconState" fork="heze" hash="4364833a">
     class BeaconState(ProgressiveContainer):
-        ACTIVE_FIELDS = active_fields(width=46, gaps=(8, 9, 10, 28))
+        ACTIVE_FIELDS = active_fields(width=48, gaps=(8, 9, 10, 28))
 
         genesis_time: Uint64
         genesis_validators_root: Root
@@ -1024,10 +1079,74 @@
         execution_payload_availability: ExecutionPayloadAvailability
         builder_pending_payments: BuilderPendingPayments
         builder_pending_withdrawals: BuilderPendingWithdrawals
-        # [Modified in Heze:EIP7805]
         latest_execution_payload_bid: ExecutionPayloadBid
         payload_expected_withdrawals: Withdrawals
         ptc_window: PayloadTimelinessCommitteeWindow
+        # [New in Heze:EIP8483]
+        validator_pq_registrations: ValidatorPQRegistrations
+        # [New in Heze:EIP8483]
+        builder_pq_registrations: BuilderPQRegistrations
+    </spec>
+
+- name: BeaconState#izar
+  sources: []
+  spec: |
+    <spec ssz_object="BeaconState" fork="izar" hash="56c26eaa">
+    class BeaconState(ProgressiveContainer):
+        ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+
+        genesis_time: Uint64
+        genesis_validators_root: Root
+        slot: Slot
+        fork: Fork
+        latest_block_header: BeaconBlockHeader
+        block_roots: BlockRoots
+        state_roots: StateRoots
+        historical_roots: HistoricalRoots
+        validators: Validators
+        balances: Balances
+        randao_mixes: RandaoMixes
+        slashings: Slashings
+        previous_epoch_participation: EpochParticipation
+        current_epoch_participation: EpochParticipation
+        justification_bits: JustificationBits
+        previous_justified_checkpoint: Checkpoint
+        current_justified_checkpoint: Checkpoint
+        finalized_checkpoint: Checkpoint
+        inactivity_scores: InactivityScores
+        # [Modified in Izar:EIP8390]
+        # Removed `current_sync_committee`
+        # [Modified in Izar:EIP8390]
+        # Removed `next_sync_committee`
+        latest_block_hash: Hash32
+        next_withdrawal_index: WithdrawalIndex
+        next_withdrawal_validator_index: ValidatorIndex
+        historical_summaries: HistoricalSummaries
+        deposit_balance_to_consume: Gwei
+        exit_balance_to_consume: Gwei
+        earliest_exit_epoch: Epoch
+        consolidation_balance_to_consume: Gwei
+        earliest_consolidation_epoch: Epoch
+        pending_deposits: PendingDeposits
+        pending_partial_withdrawals: PendingPartialWithdrawals
+        pending_consolidations: PendingConsolidations
+        proposer_lookahead: ProposerLookahead
+        builders: Builders
+        next_withdrawal_builder_index: BuilderIndex
+        execution_payload_availability: ExecutionPayloadAvailability
+        builder_pending_payments: BuilderPendingPayments
+        builder_pending_withdrawals: BuilderPendingWithdrawals
+        latest_execution_payload_bid: ExecutionPayloadBid
+        payload_expected_withdrawals: Withdrawals
+        ptc_window: PayloadTimelinessCommitteeWindow
+        # [Modified in Izar:EIP8530]
+        # Removed `validator_pq_registrations`
+        # [Modified in Izar:EIP8530]
+        # Removed `builder_pq_registrations`
+        # [New in Izar:EIP8205]
+        validator_preregistrations: ValidatorPreregistrations
+        # [New in Izar:EIP8205]
+        builder_preregistrations: BuilderPreregistrations
     </spec>
 
 - name: Blob#deneb
@@ -1068,11 +1187,13 @@
 - name: BlobKZGCommitments#gloas
   sources: []
   spec: |
-    <spec ssz_object="BlobKZGCommitments" fork="gloas" hash="b314c15b">
+    <spec ssz_object="BlobKZGCommitments" fork="gloas" hash="1f8c8b0c">
     class BlobKZGCommitments(ProgressiveList[KZGCommitment]):
         """
         The KZG commitments to the blobs of a beacon block.
         """
+
+        LIMIT = MAX_BLOB_COMMITMENTS_PER_BLOCK
     </spec>
 
 - name: BlobSidecar#deneb
@@ -1105,11 +1226,13 @@
 - name: BlockAccessList#gloas
   sources: []
   spec: |
-    <spec ssz_object="BlockAccessList" fork="gloas" hash="af22400c">
+    <spec ssz_object="BlockAccessList" fork="gloas" hash="489f8064">
     class BlockAccessList(ProgressiveList[Byte]):
         """
         The serialized block access list of an execution payload.
         """
+
+        LIMIT = None
     </spec>
 
 - name: BlockRoots#phase0
@@ -1138,6 +1261,20 @@
         withdrawable_epoch: Epoch
     </spec>
 
+- name: Builder#izar
+  sources: []
+  spec: |
+    <spec ssz_object="Builder" fork="izar" hash="2ebf6509">
+    class Builder(Container):
+        # [Modified in Izar:EIP8530]
+        pubkey: XMSSPubkey
+        version: Uint8
+        execution_address: ExecutionAddress
+        balance: Gwei
+        deposit_epoch: Epoch
+        withdrawable_epoch: Epoch
+    </spec>
+
 - name: BuilderDepositRequest#gloas
   sources: []
   spec: |
@@ -1149,14 +1286,29 @@
         signature: BLSSignature
     </spec>
 
+- name: BuilderDepositRequest#izar
+  sources: []
+  spec: |
+    <spec ssz_object="BuilderDepositRequest" fork="izar" hash="a910d409">
+    class BuilderDepositRequest(Container):
+        # [Modified in Izar:EIP8530]
+        pubkey: Bytes48
+        withdrawal_credentials: Bytes32
+        amount: Gwei
+        # [Modified in Izar:EIP8530]
+        signature: Bytes96
+    </spec>
+
 - name: BuilderDepositRequests#gloas
   sources: []
   spec: |
-    <spec ssz_object="BuilderDepositRequests" fork="gloas" hash="7e9ad1a2">
+    <spec ssz_object="BuilderDepositRequests" fork="gloas" hash="5117d4d8">
     class BuilderDepositRequests(ProgressiveList[BuilderDepositRequest]):
         """
         The builder deposit requests pertaining to a single execution payload.
         """
+
+        LIMIT = MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD
     </spec>
 
 - name: BuilderExitRequest#gloas
@@ -1168,14 +1320,70 @@
         pubkey: BLSPubkey
     </spec>
 
+- name: BuilderExitRequest#izar
+  sources: []
+  spec: |
+    <spec ssz_object="BuilderExitRequest" fork="izar" hash="8204e022">
+    class BuilderExitRequest(Container):
+        source_address: ExecutionAddress
+        # [Modified in Izar:EIP8530]
+        pubkey: Bytes48
+    </spec>
+
 - name: BuilderExitRequests#gloas
   sources: []
   spec: |
-    <spec ssz_object="BuilderExitRequests" fork="gloas" hash="97dd32ce">
+    <spec ssz_object="BuilderExitRequests" fork="gloas" hash="2e39e301">
     class BuilderExitRequests(ProgressiveList[BuilderExitRequest]):
         """
         The builder exit requests pertaining to a single execution payload.
         """
+
+        LIMIT = MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD
+    </spec>
+
+- name: BuilderPQRegistration#heze
+  sources: []
+  spec: |
+    <spec ssz_object="BuilderPQRegistration" fork="heze" hash="1fb66f74">
+    class BuilderPQRegistration(Container):
+        builder_pubkey: BLSPubkey
+        pq_data: Bytes40
+        slot: Slot
+    </spec>
+
+- name: BuilderPQRegistrationRequest#heze
+  sources: []
+  spec: |
+    <spec ssz_object="BuilderPQRegistrationRequest" fork="heze" hash="6443bc08">
+    class BuilderPQRegistrationRequest(Container):
+        source_address: ExecutionAddress
+        builder_pubkey: BLSPubkey
+        pq_data: Bytes40
+    </spec>
+
+- name: BuilderPQRegistrationRequests#heze
+  sources: []
+  spec: |
+    <spec ssz_object="BuilderPQRegistrationRequests" fork="heze" hash="9a9ddf09">
+    class BuilderPQRegistrationRequests(ProgressiveList[BuilderPQRegistrationRequest]):
+        """
+        The builder PQ registration requests pertaining to a single execution payload.
+        """
+
+        LIMIT = MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD
+    </spec>
+
+- name: BuilderPQRegistrations#heze
+  sources: []
+  spec: |
+    <spec ssz_object="BuilderPQRegistrations" fork="heze" hash="ed013236">
+    class BuilderPQRegistrations(ProgressiveList[BuilderPQRegistration]):
+        """
+        The registered builder PQ material, at most one entry per builder.
+        """
+
+        LIMIT = None
     </spec>
 
 - name: BuilderPendingPayment#gloas
@@ -1213,21 +1421,69 @@
 - name: BuilderPendingWithdrawals#gloas
   sources: []
   spec: |
-    <spec ssz_object="BuilderPendingWithdrawals" fork="gloas" hash="dbae2178">
+    <spec ssz_object="BuilderPendingWithdrawals" fork="gloas" hash="e6c54f0e">
     class BuilderPendingWithdrawals(ProgressiveList[BuilderPendingWithdrawal]):
         """
         The queue of builder withdrawals awaiting processing.
         """
+
+        LIMIT = None
+    </spec>
+
+- name: BuilderPreregistration#izar
+  sources: []
+  spec: |
+    <spec ssz_object="BuilderPreregistration" fork="izar" hash="1986b11b">
+    class BuilderPreregistration(Container):
+        pubkey: XMSSPubkey
+        withdrawal_credentials: Bytes32
+        expiry_epoch: Epoch
+    </spec>
+
+- name: BuilderPreregistrationRequest#izar
+  sources: []
+  spec: |
+    <spec ssz_object="BuilderPreregistrationRequest" fork="izar" hash="b55932f2">
+    class BuilderPreregistrationRequest(Container):
+        pubkey: XMSSPubkey
+        withdrawal_credentials: Bytes32
+    </spec>
+
+- name: BuilderPreregistrationRequests#izar
+  sources: []
+  spec: |
+    <spec ssz_object="BuilderPreregistrationRequests" fork="izar" hash="3acb8fd9">
+    class BuilderPreregistrationRequests(ProgressiveList[BuilderPreregistrationRequest]):
+        """
+        The builder preregistration requests pertaining to a single execution
+        payload.
+        """
+
+        LIMIT = MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD
+    </spec>
+
+- name: BuilderPreregistrations#izar
+  sources: []
+  spec: |
+    <spec ssz_object="BuilderPreregistrations" fork="izar" hash="186c5610">
+    class BuilderPreregistrations(ProgressiveList[BuilderPreregistration]):
+        """
+        The builder preregistrations stored in the beacon state.
+        """
+
+        LIMIT = None
     </spec>
 
 - name: Builders#gloas
   sources: []
   spec: |
-    <spec ssz_object="Builders" fork="gloas" hash="20c737d4">
+    <spec ssz_object="Builders" fork="gloas" hash="64adb00c">
     class Builders(ProgressiveList[Builder]):
         """
         The builder registry.
         """
+
+        LIMIT = None
     </spec>
 
 - name: Cell#fulu
@@ -1245,13 +1501,13 @@
 - name: CellKZGProofs#fulu
   sources: []
   spec: |
-    <spec ssz_object="CellKZGProofs" fork="fulu" hash="d1030e89">
+    <spec ssz_object="CellKZGProofs" fork="fulu" hash="1058752a">
     class CellKZGProofs(List[KZGProof]):
         """
         The KZG cell proofs for every blob in a block, one proof per cell.
         """
 
-        LIMIT = FIELD_ELEMENTS_PER_EXT_BLOB * MAX_BLOB_COMMITMENTS_PER_BLOCK
+        LIMIT = CELLS_PER_EXT_BLOB * MAX_BLOB_COMMITMENTS_PER_BLOCK
     </spec>
 
 - name: Cells#fulu
@@ -1281,11 +1537,13 @@
 - name: CellsBitList#gloas
   sources: []
   spec: |
-    <spec ssz_object="CellsBitList" fork="gloas" hash="3b9205a0">
+    <spec ssz_object="CellsBitList" fork="gloas" hash="b959379b">
     class CellsBitList(ProgressiveBitList):
         """
         A bitfield over the cells of a column, one bit per blob.
         """
+
+        LIMIT = MAX_BLOB_COMMITMENTS_PER_BLOCK
     </spec>
 
 - name: Checkpoint#phase0
@@ -1323,6 +1581,18 @@
         target_pubkey: BLSPubkey
     </spec>
 
+- name: ConsolidationRequest#izar
+  sources: []
+  spec: |
+    <spec ssz_object="ConsolidationRequest" fork="izar" hash="e96d0ce8">
+    class ConsolidationRequest(Container):
+        source_address: ExecutionAddress
+        # [Modified in Izar:EIP8530]
+        source_pubkey: Bytes48
+        # [Modified in Izar:EIP8530]
+        target_pubkey: Bytes48
+    </spec>
+
 - name: ConsolidationRequests#electra
   sources: []
   spec: |
@@ -1338,11 +1608,13 @@
 - name: ConsolidationRequests#gloas
   sources: []
   spec: |
-    <spec ssz_object="ConsolidationRequests" fork="gloas" hash="0feeb09e">
+    <spec ssz_object="ConsolidationRequests" fork="gloas" hash="c5731ea1">
     class ConsolidationRequests(ProgressiveList[ConsolidationRequest]):
         """
         The consolidation requests pertaining to a single execution payload.
         """
+
+        LIMIT = MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD
     </spec>
 
 - name: ContributionAndProof#altair
@@ -1420,11 +1692,13 @@
 - name: DataColumn#gloas
   sources: []
   spec: |
-    <spec ssz_object="DataColumn" fork="gloas" hash="2b5f55e6">
+    <spec ssz_object="DataColumn" fork="gloas" hash="5b7fb78d">
     class DataColumn(ProgressiveList[Cell]):
         """
         A column of the extended blob data matrix, with at most one cell per blob.
         """
+
+        LIMIT = MAX_BLOB_COMMITMENTS_PER_BLOCK
     </spec>
 
 - name: DataColumnIndices#fulu
@@ -1575,6 +1849,20 @@
         index: Uint64
     </spec>
 
+- name: DepositRequest#izar
+  sources: []
+  spec: |
+    <spec ssz_object="DepositRequest" fork="izar" hash="a0ae383c">
+    class DepositRequest(Container):
+        # [Modified in Izar:EIP8530]
+        pubkey: Bytes48
+        withdrawal_credentials: Bytes32
+        amount: Gwei
+        # [Modified in Izar:EIP8530]
+        signature: Bytes96
+        index: Uint64
+    </spec>
+
 - name: DepositRequests#electra
   sources: []
   spec: |
@@ -1590,11 +1878,14 @@
 - name: DepositRequests#gloas
   sources: []
   spec: |
-    <spec ssz_object="DepositRequests" fork="gloas" hash="f4f6095a">
+    <spec ssz_object="DepositRequests" fork="gloas" hash="5711e96c">
     class DepositRequests(ProgressiveList[DepositRequest]):
         """
         The deposit requests pertaining to a single execution payload.
         """
+
+        # [Modified in Gloas]
+        LIMIT = None
     </spec>
 
 - name: Deposits#phase0
@@ -1612,11 +1903,14 @@
 - name: Deposits#gloas
   sources: []
   spec: |
-    <spec ssz_object="Deposits" fork="gloas" hash="630997d7">
+    <spec ssz_object="Deposits" fork="gloas" hash="1099e9ef">
     class Deposits(ProgressiveList[Deposit]):
         """
         The deposits included in a beacon block.
         """
+
+        # [Modified in Gloas]
+        LIMIT = 0
     </spec>
 
 - name: EpochParticipation#altair
@@ -1634,11 +1928,14 @@
 - name: EpochParticipation#gloas
   sources: []
   spec: |
-    <spec ssz_object="EpochParticipation" fork="gloas" hash="90bed26d">
+    <spec ssz_object="EpochParticipation" fork="gloas" hash="d77c9960">
     class EpochParticipation(ProgressiveList[ParticipationFlags]):
         """
         The participation flags of each validator for an epoch.
         """
+
+        # [Modified in Gloas:EIP7688]
+        LIMIT = None
     </spec>
 
 - name: ErrorMessage#phase0
@@ -1857,9 +2154,9 @@
 - name: ExecutionPayloadBid#heze
   sources: []
   spec: |
-    <spec ssz_object="ExecutionPayloadBid" fork="heze" hash="b8244b40">
+    <spec ssz_object="ExecutionPayloadBid" fork="heze" hash="d1bb5b22">
     class ExecutionPayloadBid(ProgressiveContainer):
-        ACTIVE_FIELDS = active_fields(width=13)
+        ACTIVE_FIELDS = active_fields(width=12)
 
         parent_block_hash: Hash32
         parent_block_root: Root
@@ -1873,8 +2170,6 @@
         execution_payment: Gwei
         blob_kzg_commitments: BlobKZGCommitments
         execution_requests_root: Root
-        # [New in Heze:EIP7805]
-        inclusion_list_bits: InclusionListBits
     </spec>
 
 - name: ExecutionPayloadEnvelope#gloas
@@ -2009,6 +2304,48 @@
         builder_deposits: BuilderDepositRequests
         # [New in Gloas:EIP8282]
         builder_exits: BuilderExitRequests
+    </spec>
+
+- name: ExecutionRequests#heze
+  sources: []
+  spec: |
+    <spec ssz_object="ExecutionRequests" fork="heze" hash="3f544ee3">
+    class ExecutionRequests(ProgressiveContainer):
+        ACTIVE_FIELDS = active_fields(width=7)
+
+        deposits: DepositRequests
+        withdrawals: WithdrawalRequests
+        consolidations: ConsolidationRequests
+        builder_deposits: BuilderDepositRequests
+        builder_exits: BuilderExitRequests
+        # [New in Heze:EIP8483]
+        validator_pq_registrations: ValidatorPQRegistrationRequests
+        # [New in Heze:EIP8483]
+        builder_pq_registrations: BuilderPQRegistrationRequests
+    </spec>
+
+- name: ExecutionRequests#izar
+  sources: []
+  spec: |
+    <spec ssz_object="ExecutionRequests" fork="izar" hash="c6196045">
+    class ExecutionRequests(ProgressiveContainer):
+        ACTIVE_FIELDS = active_fields(width=11)
+
+        deposits: DepositRequests
+        withdrawals: WithdrawalRequests
+        consolidations: ConsolidationRequests
+        builder_deposits: BuilderDepositRequests
+        builder_exits: BuilderExitRequests
+        validator_pq_registrations: ValidatorPQRegistrationRequests
+        builder_pq_registrations: BuilderPQRegistrationRequests
+        # [New in Izar:EIP8205]
+        validator_preregistrations: ValidatorPreregistrationRequests
+        # [New in Izar:EIP8205]
+        builder_preregistrations: BuilderPreregistrationRequests
+        # [New in Izar:EIP8531]
+        voluntary_exits: VoluntaryExitRequests
+        # [New in Izar:EIP8148]
+        sweep_thresholds: SweepThresholdRequests
     </spec>
 
 - name: ExtraData#bellatrix
@@ -2146,47 +2483,14 @@
 - name: InactivityScores#gloas
   sources: []
   spec: |
-    <spec ssz_object="InactivityScores" fork="gloas" hash="a58ac260">
+    <spec ssz_object="InactivityScores" fork="gloas" hash="6fc16f8e">
     class InactivityScores(ProgressiveList[Uint64]):
         """
         Each validator's inactivity score, tracking missed timely target votes.
         """
-    </spec>
 
-- name: InclusionList#heze
-  sources: []
-  spec: |
-    <spec ssz_object="InclusionList" fork="heze" hash="e97e4658">
-    class InclusionList(Container):
-        slot: Slot
-        validator_index: ValidatorIndex
-        dependent_root: Root
-        transactions: Transactions
-    </spec>
-
-- name: InclusionListBits#heze
-  sources: []
-  spec: |
-    <spec ssz_object="InclusionListBits" fork="heze" hash="c3296dc8">
-    class InclusionListBits(BitVector):
-        """
-        A bitfield over the inclusion list committee, one bit per member in
-        committee order.
-        """
-
-        LENGTH = INCLUSION_LIST_COMMITTEE_SIZE
-    </spec>
-
-- name: InclusionListCommittee#heze
-  sources: []
-  spec: |
-    <spec ssz_object="InclusionListCommittee" fork="heze" hash="8eb55a4c">
-    class InclusionListCommittee(Vector[ValidatorIndex]):
-        """
-        The inclusion list committee of a slot.
-        """
-
-        LENGTH = INCLUSION_LIST_COMMITTEE_SIZE
+        # [Modified in Gloas:EIP7688]
+        LIMIT = None
     </spec>
 
 - name: IndexedAttestation#phase0
@@ -2226,6 +2530,17 @@
         attesting_indices: AttestingIndices
         data: AttestationData
         signature: BLSSignature
+    </spec>
+
+- name: IndexedAttestation#izar
+  sources: []
+  spec: |
+    <spec ssz_object="IndexedAttestation" fork="izar" hash="6ba72e1c">
+    class IndexedAttestation(ProgressiveContainer):
+        ACTIVE_FIELDS = active_fields(width=2)
+
+        attesting_indices: AttestingIndices
+        data: AttestationData
     </spec>
 
 - name: IndexedPayloadAttestation#gloas
@@ -2293,11 +2608,13 @@
 - name: KZGProofs#gloas
   sources: []
   spec: |
-    <spec ssz_object="KZGProofs" fork="gloas" hash="5e0ae5cd">
+    <spec ssz_object="KZGProofs" fork="gloas" hash="77d0203e">
     class KZGProofs(ProgressiveList[KZGProof]):
         """
         The KZG cell proofs of the cells held by a data column.
         """
+
+        LIMIT = MAX_BLOB_COMMITMENTS_PER_BLOCK
     </spec>
 
 - name: LightClientBootstrap#altair
@@ -2708,14 +3025,40 @@
         signature: BLSSignature
     </spec>
 
+- name: PayloadAttestationMessage#izar
+  sources: []
+  spec: |
+    <spec ssz_object="PayloadAttestationMessage" fork="izar" hash="1e175ef4">
+    class PayloadAttestationMessage(Container):
+        validator_index: ValidatorIndex
+        data: PayloadAttestationData
+        # [Modified in Izar:EIP8530]
+        signature: XMSSSignature
+    </spec>
+
 - name: PayloadAttestations#gloas
   sources: []
   spec: |
-    <spec ssz_object="PayloadAttestations" fork="gloas" hash="e247813b">
+    <spec ssz_object="PayloadAttestations" fork="gloas" hash="e30b17d5">
     class PayloadAttestations(ProgressiveList[PayloadAttestation]):
         """
         The payload attestations included in a beacon block.
         """
+
+        LIMIT = MAX_PAYLOAD_ATTESTATIONS
+    </spec>
+
+- name: PayloadTimelinessCommittee#izar
+  sources: []
+  spec: |
+    <spec ssz_object="PayloadTimelinessCommittee" fork="izar" hash="dab7c678">
+    class PayloadTimelinessCommittee(Vector[ValidatorIndex]):
+        """
+        The payload timeliness committee of a slot.
+        """
+
+        # [Modified in Izar]
+        LENGTH = PTC_SIZE_IZAR
     </spec>
 
 - name: PendingAttestation#phase0
@@ -2769,11 +3112,14 @@
 - name: PendingConsolidations#gloas
   sources: []
   spec: |
-    <spec ssz_object="PendingConsolidations" fork="gloas" hash="8a088d95">
+    <spec ssz_object="PendingConsolidations" fork="gloas" hash="3e21d77d">
     class PendingConsolidations(ProgressiveList[PendingConsolidation]):
         """
         The queue of consolidations awaiting processing.
         """
+
+        # [Modified in Gloas:EIP7688]
+        LIMIT = None
     </spec>
 
 - name: PendingDeposit#electra
@@ -2787,6 +3133,20 @@
         withdrawal_credentials: Bytes32
         amount: Gwei
         signature: BLSSignature
+        slot: Slot
+    </spec>
+
+- name: PendingDeposit#izar
+  sources: []
+  spec: |
+    <spec ssz_object="PendingDeposit" fork="izar" hash="06ca58d6">
+    class PendingDeposit(Container):
+        # [Modified in Izar:EIP8530]
+        pubkey: Bytes48
+        withdrawal_credentials: Bytes32
+        amount: Gwei
+        # [Modified in Izar:EIP8530]
+        signature: Bytes96
         slot: Slot
     </spec>
 
@@ -2805,11 +3165,14 @@
 - name: PendingDeposits#gloas
   sources: []
   spec: |
-    <spec ssz_object="PendingDeposits" fork="gloas" hash="5d204e7e">
+    <spec ssz_object="PendingDeposits" fork="gloas" hash="b050c6f0">
     class PendingDeposits(ProgressiveList[PendingDeposit]):
         """
         The queue of deposits awaiting processing.
         """
+
+        # [Modified in Gloas:EIP7688]
+        LIMIT = None
     </spec>
 
 - name: PendingPartialWithdrawal#electra
@@ -2839,11 +3202,14 @@
 - name: PendingPartialWithdrawals#gloas
   sources: []
   spec: |
-    <spec ssz_object="PendingPartialWithdrawals" fork="gloas" hash="fdade6fe">
+    <spec ssz_object="PendingPartialWithdrawals" fork="gloas" hash="7fd9c91d">
     class PendingPartialWithdrawals(ProgressiveList[PendingPartialWithdrawal]):
         """
         The queue of partial withdrawals awaiting processing.
         """
+
+        # [Modified in Gloas:EIP7688]
+        LIMIT = None
     </spec>
 
 - name: PowBlock#bellatrix
@@ -2933,11 +3299,13 @@
 - name: ProposerSlashings#gloas
   sources: []
   spec: |
-    <spec ssz_object="ProposerSlashings" fork="gloas" hash="3c87674a">
+    <spec ssz_object="ProposerSlashings" fork="gloas" hash="95e4a96d">
     class ProposerSlashings(ProgressiveList[ProposerSlashing]):
         """
         The proposer slashings included in a beacon block.
         """
+
+        LIMIT = MAX_PROPOSER_SLASHINGS
     </spec>
 
 - name: RandaoMixes#phase0
@@ -2951,6 +3319,16 @@
         """
 
         LENGTH = EPOCHS_PER_HISTORICAL_VECTOR
+    </spec>
+
+- name: SetSweepThresholdRequest#izar
+  sources: []
+  spec: |
+    <spec ssz_object="SetSweepThresholdRequest" fork="izar" hash="f1350267">
+    class SetSweepThresholdRequest(Container):
+        source_address: ExecutionAddress
+        validator_pubkey: XMSSPubkey
+        threshold: Gwei
     </spec>
 
 - name: SignedAggregateAndProof#phase0
@@ -2998,6 +3376,16 @@
         signature: BLSSignature
     </spec>
 
+- name: SignedBeaconBlock#izar
+  sources: []
+  spec: |
+    <spec ssz_object="SignedBeaconBlock" fork="izar" hash="95147058">
+    class SignedBeaconBlock(Container):
+        message: BeaconBlock
+        # [Modified in Izar:EIP8530]
+        signature: XMSSSignature
+    </spec>
+
 - name: SignedBeaconBlockHeader#phase0
   sources:
     - file: proto/prysm/v1alpha1/beacon_core_types.proto
@@ -3007,6 +3395,16 @@
     class SignedBeaconBlockHeader(Container):
         message: BeaconBlockHeader
         signature: BLSSignature
+    </spec>
+
+- name: SignedBeaconBlockHeader#izar
+  sources: []
+  spec: |
+    <spec ssz_object="SignedBeaconBlockHeader" fork="izar" hash="cfcabf54">
+    class SignedBeaconBlockHeader(Container):
+        message: BeaconBlockHeader
+        # [Modified in Izar:EIP8530]
+        signature: XMSSSignature
     </spec>
 
 - name: SignedBeaconBlocks#phase0
@@ -3058,11 +3456,20 @@
 - name: SignedExecutionPayloadBid#heze
   sources: []
   spec: |
-    <spec ssz_object="SignedExecutionPayloadBid" fork="heze" hash="ce64ecf2">
+    <spec ssz_object="SignedExecutionPayloadBid" fork="heze" hash="6b344341">
     class SignedExecutionPayloadBid(Container):
-        # [Modified in Heze:EIP7805]
         message: ExecutionPayloadBid
         signature: BLSSignature
+    </spec>
+
+- name: SignedExecutionPayloadBid#izar
+  sources: []
+  spec: |
+    <spec ssz_object="SignedExecutionPayloadBid" fork="izar" hash="1c26191c">
+    class SignedExecutionPayloadBid(Container):
+        message: ExecutionPayloadBid
+        # [Modified in Izar:EIP8530]
+        signature: XMSSSignature
     </spec>
 
 - name: SignedExecutionPayloadEnvelope#gloas
@@ -3072,6 +3479,16 @@
     class SignedExecutionPayloadEnvelope(Container):
         message: ExecutionPayloadEnvelope
         signature: BLSSignature
+    </spec>
+
+- name: SignedExecutionPayloadEnvelope#izar
+  sources: []
+  spec: |
+    <spec ssz_object="SignedExecutionPayloadEnvelope" fork="izar" hash="6f61eb8f">
+    class SignedExecutionPayloadEnvelope(Container):
+        message: ExecutionPayloadEnvelope
+        # [Modified in Izar:EIP8530]
+        signature: XMSSSignature
     </spec>
 
 - name: SignedExecutionPayloadEnvelopes#gloas
@@ -3088,28 +3505,6 @@
         LIMIT = MAX_REQUEST_PAYLOADS
     </spec>
 
-- name: SignedInclusionList#heze
-  sources: []
-  spec: |
-    <spec ssz_object="SignedInclusionList" fork="heze" hash="d1f6abde">
-    class SignedInclusionList(Container):
-        message: InclusionList
-        signature: BLSSignature
-    </spec>
-
-- name: SignedInclusionLists#heze
-  sources: []
-  spec: |
-    <spec ssz_object="SignedInclusionLists" fork="heze" hash="7c8a75df">
-    class SignedInclusionLists(List[SignedInclusionList]):
-        """
-        Signed inclusion lists returned in an ``InclusionListsByIndices``
-        response.
-        """
-
-        LIMIT = MAX_REQUEST_INCLUSION_LIST
-    </spec>
-
 - name: SignedProposerPreferences#gloas
   sources: []
   spec: |
@@ -3117,6 +3512,16 @@
     class SignedProposerPreferences(Container):
         message: ProposerPreferences
         signature: BLSSignature
+    </spec>
+
+- name: SignedProposerPreferences#izar
+  sources: []
+  spec: |
+    <spec ssz_object="SignedProposerPreferences" fork="izar" hash="eb2a45d8">
+    class SignedProposerPreferences(Container):
+        message: ProposerPreferences
+        # [Modified in Izar:EIP8530]
+        signature: XMSSSignature
     </spec>
 
 - name: SignedVoluntaryExit#phase0
@@ -3154,6 +3559,18 @@
         signature: BLSSignature
     </spec>
 
+- name: SingleAttestation#izar
+  sources: []
+  spec: |
+    <spec ssz_object="SingleAttestation" fork="izar" hash="b491c22a">
+    class SingleAttestation(Container):
+        committee_index: CommitteeIndex
+        attester_index: ValidatorIndex
+        data: AttestationData
+        # [Modified in Izar:EIP8530]
+        signature: XMSSSignature
+    </spec>
+
 - name: Slashings#phase0
   sources: []
   spec: |
@@ -3178,6 +3595,19 @@
         """
 
         LENGTH = SLOTS_PER_HISTORICAL_ROOT
+    </spec>
+
+- name: SweepThresholdRequests#izar
+  sources: []
+  spec: |
+    <spec ssz_object="SweepThresholdRequests" fork="izar" hash="eaab137e">
+    class SweepThresholdRequests(ProgressiveList[SetSweepThresholdRequest]):
+        """
+        The set-sweep-threshold requests pertaining to a single execution
+        payload.
+        """
+
+        LIMIT = MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD
     </spec>
 
 - name: SyncAggregate#altair
@@ -3306,12 +3736,15 @@
 - name: Transaction#gloas
   sources: []
   spec: |
-    <spec ssz_object="Transaction" fork="gloas" hash="0416b8e6">
+    <spec ssz_object="Transaction" fork="gloas" hash="8bf1f84c">
     class Transaction(ProgressiveList[Byte]):
         """
         An opaque execution-layer transaction, either a typed transaction
         envelope or a legacy RLP-encoded transaction.
         """
+
+        # [Modified in Gloas:EIP7688]
+        LIMIT = None
     </spec>
 
 - name: Transactions#bellatrix
@@ -3329,11 +3762,26 @@
 - name: Transactions#gloas
   sources: []
   spec: |
-    <spec ssz_object="Transactions" fork="gloas" hash="81b4dd22">
+    <spec ssz_object="Transactions" fork="gloas" hash="0512a87b">
     class Transactions(ProgressiveList[Transaction]):
         """
         A list of execution-layer transactions.
         """
+
+        LIMIT = MAX_TRANSACTIONS_PER_PAYLOAD
+    </spec>
+
+- name: VRFProof#izar
+  sources: []
+  spec: |
+    <spec ssz_object="VRFProof" fork="izar" hash="87dab0f4">
+    class VRFProof(Vector[Bytes40]):
+        """
+        A secret committed to by a leaf of the tree under a validator's VRF root,
+        followed by the leaf's Merkle branch.
+        """
+
+        LENGTH = VRF_TREE_DEPTH + 1
     </spec>
 
 - name: Validator#phase0
@@ -3353,6 +3801,126 @@
         withdrawable_epoch: Epoch
     </spec>
 
+- name: Validator#izar
+  sources: []
+  spec: |
+    <spec ssz_object="Validator" fork="izar" hash="dacb6960">
+    class Validator(ProgressiveContainer):
+        ACTIVE_FIELDS = active_fields(width=11)
+
+        # [New in Izar]
+        version: Uint8
+        # [Modified in Izar:EIP8530]
+        pubkey: XMSSPubkey
+        # [New in Izar:EIP8530]
+        vrf_root: VRFRoot
+        # [New in Izar]
+        execution_address: ExecutionAddress
+        # [New in Izar:EIP8148]
+        max_effective_balance: Gwei
+        # [Modified in Izar]
+        # Removed `withdrawal_credentials`
+        effective_balance: Gwei
+        slashed: Boolean
+        activation_eligibility_epoch: Epoch
+        activation_epoch: Epoch
+        exit_epoch: Epoch
+        withdrawable_epoch: Epoch
+    </spec>
+
+- name: ValidatorPQRegistration#heze
+  sources: []
+  spec: |
+    <spec ssz_object="ValidatorPQRegistration" fork="heze" hash="a71799cb">
+    class ValidatorPQRegistration(Container):
+        validator_index: ValidatorIndex
+        pq_data: Bytes80
+        target_index: ValidatorIndex
+        sweep_threshold: Uint16
+        slot: Slot
+    </spec>
+
+- name: ValidatorPQRegistrationRequest#heze
+  sources: []
+  spec: |
+    <spec ssz_object="ValidatorPQRegistrationRequest" fork="heze" hash="ccc39efc">
+    class ValidatorPQRegistrationRequest(Container):
+        source_address: ExecutionAddress
+        validator_pubkey: BLSPubkey
+        pq_data: Bytes80
+        sweep_threshold: Uint16
+    </spec>
+
+- name: ValidatorPQRegistrationRequests#heze
+  sources: []
+  spec: |
+    <spec ssz_object="ValidatorPQRegistrationRequests" fork="heze" hash="d943b291">
+    class ValidatorPQRegistrationRequests(ProgressiveList[ValidatorPQRegistrationRequest]):
+        """
+        The validator PQ registration requests pertaining to a single execution payload.
+        """
+
+        LIMIT = MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD
+    </spec>
+
+- name: ValidatorPQRegistrations#heze
+  sources: []
+  spec: |
+    <spec ssz_object="ValidatorPQRegistrations" fork="heze" hash="8f380afe">
+    class ValidatorPQRegistrations(ProgressiveList[ValidatorPQRegistration]):
+        """
+        The registered validator PQ material, at most one entry per validator.
+        """
+
+        LIMIT = None
+    </spec>
+
+- name: ValidatorPreregistration#izar
+  sources: []
+  spec: |
+    <spec ssz_object="ValidatorPreregistration" fork="izar" hash="0b76e493">
+    class ValidatorPreregistration(Container):
+        pubkey: XMSSPubkey
+        withdrawal_credentials: Bytes32
+        vrf_root: VRFRoot
+        expiry_epoch: Epoch
+    </spec>
+
+- name: ValidatorPreregistrationRequest#izar
+  sources: []
+  spec: |
+    <spec ssz_object="ValidatorPreregistrationRequest" fork="izar" hash="171b5f62">
+    class ValidatorPreregistrationRequest(Container):
+        pubkey: XMSSPubkey
+        withdrawal_credentials: Bytes32
+        vrf_root: VRFRoot
+    </spec>
+
+- name: ValidatorPreregistrationRequests#izar
+  sources: []
+  spec: |
+    <spec ssz_object="ValidatorPreregistrationRequests" fork="izar" hash="c59e5a04">
+    class ValidatorPreregistrationRequests(ProgressiveList[ValidatorPreregistrationRequest]):
+        """
+        The validator preregistration requests pertaining to a single execution
+        payload.
+        """
+
+        LIMIT = MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD
+    </spec>
+
+- name: ValidatorPreregistrations#izar
+  sources: []
+  spec: |
+    <spec ssz_object="ValidatorPreregistrations" fork="izar" hash="1222f315">
+    class ValidatorPreregistrations(ProgressiveList[ValidatorPreregistration]):
+        """
+        The validator preregistrations stored in the beacon state.
+        """
+
+        LIMIT = None
+    </spec>
+
 - name: Validators#phase0
   sources: []
   spec: |
@@ -3368,11 +3936,14 @@
 - name: Validators#gloas
   sources: []
   spec: |
-    <spec ssz_object="Validators" fork="gloas" hash="bc16b340">
+    <spec ssz_object="Validators" fork="gloas" hash="e30f4cf3">
     class Validators(ProgressiveList[Validator]):
         """
         The validator registry.
         """
+
+        # [Modified in Gloas:EIP7688]
+        LIMIT = None
     </spec>
 
 - name: VersionedHashes#deneb
@@ -3398,6 +3969,26 @@
         validator_index: ValidatorIndex
     </spec>
 
+- name: VoluntaryExitRequest#izar
+  sources: []
+  spec: |
+    <spec ssz_object="VoluntaryExitRequest" fork="izar" hash="4cdb284f">
+    class VoluntaryExitRequest(Container):
+        pubkey: XMSSPubkey
+    </spec>
+
+- name: VoluntaryExitRequests#izar
+  sources: []
+  spec: |
+    <spec ssz_object="VoluntaryExitRequests" fork="izar" hash="da69ef3c">
+    class VoluntaryExitRequests(ProgressiveList[VoluntaryExitRequest]):
+        """
+        The voluntary exit requests pertaining to a single execution payload.
+        """
+
+        LIMIT = MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD
+    </spec>
+
 - name: VoluntaryExits#phase0
   sources: []
   spec: |
@@ -3413,11 +4004,13 @@
 - name: VoluntaryExits#gloas
   sources: []
   spec: |
-    <spec ssz_object="VoluntaryExits" fork="gloas" hash="471b4604">
+    <spec ssz_object="VoluntaryExits" fork="gloas" hash="a53b013c">
     class VoluntaryExits(ProgressiveList[SignedVoluntaryExit]):
         """
         The signed voluntary exits included in a beacon block.
         """
+
+        LIMIT = MAX_VOLUNTARY_EXITS
     </spec>
 
 - name: Withdrawal#capella
@@ -3445,6 +4038,17 @@
         amount: Gwei
     </spec>
 
+- name: WithdrawalRequest#izar
+  sources: []
+  spec: |
+    <spec ssz_object="WithdrawalRequest" fork="izar" hash="026c53a1">
+    class WithdrawalRequest(Container):
+        source_address: ExecutionAddress
+        # [Modified in Izar:EIP8530]
+        validator_pubkey: Bytes48
+        amount: Gwei
+    </spec>
+
 - name: WithdrawalRequests#electra
   sources: []
   spec: |
@@ -3460,11 +4064,13 @@
 - name: WithdrawalRequests#gloas
   sources: []
   spec: |
-    <spec ssz_object="WithdrawalRequests" fork="gloas" hash="606da280">
+    <spec ssz_object="WithdrawalRequests" fork="gloas" hash="25b09424">
     class WithdrawalRequests(ProgressiveList[WithdrawalRequest]):
         """
         The withdrawal requests pertaining to a single execution payload.
         """
+
+        LIMIT = MAX_WITHDRAWAL_REQUESTS_PER_PAYLOAD
     </spec>
 
 - name: Withdrawals#capella
@@ -3482,9 +4088,24 @@
 - name: Withdrawals#gloas
   sources: []
   spec: |
-    <spec ssz_object="Withdrawals" fork="gloas" hash="4c0df84b">
+    <spec ssz_object="Withdrawals" fork="gloas" hash="cf4c3426">
     class Withdrawals(ProgressiveList[Withdrawal]):
         """
         A list of withdrawals.
         """
+
+        LIMIT = MAX_WITHDRAWALS_PER_PAYLOAD
+    </spec>
+
+- name: XMSSSignature#izar
+  sources: []
+  spec: |
+    <spec ssz_object="XMSSSignature" fork="izar" hash="5041a592">
+    class XMSSSignature(ByteVector):
+        """
+        A leanXMSS signature: the leaf index, the randomizer, the chain values, then
+        the authentication path.
+        """
+
+        LENGTH = XMSS_SIGNATURE_SIZE
     </spec>

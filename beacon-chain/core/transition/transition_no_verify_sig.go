@@ -9,6 +9,7 @@ import (
 	b "github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/validators"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/features"
@@ -424,7 +425,11 @@ func ProcessBlockForStateRoot(
 
 	parentSlot := state.LatestBlockHeader().Slot
 
-	if state.Version() >= version.Gloas {
+	if state.Version() >= version.Heze {
+		if err := heze.ProcessParentExecutionPayload(ctx, state, blk); err != nil {
+			return nil, errors.Wrap(err, "could not process parent execution payload")
+		}
+	} else if state.Version() == version.Gloas {
 		if err := gloas.ProcessParentExecutionPayload(ctx, state, blk); err != nil {
 			return nil, errors.Wrap(err, "could not process parent execution payload")
 		}

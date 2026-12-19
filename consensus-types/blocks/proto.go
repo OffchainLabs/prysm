@@ -754,7 +754,7 @@ func (b *BeaconBlockBody) Proto() (proto.Message, error) {
 			BlsToExecutionChanges:     b.blsToExecutionChanges,
 			SignedExecutionPayloadBid: b.signedExecutionPayloadBid,
 			PayloadAttestations:       b.payloadAttestations,
-			ParentExecutionRequests:   b.parentExecutionRequests,
+			ParentExecutionRequests:   b.parentExecutionRequestsHeze,
 		}, nil
 	default:
 		return nil, errors.New("unsupported beacon block body version")
@@ -1683,21 +1683,21 @@ func initBlockBodyFromProtoHeze(pb *eth.BeaconBlockBodyHeze) (*BeaconBlockBody, 
 
 	per := pb.ParentExecutionRequests
 	if per == nil {
-		per = &enginev1.ExecutionRequestsGloas{}
+		per = &enginev1.ExecutionRequestsHeze{}
 	}
 	b := &BeaconBlockBody{
-		version:                   version.Heze,
-		randaoReveal:              bytesutil.ToBytes96(pb.RandaoReveal),
-		graffiti:                  bytesutil.ToBytes32(pb.Graffiti),
-		proposerSlashings:         pb.ProposerSlashings,
-		attesterSlashingsGloas:    pb.AttesterSlashings,
-		attestationsGloas:         pb.Attestations,
-		voluntaryExits:            pb.VoluntaryExits,
-		syncAggregate:             pb.SyncAggregate,
-		blsToExecutionChanges:     pb.BlsToExecutionChanges,
-		signedExecutionPayloadBid: pb.SignedExecutionPayloadBid,
-		payloadAttestations:       pb.PayloadAttestations,
-		parentExecutionRequests:   per,
+		version:                     version.Heze,
+		randaoReveal:                bytesutil.ToBytes96(pb.RandaoReveal),
+		graffiti:                    bytesutil.ToBytes32(pb.Graffiti),
+		proposerSlashings:           pb.ProposerSlashings,
+		attesterSlashingsGloas:      pb.AttesterSlashings,
+		attestationsGloas:           pb.Attestations,
+		voluntaryExits:              pb.VoluntaryExits,
+		syncAggregate:               pb.SyncAggregate,
+		blsToExecutionChanges:       pb.BlsToExecutionChanges,
+		signedExecutionPayloadBid:   pb.SignedExecutionPayloadBid,
+		payloadAttestations:         pb.PayloadAttestations,
+		parentExecutionRequestsHeze: per,
 	}
 	return b, nil
 }
