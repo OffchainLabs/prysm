@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache/depositsnapshot"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db"
 	testDB "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
+	mockExecution "github.com/OffchainLabs/prysm/v7/beacon-chain/execution/testing"
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings"
@@ -22,9 +23,11 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
+	payloadattribute "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attribute"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/genesis"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -503,5 +506,41 @@ func TestNotifyIndex(t *testing.T) {
 		}
 	default:
 		t.Errorf("Notifier channel did not receive the index")
+	}
+}
+
+// fcuRecorder records the forkchoice states the execution engine is notified of.
+type fcuRecorder struct {
+	*mockExecution.EngineClient
+	fcs chan *enginev1.ForkchoiceState
+}
+
+func (e *fcuRecorder) ForkchoiceUpdated(ctx context.Context, fcs *enginev1.ForkchoiceState, attr payloadattribute.Attributer) (*enginev1.PayloadIDBytes, []byte, error) {
+	e.fcs <- fcs
+	return e.EngineClient.ForkchoiceUpdated(ctx, fcs, attr)
+}
+
+func TestChainService_SaveHeadNoDB_NotifiesEnginePreGloas(t *testing.T) {
+	ctx := t.Context()
+	engine := &fcuRecorder{EngineClient: &mockExecution.EngineClient{}, fcs: make(chan *enginev1.ForkchoiceState, 1)}
+	s, _ := minimalTestService(t, WithExecutionEngineCaller(engine))
+
+	blk := util.NewBeaconBlockBellatrix()
+	blk.Block.Slot = 1
+	blk.Block.Body.ExecutionPayload.BlockNumber = 1
+	blk.Block.Body.ExecutionPayload.BlockHash = bytesutil.PadTo([]byte{'a'}, fieldparams.RootLength)
+	r, err := blk.Block.HashTreeRoot()
+	require.NoError(t, err)
+	st, err := util.NewBeaconStateBellatrix()
+	require.NoError(t, err)
+	wsb, err := consensusblocks.NewSignedBeaconBlock(blk)
+	require.NoError(t, err)
+	require.NoError(t, s.saveHeadNoDB(ctx, wsb, r, st, true))
+
+	select {
+	case fcs := <-engine.fcs:
+		require.DeepEqual(t, blk.Block.Body.ExecutionPayload.BlockHash, fcs.HeadBlockHash)
+	case <-time.After(5 * time.Second):
+		t.Fatal("execution engine was not notified of the new head")
 	}
 }
