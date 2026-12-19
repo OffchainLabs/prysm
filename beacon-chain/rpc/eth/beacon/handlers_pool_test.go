@@ -510,6 +510,7 @@ func TestListAttestationsV2(t *testing.T) {
 			config := params.BeaconConfig()
 			config.ElectraForkEpoch = 0
 			config.FuluForkEpoch = 0
+			config.GloasForkEpoch = config.FarFutureEpoch
 			params.OverrideBeaconConfig(config)
 
 			chainService := &blockchainmock.ChainService{State: bs}
@@ -2204,6 +2205,7 @@ func TestGetAttesterSlashingsV2(t *testing.T) {
 				config := params.BeaconConfig()
 				config.ElectraForkEpoch = 0
 				config.FuluForkEpoch = 0
+				config.GloasForkEpoch = config.FarFutureEpoch
 				params.OverrideBeaconConfig(config)
 
 				chainService := &blockchainmock.ChainService{State: bs}
@@ -2243,6 +2245,7 @@ func TestGetAttesterSlashingsV2(t *testing.T) {
 				config := params.BeaconConfig()
 				config.ElectraForkEpoch = 0
 				config.FuluForkEpoch = 0
+				config.GloasForkEpoch = config.FarFutureEpoch
 				params.OverrideBeaconConfig(config)
 
 				chainService := &blockchainmock.ChainService{State: bs}

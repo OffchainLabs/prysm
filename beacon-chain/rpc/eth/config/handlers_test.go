@@ -686,7 +686,7 @@ func TestGetSpec(t *testing.T) {
 			case "GAS_LIMIT_SCHEDULE":
 				gasLimitSchedule, ok := v.([]any)
 				assert.Equal(t, true, ok)
-				assert.Equal(t, 0, len(gasLimitSchedule))
+				assert.Equal(t, 1, len(gasLimitSchedule))
 			case "FIELD_ELEMENTS_PER_CELL":
 				assert.Equal(t, "64", v) // From fieldparams.CellsPerBlob
 			case "FIELD_ELEMENTS_PER_EXT_BLOB":
