@@ -1,6 +1,8 @@
 package sync
 
 import (
+	"context"
+	"fmt"
 	"io"
 	"math/big"
 	"sync"
@@ -10,6 +12,7 @@ import (
 	chainMock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	db2 "github.com/OffchainLabs/prysm/v7/beacon-chain/db"
 	db "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution"
 	mockExecution "github.com/OffchainLabs/prysm/v7/beacon-chain/execution/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/encoder"
@@ -20,6 +23,7 @@ import (
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	leakybucket "github.com/OffchainLabs/prysm/v7/container/leaky-bucket"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
@@ -280,6 +284,143 @@ func TestRPCBeaconBlocksByRange_ReconstructsPayloads(t *testing.T) {
 	require.NoError(t, err)
 
 	if util.WaitTimeout(&wg, 1*time.Second) {
+		t.Fatal("Did not receive stream within 1 sec")
+	}
+}
+
+// missingPayloadReconstructor is an execution reconstructor whose execution client has no payload body for
+// the block hashes in missing, as when the execution client pruned that part of its history.
+type missingPayloadReconstructor struct {
+	*mockExecution.EngineClient
+	missing map[[32]byte]bool
+}
+
+// ReconstructFullBlock returns execution.ErrNilPayloadBody for a missing block hash,
+// and otherwise defers to the embedded mock engine client.
+func (m *missingPayloadReconstructor) ReconstructFullBlock(
+	ctx context.Context, blindedBlock interfaces.ReadOnlySignedBeaconBlock,
+) (interfaces.SignedBeaconBlock, error) {
+	header, err := blindedBlock.Block().Body().Execution()
+	if err != nil {
+		return nil, fmt.Errorf("execution: %w", err)
+	}
+
+	hash := bytesutil.ToBytes32(header.BlockHash())
+	if m.missing[hash] {
+		return nil, fmt.Errorf("hash %#x: %w", hash, execution.ErrNilPayloadBody)
+	}
+
+	return m.EngineClient.ReconstructFullBlock(ctx, blindedBlock)
+}
+
+// ReconstructFullBellatrixBlockBatch reconstructs every block with ReconstructFullBlock,
+// and fails the whole batch if any of them fails.
+func (m *missingPayloadReconstructor) ReconstructFullBellatrixBlockBatch(
+	ctx context.Context, blindedBlocks []interfaces.ReadOnlySignedBeaconBlock,
+) ([]interfaces.SignedBeaconBlock, error) {
+	fullBlocks := make([]interfaces.SignedBeaconBlock, 0, len(blindedBlocks))
+	for _, b := range blindedBlocks {
+		full, err := m.ReconstructFullBlock(ctx, b)
+		if err != nil {
+			return nil, fmt.Errorf("reconstruct full block: %w", err)
+		}
+
+		fullBlocks = append(fullBlocks, full)
+	}
+
+	return fullBlocks, nil
+}
+
+// testExecutionPayload returns a minimal execution payload whose block hash is derived from tag.
+func testExecutionPayload(tag byte) *enginev1.ExecutionPayload {
+	blockHash := bytesutil.PadTo([]byte{tag}, fieldparams.RootLength)
+	return &enginev1.ExecutionPayload{
+		ParentHash:    bytesutil.PadTo([]byte{'p', tag}, fieldparams.RootLength),
+		FeeRecipient:  make([]byte, fieldparams.FeeRecipientLength),
+		StateRoot:     bytesutil.PadTo([]byte{'s', tag}, fieldparams.RootLength),
+		ReceiptsRoot:  bytesutil.PadTo([]byte{'r', tag}, fieldparams.RootLength),
+		LogsBloom:     make([]byte, fieldparams.LogsBloomLength),
+		PrevRandao:    blockHash,
+		ExtraData:     make([]byte, 0),
+		BlockHash:     blockHash,
+		BaseFeePerGas: bytesutil.PadTo([]byte{'b', tag}, fieldparams.RootLength),
+	}
+}
+
+// testBlindedBellatrixBlock returns a blinded Bellatrix block at slot whose header commits to payload.
+func testBlindedBellatrixBlock(t *testing.T, slot primitives.Slot, payload *enginev1.ExecutionPayload) *ethpb.SignedBlindedBeaconBlockBellatrix {
+	wrappedPayload, err := blocks.WrappedExecutionPayload(payload)
+	require.NoError(t, err)
+	header, err := blocks.PayloadToHeader(wrappedPayload)
+	require.NoError(t, err)
+
+	blk := util.NewBlindedBeaconBlockBellatrix()
+	blk.Block.Slot = slot
+	blk.Block.Body.ExecutionPayloadHeader = header
+	return blk
+}
+
+func TestRPCBeaconBlocksByRange_MissingPayloadBody(t *testing.T) {
+	p1 := p2ptest.NewTestP2P(t)
+	p2 := p2ptest.NewTestP2P(t)
+	p1.Connect(p2)
+	require.Equal(t, 1, len(p1.BHost.Network().Peers()))
+	d := db.SetupDB(t)
+
+	present, missing := testExecutionPayload(0x11), testExecutionPayload(0x22)
+
+	// Save a linear chain: genesis, then a block whose payload the execution client has, then one whose payload it lacks.
+	var genRoot, parentRoot [32]byte
+	for slot, payload := range []*enginev1.ExecutionPayload{present, present, missing} {
+		blk := testBlindedBellatrixBlock(t, primitives.Slot(slot), payload)
+		blk.Block.ParentRoot = parentRoot[:]
+		root, err := blk.Block.HashTreeRoot()
+		require.NoError(t, err)
+		util.SaveBlock(t, t.Context(), d, blk)
+		if slot == 0 {
+			genRoot = root
+		}
+		parentRoot = root
+	}
+	require.NoError(t, d.SaveGenesisBlockRoot(t.Context(), genRoot))
+
+	reconstructor := &missingPayloadReconstructor{
+		EngineClient: &mockExecution.EngineClient{
+			ExecutionPayloadByBlockHash: map[[32]byte]*enginev1.ExecutionPayload{
+				bytesutil.ToBytes32(present.BlockHash): present,
+			},
+		},
+		missing: map[[32]byte]bool{bytesutil.ToBytes32(missing.BlockHash): true},
+	}
+
+	r := &Service{
+		cfg: &config{
+			p2p:                    p1,
+			beaconDB:               d,
+			chain:                  &chainMock.ChainService{},
+			clock:                  startup.NewClock(time.Unix(0, 0), [32]byte{}),
+			executionReconstructor: reconstructor,
+		},
+		rateLimiter:      newRateLimiter(p1),
+		availableBlocker: mockBlocker{avail: true},
+	}
+	pcl := protocol.ID(p2p.RPCBlocksByRangeTopicV1)
+	r.rateLimiter.limiterMap[string(pcl)] = leakybucket.NewCollector(10000, 10000, time.Second, false)
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	p2.BHost.SetStreamHandler(pcl, func(stream network.Stream) {
+		defer wg.Done()
+		expectFailure(t, responseCodeResourceUnavailable, p2ptypes.ErrResourceUnavailable.Error(), stream)
+	})
+
+	stream, err := p1.BHost.NewStream(t.Context(), p2.BHost.ID(), pcl)
+	require.NoError(t, err)
+
+	req := &ethpb.BeaconBlocksByRangeRequest{StartSlot: 1, Step: 1, Count: 2}
+	require.NoError(t, r.beaconBlocksByRangeRPCHandler(t.Context(), req, stream))
+
+	if util.WaitTimeout(&wg, time.Second) {
 		t.Fatal("Did not receive stream within 1 sec")
 	}
 }
