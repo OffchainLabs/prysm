@@ -602,3 +602,11 @@ func TestWriteLinesToFile(t *testing.T) {
 		}
 	})
 }
+
+func TestDirFiles_RegularFileDoesNotPanic(t *testing.T) {
+	filePath := filepath.Join(t.TempDir(), "single.txt")
+	require.NoError(t, os.WriteFile(filePath, []byte("hello"), 0o600))
+
+	_, err := file.DirFiles(filePath)
+	require.NotNil(t, err)
+}
