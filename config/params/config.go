@@ -350,6 +350,7 @@ type BeaconChainConfig struct {
 	MaxValidatorPreregistrationRequestsPerPayload uint64           `yaml:"MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD" spec:"true"`
 	MaxBuilderPreregistrationRequestsPerPayload   uint64           `yaml:"MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD" spec:"true"`
 	MaxVoluntaryExitRequestsPerPayload            uint64           `yaml:"MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD" spec:"true"`
+	MaxSetSweepThresholdRequestsPerPayload        uint64           `yaml:"MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD" spec:"true"`
 	PreregistrationsLimit                         uint64           `yaml:"PREREGISTRATIONS_LIMIT" spec:"true"`
 	PreregistrationExpiryEpochs                   primitives.Epoch `yaml:"PREREGISTRATION_EXPIRY_EPOCHS" spec:"true"`
 	UnregisteredValidatorWithdrawabilityDelay     primitives.Epoch `yaml:"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY" spec:"true"`
@@ -447,6 +448,7 @@ func (b *BeaconChainConfig) ExecutionRequestLimits() enginev1.ExecutionRequestLi
 		ValidatorPreregistrations: b.MaxValidatorPreregistrationRequestsPerPayload,
 		BuilderPreregistrations:   b.MaxBuilderPreregistrationRequestsPerPayload,
 		VoluntaryExits:            b.MaxVoluntaryExitRequestsPerPayload,
+		SweepThresholds:           b.MaxSetSweepThresholdRequestsPerPayload,
 	}
 }
 

@@ -18,6 +18,7 @@ go_library(
         "pending_payment.go",
         "preregistration_pq.go",
         "proposer_lookahead.go",
+        "sweep_threshold_request_pq.go",
         "upgrade.go",
         "upgrade_pq.go",
         "voluntary_exit_request_pq.go",

@@ -306,6 +306,7 @@ func CopyExecutionRequestsPQ(e *enginev1.ExecutionRequestsPQ) *enginev1.Executio
 		ValidatorPreregistrations: make([]*enginev1.ValidatorPreregistrationRequest, len(e.ValidatorPreregistrations)),
 		BuilderPreregistrations:   make([]*enginev1.BuilderPreregistrationRequest, len(e.BuilderPreregistrations)),
 		VoluntaryExits:            make([]*enginev1.VoluntaryExitRequest, len(e.VoluntaryExits)),
+		SweepThresholds:           make([]*enginev1.SetSweepThresholdRequest, len(e.SweepThresholds)),
 	}
 	for i, r := range e.ValidatorPqRegistrations {
 		out.ValidatorPqRegistrations[i] = &enginev1.ValidatorPQRegistrationRequest{
@@ -336,6 +337,13 @@ func CopyExecutionRequestsPQ(e *enginev1.ExecutionRequestsPQ) *enginev1.Executio
 	}
 	for i, r := range e.VoluntaryExits {
 		out.VoluntaryExits[i] = &enginev1.VoluntaryExitRequest{Pubkey: bytesutil.SafeCopyBytes(r.Pubkey)}
+	}
+	for i, r := range e.SweepThresholds {
+		out.SweepThresholds[i] = &enginev1.SetSweepThresholdRequest{
+			SourceAddress:   bytesutil.SafeCopyBytes(r.SourceAddress),
+			ValidatorPubkey: bytesutil.SafeCopyBytes(r.ValidatorPubkey),
+			Threshold:       r.Threshold,
+		}
 	}
 	return out
 }

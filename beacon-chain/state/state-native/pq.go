@@ -12,6 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
+	"github.com/pkg/errors"
 )
 
 func (b *BeaconState) VrfRootAtIndex(idx primitives.ValidatorIndex) ([fieldparams.VRFNodeLength]byte, error) {
@@ -42,6 +43,27 @@ func (b *BeaconState) AppendValidatorPQ(val *ethpb.Validator, vrfRoot [fieldpara
 	b.valMapHandler.Set(bytesutil.ToBytes48(val.PublicKey), valIdx)
 	b.markFieldAsDirty(types.Validators)
 	b.addDirtyIndices(types.Validators, []uint64{uint64(valIdx)})
+	return nil
+}
+
+func (b *BeaconState) SetMaxEffectiveBalanceAtIndex(idx primitives.ValidatorIndex, maxEffectiveBalance uint64) error {
+	if b.version != version.PQ {
+		return errNotSupported("SetMaxEffectiveBalanceAtIndex", b.version)
+	}
+	current, err := b.validatorsMultiValue.At(b, uint64(idx))
+	if err != nil {
+		return errors.Wrap(err, "could not read validator")
+	}
+	current.MaxEffectiveBalance = maxEffectiveBalance
+	if err := b.validatorsMultiValue.UpdateAt(b, uint64(idx), current); err != nil {
+		return errors.Wrap(err, "could not update validator")
+	}
+
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	b.markFieldAsDirty(types.Validators)
+	b.addDirtyIndices(types.Validators, []uint64{uint64(idx)})
 	return nil
 }
 

@@ -388,6 +388,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	MaxValidatorPreregistrationRequestsPerPayload: 64,
 	MaxBuilderPreregistrationRequestsPerPayload:   4,
 	MaxVoluntaryExitRequestsPerPayload:            16,
+	MaxSetSweepThresholdRequestsPerPayload:        16,
 	PreregistrationsLimit:                         1 << 19,
 	PreregistrationExpiryEpochs:                   8192,
 	UnregisteredValidatorWithdrawabilityDelay:     1 << 14,

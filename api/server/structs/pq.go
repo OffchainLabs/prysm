@@ -102,6 +102,12 @@ type VoluntaryExitRequest struct {
 	Pubkey string `json:"pubkey"`
 }
 
+type SetSweepThresholdRequest struct {
+	SourceAddress   string `json:"source_address"`
+	ValidatorPubkey string `json:"validator_pubkey"`
+	Threshold       string `json:"threshold"`
+}
+
 type ExecutionRequestsPQ struct {
 	Deposits                  []*DepositRequest                  `json:"deposits"`
 	Withdrawals               []*WithdrawalRequest               `json:"withdrawals"`
@@ -113,6 +119,7 @@ type ExecutionRequestsPQ struct {
 	ValidatorPreregistrations []*ValidatorPreregistrationRequest `json:"validator_preregistrations"`
 	BuilderPreregistrations   []*BuilderPreregistrationRequest   `json:"builder_preregistrations"`
 	VoluntaryExits            []*VoluntaryExitRequest            `json:"voluntary_exits"`
+	SweepThresholds           []*SetSweepThresholdRequest        `json:"sweep_thresholds"`
 }
 
 type ExecutionPayloadEnvelopePQ struct {

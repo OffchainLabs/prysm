@@ -11,6 +11,7 @@ const (
 	ValidatorPreregistrationRequestType = 7
 	BuilderPreregistrationRequestType   = 8
 	VoluntaryExitRequestType            = 9
+	SweepThresholdRequestType           = 10
 )
 
 const (
@@ -20,6 +21,7 @@ const (
 	validatorPreregistrationRequestSize = 112
 	builderPreregistrationRequestSize   = 72
 	voluntaryExitRequestSize            = 40
+	setSweepThresholdRequestSize        = 68
 )
 
 func (e *ExecutionRequestsPQ) FlattenRequests() ([]hexutil.Bytes, error) {
@@ -87,7 +89,11 @@ func EncodeExecutionRequestsPQ(requests *ExecutionRequestsPQ) ([]hexutil.Bytes, 
 	if err != nil {
 		return nil, err
 	}
-	return appendRequests(out, VoluntaryExitRequestType, requests.VoluntaryExits)
+	out, err = appendRequests(out, VoluntaryExitRequestType, requests.VoluntaryExits)
+	if err != nil {
+		return nil, err
+	}
+	return appendRequests(out, SweepThresholdRequestType, requests.SweepThresholds)
 }
 
 func appendRequests[T sszMarshaler](out []hexutil.Bytes, requestType byte, items []T) ([]hexutil.Bytes, error) {
@@ -142,6 +148,8 @@ func DecodeExecutionRequestsPQ(raw [][]byte, limits ExecutionRequestLimits) (*Ex
 			requests.BuilderPreregistrations, err = unmarshalRequests(data, builderPreregistrationRequestSize, limits.BuilderPreregistrations, func() *BuilderPreregistrationRequest { return &BuilderPreregistrationRequest{} })
 		case VoluntaryExitRequestType:
 			requests.VoluntaryExits, err = unmarshalRequests(data, voluntaryExitRequestSize, limits.VoluntaryExits, func() *VoluntaryExitRequest { return &VoluntaryExitRequest{} })
+		case SweepThresholdRequestType:
+			requests.SweepThresholds, err = unmarshalRequests(data, setSweepThresholdRequestSize, limits.SweepThresholds, func() *SetSweepThresholdRequest { return &SetSweepThresholdRequest{} })
 		default:
 			return nil, fmt.Errorf("unsupported execution request type %d", requestType)
 		}

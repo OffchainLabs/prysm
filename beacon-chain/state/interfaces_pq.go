@@ -8,6 +8,7 @@ import (
 
 type writeOnlyPQFields interface {
 	AppendValidatorPQ(val *ethpb.Validator, vrfRoot [fieldparams.VRFNodeLength]byte, maxEffectiveBalance uint64) error
+	SetMaxEffectiveBalanceAtIndex(idx primitives.ValidatorIndex, maxEffectiveBalance uint64) error
 	SetAttestingSet(*ethpb.AttestingSet) error
 	SetCoreEntryBalance(primitives.Gwei) error
 	SetValidatorPreregistrations([]*ethpb.ValidatorPreregistration) error

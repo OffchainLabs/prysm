@@ -84,6 +84,8 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		obj = &enginev1.BuilderPreregistrationRequest{}
 	case "VoluntaryExitRequest":
 		obj = &enginev1.VoluntaryExitRequest{}
+	case "SetSweepThresholdRequest":
+		obj = &enginev1.SetSweepThresholdRequest{}
 	case "ValidatorPreregistration":
 		obj = &ethpb.ValidatorPreregistration{}
 	case "BuilderPreregistration":

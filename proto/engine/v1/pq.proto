@@ -29,6 +29,12 @@ message VoluntaryExitRequest {
   bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
 }
 
+message SetSweepThresholdRequest {
+  bytes source_address = 1 [ (ethereum.eth.ext.ssz_size) = "20" ];
+  bytes validator_pubkey = 2 [ (ethereum.eth.ext.ssz_size) = "40" ];
+  uint64 threshold = 3;
+}
+
 message ExecutionRequestsPQ {
   repeated DepositRequest deposits = 1 [ (ethereum.eth.ext.ssz_max) = "0" ];
   repeated WithdrawalRequest withdrawals = 2
@@ -52,5 +58,7 @@ message ExecutionRequestsPQ {
   repeated BuilderPreregistrationRequest builder_preregistrations = 9
       [ (ethereum.eth.ext.ssz_max) = "4" ];
   repeated VoluntaryExitRequest voluntary_exits = 10
+      [ (ethereum.eth.ext.ssz_max) = "16" ];
+  repeated SetSweepThresholdRequest sweep_thresholds = 11
       [ (ethereum.eth.ext.ssz_max) = "16" ];
 }
