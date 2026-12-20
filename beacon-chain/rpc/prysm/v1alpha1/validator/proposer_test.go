@@ -38,6 +38,7 @@ import (
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
@@ -4004,6 +4005,68 @@ func TestServer_ProposeBeaconBlock_PostFuluBlindedBlock(t *testing.T) {
 		require.NotNil(t, res)
 		require.NotEmpty(t, res.BlockRoot)
 	})
+}
+
+func TestServer_ProposeBeaconBlock_RejectAttesterSlashings(t *testing.T) {
+	parentRoot := bytesutil.PadTo([]byte("parent"), 32)
+	gloasBlock := func() *ethpb.GenericSignedBeaconBlock {
+		att := func() *ethpb.IndexedAttestationGloas {
+			return util.HydrateIndexedAttestationGloas(&ethpb.IndexedAttestationGloas{AttestingIndices: []uint64{5}})
+		}
+		b := util.NewBeaconBlockGloas()
+		b.Block.Slot = 1
+		b.Block.ParentRoot = parentRoot
+		b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashingGloas{{Attestation_1: att(), Attestation_2: att()}}
+		return &ethpb.GenericSignedBeaconBlock{Block: &ethpb.GenericSignedBeaconBlock_Gloas{Gloas: b}}
+	}
+	phase0Block := func() *ethpb.GenericSignedBeaconBlock {
+		att := func() *ethpb.IndexedAttestation {
+			return util.HydrateIndexedAttestation(&ethpb.IndexedAttestation{AttestingIndices: []uint64{5}})
+		}
+		b := util.NewBeaconBlock()
+		b.Block.Slot = 1
+		b.Block.ParentRoot = parentRoot
+		b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashing{{Attestation_1: att(), Attestation_2: att()}}
+		return &ethpb.GenericSignedBeaconBlock{Block: &ethpb.GenericSignedBeaconBlock_Phase0{Phase0: b}}
+	}
+
+	tests := []struct {
+		name     string
+		block    func() *ethpb.GenericSignedBeaconBlock
+		disabled bool
+		rejected bool
+	}{
+		{name: "gloas", block: gloasBlock, rejected: true},
+		{name: "gloas with the feature disabled", block: gloasBlock, disabled: true},
+		{name: "pre-gloas", block: phase0Block},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: !tt.disabled})
+			defer resetCfg()
+			beaconState, _ := util.DeterministicGenesisState(t, 64)
+			c := &mock.ChainService{State: beaconState, Root: parentRoot}
+			broadcaster := &mockp2p.MockBroadcaster{}
+			proposerServer := &Server{
+				BlockReceiver: c,
+				BlockNotifier: c.BlockNotifier(),
+				P2P:           broadcaster,
+			}
+
+			res, err := proposerServer.ProposeBeaconBlock(t.Context(), tt.block())
+			if tt.rejected {
+				require.ErrorContains(t, "block contains attester slashings", err)
+				require.Equal(t, codes.InvalidArgument, status.Code(err))
+				require.Equal(t, false, broadcaster.BroadcastCalled.Load())
+				require.Equal(t, 0, len(c.BlocksReceived))
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, 32, len(res.BlockRoot))
+			require.Equal(t, true, broadcaster.BroadcastCalled.Load())
+			require.Equal(t, 1, len(c.BlocksReceived))
+		})
+	}
 }
 
 func TestHandlePostBlockStateError_DropsPayloadAttestations(t *testing.T) {
