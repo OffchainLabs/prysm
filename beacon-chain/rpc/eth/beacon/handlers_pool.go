@@ -841,6 +841,10 @@ func (s *Server) submitAttesterSlashing(
 	ctx context.Context,
 	slashing eth.AttSlashing,
 ) {
+	if features.Get().RejectAttesterSlashings && slots.ToEpoch(s.TimeFetcher.CurrentSlot()) >= params.BeaconConfig().GloasForkEpoch {
+		httputil.HandleError(w, "Attester slashings are not accepted from Gloas onwards", http.StatusBadRequest)
+		return
+	}
 	headState, err := s.ChainInfoFetcher.HeadState(ctx)
 	if err != nil {
 		httputil.HandleError(w, "Could not get head state: "+err.Error(), http.StatusInternalServerError)

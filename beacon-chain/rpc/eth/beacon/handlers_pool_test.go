@@ -33,6 +33,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -2554,6 +2555,85 @@ func TestSubmitAttesterSlashingsV2(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, e.Code)
 		assert.StringContains(t, api.VersionHeader+" header is required", e.Message)
 	})
+}
+
+func TestSubmitAttesterSlashingsV2_RejectAttesterSlashings(t *testing.T) {
+	transition.SkipSlotCache.Disable()
+	defer transition.SkipSlotCache.Enable()
+
+	tests := []struct {
+		name     string
+		gloas    bool
+		disabled bool
+		code     int
+	}{
+		{name: "gloas", gloas: true, code: http.StatusBadRequest},
+		{name: "gloas with the feature disabled", gloas: true, disabled: true, code: http.StatusOK},
+		{name: "pre-gloas", code: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: !tt.disabled})
+			defer resetCfg()
+			params.SetupTestConfigCleanup(t)
+			if tt.gloas {
+				cfg := params.BeaconConfig().Copy()
+				cfg.FuluForkEpoch = 0
+				cfg.GloasForkEpoch = 0
+				params.OverrideBeaconConfig(cfg)
+			}
+
+			_, keys, err := util.DeterministicDepositsAndKeys(1)
+			require.NoError(t, err)
+			st, err := util.NewBeaconStateElectra(func(state *ethpbv1alpha1.BeaconStateElectra) error {
+				state.Validators = []*ethpbv1alpha1.Validator{{PublicKey: keys[0].PublicKey().Marshal()}}
+				return nil
+			})
+			require.NoError(t, err)
+			newAtt := func(blockRoot string) *ethpbv1alpha1.IndexedAttestationElectra {
+				data := &ethpbv1alpha1.AttestationData{
+					Slot:            1,
+					CommitteeIndex:  1,
+					BeaconBlockRoot: bytesutil.PadTo([]byte(blockRoot), 32),
+					Source:          &ethpbv1alpha1.Checkpoint{Epoch: 1, Root: bytesutil.PadTo([]byte("sourceroot"), 32)},
+					Target:          &ethpbv1alpha1.Checkpoint{Epoch: 10, Root: bytesutil.PadTo([]byte("targetroot"), 32)},
+				}
+				sig, err := signing.ComputeDomainAndSign(st, data.Target.Epoch, data, params.BeaconConfig().DomainBeaconAttester, keys[0])
+				require.NoError(t, err)
+				return &ethpbv1alpha1.IndexedAttestationElectra{AttestingIndices: []uint64{0}, Data: data, Signature: sig}
+			}
+			slashing := &ethpbv1alpha1.AttesterSlashingElectra{Attestation_1: newAtt("blockroot1"), Attestation_2: newAtt("blockroot2")}
+
+			chain := &blockchainmock.ChainService{State: st, Genesis: time.Now()}
+			broadcaster := &p2pMock.MockBroadcaster{}
+			s := &Server{
+				ChainInfoFetcher:  chain,
+				TimeFetcher:       chain,
+				SlashingsPool:     &slashingsmock.PoolMock{},
+				Broadcaster:       broadcaster,
+				OperationNotifier: chain.OperationNotifier(),
+			}
+
+			b, err := json.Marshal(structs.AttesterSlashingsElectraFromConsensus([]*ethpbv1alpha1.AttesterSlashingElectra{slashing})[0])
+			require.NoError(t, err)
+			request := httptest.NewRequest(http.MethodPost, "http://example.com/eth/v2/beacon/pool/attester_slashings", bytes.NewReader(b))
+			request.Header.Set(api.VersionHeader, version.String(version.Electra))
+			writer := httptest.NewRecorder()
+			writer.Body = &bytes.Buffer{}
+
+			s.SubmitAttesterSlashingsV2(writer, request)
+			require.Equal(t, tt.code, writer.Code)
+			pending := s.SlashingsPool.PendingAttesterSlashings(t.Context(), st, true)
+			if tt.code == http.StatusOK {
+				require.Equal(t, 1, len(pending))
+				require.Equal(t, 1, broadcaster.NumMessages())
+				return
+			}
+			require.Equal(t, 0, len(pending))
+			require.Equal(t, false, broadcaster.BroadcastCalled.Load())
+			require.StringContains(t, "Attester slashings are not accepted from Gloas onwards", writer.Body.String())
+		})
+	}
 }
 
 func TestSubmitProposerSlashing_InvalidSlashing(t *testing.T) {
