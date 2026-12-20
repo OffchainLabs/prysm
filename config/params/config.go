@@ -216,9 +216,8 @@ type BeaconChainConfig struct {
 	FuluForkEpoch        primitives.Epoch `yaml:"FULU_FORK_EPOCH" spec:"true"`        // FuluForkEpoch is used to represent the assigned fork epoch for fulu.
 	GloasForkVersion     []byte           `yaml:"GLOAS_FORK_VERSION" spec:"true"`     // GloasForkVersion is used to represent the fork version for gloas.
 	GloasForkEpoch       primitives.Epoch `yaml:"GLOAS_FORK_EPOCH" spec:"true"`       // GloasForkEpoch is used to represent the assigned fork epoch for gloas.
-	PQForkVersion        []byte           `yaml:"PQ_FORK_VERSION" spec:"true"`
-	IzarForkVersion      []byte           `yaml:"IZAR_FORK_VERSION" spec:"true"`
-	PQForkEpoch          primitives.Epoch `yaml:"PQ_FORK_EPOCH" spec:"true"`
+	PQForkVersion        []byte           `yaml:"IZAR_FORK_VERSION" spec:"true"`
+	PQForkEpoch          primitives.Epoch `yaml:"IZAR_FORK_EPOCH" spec:"true"`
 	HezeForkVersion      []byte           `yaml:"HEZE_FORK_VERSION" spec:"true"` // HezeForkVersion is used to represent the fork version for heze.
 	HezeForkEpoch        primitives.Epoch `yaml:"HEZE_FORK_EPOCH" spec:"true"`   // HezeForkEpoch is used to represent the assigned fork epoch for heze.
 

@@ -258,8 +258,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	FuluForkEpoch:        mainnetFuluForkEpoch,
 	GloasForkVersion:     []byte{7, 0, 0, 0},
 	GloasForkEpoch:       mainnetGloasForkEpoch,
-	PQForkVersion:        []byte{0xef, 0, 0, 0},
-	IzarForkVersion:      []byte{9, 0, 0, 0},
+	PQForkVersion:        []byte{9, 0, 0, 0},
 	PQForkEpoch:          math.MaxUint64,
 	HezeForkVersion:      []byte{8, 0, 0, 0},
 	HezeForkEpoch:        mainnetHezeForkEpoch,
@@ -466,7 +465,6 @@ func FillTestVersions(c *BeaconChainConfig, b byte) {
 	c.FuluForkVersion = make([]byte, fieldparams.VersionLength)
 	c.GloasForkVersion = make([]byte, fieldparams.VersionLength)
 	c.PQForkVersion = make([]byte, fieldparams.VersionLength)
-	c.IzarForkVersion = make([]byte, fieldparams.VersionLength)
 	c.HezeForkVersion = make([]byte, fieldparams.VersionLength)
 
 	c.GenesisForkVersion[fieldparams.VersionLength-1] = b
@@ -478,7 +476,6 @@ func FillTestVersions(c *BeaconChainConfig, b byte) {
 	c.FuluForkVersion[fieldparams.VersionLength-1] = b
 	c.GloasForkVersion[fieldparams.VersionLength-1] = b
 	c.PQForkVersion[fieldparams.VersionLength-1] = b
-	c.IzarForkVersion[fieldparams.VersionLength-1] = b
 	c.HezeForkVersion[fieldparams.VersionLength-1] = b
 
 	c.GenesisForkVersion[0] = 0
@@ -489,7 +486,6 @@ func FillTestVersions(c *BeaconChainConfig, b byte) {
 	c.ElectraForkVersion[0] = 5
 	c.FuluForkVersion[0] = 6
 	c.GloasForkVersion[0] = 7
-	c.PQForkVersion[0] = 0xef
-	c.IzarForkVersion[0] = 9
+	c.PQForkVersion[0] = 9
 	c.HezeForkVersion[0] = 8
 }

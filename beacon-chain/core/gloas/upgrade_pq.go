@@ -20,7 +20,7 @@ import (
 	"github.com/pkg/errors"
 )
 
-// Spec: upgrade_to_izar then upgrade_to_pq, both forks activate at the PQ epoch so no Izar state is built
+// Spec: upgrade_to_izar then upgrade_to_pq, the devnet runs both as the one Izar fork so no state in between is built
 func UpgradeToPQ(ctx context.Context, beaconState state.BeaconState) (state.BeaconState, error) {
 	pre, err := state_native.ContainerFrom[*ethpb.BeaconStateHeze](beaconState.ToContainer())
 	if err != nil {
@@ -51,7 +51,7 @@ func UpgradeToPQ(ctx context.Context, beaconState state.BeaconState) (state.Beac
 		GenesisValidatorsRoot: pre.GenesisValidatorsRoot,
 		Slot:                  pre.Slot,
 		Fork: &ethpb.Fork{
-			PreviousVersion: cfg.IzarForkVersion,
+			PreviousVersion: pre.Fork.CurrentVersion,
 			CurrentVersion:  cfg.PQForkVersion,
 			Epoch:           epoch,
 		},

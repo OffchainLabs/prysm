@@ -29,7 +29,7 @@ var versionToString = map[int]string{
 	Fulu:      "fulu",
 	Gloas:     "gloas",
 	Heze:      "heze",
-	PQ:        "pq",
+	PQ:        "izar",
 }
 
 // stringToVersion and allVersions are populated in init()
