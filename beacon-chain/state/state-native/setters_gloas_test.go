@@ -326,11 +326,11 @@ func TestRotateBuilderPendingPayments(t *testing.T) {
 		}
 	}
 
-	statePb, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+	beaconState, err := NewUnsafe(&ethpb.BeaconStateGloas{
 		BuilderPendingPayments: payments,
 	})
 	require.NoError(t, err)
-	st, ok := statePb.(*BeaconState)
+	st, ok := beaconState.(*BeaconState)
 	require.Equal(t, true, ok)
 
 	oldPayments, err := st.BuilderPendingPayments()
@@ -594,12 +594,12 @@ func TestAppendBuilderPendingWithdrawal_CopyOnWrite(t *testing.T) {
 		Amount:       1,
 		BuilderIndex: 2,
 	}
-	statePb, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+	beaconState, err := NewUnsafe(&ethpb.BeaconStateGloas{
 		BuilderPendingWithdrawals: []*ethpb.BuilderPendingWithdrawal{wd},
 	})
 	require.NoError(t, err)
 
-	st, ok := statePb.(*BeaconState)
+	st, ok := beaconState.(*BeaconState)
 	require.Equal(t, true, ok)
 
 	copied := st.Copy().(*BeaconState)
@@ -726,7 +726,7 @@ func buildGloasStateForPaymentWeightTest(
 
 	execPayloadAvailability := make([]byte, cfg.SlotsPerHistoricalRoot/8)
 
-	stProto := &ethpb.BeaconStateGloas{
+	container := &ethpb.BeaconStateGloas{
 		Slot:                         stateSlot,
 		GenesisValidatorsRoot:        bytes.Repeat([]byte{0x33}, 32),
 		BlockRoots:                   blockRoots,
@@ -745,15 +745,15 @@ func buildGloasStateForPaymentWeightTest(
 		},
 	}
 
-	statePb, err := InitializeFromProtoGloas(stProto)
+	st, err := New(container)
 	require.NoError(t, err)
-	return statePb.(*BeaconState)
+	return st.(*BeaconState)
 }
 
 func newGloasStateWithAvailability(t *testing.T, availability []byte) *BeaconState {
 	t.Helper()
 
-	st, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+	st, err := NewUnsafe(&ethpb.BeaconStateGloas{
 		ExecutionPayloadAvailability: availability,
 	})
 	require.NoError(t, err)
@@ -878,12 +878,12 @@ func TestIncreaseBuilderBalance(t *testing.T) {
 
 func TestIncreaseBuilderBalance_CopyOnWrite(t *testing.T) {
 	orig := &ethpb.Builder{Balance: 10}
-	statePb, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+	beaconState, err := NewUnsafe(&ethpb.BeaconStateGloas{
 		Builders: []*ethpb.Builder{orig},
 	})
 	require.NoError(t, err)
 
-	st, ok := statePb.(*BeaconState)
+	st, ok := beaconState.(*BeaconState)
 	require.Equal(t, true, ok)
 
 	copied := st.Copy().(*BeaconState)
@@ -977,7 +977,7 @@ func TestAddBuilderFromDeposit_CopyOnWrite(t *testing.T) {
 	copy(wc[:], bytes.Repeat([]byte{0xBB}, 32))
 	wc[0] = 0x42 // version byte
 
-	statePb, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+	beaconState, err := NewUnsafe(&ethpb.BeaconStateGloas{
 		Slot: 0,
 		Builders: []*ethpb.Builder{
 			{
@@ -988,7 +988,7 @@ func TestAddBuilderFromDeposit_CopyOnWrite(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	st, ok := statePb.(*BeaconState)
+	st, ok := beaconState.(*BeaconState)
 	require.Equal(t, true, ok)
 
 	copied := st.Copy().(*BeaconState)
@@ -1006,26 +1006,6 @@ func TestOnboardBuildersFromPendingDeposits(t *testing.T) {
 		st := &BeaconState{version: version.Fulu}
 		err := st.OnboardBuildersFromPendingDeposits()
 		require.ErrorContains(t, "OnboardBuildersFromPendingDeposits", err)
-	})
-
-	t.Run("keeps pending deposits for existing validator", func(t *testing.T) {
-		sk, err := bls.RandKey()
-		require.NoError(t, err)
-		pubkey := sk.PublicKey().Marshal()
-		validator := &ethpb.Validator{PublicKey: pubkey}
-		builderCreds := builderWithdrawalCredentials(0xAB)
-		deposit := &ethpb.PendingDeposit{
-			PublicKey:             pubkey,
-			WithdrawalCredentials: builderCreds,
-			Amount:                10,
-			Signature:             make([]byte, fieldparams.BLSSignatureLength),
-			Slot:                  0,
-		}
-
-		st := newGloasState(t, []*ethpb.Validator{validator}, nil, []*ethpb.PendingDeposit{deposit}, 0)
-		require.NoError(t, st.OnboardBuildersFromPendingDeposits())
-		require.Equal(t, 1, len(st.pendingDeposits))
-		require.Equal(t, 0, len(st.builders))
 	})
 
 	t.Run("creates builder for valid builder deposit", func(t *testing.T) {
@@ -1046,64 +1026,8 @@ func TestOnboardBuildersFromPendingDeposits(t *testing.T) {
 		require.DeepEqual(t, builderCreds[12:], builder.ExecutionAddress)
 		require.Equal(t, primitives.Gwei(amount), builder.Balance)
 		require.Equal(t, slots.ToEpoch(depSlot), builder.DepositEpoch)
-	})
-
-	t.Run("increases balance for existing builder", func(t *testing.T) {
-		sk, err := bls.RandKey()
-		require.NoError(t, err)
-		pubkey := sk.PublicKey().Marshal()
-		builder := &ethpb.Builder{
-			Pubkey:            pubkey,
-			Balance:           10,
-			WithdrawableEpoch: params.BeaconConfig().FarFutureEpoch,
-		}
-		nonBuilderCreds := nonBuilderWithdrawalCredentials()
-		deposit := newPendingDeposit(t, sk, nonBuilderCreds, 5, 0, false)
-
-		st := newGloasState(t, nil, []*ethpb.Builder{builder}, []*ethpb.PendingDeposit{deposit}, 0)
-		require.NoError(t, st.OnboardBuildersFromPendingDeposits())
-		require.Equal(t, 0, len(st.pendingDeposits))
-		require.Equal(t, 1, len(st.builders))
-		require.Equal(t, primitives.Gwei(15), st.builders[0].Balance)
-	})
-
-	t.Run("drops invalid builder deposit", func(t *testing.T) {
-		sk, err := bls.RandKey()
-		require.NoError(t, err)
-		builderCreds := builderWithdrawalCredentials(0xDD)
-		deposit := newPendingDeposit(t, sk, builderCreds, 10, 0, false)
-
-		st := newGloasState(t, nil, nil, []*ethpb.PendingDeposit{deposit}, 0)
-		require.NoError(t, st.OnboardBuildersFromPendingDeposits())
-		require.Equal(t, 0, len(st.pendingDeposits))
-		require.Equal(t, 0, len(st.builders))
-	})
-
-	t.Run("validator deposit blocks later builder deposit for same pubkey", func(t *testing.T) {
-		sk, err := bls.RandKey()
-		require.NoError(t, err)
-		validatorCreds := nonBuilderWithdrawalCredentials()
-		builderCreds := builderWithdrawalCredentials(0xEE)
-
-		depositValidator := newPendingDeposit(t, sk, validatorCreds, 5, 0, true)
-		depositBuilder := newPendingDeposit(t, sk, builderCreds, 7, 0, true)
-
-		st := newGloasState(t, nil, nil, []*ethpb.PendingDeposit{depositValidator, depositBuilder}, 0)
-		require.NoError(t, st.OnboardBuildersFromPendingDeposits())
-		require.Equal(t, 2, len(st.pendingDeposits))
-		require.Equal(t, 0, len(st.builders))
-	})
-
-	t.Run("keeps invalid non-builder deposit in pending queue", func(t *testing.T) {
-		sk, err := bls.RandKey()
-		require.NoError(t, err)
-		validatorCreds := nonBuilderWithdrawalCredentials()
-		deposit := newPendingDeposit(t, sk, validatorCreds, 5, 0, false)
-
-		st := newGloasState(t, nil, nil, []*ethpb.PendingDeposit{deposit}, 0)
-		require.NoError(t, st.OnboardBuildersFromPendingDeposits())
-		require.Equal(t, 1, len(st.pendingDeposits))
-		require.Equal(t, 0, len(st.builders))
+		require.DeepEqual(t, []byte{params.BeaconConfig().PayloadBuilderVersion}, builder.Version)
+		require.Equal(t, params.BeaconConfig().FarFutureEpoch, builder.WithdrawableEpoch)
 	})
 
 	t.Run("creates builder then increases balance for same pubkey", func(t *testing.T) {
@@ -1121,22 +1045,6 @@ func TestOnboardBuildersFromPendingDeposits(t *testing.T) {
 		require.Equal(t, primitives.Gwei(15), st.builders[0].Balance)
 	})
 
-	t.Run("invalid validator deposit followed by valid builder deposit same pubkey", func(t *testing.T) {
-		sk, err := bls.RandKey()
-		require.NoError(t, err)
-		validatorCreds := nonBuilderWithdrawalCredentials()
-		builderCreds := builderWithdrawalCredentials(0xFF)
-
-		depositInvalidValidator := newPendingDeposit(t, sk, validatorCreds, 5, 0, false)
-		depositBuilder := newPendingDeposit(t, sk, builderCreds, 7, 0, true)
-
-		st := newGloasState(t, nil, nil, []*ethpb.PendingDeposit{depositInvalidValidator, depositBuilder}, 0)
-		require.NoError(t, st.OnboardBuildersFromPendingDeposits())
-		require.Equal(t, 1, len(st.pendingDeposits))
-		require.DeepEqual(t, depositInvalidValidator, st.pendingDeposits[0])
-		require.Equal(t, 1, len(st.builders))
-		require.Equal(t, primitives.Gwei(7), st.builders[0].Balance)
-	})
 }
 
 func newGloasState(
@@ -1147,7 +1055,7 @@ func newGloasState(
 	slot primitives.Slot,
 ) *BeaconState {
 	t.Helper()
-	statePb, err := InitializeFromProtoUnsafeGloas(&ethpb.BeaconStateGloas{
+	beaconState, err := NewUnsafe(&ethpb.BeaconStateGloas{
 		Slot:            slot,
 		Validators:      validators,
 		Builders:        builders,
@@ -1155,7 +1063,7 @@ func newGloasState(
 	})
 	require.NoError(t, err)
 
-	st, ok := statePb.(*BeaconState)
+	st, ok := beaconState.(*BeaconState)
 	require.Equal(t, true, ok)
 	return st
 }

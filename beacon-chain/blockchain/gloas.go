@@ -16,7 +16,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	payloadattribute "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attribute"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -32,23 +31,33 @@ func (s *Service) IsBidCompatibleWithHead(bid interfaces.ROExecutionPayloadBid) 
 	headRoot := s.head.root
 	headBlock := s.head.block.Block()
 	headState := s.head.state
+	headFull := s.head.full
 	s.headLock.RUnlock()
 
-	headBid, err := headBlock.Body().SignedExecutionPayloadBid()
-	if err != nil || headBid.Message == nil {
+	headBid, err := headBlock.Body().ExecutionPayloadBid()
+	if err != nil {
 		log.WithError(err).Debug("Could not get head bid to check bid compatibility")
 		return false
 	}
 
 	buildsOnParentBlock := bid.ParentBlockRoot() == headBlock.ParentRoot()
-	buildsOnParentPayload := bid.ParentBlockHash() == bytesutil.ToBytes32(headBid.Message.ParentBlockHash)
+	buildsOnParentPayload := bid.ParentBlockHash() == headBid.ParentBlockHash()
 	if buildsOnParentBlock && buildsOnParentPayload {
-		return true
+		if headBlock.Slot()+1 != bid.Slot() {
+			return false
+		}
+		s.cfg.ForkChoiceStore.RLock()
+		defer s.cfg.ForkChoiceStore.RUnlock()
+		return s.cfg.ForkChoiceStore.ArrivedLate(headRoot) || s.cfg.ForkChoiceStore.IsProposerEquivocation(headRoot)
 	}
 	if bid.ParentBlockRoot() != headRoot {
 		return false
 	}
-	buildsOnHeadPayload := bid.ParentBlockHash() == bytesutil.ToBytes32(headBid.Message.BlockHash)
+	buildsOnHeadPayload := bid.ParentBlockHash() == headBid.BlockHash()
+	// A block on a head without its payload extends the parent payload.
+	if !headFull {
+		return buildsOnParentPayload
+	}
 	if buildFull, _ := s.shouldBuildOnFull(headState, headRoot, bid.Slot()); buildFull {
 		return buildsOnHeadPayload
 	}

@@ -6,6 +6,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	payloadattestation "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attestation"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -48,6 +49,11 @@ func (s *Service) validatePayloadAttestation(ctx context.Context, pid peer.ID, m
 	}
 	v := s.newPayloadAttestationVerifier(pa, verification.GossipPayloadAttestationMessageRequirements)
 
+	// [REJECT] The message's slot is at or after the Gloas fork.
+	if slots.ToEpoch(pa.Slot()) < params.BeaconConfig().GloasForkEpoch {
+		return pubsub.ValidationReject, errors.New("payload attestation slot is before the Gloas fork")
+	}
+
 	// [IGNORE] The message's slot is for the current slot (with a MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance),
 	// i.e. data.slot == current_slot.
 	if err := v.VerifyCurrentSlot(); err != nil {
@@ -60,14 +66,25 @@ func (s *Service) validatePayloadAttestation(ctx context.Context, pid peer.ID, m
 		return pubsub.ValidationIgnore, errAlreadySeenPayloadAttestation
 	}
 
+	// [REJECT] The message's block data.beacon_block_root passes validation.
+	if err := v.VerifyBlockRootValid(s.hasBadBlock); err != nil {
+		return pubsub.ValidationReject, err
+	}
+
 	// [IGNORE] The message's block data.beacon_block_root has been seen (via gossip or non-gossip sources)
 	// (a client MAY queue attestation for processing once the block is retrieved. Note a client might want to request payload after).
 	if err := v.VerifyBlockRootSeen(s.cfg.chain.InForkchoice); err != nil {
-		return s.queuePendingPayloadAttestation(ctx, v, att)
+		return s.queuePendingPayloadAttestation(ctx, pid, v, att)
 	}
 
 	if res, err := s.validatePayloadAttestationWithBlock(ctx, v, pa); res != pubsub.ValidationAccept {
 		return res, err
+	}
+
+	// [IGNORE] The payload_attestation_message is the first valid message received from the validator with
+	// index payload_attestation_message.validator_index (mark this payload_attestation as seen).
+	if first := s.payloadAttestationCache.Add(pa.Slot(), pa.ValidatorIndex()); !first {
+		return pubsub.ValidationIgnore, errAlreadySeenPayloadAttestation
 	}
 
 	msg.ValidatorData = att
@@ -89,11 +106,6 @@ func (s *Service) validatePayloadAttestationWithBlock(ctx context.Context, v ver
 	}
 	if err := v.VerifyBlockSlotMatches(blockSlot); err != nil {
 		return pubsub.ValidationIgnore, err
-	}
-
-	// [REJECT] The message's block data.beacon_block_root passes validation.
-	if err := v.VerifyBlockRootValid(s.hasBadBlock); err != nil {
-		return pubsub.ValidationReject, err
 	}
 
 	st, err := s.cfg.chain.PtcLookupState(ctx, pa.BeaconBlockRoot(), pa.Slot())

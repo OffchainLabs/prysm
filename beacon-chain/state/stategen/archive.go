@@ -2,7 +2,6 @@ package stategen
 
 import (
 	"context"
-	"fmt"
 	"slices"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -18,6 +17,7 @@ func (s *State) SetArchivePending(pending bool) {
 	s.archive.lock.Lock()
 	defer s.archive.lock.Unlock()
 	s.archive.pending = pending
+	stategenArchivePending.Set(boolToFloat(pending))
 }
 
 // ArchivePending reports whether archive regeneration is still in progress.
@@ -94,7 +94,7 @@ func (s *State) saveArchiveResumeSnapshot(ctx context.Context, blockRoot [32]byt
 
 	log.WithFields(logrus.Fields{
 		"slot": st.Slot(),
-		"root": fmt.Sprintf("%#x", blockRoot),
+		"root": bytesutil.ShortRoot(blockRoot[:]),
 	}).Info("Saved archive restart snapshot")
 
 	roots, err := store.ArchiveResumeSnapshotRoots(ctx)

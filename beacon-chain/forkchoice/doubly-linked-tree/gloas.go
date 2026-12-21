@@ -9,7 +9,6 @@ import (
 	"github.com/OffchainLabs/go-bitfield"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	forkchoice2 "github.com/OffchainLabs/prysm/v7/consensus-types/forkchoice"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -42,17 +41,9 @@ func (f *ForkChoice) CanonicalNodeAtSlot(slot primitives.Slot) ([32]byte, bool) 
 }
 
 func (s *Store) resolveParentPayloadStatus(block interfaces.ReadOnlyBeaconBlock) (*PayloadNode, [32]byte, primitives.BuilderIndex, error) {
-	sb, err := block.Body().SignedExecutionPayloadBid()
+	bid, err := block.Body().ExecutionPayloadBid()
 	if err != nil {
-		return nil, [32]byte{}, 0, err
-	}
-	wb, err := blocks.WrappedROSignedExecutionPayloadBid(sb)
-	if err != nil {
-		return nil, [32]byte{}, 0, errors.Wrap(err, "failed to wrap signed bid")
-	}
-	bid, err := wb.Bid()
-	if err != nil {
-		return nil, [32]byte{}, 0, errors.Wrap(err, "failed to get bid from wrapped bid")
+		return nil, [32]byte{}, 0, errors.Wrap(err, "failed to get execution payload bid")
 	}
 	blockHash := bid.BlockHash()
 	builderIndex := bid.BuilderIndex()
@@ -596,6 +587,30 @@ func (f *ForkChoice) CouldBuilderWithhold(root [32]byte) bool {
 func (f *ForkChoice) HasFullNode(root [32]byte) bool {
 	_, ok := f.store.fullNodeByRoot[root]
 	return ok
+}
+
+// ArrivedLate reports whether the block at root arrived after the attestation deadline of its slot.
+func (f *ForkChoice) ArrivedLate(root [32]byte) bool {
+	en := f.store.emptyNodeByRoot[root]
+	if en == nil {
+		return false
+	}
+	early, _ := en.arrivedEarly(f.store.genesisTime)
+	return !early
+}
+
+// IsProposerEquivocation reports whether another block has the same slot and proposer as the block at root.
+func (f *ForkChoice) IsProposerEquivocation(root [32]byte) bool {
+	en := f.store.emptyNodeByRoot[root]
+	if en == nil {
+		return false
+	}
+	for r, n := range f.store.emptyNodeByRoot {
+		if r != root && n.node.slot == en.node.slot && n.node.proposerIndex == en.node.proposerIndex {
+			return true
+		}
+	}
+	return false
 }
 
 // HasPayloadBlockHash reports whether blockHash is an available payload parent at root.

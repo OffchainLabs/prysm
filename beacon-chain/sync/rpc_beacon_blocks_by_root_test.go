@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"io"
 	"math/big"
 	"sync"
 	"testing"
@@ -186,6 +187,71 @@ func TestRecentBeaconBlocksRPCHandler_ReturnsBlocks_ReconstructsPayload(t *testi
 	}
 }
 
+func TestRecentBeaconBlocksRPCHandler_MissingPayloadBody(t *testing.T) {
+	p1 := p2ptest.NewTestP2P(t)
+	p2 := p2ptest.NewTestP2P(t)
+	p1.Connect(p2)
+	require.Equal(t, 1, len(p1.BHost.Network().Peers()))
+	d := db.SetupDB(t)
+
+	present, missing := testExecutionPayload(0x11), testExecutionPayload(0x22)
+
+	// The execution client lacks the payload of the block at slot 2 only.
+	var blkRoots p2pTypes.BeaconBlockByRootsReq
+	for slot, payload := range []*enginev1.ExecutionPayload{present, missing, present} {
+		blk := testBlindedBellatrixBlock(t, primitives.Slot(slot+1), payload)
+		root, err := blk.Block.HashTreeRoot()
+		require.NoError(t, err)
+		util.SaveBlock(t, t.Context(), d, blk)
+		blkRoots = append(blkRoots, root)
+	}
+
+	reconstructor := &missingPayloadReconstructor{
+		EngineClient: &mockExecution.EngineClient{
+			ExecutionPayloadByBlockHash: map[[32]byte]*enginev1.ExecutionPayload{
+				bytesutil.ToBytes32(present.BlockHash): present,
+			},
+		},
+		missing: map[[32]byte]bool{bytesutil.ToBytes32(missing.BlockHash): true},
+	}
+
+	r := &Service{cfg: &config{
+		p2p:                    p1,
+		beaconDB:               d,
+		executionReconstructor: reconstructor,
+		chain:                  &mock.ChainService{ValidatorsRoot: [32]byte{}},
+		clock:                  startup.NewClock(time.Unix(0, 0), [32]byte{}),
+	}, rateLimiter: newRateLimiter(p1)}
+	pcl := protocol.ID(p2p.RPCBlocksByRootTopicV1)
+	r.rateLimiter.limiterMap[string(pcl)] = leakybucket.NewCollector(10000, 10000, time.Second, false)
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	p2.BHost.SetStreamHandler(pcl, func(stream network.Stream) {
+		defer wg.Done()
+
+		// The block without payload is skipped, the others are served.
+		for _, wantSlot := range []primitives.Slot{1, 3} {
+			expectSuccess(t, stream)
+			res := util.NewBeaconBlockBellatrix()
+			require.NoError(t, r.cfg.p2p.Encoding().DecodeWithMaxLength(stream, res))
+			require.Equal(t, wantSlot, res.Block.Slot)
+		}
+
+		_, err := stream.Read(make([]byte, 1))
+		require.ErrorIs(t, err, io.EOF)
+	})
+
+	stream, err := p1.BHost.NewStream(t.Context(), p2.BHost.ID(), pcl)
+	require.NoError(t, err)
+	require.NoError(t, r.beaconBlocksRootRPCHandler(t.Context(), &blkRoots, stream))
+	require.NoError(t, stream.Close())
+
+	if util.WaitTimeout(&wg, time.Second) {
+		t.Fatal("Did not receive stream within 1 sec")
+	}
+}
+
 func TestRecentBeaconBlocks_RPCRequestSent(t *testing.T) {
 	p1 := p2ptest.NewTestP2P(t)
 	p2 := p2ptest.NewTestP2P(t)
@@ -218,7 +284,7 @@ func TestRecentBeaconBlocks_RPCRequestSent(t *testing.T) {
 		State:               genesisState,
 		FinalizedCheckPoint: finalizedCheckpt,
 		Root:                blockARoot[:],
-		Genesis:             time.Now(),
+		Genesis:             time.Now().Add(-200 * params.BeaconConfig().SlotDuration()),
 		ValidatorsRoot:      [32]byte{},
 	}
 	r := &Service{
@@ -228,7 +294,7 @@ func TestRecentBeaconBlocks_RPCRequestSent(t *testing.T) {
 			clock: startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 		ctx:                 t.Context(),
 		rateLimiter:         newRateLimiter(p1),
 	}
@@ -256,7 +322,8 @@ func TestRecentBeaconBlocks_RPCRequestSent(t *testing.T) {
 	})
 
 	p1.Connect(p2)
-	require.NoError(t, r.sendBeaconBlocksRequest(t.Context(), &expectedRoots, p2.PeerID()))
+	_, err = r.sendBeaconBlocksRequest(t.Context(), &expectedRoots, p2.PeerID(), fromServingPeer, nil)
+	require.NoError(t, err)
 
 	if util.WaitTimeout(&wg, 1*time.Second) {
 		t.Fatal("Did not receive stream within 1 sec")
@@ -302,7 +369,7 @@ func TestRecentBeaconBlocks_RPCRequestSent_IncorrectRoot(t *testing.T) {
 			clock: startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 		ctx:                 t.Context(),
 		rateLimiter:         newRateLimiter(p1),
 	}
@@ -331,7 +398,8 @@ func TestRecentBeaconBlocks_RPCRequestSent_IncorrectRoot(t *testing.T) {
 	})
 
 	p1.Connect(p2)
-	require.ErrorContains(t, "received unexpected block with root", r.sendBeaconBlocksRequest(t.Context(), &expectedRoots, p2.PeerID()))
+	_, err = r.sendBeaconBlocksRequest(t.Context(), &expectedRoots, p2.PeerID(), fromServingPeer, nil)
+	require.ErrorContains(t, "received unexpected block with root", err)
 }
 
 func TestRecentBeaconBlocks_RPCRequestSent_InvalidSignature(t *testing.T) {
@@ -359,7 +427,7 @@ func TestRecentBeaconBlocks_RPCRequestSent_InvalidSignature(t *testing.T) {
 			Root:  make([]byte, 32),
 		},
 		Root:           blockARoot[:],
-		Genesis:        time.Now(),
+		Genesis:        time.Now().Add(-200 * params.BeaconConfig().SlotDuration()),
 		ValidatorsRoot: [32]byte{},
 	}
 	r := &Service{
@@ -369,7 +437,7 @@ func TestRecentBeaconBlocks_RPCRequestSent_InvalidSignature(t *testing.T) {
 			clock: startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
 		},
 		slotToPendingBlocks: gcache.New(time.Second, 2*time.Second),
-		seenPendingBlocks:   make(map[[32]byte]bool),
+		seenPendingBlocks:   make(map[[32]byte]parentLink),
 		ctx:                 t.Context(),
 		rateLimiter:         newRateLimiter(p1),
 	}
@@ -392,7 +460,8 @@ func TestRecentBeaconBlocks_RPCRequestSent_InvalidSignature(t *testing.T) {
 	})
 
 	p1.Connect(p2)
-	require.ErrorContains(t, "verify block signature", r.sendBeaconBlocksRequest(t.Context(), &expectedRoots, p2.PeerID()))
+	_, err = r.sendBeaconBlocksRequest(t.Context(), &expectedRoots, p2.PeerID(), fromServingPeer, nil)
+	require.ErrorContains(t, "verify block signature", err)
 	assert.Equal(t, 0, len(r.seenPendingBlocks), "Block with invalid signature should not be queued")
 
 	if util.WaitTimeout(&wg, 1*time.Second) {

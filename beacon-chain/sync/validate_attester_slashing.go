@@ -7,6 +7,8 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/config/features"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
@@ -49,6 +51,9 @@ func (s *Service) validateAttesterSlashing(ctx context.Context, pid peer.ID, msg
 	if slashedVals == nil {
 		return pubsub.ValidationReject, errNilMessage
 	}
+	if features.Get().RejectAttesterSlashings && s.cfg.clock.CurrentEpoch() >= params.BeaconConfig().GloasForkEpoch {
+		return pubsub.ValidationIgnore, nil
+	}
 	if s.hasSeenAttesterSlashingIndices(slashedVals) {
 		return pubsub.ValidationIgnore, nil
 	}
@@ -57,15 +62,12 @@ func (s *Service) validateAttesterSlashing(ctx context.Context, pid peer.ID, msg
 	if err != nil {
 		return pubsub.ValidationIgnore, err
 	}
-	if err := blocks.VerifyAttesterSlashing(ctx, headState, slashing); err != nil {
-		return pubsub.ValidationReject, err
-	}
 	isSlashable := false
 	previouslySlashed := false
 	for _, v := range slashedVals {
 		val, err := headState.ValidatorAtIndexReadOnly(primitives.ValidatorIndex(v))
 		if err != nil {
-			return pubsub.ValidationIgnore, err
+			return pubsub.ValidationReject, err
 		}
 		if val.Slashed() {
 			previouslySlashed = true
@@ -81,6 +83,9 @@ func (s *Service) validateAttesterSlashing(ctx context.Context, pid peer.ID, msg
 			return pubsub.ValidationIgnore, errors.Errorf("validators were previously slashed: %v", slashedVals)
 		}
 		return pubsub.ValidationReject, errors.Errorf("none of the validators are slashable: %v", slashedVals)
+	}
+	if err := blocks.VerifyAttesterSlashing(ctx, headState, slashing); err != nil {
+		return pubsub.ValidationReject, err
 	}
 	s.cfg.chain.ReceiveAttesterSlashing(ctx, slashing)
 

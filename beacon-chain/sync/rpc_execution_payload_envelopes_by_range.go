@@ -62,6 +62,7 @@ func (s *Service) executionPayloadEnvelopesByRangeRPCHandler(ctx context.Context
 		recordResult(executionPayloadEnvelopeRPCResultRateLimited)
 		return err
 	}
+	s.rateLimiter.add(stream, int64(rp.size))
 	available := s.validateRangeAvailability(rp)
 	if !available {
 		recordResult(executionPayloadEnvelopeRPCResultResourceUnavailable)
@@ -120,7 +121,7 @@ func (s *Service) streamCanonicalEnvelopes(ctx context.Context, rp rangeParams, 
 	if successorBlock == nil {
 		return nil
 	}
-	bid, err := successorBlock.Block().Body().SignedExecutionPayloadBid()
+	bid, err := successorBlock.Block().Body().ExecutionPayloadBid()
 	if err != nil {
 		s.writeErrorResponseToStream(responseCodeServerError, p2ptypes.ErrGeneric.Error(), stream)
 		return errors.Wrap(err, "could not get bid from successor block")
@@ -128,9 +129,9 @@ func (s *Service) streamCanonicalEnvelopes(ctx context.Context, rp rangeParams, 
 	// A successor at or below rp.end is the head-root fallback: the chain tip itself, with no
 	// descendant committing to its payload. Start the walk from the tip's own payload when fork
 	// choice selects its full variant, otherwise from the payload the tip builds on.
-	blockHash := bytesutil.ToBytes32(bid.Message.ParentBlockHash)
+	blockHash := bid.ParentBlockHash()
 	if successorBlock.Block().Slot() <= rp.end && s.cfg.chain.FullBeatsEmpty(successorRoot) {
-		blockHash = bytesutil.ToBytes32(bid.Message.BlockHash)
+		blockHash = bid.BlockHash()
 	}
 
 	wQuota := params.BeaconConfig().MaxRequestPayloads
@@ -143,7 +144,7 @@ func (s *Service) streamCanonicalEnvelopes(ctx context.Context, rp rangeParams, 
 
 		blindedEnv, err := s.cfg.beaconDB.ExecutionPayloadEnvelopeByBlockHash(ctx, blockHash)
 		if err != nil {
-			log.WithError(err).WithField("blockHash", bytesutil.Trunc(blockHash[:])).Debug("Could not load execution payload envelope")
+			log.WithError(err).WithField("blockHash", bytesutil.ShortRoot(blockHash[:])).Debug("Could not load execution payload envelope")
 			break
 		}
 
@@ -203,7 +204,6 @@ func (s *Service) streamCanonicalEnvelopes(ctx context.Context, rp rangeParams, 
 			tracing.AnnotateError(span, chunkErr)
 			return chunkErr
 		}
-		s.rateLimiter.add(stream, 1)
 		wQuota -= 1
 		if wQuota == 0 {
 			break
@@ -270,7 +270,7 @@ func (s *Service) canonicalSuccessorBlock(ctx context.Context, slot primitives.S
 		for _, r := range roots {
 			canonical, err := s.cfg.chain.IsCanonical(ctx, r)
 			if err != nil {
-				log.WithError(err).WithField("blockRoot", bytesutil.Trunc(r[:])).Debug("Could not check if block is canonical")
+				log.WithError(err).WithField("blockRoot", bytesutil.ShortRoot(r[:])).Debug("Could not check if block is canonical")
 				continue
 			}
 			if canonical {

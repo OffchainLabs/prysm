@@ -18,6 +18,8 @@ import (
 	mockChain "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	builderTest "github.com/OffchainLabs/prysm/v7/beacon-chain/builder/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	dbutil "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
@@ -32,6 +34,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -509,6 +512,67 @@ func TestGetAggregateAttestationV2(t *testing.T) {
 	})
 }
 
+func TestGetAggregateAttestationV2_CancellingSignatures(t *testing.T) {
+	root := bytesutil.PadTo([]byte("root"), 32)
+	sk, err := bls.RandKey()
+	require.NoError(t, err)
+	negKey := util.NegateSecretKey(t, sk)
+	att := func(slot primitives.Slot, bits bitfield.Bitlist, key bls.SecretKey) *ethpbalpha.Attestation {
+		return &ethpbalpha.Attestation{
+			AggregationBits: bits,
+			Data:            createAttestationData(slot, 0, root),
+			Signature:       key.Sign([]byte("sig")).Marshal(),
+		}
+	}
+	get := func(t *testing.T, s *Server, data *ethpbalpha.AttestationData) *httptest.ResponseRecorder {
+		reqRoot, err := data.HashTreeRoot()
+		require.NoError(t, err)
+		url := fmt.Sprintf("http://example.com?attestation_data_root=%s&slot=%d&committee_index=0", hexutil.Encode(reqRoot[:]), data.Slot)
+		writer := httptest.NewRecorder()
+		s.GetAggregateAttestationV2(writer, httptest.NewRequest(http.MethodGet, url, nil))
+		return writer
+	}
+
+	t.Run("aggregate with infinite signature is skipped", func(t *testing.T) {
+		cancelled := att(1, bitfield.Bitlist{0b11110}, sk)
+		cancelled.Signature = common.InfiniteSignature[:]
+		valid := att(1, bitfield.Bitlist{0b10011}, sk)
+		pool := attestations.NewPool()
+		require.NoError(t, pool.SaveAggregatedAttestations([]ethpbalpha.Att{cancelled, valid}))
+
+		writer := get(t, &Server{AttestationsPool: pool}, valid.Data)
+		require.Equal(t, http.StatusOK, writer.Code)
+		var resp structs.AggregateAttestationResponse
+		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), &resp))
+		var got structs.Attestation
+		require.NoError(t, json.Unmarshal(resp.Data, &got))
+		require.Equal(t, hexutil.Encode(valid.AggregationBits), got.AggregationBits)
+		require.Equal(t, hexutil.Encode(valid.Signature), got.Signature)
+	})
+
+	t.Run("unaggregated attestations that cancel out", func(t *testing.T) {
+		pool := attestations.NewPool()
+		require.NoError(t, pool.SaveUnaggregatedAttestations([]ethpbalpha.Att{
+			att(2, bitfield.Bitlist{0b11000}, sk),
+			att(2, bitfield.Bitlist{0b10100}, negKey),
+		}))
+
+		writer := get(t, &Server{AttestationsPool: pool}, createAttestationData(2, 0, root))
+		require.Equal(t, http.StatusNotFound, writer.Code)
+	})
+
+	t.Run("experimental pool attestations that cancel out", func(t *testing.T) {
+		resetCfg := features.InitWithReset(&features.Flags{EnableExperimentalAttestationPool: true})
+		defer resetCfg()
+		attCache := cache.NewAttestationCache()
+		require.NoError(t, attCache.Add(att(3, bitfield.Bitlist{0b11000}, sk)))
+		require.NoError(t, attCache.Add(att(3, bitfield.Bitlist{0b10100}, negKey)))
+
+		writer := get(t, &Server{AttestationCache: attCache}, createAttestationData(3, 0, root))
+		require.Equal(t, http.StatusNotFound, writer.Code)
+	})
+}
+
 func createAttestationData(slot primitives.Slot, committeeIndex primitives.CommitteeIndex, root []byte) *ethpbalpha.AttestationData {
 	return &ethpbalpha.AttestationData{
 		Slot:            slot,
@@ -621,7 +685,7 @@ func TestSubmitAggregateAndProofsV2(t *testing.T) {
 	slot := primitives.Slot(0)
 	mock := &mockChain.ChainService{Slot: &slot, Genesis: time.Now().Add(-1 * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Second)}
 	s := &Server{
-		CoreService: &core.Service{GenesisTimeFetcher: mock},
+		CoreService: &core.Service{GenesisTimeFetcher: mock, OperationNotifier: &mockChain.MockOperationNotifier{}},
 		TimeFetcher: mock,
 	}
 
@@ -680,9 +744,18 @@ func TestSubmitAggregateAndProofsV2(t *testing.T) {
 		writer := httptest.NewRecorder()
 		writer.Body = &bytes.Buffer{}
 
+		opChannel := make(chan *feed.Event, 2)
+		opSub := s.CoreService.OperationNotifier.OperationFeed().Subscribe(opChannel)
+		defer opSub.Unsubscribe()
+
 		s.SubmitAggregateAndProofsV2(writer, request)
 		assert.Equal(t, http.StatusOK, writer.Code)
 		assert.Equal(t, 2, len(broadcaster.BroadcastMessages))
+		require.Equal(t, 2, len(opChannel))
+		for range 2 {
+			e := <-opChannel
+			assert.Equal(t, feed.EventType(operation.AggregatedAttReceived), e.Type)
+		}
 	})
 	t.Run("multiple-pre-electra", func(t *testing.T) {
 		broadcaster := &p2pmock.MockBroadcaster{}
@@ -1051,6 +1124,22 @@ func TestSubmitSyncCommitteeSubscription(t *testing.T) {
 		e := &httputil.DefaultJsonError{}
 		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), e))
 		assert.Equal(t, http.StatusBadRequest, e.Code)
+	})
+	t.Run("sync committee index out of range", func(t *testing.T) {
+		cache.SyncSubnetIDs.EmptyAllCaches()
+
+		body := fmt.Sprintf(`[{"validator_index": "1", "sync_committee_indices": ["0", "%d"], "until_epoch": "1"}]`, params.BeaconConfig().SyncCommitteeSize)
+		request := httptest.NewRequest(http.MethodPost, "http://example.com", strings.NewReader(body))
+		writer := httptest.NewRecorder()
+		writer.Body = &bytes.Buffer{}
+
+		s.SubmitSyncCommitteeSubscription(writer, request)
+		assert.Equal(t, http.StatusBadRequest, writer.Code)
+		e := &httputil.DefaultJsonError{}
+		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), e))
+		assert.StringContains(t, "out of range", e.Message)
+		subnets, _, _, _ := cache.SyncSubnetIDs.GetSyncCommitteeSubnets(pubkeys[1], 0)
+		assert.Equal(t, 0, len(subnets))
 	})
 	t.Run("epoch in the past", func(t *testing.T) {
 		var body bytes.Buffer
@@ -3871,61 +3960,84 @@ func TestGetPTCDuties(t *testing.T) {
 	})
 }
 
-// TestGetPTCDuties_ForkBoundary verifies that requesting PTC duties for the
-// first GloAS epoch while the state is still Fulu returns empty data instead of
-// crashing or returning wrong committee assignments.
+// TestGetPTCDuties_ForkBoundary verifies the Gloas fork epoch PTC is served only from the post-upgrade state.
 func TestGetPTCDuties_ForkBoundary(t *testing.T) {
 	helpers.ClearCache()
 	params.SetupTestConfigCleanup(t)
 	cfg := params.BeaconConfig()
-	cfg.GloasForkEpoch = 1 // Epoch 0 = Fulu, epoch 1 = GloAS.
+	cfg.GloasForkEpoch = 2 // Epochs 0-1 = Fulu, epoch 2 = Gloas.
 	params.OverrideBeaconConfig(cfg)
+	spe := params.BeaconConfig().SlotsPerEpoch
 
-	slot := primitives.Slot(0)
 	genesisTime := time.Now()
 	numVals := uint64(fieldparams.PTCSize * 2)
-	st, _ := util.DeterministicGenesisStateFulu(t, numVals)
-	require.NoError(t, st.SetGenesisTime(genesisTime))
-	require.NoError(t, helpers.UpdateCommitteeCache(t.Context(), st, 0))
+	fuluSt, _ := util.DeterministicGenesisStateFulu(t, numVals)
+	require.NoError(t, fuluSt.SetGenesisTime(genesisTime))
+	gloasSt, err := transition.ProcessSlots(t.Context(), fuluSt.Copy(), 2*spe)
+	require.NoError(t, err)
+	require.Equal(t, version.Gloas, gloasSt.Version())
+	// The dependent root of the fork epoch is the block root at start(fork epoch) - 1.
+	dependentRoot := [32]byte{4, 5, 6}
+	require.NoError(t, gloasSt.UpdateBlockRootAtIndex(uint64(2*spe-1), dependentRoot))
 
 	genesisRoot := [32]byte{1, 2, 3}
 	db := dbutil.SetupDB(t)
 	require.NoError(t, db.SaveGenesisBlockRoot(t.Context(), genesisRoot))
 
-	mockChainService := &mockChain.ChainService{Genesis: genesisTime, State: st, Slot: &slot}
-	s := &Server{
-		Stater:                &testutil.MockStater{BeaconState: st},
-		SyncChecker:           &mockSync.Sync{IsSyncing: false},
-		TimeFetcher:           mockChainService,
-		HeadFetcher:           mockChainService,
-		OptimisticModeFetcher: mockChainService,
-		BeaconDB:              db,
+	var indices []string
+	for i := range numVals {
+		indices = append(indices, strconv.FormatUint(i, 10))
 	}
+	indicesJSON, err := json.Marshal(indices)
+	require.NoError(t, err)
 
-	t.Run("next epoch at GloAS boundary returns empty on Fulu state", func(t *testing.T) {
-		// Request PTC duties for epoch 1 (GloasForkEpoch). The handler accepts
-		// this as a next-epoch request but the state is Fulu — PTC data must be empty.
-		var indices []string
-		for i := range numVals {
-			indices = append(indices, strconv.FormatUint(i, 10))
+	newServer := func(genesis time.Time, slot primitives.Slot) *Server {
+		mockChainService := &mockChain.ChainService{Genesis: genesis, Slot: &slot}
+		return &Server{
+			Stater:                &testutil.MockStater{StatesByEpoch: map[primitives.Epoch]state.BeaconState{1: fuluSt, 2: gloasSt}},
+			SyncChecker:           &mockSync.Sync{IsSyncing: false},
+			TimeFetcher:           mockChainService,
+			HeadFetcher:           mockChainService,
+			OptimisticModeFetcher: mockChainService,
+			BeaconDB:              db,
 		}
-		indicesJSON, err := json.Marshal(indices)
-		require.NoError(t, err)
-
-		request := httptest.NewRequest(http.MethodPost,
+	}
+	request := func(s *Server) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost,
 			"http://www.example.com/eth/v1/validator/duties/ptc/{epoch}",
 			bytes.NewReader(indicesJSON))
-		request.SetPathValue("epoch", "1")
+		req.SetPathValue("epoch", "2")
 		writer := httptest.NewRecorder()
 		writer.Body = &bytes.Buffer{}
+		s.GetPTCDuties(writer, req)
+		return writer
+	}
 
-		s.GetPTCDuties(writer, request)
-		require.Equal(t, http.StatusOK, writer.Code,
-			"endpoint must not error at the fork boundary")
+	t.Run("fork epoch requested before the fork is rejected", func(t *testing.T) {
+		writer := request(newServer(genesisTime, spe))
+		require.Equal(t, http.StatusBadRequest, writer.Code)
+		e := &httputil.DefaultJsonError{}
+		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), e))
+		assert.StringContains(t, "not available until the fork", e.Message)
+	})
+
+	t.Run("fork epoch requested within clock disparity of the fork returns duties", func(t *testing.T) {
+		genesis := time.Now().Add(-params.EpochsDuration(2, params.BeaconConfig()) + 200*time.Millisecond)
+		writer := request(newServer(genesis, 2*spe-1))
+		require.Equal(t, http.StatusOK, writer.Code)
 		resp := &structs.GetPTCDutiesResponse{}
 		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), resp))
-		assert.Equal(t, 0, len(resp.Data),
-			"PTC duties must be empty when state is Fulu and requested epoch is GloAS")
+		assert.NotEqual(t, 0, len(resp.Data))
+		assert.Equal(t, hexutil.Encode(dependentRoot[:]), resp.DependentRoot)
+	})
+
+	t.Run("fork epoch requested at the fork returns duties", func(t *testing.T) {
+		writer := request(newServer(genesisTime, 2*spe))
+		require.Equal(t, http.StatusOK, writer.Code)
+		resp := &structs.GetPTCDutiesResponse{}
+		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), resp))
+		assert.NotEqual(t, 0, len(resp.Data))
+		assert.Equal(t, hexutil.Encode(dependentRoot[:]), resp.DependentRoot)
 	})
 }
 

@@ -17,6 +17,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
+var blockProcessingMillisecondsBuckets = []float64{5, 10, 25, 50, 100, 250, 500, 1000, 2000, 4000, 8000, 16000}
+
 var (
 	beaconSlot = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "beacon_slot",
@@ -174,17 +176,19 @@ var (
 		Name: "consolidation_request_count",
 		Help: "Count the number of consolidation requests",
 	})
-	onBlockProcessingTime = promauto.NewSummary(prometheus.SummaryOpts{
-		Name: "on_block_processing_milliseconds",
-		Help: "Total time in milliseconds to complete a call to postBlockProcess()",
+	onBlockProcessingTime = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "on_block_processing_milliseconds",
+		Help:    "Total time in milliseconds to complete a call to postBlockProcess()",
+		Buckets: blockProcessingMillisecondsBuckets,
 	})
 	stateTransitionProcessingTime = promauto.NewSummary(prometheus.SummaryOpts{
 		Name: "state_transition_processing_milliseconds",
 		Help: "Total time to call a state transition in validateStateTransition()",
 	})
-	chainServiceProcessingTime = promauto.NewSummary(prometheus.SummaryOpts{
-		Name: "chain_service_processing_milliseconds",
-		Help: "Total time to call a chain service in ReceiveBlock()",
+	chainServiceProcessingTime = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "chain_service_processing_milliseconds",
+		Help:    "Total time to call a chain service in ReceiveBlock()",
+		Buckets: blockProcessingMillisecondsBuckets,
 	})
 	dataAvailWaitedTime = promauto.NewSummary(prometheus.SummaryOpts{
 		Name: "da_waited_time_milliseconds",
@@ -392,8 +396,12 @@ func reportEpochMetrics(ctx context.Context, postState, headState state.BeaconSt
 	// Last finalized slot
 	beaconFinalizedEpoch.Set(float64(postState.FinalizedCheckpointEpoch()))
 	beaconFinalizedRoot.Set(float64(bytesutil.ToLowInt64(postState.FinalizedCheckpoint().Root)))
-	currentEth1DataDepositCount.Set(float64(postState.Eth1Data().DepositCount))
-	processedDepositsCount.Set(float64(postState.Eth1DepositIndex() + 1))
+
+	// The Heze state has no eth1 data and no eth1 deposit index (EIP-8015).
+	if postState.Version() < version.Heze {
+		currentEth1DataDepositCount.Set(float64(postState.Eth1Data().DepositCount))
+		processedDepositsCount.Set(float64(postState.Eth1DepositIndex() + 1))
+	}
 
 	var b *precompute.Balance
 	var v []precompute.Validator
@@ -418,7 +426,7 @@ func reportEpochMetrics(ctx context.Context, postState, headState state.BeaconSt
 			return err
 		}
 	} else {
-		return errors.Errorf("invalid state type provided: %T", headState.ToProtoUnsafe())
+		return errors.Errorf("invalid state type provided: %T", headState.ToContainerUnsafe())
 	}
 
 	prevEpochActiveBalances.Set(float64(b.ActivePrevEpoch))

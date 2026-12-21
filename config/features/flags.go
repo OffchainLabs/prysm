@@ -106,6 +106,10 @@ var (
 		This is not a foolproof method to find duplicate instances in the network.
 		Your validator will still be vulnerable if it is being run in unsafe configurations.`,
 	}
+	disableGossipBlockHashCheck = &cli.BoolFlag{
+		Name:  "disable-gossip-block-hash-check",
+		Usage: "Disables locally computing and checking the execution block hash of payloads received over gossip.",
+	}
 	disableStakinContractCheck = &cli.BoolFlag{
 		Name:  "disable-staking-contract-check",
 		Usage: "Disables checking of staking contract deposits when proposing blocks, useful for devnets.",
@@ -182,6 +186,10 @@ var (
 		Name:  "enable-fast-confirmation",
 		Usage: "Enables the fast confirmation rule (FCR) for rapid block confirmation under synchrony assumptions.",
 	}
+	enableDataColumnCacheSnapshot = &cli.BoolFlag{
+		Name:  "enable-data-column-cache-snapshot",
+		Usage: "Writes the data column filesystem cache to disk at graceful shutdown, and loads it at the next startup instead of walking the whole data column storage.",
+	}
 	EnableStateDiff = &cli.BoolFlag{
 		Name:  "enable-state-diff",
 		Usage: "Enables the state diff feature.",
@@ -247,6 +255,12 @@ var (
 		Name:  "disable-builder-relay-circuit-breaker",
 		Usage: "Stops the builder circuit breaker from tracking which builders each direct connection endpoint serves, so a failing builder no longer bans the endpoints serving it.",
 	}
+	rejectAttesterSlashings = &cli.BoolFlag{
+		Name:   "reject-attester-slashings",
+		Usage:  "Treats any block from the Gloas fork onwards containing attester slashings as invalid: rejects it over gossip, never imports it and never packs attester slashings in proposed blocks. Attester slashings received over gossip are also ignored from the Gloas fork onwards.",
+		Value:  true,
+		Hidden: true,
+	}
 )
 
 // devModeFlags holds list of flags that are set when development mode is on.
@@ -290,6 +304,7 @@ var BeaconChainFlags = combinedFlags([]cli.Flag{
 	disablePeerScorer,
 	disableBroadcastSlashingFlag,
 	disableStakinContractCheck,
+	disableGossipBlockHashCheck,
 	SaveFullExecutionPayloads,
 	enableStartupOptimistic,
 	ignoreUnviableAttestations,
@@ -308,6 +323,7 @@ var BeaconChainFlags = combinedFlags([]cli.Flag{
 	EnableDiscoveryReboot,
 	enableExperimentalAttestationPool,
 	enableFastConfirmation,
+	enableDataColumnCacheSnapshot,
 	EnableStateDiff,
 	EnableArchive,
 	reorgLatePayloads,
@@ -316,6 +332,7 @@ var BeaconChainFlags = combinedFlags([]cli.Flag{
 	enableHashtree,
 	submitBlacklistedBuilderBids,
 	disableBuilderRelayCircuitBreaker,
+	rejectAttesterSlashings,
 }, deprecatedBeaconFlags, deprecatedFlags, upcomingDeprecation)
 
 func combinedFlags(flags ...[]cli.Flag) []cli.Flag {

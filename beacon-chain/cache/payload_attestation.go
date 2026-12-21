@@ -28,9 +28,9 @@ func (p *PayloadAttestationCache) Seen(slot primitives.Slot, idx primitives.Vali
 	return ok
 }
 
-// Add marks the given slot and validator index as seen.
+// Add marks the given slot and validator index as seen. It returns false if they were already seen.
 // This function assumes that the message has already been validated.
-func (p *PayloadAttestationCache) Add(slot primitives.Slot, idx primitives.ValidatorIndex) error {
+func (p *PayloadAttestationCache) Add(slot primitives.Slot, idx primitives.ValidatorIndex) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.slot != slot {
@@ -40,8 +40,11 @@ func (p *PayloadAttestationCache) Add(slot primitives.Slot, idx primitives.Valid
 	if p.seen == nil {
 		p.seen = make(map[primitives.ValidatorIndex]struct{})
 	}
+	if _, ok := p.seen[idx]; ok {
+		return false
+	}
 	p.seen[idx] = struct{}{}
-	return nil
+	return true
 }
 
 // Clear clears the internal cache.

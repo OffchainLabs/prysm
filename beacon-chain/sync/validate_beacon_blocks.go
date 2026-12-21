@@ -13,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -23,6 +24,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	prysmTime "github.com/OffchainLabs/prysm/v7/time"
@@ -38,6 +40,7 @@ var (
 	errRejectCommitmentLen      = errors.New("[REJECT] The length of KZG commitments is less than or equal to the limitation defined in Consensus Layer")
 	ErrSlashingSignatureFailure = errors.New("proposer slashing signature verification failed")
 	errBlockSlotNotAfterParent  = errors.New("block slot is not higher than its parent slot")
+	errRejectAttesterSlashings  = errors.New("block contains attester slashings")
 )
 
 // validateBeaconBlockPubSub checks that the incoming block has a valid BLS signature.
@@ -124,38 +127,7 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 		return pubsub.ValidationIgnore, nil
 	}
 
-	blockRoot, err := blk.Block().HashTreeRoot()
-	if err != nil {
-		log.WithError(err).WithFields(getBlockFields(blk)).Debug("Ignored block")
-		return pubsub.ValidationIgnore, nil
-	}
-	if s.cfg.beaconDB.HasBlock(ctx, blockRoot) {
-		return pubsub.ValidationIgnore, nil
-	}
-	// Check if parent is a bad block and then reject the block.
-	if s.hasBadBlock(blk.Block().ParentRoot()) {
-		s.setBadBlock(ctx, blockRoot)
-		err := fmt.Errorf("received block with root %#x that has an invalid parent %#x", blockRoot, blk.Block().ParentRoot())
-		log.WithError(err).WithFields(getBlockFields(blk)).Debug("Received block with an invalid parent")
-		return pubsub.ValidationReject, err
-	}
-	if res, err := s.validateExecutionPayloadBidParentValid(ctx, blk.Block()); err != nil {
-		return res, err
-	}
-
-	s.pendingQueueLock.RLock()
-	if s.seenPendingBlocks[blockRoot] {
-		s.pendingQueueLock.RUnlock()
-		return pubsub.ValidationIgnore, nil
-	}
-	s.pendingQueueLock.RUnlock()
-
-	// Add metrics for block arrival time subtracts slot start time.
-	if err := captureArrivalTimeMetric(genesisTime, blk.Block().Slot()); err != nil {
-		log.WithError(err).WithFields(getBlockFields(blk)).Debug("Ignored block: could not capture arrival time metric")
-		return pubsub.ValidationIgnore, nil
-	}
-
+	// These checks are cheap and do not need the block root, so run them before hashing the block.
 	cp := s.cfg.chain.FinalizedCheckpt()
 	startSlot, err := slots.EpochStart(cp.Epoch)
 	if err != nil {
@@ -175,6 +147,42 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 		return pubsub.ValidationIgnore, nil
 	}
 
+	blockRoot, err := blk.Block().HashTreeRoot()
+	if err != nil {
+		log.WithError(err).WithFields(getBlockFields(blk)).Debug("Ignored block")
+		return pubsub.ValidationIgnore, nil
+	}
+	if s.cfg.beaconDB.HasBlock(ctx, blockRoot) {
+		return pubsub.ValidationIgnore, nil
+	}
+	if features.Get().RejectAttesterSlashings && blk.Version() >= version.Gloas && len(blk.Block().Body().AttesterSlashings()) > 0 {
+		s.setBadBlock(ctx, blockRoot)
+		return pubsub.ValidationReject, errRejectAttesterSlashings
+	}
+	// Check if parent is a bad block and then reject the block.
+	if s.hasBadBlock(blk.Block().ParentRoot()) {
+		s.setBadBlock(ctx, blockRoot)
+		err := fmt.Errorf("received block with root %#x that has an invalid parent %#x", blockRoot, blk.Block().ParentRoot())
+		log.WithError(err).WithFields(getBlockFields(blk)).Debug("Received block with an invalid parent")
+		return pubsub.ValidationReject, err
+	}
+	if res, err := s.validateExecutionPayloadBidParentValid(ctx, blk.Block()); err != nil {
+		return res, err
+	}
+
+	s.pendingQueueLock.RLock()
+	if s.hasPendingBlock(blockRoot) {
+		s.pendingQueueLock.RUnlock()
+		return pubsub.ValidationIgnore, nil
+	}
+	s.pendingQueueLock.RUnlock()
+
+	// Add metrics for block arrival time subtracts slot start time.
+	if err := captureArrivalTimeMetric(genesisTime, blk.Block().Slot()); err != nil {
+		log.WithError(err).WithFields(getBlockFields(blk)).Debug("Ignored block: could not capture arrival time metric")
+		return pubsub.ValidationIgnore, nil
+	}
+
 	// Handle block when the parent is unknown.
 	if !s.cfg.chain.HasBlock(ctx, parentRoot) {
 		if res, err := s.verifyPendingBlockSignature(ctx, pid, blk, blockRoot); err != nil {
@@ -182,17 +190,39 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 			return res, err
 		}
 		s.pendingQueueLock.Lock()
+		alreadyQueued := s.hasPendingBlock(blockRoot)
 		if err := s.insertBlockToPendingQueue(blk.Block().Slot(), blk, blockRoot); err != nil {
 			s.pendingQueueLock.Unlock()
 			log.WithError(err).WithFields(getBlockFields(blk)).Debug("Could not insert block to pending queue")
 			return pubsub.ValidationIgnore, err
 		}
+		newlyQueued := !alreadyQueued && s.hasPendingBlock(blockRoot)
+		gap := firstMissingAncestor(s.seenPendingBlocks, parentLink{root: parentRoot, childSlot: blk.Block().Slot()})
 		s.pendingQueueLock.Unlock()
-		go func() {
-			if err := s.sendBatchRootRequest(s.ctx, [][32]byte{parentRoot}, rand.NewGenerator()); err != nil {
-				log.WithError(err).WithFields(getBlockFields(blk)).Debug("Could not request unknown parent block")
+
+		// Request the parent only for a newly queued block.
+		// Ask the best peers only if the head state expects this proposer.
+		// The pending queue then requests it again on every tick, in case this fails.
+		// Else, ask only the sender, which must have all the ancestors since it validated the block.
+		// If the parent is pending, ask for its first missing ancestor, so each new block of the branch retries it.
+		if newlyQueued {
+			if s.isExpectedProposer(ctx, blk) {
+				go func() {
+					if err := s.sendBatchRootRequest(s.ctx, [][32]byte{parentRoot}, map[[32]byte]primitives.Slot{parentRoot: blk.Block().Slot()}, rand.NewGenerator()); err != nil {
+						log.WithError(err).WithFields(getBlockFields(blk)).Debug("Could not request unknown parent block")
+					}
+				}()
+			} else {
+				go func() {
+					// We may already have the parent of the oldest pending ancestor. The pending queue then processes it.
+					if s.cfg.chain.HasBlock(s.ctx, gap.root) {
+						return
+					}
+
+					s.requestBlocksAccountable(s.ctx, pid, [][32]byte{gap.root}, map[[32]byte]primitives.Slot{gap.root: gap.childSlot})
+				}()
 			}
-		}()
+		}
 		err := errors.Errorf("unknown parent for block with slot %d and parent root %#x", blk.Block().Slot(), parentRoot)
 		log.WithError(err).WithFields(getBlockFields(blk)).Debug("Could not identify parent for block")
 		return pubsub.ValidationIgnore, err
@@ -227,7 +257,7 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 			s.downscorePeer(pid, "invalidBlockSignature")
 			return pubsub.ValidationReject, err
 		}
-		if s.hasBadBlock(blockRoot) || errors.Is(err, blocks.ErrInvalidProposerIndex) || errors.Is(err, errBlockSlotNotAfterParent) {
+		if s.hasBadBlock(blockRoot) || errors.Is(err, blocks.ErrInvalidProposerIndex) || errors.Is(err, errBlockSlotNotAfterParent) || errors.Is(err, blockhash.ErrMismatch) {
 			log.WithError(err).WithFields(getBlockFields(blk)).Debug("Could not validate beacon block")
 			return pubsub.ValidationReject, err
 		}
@@ -296,15 +326,48 @@ func (s *Service) validateBeaconBlock(ctx context.Context, blk interfaces.ReadOn
 		return errors.New("could not get verifying state")
 	}
 
-	if err = s.validateBellatrixBeaconBlock(ctx, verifyingState, blk.Block()); err != nil {
-		if errors.Is(err, ErrOptimisticParent) {
-			return err
-		}
+	err = s.validateBellatrixBeaconBlock(ctx, verifyingState, blk.Block())
+	if err != nil && !errors.Is(err, ErrOptimisticParent) {
 		// for other kinds of errors, set this block as a bad block.
 		s.setBadBlock(ctx, blockRoot)
 		return err
 	}
-	return nil
+	if hashErr := validateExecutionBlockHash(blk.Block()); hashErr != nil {
+		return hashErr
+	}
+	return err
+}
+
+func validateExecutionBlockHash(blk interfaces.ReadOnlyBeaconBlock) error {
+	if features.Get().DisableGossipBlockHashCheck || blk.Version() < version.Bellatrix || blk.Version() >= version.Gloas {
+		return nil
+	}
+	body := blk.Body()
+	isExecution, err := blocks.IsExecutionBlock(body)
+	if err != nil || !isExecution {
+		return err
+	}
+	payload, err := body.Execution()
+	if err != nil {
+		return err
+	}
+	if payload.IsBlinded() {
+		return nil
+	}
+	var parentRoot *[32]byte
+	if blk.Version() >= version.Deneb {
+		root := blk.ParentRoot()
+		parentRoot = &root
+	}
+	var requests enginev1.ExecutionRequester
+	if blk.Version() >= version.Electra {
+		r, err := body.ExecutionRequests()
+		if err != nil {
+			return err
+		}
+		requests = r
+	}
+	return blockhash.Verify(payload, parentRoot, requests)
 }
 
 // Validates beacon block according to phase 0 validity conditions.
@@ -479,6 +542,24 @@ func (s *Service) validateBellatrixBeaconBlock(ctx context.Context, verifyingSta
 	return nil
 }
 
+// isExpectedProposer returns true if the head state's proposer lookahead expects the block's proposer at the block's slot.
+func (s *Service) isExpectedProposer(ctx context.Context, blk interfaces.ReadOnlySignedBeaconBlock) bool {
+	headState, err := s.cfg.chain.HeadStateReadOnly(ctx)
+	if err != nil || headState.Version() < version.Fulu {
+		return false
+	}
+
+	// The lookahead covers only the current and the next epochs of the head state.
+	slot := blk.Block().Slot()
+	epoch, headEpoch := slots.ToEpoch(slot), slots.ToEpoch(headState.Slot())
+	if epoch != headEpoch && epoch != headEpoch+1 {
+		return false
+	}
+
+	proposer, err := helpers.BeaconProposerIndexAtSlot(ctx, headState, slot)
+	return err == nil && proposer == blk.Block().ProposerIndex()
+}
+
 // Verifies the signature of the pending block with respect to the current head state.
 func (s *Service) verifyPendingBlockSignature(ctx context.Context, pid peer.ID, blk interfaces.ReadOnlySignedBeaconBlock, blkRoot [32]byte) (pubsub.ValidationResult, error) {
 	roState, err := s.cfg.chain.HeadStateReadOnly(ctx)
@@ -542,7 +623,7 @@ func (s *Service) setBadPayload(ctx context.Context, root [32]byte) {
 	if ctx.Err() != nil {
 		return
 	}
-	log.WithField("root", fmt.Sprintf("%#x", root)).Debug("Inserting in invalid payload cache")
+	log.WithField("root", bytesutil.ShortRoot(root[:])).Debug("Inserting in invalid payload cache")
 	s.badPayloadCache.Add(string(root[:]), true)
 }
 
@@ -553,7 +634,7 @@ func (s *Service) setBadBlock(ctx context.Context, root [32]byte) {
 	if ctx.Err() != nil { // Do not mark block as bad if it was due to context error.
 		return
 	}
-	log.WithField("root", fmt.Sprintf("%#x", root)).Debug("Inserting in invalid block cache")
+	log.WithField("root", bytesutil.ShortRoot(root[:])).Debug("Inserting in invalid block cache")
 	s.badBlockCache.Add(string(root[:]), true)
 }
 

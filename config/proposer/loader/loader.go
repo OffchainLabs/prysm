@@ -24,6 +24,9 @@ import (
 // maxLoggedKeys caps the key lists in the DB-replacement warning.
 const maxLoggedKeys = 10
 
+// maxGraffitiLength is the size of the graffiti field in a beacon block body.
+const maxGraffitiLength = 32
+
 // builderDefaultFlags write v2 builder content into default_config and make the flags a v2 source.
 var builderDefaultFlags = []cli.Flag{
 	flags.BuilderURLsFlag,
@@ -455,6 +458,9 @@ func (psl *SettingsLoader) loadFromFile(cliCtx *cli.Context, dbSettings *validat
 	if err := checkBuilderEncoding(settingFromFile); err != nil {
 		return nil, err
 	}
+	if err := checkGraffitiLength(settingFromFile); err != nil {
+		return nil, err
+	}
 	markExplicitEmptyBuilders(settingFromFile)
 	inferSchemaVersion(settingFromFile)
 	warnBuilderFlagsReplaced(cliCtx, settingFromFile, flags.ProposerSettingsFlag.Name)
@@ -477,11 +483,14 @@ func (psl *SettingsLoader) loadFromURL(cliCtx *cli.Context, dbSettings *validato
 	if err := checkBuilderEncoding(settingFromURL); err != nil {
 		return nil, err
 	}
+	if err := checkGraffitiLength(settingFromURL); err != nil {
+		return nil, err
+	}
 	markExplicitEmptyBuilders(settingFromURL)
 	inferSchemaVersion(settingFromURL)
 	warnBuilderFlagsReplaced(cliCtx, settingFromURL, flags.ProposerSettingsURLFlag.Name)
 	psl.replacesDBKeys = len(settingFromURL.ProposerConfig) > 0
-	log.WithField(flags.ProposerSettingsURLFlag.Name, cliCtx.String(flags.ProposerSettingsURLFlag.Name)).Infof("Proposer settings loaded from URL")
+	log.WithField(flags.ProposerSettingsURLFlag.Name, logs.MaskCredentialsLogging(cliCtx.String(flags.ProposerSettingsURLFlag.Name))).Infof("Proposer settings loaded from URL")
 	return psl.processProposerSettings(settingFromURL, dbSettings), nil
 }
 
@@ -533,7 +542,7 @@ func mergeProposerSettings(loaded, db *validatorpb.ProposerSettingsPayload, opti
 	if merged.Version < proposer.SchemaV2 {
 		return mergeLegacyProposerSettings(merged, loaded, db, builderConfig, gasLimitOnly)
 	}
-	return mergeCurrentProposerSettings(merged, loaded, db, builderConfig, builderFlagsSet)
+	return mergeCurrentProposerSettings(merged, loaded, db, builderConfig, gasLimitOnly, builderFlagsSet)
 }
 
 // hasGloasBuilderFields reports whether a payload builder configures the Gloas builder API; an explicit empty list counts.
@@ -601,6 +610,16 @@ func checkBuilderEncoding(p *validatorpb.ProposerSettingsPayload) error {
 	for key, opt := range p.ProposerConfig {
 		if err := check(fmt.Sprintf("proposer_config[%s]", key), opt); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkGraffitiLength rejects per-key graffiti that would not fit in the 32-byte block field.
+func checkGraffitiLength(p *validatorpb.ProposerSettingsPayload) error {
+	for key, opt := range p.ProposerConfig {
+		if l := len(opt.GetGraffiti()); l > maxGraffitiLength {
+			return fmt.Errorf("proposer_config[%s].graffiti exceeds max length of %d bytes: got %d bytes", key, maxGraffitiLength, l)
 		}
 	}
 	return nil
@@ -701,7 +720,7 @@ func mergeLegacyProposerSettings(merged, loaded, db *validatorpb.ProposerSetting
 	return merged
 }
 
-func mergeCurrentProposerSettings(merged, loaded, db *validatorpb.ProposerSettingsPayload, builderConfig *validatorpb.BuilderConfig, builderFlagsSet bool) *validatorpb.ProposerSettingsPayload {
+func mergeCurrentProposerSettings(merged, loaded, db *validatorpb.ProposerSettingsPayload, builderConfig *validatorpb.BuilderConfig, gasLimitOnly *validator.Uint64, builderFlagsSet bool) *validatorpb.ProposerSettingsPayload {
 	// Builder flags are per-run: a run without them drops the v2 builder fields an
 	// earlier flag run persisted in default_config. Legacy fields follow their own flags.
 	if db != nil && db.DefaultConfig != nil && !builderFlagsSet {
@@ -714,6 +733,18 @@ func mergeCurrentProposerSettings(merged, loaded, db *validatorpb.ProposerSettin
 		merged.DefaultConfig = loaded.DefaultConfig
 	}
 	merged.ProposerConfig = selectProposerConfig(db, loaded)
+
+	if gasLimitOnly != nil {
+		if merged.DefaultConfig == nil {
+			merged.DefaultConfig = &validatorpb.ProposerOptionPayload{}
+		}
+		merged.DefaultConfig.GasLimit = *gasLimitOnly
+		for _, option := range merged.ProposerConfig {
+			if option != nil {
+				option.GasLimit = *gasLimitOnly
+			}
+		}
+	}
 
 	if builderFlagsSet && merged.DefaultConfig != nil && len(merged.DefaultConfig.Builder.GetBuilders()) > 0 {
 		enableLegacyPerKeyBuilders(merged)

@@ -2,6 +2,7 @@ package das
 
 import (
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -272,6 +273,7 @@ func TestSyncNeedsInitialize(t *testing.T) {
 
 			// Check blockRetention is always spec minimum
 			require.Equal(t, primitives.Epoch(params.BeaconConfig().MinEpochsForBlockRequests), result.blockRetention)
+			require.Equal(t, params.BeaconConfig().MinEpochsForBlockRequestsGloas(), result.blockRetentionGloas)
 		})
 	}
 }
@@ -334,6 +336,7 @@ func TestSyncNeedsBlockSpan(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sn := SyncNeeds{
+				gloas:              math.MaxUint64,
 				validOldestSlotPtr: tc.validOldest,
 				blockRetention:     tc.blockRetention,
 			}
@@ -559,6 +562,7 @@ func TestSyncNeedsCurrently(t *testing.T) {
 				current:            func() primitives.Slot { return tc.current },
 				deneb:              denebSlot,
 				fulu:               fuluSlot,
+				gloas:              math.MaxUint64,
 				validOldestSlotPtr: tc.validOldest,
 				blockRetention:     tc.blockRetention,
 				blobRetention:      tc.blobRetention,
@@ -663,6 +667,7 @@ func TestCurrentNeedsIntegration(t *testing.T) {
 				current:        func() primitives.Slot { return tc.current },
 				deneb:          denebSlot,
 				fulu:           fuluSlot,
+				gloas:          math.MaxUint64,
 				blockRetention: 100,
 				blobRetention:  tc.blobRetention,
 				colRetention:   tc.colRetention,
@@ -690,6 +695,96 @@ func TestCurrentNeedsIntegration(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestNewSyncNeedsUnscheduledForks covers configs that leave later forks at the far-future
+// epoch, like the e2e config: the fork slots must clamp instead of overflowing.
+func TestNewSyncNeedsUnscheduledForks(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.FuluForkEpoch = math.MaxUint64
+	cfg.GloasForkEpoch = math.MaxUint64
+	params.OverrideBeaconConfig(cfg)
+
+	current := primitives.Slot(10_000_000) // well past the mainnet Deneb fork slot
+	sn, err := NewSyncNeeds(func() primitives.Slot { return current }, nil, nil, 0)
+	require.NoError(t, err)
+	cn := sn.Currently()
+	// Neither fork is reachable, so no slot needs columns or envelopes.
+	require.Equal(t, false, cn.Col.At(current))
+	require.Equal(t, false, cn.Env.At(current))
+	// Blobs are still needed inside the retention window because the blob era never ended.
+	require.Equal(t, true, cn.Blob.At(current))
+}
+
+// TestSyncNeedsCurrentlyEnv tests the Env span used by envelope backfill.
+func TestSyncNeedsCurrentlyEnv(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	minBlockEpochs := params.BeaconConfig().MinEpochsForBlockRequestsGloas()
+
+	overrideGloas := func(t *testing.T, e primitives.Epoch) {
+		cfg := params.BeaconConfig().Copy()
+		cfg.GloasForkEpoch = e
+		params.OverrideBeaconConfig(cfg)
+	}
+
+	t.Run("young network saturates at slot 1", func(t *testing.T) {
+		overrideGloas(t, 0)
+		current := primitives.Slot(10) // well inside the retention window
+		sn, err := NewSyncNeeds(func() primitives.Slot { return current }, nil, nil, 0)
+		require.NoError(t, err)
+		cn := sn.Currently()
+		// Begin = max(gloasStart=0, syncEpochOffset floor) = max(0, 1) = 1.
+		require.Equal(t, primitives.Slot(1), cn.Env.Begin)
+		require.Equal(t, current, cn.Env.End)
+		require.Equal(t, false, cn.Env.At(0)) // genesis never expects an envelope
+		require.Equal(t, true, cn.Env.At(1))
+	})
+
+	t.Run("mid-epoch parity with syncEpochOffset", func(t *testing.T) {
+		overrideGloas(t, 0)
+		// A mid-epoch current slot: the floor must match block-retention arithmetic exactly.
+		current := slots.UnsafeEpochStart(minBlockEpochs+5) + 7
+		sn, err := NewSyncNeeds(func() primitives.Slot { return current }, nil, nil, 0)
+		require.NoError(t, err)
+		cn := sn.Currently()
+		require.Equal(t, syncEpochOffset(current, minBlockEpochs), cn.Env.Begin)
+		require.Equal(t, current, cn.Env.End)
+	})
+
+	t.Run("gloas fork floor dominates when above retention floor", func(t *testing.T) {
+		gloasEpoch := primitives.Epoch(100)
+		overrideGloas(t, gloasEpoch)
+		current := slots.UnsafeEpochStart(gloasEpoch + 2)
+		sn, err := NewSyncNeeds(func() primitives.Slot { return current }, nil, nil, 0)
+		require.NoError(t, err)
+		cn := sn.Currently()
+		require.Equal(t, slots.UnsafeEpochStart(gloasEpoch), cn.Env.Begin)
+		require.Equal(t, false, cn.Env.At(slots.UnsafeEpochStart(gloasEpoch)-1))
+		require.Equal(t, true, cn.Env.At(slots.UnsafeEpochStart(gloasEpoch)))
+	})
+
+	t.Run("env never inherits the backfill-oldest-slot flag", func(t *testing.T) {
+		overrideGloas(t, 0)
+		current := slots.UnsafeEpochStart(minBlockEpochs + 10)
+		oldest := primitives.Slot(1)
+		sn, err := NewSyncNeeds(func() primitives.Slot { return current }, &oldest, nil, 0)
+		require.NoError(t, err)
+		cn := sn.Currently()
+		require.Equal(t, oldest, cn.Block.Begin) // block span honors the archival flag
+		require.Equal(t, syncEpochOffset(current, minBlockEpochs), cn.Env.Begin)
+		require.NotEqual(t, cn.Block.Begin, cn.Env.Begin)
+	})
+
+	t.Run("unscheduled gloas fork yields an empty window", func(t *testing.T) {
+		overrideGloas(t, primitives.Epoch(math.MaxUint64))
+		current := slots.UnsafeEpochStart(minBlockEpochs + 10)
+		sn, err := NewSyncNeeds(func() primitives.Slot { return current }, nil, nil, 0)
+		require.NoError(t, err)
+		cn := sn.Currently()
+		require.Equal(t, false, cn.Env.At(current-1))
+		require.Equal(t, false, cn.Env.At(1))
+	})
 }
 
 // The archive origin is a hard floor, unlike --backfill-oldest-slot.
@@ -726,4 +821,57 @@ func TestSyncNeeds_ArchiveOriginAtGenesisClampsToSlotOne(t *testing.T) {
 	sn, err := NewSyncNeeds(current, nil, &origin, 0)
 	require.NoError(t, err)
 	require.Equal(t, primitives.Slot(1), sn.Currently().Block.Begin)
+}
+
+func TestSyncNeedsBlockRetentionAtGloas(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	preGloas := primitives.Epoch(cfg.MinEpochsForBlockRequests)
+	postGloas := cfg.MinEpochsForBlockRequestsGloas()
+	require.Equal(t, true, postGloas < preGloas)
+	gloasEpoch := preGloas + 1000
+	cfg.GloasForkEpoch = gloasEpoch
+	params.OverrideBeaconConfig(cfg)
+	gloasSlot := slots.UnsafeEpochStart(gloasEpoch)
+
+	current := gloasSlot - 1
+	sn, err := NewSyncNeeds(func() primitives.Slot { return current }, nil, nil, 0)
+	require.NoError(t, err)
+	require.Equal(t, preGloas, sn.blockRetentionAt(current))
+	require.Equal(t, syncEpochOffset(current, preGloas), sn.Currently().Block.Begin)
+
+	current = gloasSlot
+	require.Equal(t, postGloas, sn.blockRetentionAt(current))
+	cn := sn.Currently()
+	require.Equal(t, syncEpochOffset(current, postGloas), cn.Block.Begin)
+	require.Equal(t, false, cn.Block.At(syncEpochOffset(current, preGloas)))
+	require.Equal(t, gloasSlot, cn.Env.Begin)
+
+	current = slots.UnsafeEpochStart(gloasEpoch+postGloas+10) + 3
+	cn = sn.Currently()
+	require.Equal(t, syncEpochOffset(current, postGloas), cn.Block.Begin)
+	require.Equal(t, cn.Block.Begin, cn.Env.Begin)
+}
+
+func TestNewSyncNeedsOldestSlotFlagAtGloas(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	preGloas := primitives.Epoch(cfg.MinEpochsForBlockRequests)
+	postGloas := cfg.MinEpochsForBlockRequestsGloas()
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	current := slots.UnsafeEpochStart(preGloas + 100)
+	between := syncEpochOffset(current, preGloas) + 1
+	require.Equal(t, true, between < syncEpochOffset(current, postGloas))
+	sn, err := NewSyncNeeds(func() primitives.Slot { return current }, &between, nil, 0)
+	require.NoError(t, err)
+	require.Equal(t, &between, sn.validOldestSlotPtr)
+	require.Equal(t, between, sn.Currently().Block.Begin)
+
+	tooRecent := syncEpochOffset(current, postGloas) + 1
+	sn, err = NewSyncNeeds(func() primitives.Slot { return current }, &tooRecent, nil, 0)
+	require.NoError(t, err)
+	require.IsNil(t, sn.validOldestSlotPtr)
+	require.Equal(t, syncEpochOffset(current, postGloas), sn.Currently().Block.Begin)
 }

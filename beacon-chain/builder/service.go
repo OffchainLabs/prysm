@@ -2,6 +2,7 @@ package builder
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"net"
 	"net/url"
@@ -95,11 +96,13 @@ func NewService(ctx context.Context, opts ...Option) (*Service, error) {
 		s.c = s.cfg.builderClient
 		s.clients[s.c.NodeURL()] = s.c
 
-		// Is the builder up?
-		if err := s.c.Status(ctx); err != nil {
+		// Is the builder up? Bounded so an unresponsive builder cannot block node start-up.
+		statusCtx, cancel := context.WithTimeout(ctx, builderStatusTimeout)
+		defer cancel()
+		if err := s.c.Status(statusCtx); err != nil {
 			log.WithError(err).Error("Failed to check builder status")
 		} else {
-			log.WithField("endpoint", s.c.NodeURL()).Info("Builder has been configured")
+			log.WithField("builder", logs.MaskCredentialsLogging(s.c.NodeURL())).Info("Builder has been configured")
 			log.Warn("Outsourcing block construction to external builders adds non-trivial delay to block propagation time. " +
 				"Builder-constructed blocks or fallback blocks may get orphaned. Use at your own risk!")
 		}
@@ -179,6 +182,10 @@ func (s *Service) dialValidated(url string) (builder.BuilderClient, error) {
 
 // Kept under the transport idle timeout and typical proxy keepalive so bid requests reuse a warm TLS session.
 const builderKeepAliveInterval = 30 * time.Second
+
+// Bounds the informational status probes made at start-up and by pollRelayerStatus.
+// Overridable in tests.
+var builderStatusTimeout = 10 * time.Second
 
 // Start initializes the service.
 func (s *Service) Start() {
@@ -426,7 +433,7 @@ func (s *Service) RegisterValidator(ctx context.Context, reg []*ethpb.SignedVali
 		if !exists {
 			// we want to allow validators to set up keys that haven't been added to the beaconstate validator list yet,
 			// so we should tolerate keys that do not seem to be valid by skipping past them.
-			log.Warnf("Skipping validator registration for pubkey=%#x - not in current validator set.", r.Message.Pubkey)
+			log.WithField("pubkey", fmt.Sprintf("%#x", r.Message.Pubkey)).Debug("Skipping validator registration, pubkey not in current validator set")
 			continue
 		}
 		valid = append(valid, r)
@@ -460,9 +467,11 @@ func (s *Service) pollRelayerStatus(ctx context.Context) {
 		select {
 		case <-ticker.C:
 			if s.c != nil {
-				if err := s.c.Status(ctx); err != nil {
+				statusCtx, cancel := context.WithTimeout(ctx, builderStatusTimeout)
+				if err := s.c.Status(statusCtx); err != nil {
 					log.WithError(err).Error("Failed to call relayer status endpoint, perhaps mev-boost or relayers are down")
 				}
+				cancel()
 			}
 		case <-ctx.Done():
 			return

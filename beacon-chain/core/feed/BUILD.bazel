@@ -7,5 +7,6 @@ go_library(
     visibility = [
         "//beacon-chain:__subpackages__",
         "//testing/slasher/simulator:__subpackages__",
+        "//testing/spectest:__subpackages__",
     ],
 )

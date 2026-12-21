@@ -197,6 +197,40 @@ func TestStore_OnBlockBatch_NotifyNewPayload(t *testing.T) {
 	require.NoError(t, service.onBlockBatch(ctx, blks, nil, &das.MockAvailabilityStore{}))
 }
 
+func TestStore_OnBlockBatch_RejectAttesterSlashings_PreGloas(t *testing.T) {
+	resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
+	defer resetCfg()
+	service, tr := minimalTestService(t)
+	ctx := tr.ctx
+
+	st, keys := util.DeterministicGenesisState(t, 64)
+	require.NoError(t, service.saveGenesisData(ctx, st))
+	bState := st.Copy()
+
+	var blks []consensusblocks.ROBlock
+	for i := 1; i <= 3; i++ {
+		conf := util.DefaultBlockGenConfig()
+		if i == 2 {
+			conf.NumAttesterSlashings = 1
+		}
+		b, err := util.GenerateFullBlock(bState, keys, conf, primitives.Slot(i))
+		require.NoError(t, err)
+		wsb, err := consensusblocks.NewSignedBeaconBlock(b)
+		require.NoError(t, err)
+		bState, err = transition.ExecuteStateTransition(ctx, bState, wsb)
+		require.NoError(t, err)
+		rwsb, err := consensusblocks.NewROBlock(wsb)
+		require.NoError(t, err)
+		require.NoError(t, service.saveInitSyncBlock(ctx, rwsb.Root(), wsb))
+		blks = append(blks, rwsb)
+	}
+	require.Equal(t, 1, len(blks[1].Block().Body().AttesterSlashings()))
+	require.NoError(t, service.onBlockBatch(ctx, blks, nil, &das.MockAvailabilityStore{}))
+	for _, b := range blks {
+		require.Equal(t, true, service.InForkchoice(b.Root()))
+	}
+}
+
 func TestGetBatchPrestate(t *testing.T) {
 	parentRoot, ancestorRoot := [32]byte{0xa2}, [32]byte{0xa1}
 	parentHash, ancestorHash := [32]byte{0xb2}, [32]byte{0xb1}
@@ -238,7 +272,7 @@ func TestGetBatchPrestate(t *testing.T) {
 			got, applied, err := service.getBatchPrestate(tr.ctx, roChild, []interfaces.ROSignedExecutionPayloadEnvelope{envelope})
 			require.NoError(t, err)
 			require.Equal(t, test.wantApplied, applied)
-			require.DeepSSZEqual(t, parentState.ToProto(), got.ToProto())
+			require.DeepSSZEqual(t, parentState.ToContainer(), got.ToContainer())
 		})
 	}
 }
@@ -393,6 +427,44 @@ func TestFillForkChoiceMissingBlocks_FilterFinalized(t *testing.T) {
 	// There should be 1 node: block 65
 	assert.Equal(t, 1, service.cfg.ForkChoiceStore.NodeCount(), "Miss match nodes")
 	assert.Equal(t, true, service.cfg.ForkChoiceStore.HasNode(r65), "Didn't save node")
+}
+
+func TestFillForkChoiceMissingBlocks_PreFinalizedParent(t *testing.T) {
+	// Branch in the DB only: slot 63 <- 64, with 64 finalized.
+	setup := func(t *testing.T) (*Service, [32]byte, [32]byte) {
+		service, tr := minimalTestService(t)
+		b63 := util.NewBeaconBlock()
+		b63.Block.Slot = 63
+		util.SaveBlock(t, tr.ctx, tr.db, b63)
+		r63, err := b63.Block.HashTreeRoot()
+		require.NoError(t, err)
+		b64 := util.NewBeaconBlock()
+		b64.Block.Slot = 64
+		b64.Block.ParentRoot = r63[:]
+		util.SaveBlock(t, tr.ctx, tr.db, b64)
+		r64, err := b64.Block.HashTreeRoot()
+		require.NoError(t, err)
+		require.NoError(t, service.cfg.ForkChoiceStore.UpdateFinalizedCheckpoint(&forkchoicetypes.Checkpoint{Epoch: 2, Root: r64}))
+		return service, r63, r64
+	}
+	fill := func(t *testing.T, service *Service, parent [32]byte) error {
+		blk := util.NewBeaconBlock()
+		blk.Block.Slot = 66
+		blk.Block.ParentRoot = parent[:]
+		wsb, err := consensusblocks.NewSignedBeaconBlock(blk)
+		require.NoError(t, err)
+		beaconState, _ := util.DeterministicGenesisState(t, 32)
+		return service.fillInForkChoiceMissingBlocks(t.Context(), wsb, beaconState.FinalizedCheckpoint(), beaconState.CurrentJustifiedCheckpoint())
+	}
+
+	t.Run("parent below finalized slot is rejected", func(t *testing.T) {
+		service, r63, _ := setup(t)
+		require.ErrorIs(t, fill(t, service, r63), ErrNotDescendantOfFinalized)
+	})
+	t.Run("finalized parent is accepted", func(t *testing.T) {
+		service, _, r64 := setup(t)
+		require.NoError(t, fill(t, service, r64))
+	})
 }
 
 func TestFillForkChoiceMissingBlocks_FinalizedSibling(t *testing.T) {
@@ -599,6 +671,20 @@ func TestCurrentSlot_HandlesOverflow(t *testing.T) {
 	slot := svc.CurrentSlot()
 	require.Equal(t, primitives.Slot(0), slot, "Unexpected slot")
 }
+
+func TestReceiveDataColumns_FutureSlot(t *testing.T) {
+	opts := append(testServiceOptsWithDB(t), WithDataColumnStorage(filesystem.NewEphemeralDataColumnStorage(t)))
+	service, err := NewService(t.Context(), opts...)
+	require.NoError(t, err)
+	service.SetGenesisTime(time.Now())
+
+	_, next := util.CreateTestVerifiedRoDataColumnSidecars(t, []util.DataColumnParam{{Slot: 1}})
+	require.NoError(t, service.ReceiveDataColumns(next))
+
+	_, future := util.CreateTestVerifiedRoDataColumnSidecars(t, []util.DataColumnParam{{Slot: 2}})
+	require.ErrorContains(t, "in the future", service.ReceiveDataColumns(future))
+}
+
 func TestAncestorByDB_CtxErr(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	opts := testServiceOptsWithDB(t)
@@ -728,6 +814,74 @@ func TestAncestor_CanUseDB(t *testing.T) {
 	require.NoError(t, err)
 	if bytesutil.ToBytes32(r) != r100 {
 		t.Error("Did not get correct root")
+	}
+}
+
+func TestAncestorByDB_LongChain(t *testing.T) {
+	service, tr := minimalTestService(t)
+	ctx, beaconDB := tr.ctx, tr.db
+
+	// Blocks only exist at odd slots, so every even slot is a skip slot.
+	// The parent of the first block is not stored.
+	roots := make(map[primitives.Slot][32]byte)
+	var blks []interfaces.ReadOnlySignedBeaconBlock
+	parent := bytesutil.PadTo([]byte{'a'}, 32)
+	for slot := primitives.Slot(1); slot < 1000; slot += 2 {
+		b := util.NewBeaconBlock()
+		b.Block.Slot = slot
+		b.Block.ParentRoot = parent
+		wsb, err := consensusblocks.NewSignedBeaconBlock(b)
+		require.NoError(t, err)
+		blks = append(blks, wsb)
+		r, err := b.Block.HashTreeRoot()
+		require.NoError(t, err)
+		roots[slot] = r
+		parent = r[:]
+	}
+	require.NoError(t, beaconDB.SaveBlocks(ctx, blks))
+	head := roots[999]
+
+	r, err := service.ancestorByDB(ctx, head, 501)
+	require.NoError(t, err)
+	require.Equal(t, roots[501], r)
+
+	r, err = service.ancestorByDB(ctx, head, 500)
+	require.NoError(t, err)
+	require.Equal(t, roots[499], r)
+
+	_, err = service.ancestorByDB(ctx, head, 0)
+	require.ErrorIs(t, err, errBlockNotFoundInCacheOrDB)
+}
+
+// BenchmarkAncestorByDB walks 10,000 blocks. Apple M4 Pro, benchstat n=10:
+//
+//	recursive: 1.19 ms/op, 392 KiB/op, 10.17k allocs/op
+//	loop:      0.94 ms/op (-21%), 391 KiB/op, 10.16k allocs/op
+func BenchmarkAncestorByDB(b *testing.B) {
+	ctx := b.Context()
+	service, err := NewService(ctx, testServiceOptsWithDB(b)...)
+	require.NoError(b, err)
+
+	blks := make([]interfaces.ReadOnlySignedBeaconBlock, 0, 10000)
+	parent := make([]byte, 32)
+	for slot := primitives.Slot(1); slot <= 10000; slot++ {
+		blk := util.NewBeaconBlock()
+		blk.Block.Slot = slot
+		blk.Block.ParentRoot = parent
+		wsb, err := consensusblocks.NewSignedBeaconBlock(blk)
+		require.NoError(b, err)
+		blks = append(blks, wsb)
+		r, err := blk.Block.HashTreeRoot()
+		require.NoError(b, err)
+		parent = r[:]
+	}
+	require.NoError(b, service.cfg.BeaconDB.SaveBlocks(ctx, blks))
+	head := bytesutil.ToBytes32(parent)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		_, err := service.ancestorByDB(ctx, head, 1)
+		require.NoError(b, err)
 	}
 }
 
@@ -861,6 +1015,46 @@ func TestOnBlock_CanFinalize(t *testing.T) {
 	require.NoError(t, err)
 	cp = service.FinalizedCheckpt()
 	require.Equal(t, f.Epoch, cp.Epoch)
+}
+
+func TestUpdateCheckpoints_VerifiesWeakSubjectivity(t *testing.T) {
+	service, tr := minimalTestService(t)
+	ctx := tr.ctx
+
+	gs, keys := util.DeterministicGenesisState(t, 32)
+	require.NoError(t, service.saveGenesisData(ctx, gs))
+
+	testState := gs.Copy()
+	for i := primitives.Slot(1); i <= 4*params.BeaconConfig().SlotsPerEpoch; i++ {
+		blk, err := util.GenerateFullBlock(testState, keys, util.DefaultBlockGenConfig(), i)
+		require.NoError(t, err)
+		r, err := blk.Block.HashTreeRoot()
+		require.NoError(t, err)
+		wsb, err := consensusblocks.NewSignedBeaconBlock(blk)
+		require.NoError(t, err)
+		roblock, err := consensusblocks.NewROBlockWithRoot(wsb, r)
+		require.NoError(t, err)
+		preState, err := service.GetBlockPreState(ctx, roblock)
+		require.NoError(t, err)
+		checkpoints := service.saveCurrentCheckpoints(preState)
+		postState, err := service.validateStateTransition(ctx, preState, wsb)
+		require.NoError(t, err)
+		require.NoError(t, service.savePostStateInfo(ctx, r, wsb, postState))
+		service.cfg.ForkChoiceStore.Lock()
+		require.NoError(t, service.postBlockProcess(&postBlockProcessConfig{ctx, roblock, [32]byte{}, postState, true}))
+		require.NoError(t, service.updateCheckpoints(ctx, checkpoints, preState, postState, r))
+		service.cfg.ForkChoiceStore.Unlock()
+		if i == params.BeaconConfig().SlotsPerEpoch {
+			// Pin the epoch 1 checkpoint, which this chain finalizes.
+			service.wsVerifier, err = NewWeakSubjectivityVerifier(&ethpb.Checkpoint{Epoch: 1, Root: r[:]}, service.cfg.BeaconDB)
+			require.NoError(t, err)
+		}
+
+		testState, err = service.cfg.StateGen.StateByRoot(ctx, r)
+		require.NoError(t, err)
+	}
+	require.Equal(t, primitives.Epoch(2), service.FinalizedCheckpt().Epoch)
+	require.Equal(t, true, service.wsVerifier.verified)
 }
 
 func TestOnBlock_NilBlock(t *testing.T) {
@@ -1094,12 +1288,23 @@ func Test_getStateVersionAndPayload(t *testing.T) {
 				BlockNumber: 1,
 			},
 		},
+		{
+			name: "gloas state",
+			st: func() state.BeaconState {
+				s, _ := util.DeterministicGenesisStateGloas(t, 64)
+				return s
+			}(),
+			version: version.Gloas,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ver, header, err := getStateVersionAndPayload(tt.st)
 			require.NoError(t, err)
 			require.Equal(t, tt.version, ver)
+			if tt.version >= version.Gloas {
+				require.IsNil(t, header)
+			}
 			if header != nil {
 				protoHeader, ok := header.Proto().(*enginev1.ExecutionPayloadHeader)
 				require.Equal(t, true, ok)
@@ -2705,10 +2910,6 @@ func TestProcessLightClientUpdate(t *testing.T) {
 	require.NoError(t, s.cfg.BeaconDB.SaveHeadBlockRoot(ctx, [32]byte{1, 2}))
 
 	for _, testVersion := range version.All()[1:] {
-		if testVersion == version.Gloas {
-			// TODO(16027): Unskip light client tests for Gloas
-			continue
-		}
 		t.Run(version.String(testVersion), func(t *testing.T) {
 			l := util.NewTestLightClient(t, testVersion)
 

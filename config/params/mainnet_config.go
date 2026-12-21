@@ -229,6 +229,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	BeaconStateElectraFieldCount:   37,
 	BeaconStateFuluFieldCount:      38,
 	BeaconStateGloasFieldCount:     46,
+	BeaconStateHezeFieldCount:      42,
 
 	// Slasher related values.
 	WeakSubjectivityPeriod:          54000,
@@ -378,6 +379,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	BuilderPaymentThresholdNumerator:     6,
 	BuilderPaymentThresholdDenominator:   10,
 	MaxRequestPayloads:                   128,
+	MinTransactionGas:                    4096,
 	ChurnLimitQuotientGloas:              32_768,
 	ConsolidationChurnLimitQuotient:      65_536,
 	MaxPerEpochActivationChurnLimitGloas: 256_000_000_000,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -11,6 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -119,10 +121,6 @@ func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envel
 	if envelope.Slot() != header.Slot {
 		return errors.Errorf("envelope slot does not match latest block header slot: envelope=%d, block=%d", envelope.Slot(), header.Slot)
 	}
-	envelopeParent := envelope.ParentBeaconBlockRoot()
-	if !bytes.Equal(envelopeParent[:], header.ParentRoot) {
-		return errors.Errorf("envelope parent beacon block root does not match state latest block header parent root: envelope=%#x, state=%#x", envelopeParent, header.ParentRoot)
-	}
 
 	latestBid, err := st.LatestExecutionPayloadBid()
 	if err != nil {
@@ -149,11 +147,6 @@ func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envel
 	if err != nil {
 		return errors.Wrap(err, "could not get execution payload from envelope")
 	}
-	latestBidPrevRandao := latestBid.PrevRandao()
-	if !bytes.Equal(payload.PrevRandao(), latestBidPrevRandao[:]) {
-		return errors.Errorf("payload prev randao does not match committed bid prev randao: payload=%#x, bid=%#x", payload.PrevRandao(), latestBidPrevRandao)
-	}
-
 	withdrawals, err := payload.Withdrawals()
 	if err != nil {
 		return errors.Wrap(err, "could not get withdrawals from payload")
@@ -166,10 +159,6 @@ func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envel
 		return errors.New("payload withdrawals do not match expected withdrawals")
 	}
 
-	if latestBid.GasLimit() != payload.GasLimit() {
-		return errors.Errorf("committed bid gas limit does not match payload gas limit: bid=%d, payload=%d", latestBid.GasLimit(), payload.GasLimit())
-	}
-
 	bidBlockHash := latestBid.BlockHash()
 	payloadBlockHash := payload.BlockHash()
 	if !bytes.Equal(bidBlockHash[:], payloadBlockHash) {
@@ -180,18 +169,42 @@ func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envel
 	if err != nil {
 		return errors.Wrap(err, "could not get latest block hash")
 	}
-	if !bytes.Equal(payload.ParentHash(), latestBlockHash[:]) {
-		return errors.Errorf("payload parent hash does not match state latest block hash: payload=%#x, state=%#x", payload.ParentHash(), latestBlockHash)
-	}
+	return ValidatePayloadMatchesBlock(envelope, bytesutil.ToBytes32(header.ParentRoot), latestBid, latestBlockHash, st.GenesisTime(), header.Slot)
+}
 
-	t, err := slots.StartTime(st.GenesisTime(), header.Slot)
+// ValidatePayloadMatchesBlock needs no state, so gossip validation calls it too.
+func ValidatePayloadMatchesBlock(
+	envelope interfaces.ROExecutionPayloadEnvelope,
+	blockParentRoot [32]byte,
+	bid interfaces.ROExecutionPayloadBid,
+	latestBlockHash [32]byte,
+	genesisTime time.Time,
+	blockSlot primitives.Slot,
+) error {
+	if envelope.ParentBeaconBlockRoot() != blockParentRoot {
+		return errors.Errorf("envelope parent beacon block root does not match block parent root: envelope=%#x, block=%#x", envelope.ParentBeaconBlockRoot(), blockParentRoot)
+	}
+	payload, err := envelope.Execution()
+	if err != nil {
+		return errors.Wrap(err, "could not get execution payload from envelope")
+	}
+	bidPrevRandao := bid.PrevRandao()
+	if !bytes.Equal(payload.PrevRandao(), bidPrevRandao[:]) {
+		return errors.Errorf("payload prev randao does not match committed bid prev randao: payload=%#x, bid=%#x", payload.PrevRandao(), bidPrevRandao)
+	}
+	if bid.GasLimit() != payload.GasLimit() {
+		return errors.Errorf("committed bid gas limit does not match payload gas limit: bid=%d, payload=%d", bid.GasLimit(), payload.GasLimit())
+	}
+	if !bytes.Equal(payload.ParentHash(), latestBlockHash[:]) {
+		return errors.Errorf("payload parent hash does not match latest block hash: payload=%#x, latest=%#x", payload.ParentHash(), latestBlockHash)
+	}
+	t, err := slots.StartTime(genesisTime, blockSlot)
 	if err != nil {
 		return errors.Wrap(err, "could not compute timestamp")
 	}
 	if payload.Timestamp() != uint64(t.Unix()) {
 		return errors.Errorf("payload timestamp does not match expected timestamp: payload=%d, expected=%d", payload.Timestamp(), uint64(t.Unix()))
 	}
-
 	return nil
 }
 

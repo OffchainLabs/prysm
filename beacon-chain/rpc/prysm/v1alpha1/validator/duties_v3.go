@@ -2,6 +2,7 @@ package validator
 
 import (
 	"context"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/core"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -29,7 +30,11 @@ func (vs *Server) GetAttesterDuties(ctx context.Context, req *ethpb.AttesterDuti
 		return nil, status.Errorf(codes.InvalidArgument, "Request epoch %d can not be greater than next epoch %d", req.Epoch, currentEpoch+1)
 	}
 
-	s, err := vs.stateForEpoch(ctx, req.Epoch)
+	stateEpoch := req.Epoch
+	if req.Epoch == currentEpoch+1 {
+		stateEpoch = currentEpoch
+	}
+	s, err := vs.stateForEpoch(ctx, stateEpoch)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get state for epoch: %v", err)
 	}
@@ -83,7 +88,11 @@ func (vs *Server) GetProposerDutiesV2(ctx context.Context, req *ethpb.ProposerDu
 		return nil, status.Errorf(codes.InvalidArgument, "Request epoch %d can not be greater than next epoch %d", req.Epoch, currentEpoch+1)
 	}
 
-	s, err := vs.stateForEpoch(ctx, req.Epoch)
+	stateEpoch := req.Epoch
+	if req.Epoch == currentEpoch+1 && currentEpoch >= params.BeaconConfig().FuluForkEpoch {
+		stateEpoch = currentEpoch
+	}
+	s, err := vs.stateForEpoch(ctx, stateEpoch)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get state for epoch: %v", err)
 	}
@@ -134,12 +143,16 @@ func (vs *Server) GetSyncCommitteeDuties(ctx context.Context, req *ethpb.SyncCom
 		return nil, status.Errorf(codes.InvalidArgument, "Request epoch %d can not be greater than last valid epoch %d for sync committee duties", req.Epoch, lastValidEpoch)
 	}
 
-	s, err := vs.stateForEpoch(ctx, req.Epoch)
+	stateEpoch := req.Epoch
+	if req.Epoch > currentEpoch {
+		stateEpoch = currentEpoch
+	}
+	s, err := vs.stateForEpoch(ctx, stateEpoch)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get state for epoch: %v", err)
 	}
 
-	duties, rpcErr := vs.CoreService.SyncCommitteeDuties(ctx, s, req.Epoch, currentEpoch, req.ValidatorIndices)
+	duties, rpcErr := vs.CoreService.SyncCommitteeDuties(ctx, s, req.Epoch, req.ValidatorIndices)
 	if rpcErr != nil {
 		return nil, status.Errorf(core.ErrorReasonToGRPC(rpcErr.Reason), "%v", rpcErr.Err)
 	}
@@ -183,7 +196,19 @@ func (vs *Server) GetPTCDuties(ctx context.Context, req *ethpb.PTCDutiesRequest)
 		return nil, status.Errorf(codes.InvalidArgument, "Request epoch %d can not be greater than next epoch %d", req.Epoch, nextEpoch)
 	}
 
-	s, err := vs.stateForEpoch(ctx, req.Epoch)
+	if req.Epoch == params.BeaconConfig().GloasForkEpoch && currentEpoch < req.Epoch {
+		forkStart, err := slots.StartTime(vs.TimeFetcher.GenesisTime(), slots.UnsafeEpochStart(req.Epoch))
+		if err != nil || time.Until(forkStart) > params.BeaconConfig().MaximumGossipClockDisparityDuration() {
+			return nil, status.Errorf(codes.InvalidArgument, "PTC duties for the Gloas fork epoch %d are not available until the fork", req.Epoch)
+		}
+	}
+
+	// The fork epoch PTC comes from initialize_ptc_window, which needs the post-upgrade state.
+	stateEpoch := req.Epoch
+	if req.Epoch == currentEpoch+1 && req.Epoch != params.BeaconConfig().GloasForkEpoch {
+		stateEpoch = currentEpoch
+	}
+	s, err := vs.stateForEpoch(ctx, stateEpoch)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get state for epoch: %v", err)
 	}
@@ -193,9 +218,16 @@ func (vs *Server) GetPTCDuties(ctx context.Context, req *ethpb.PTCDutiesRequest)
 		return nil, status.Errorf(core.ErrorReasonToGRPC(rpcErr.Reason), "%v", rpcErr.Err)
 	}
 
-	dependentRoot, err := vs.attestationDependentRoot(ctx, s, req.Epoch)
+	dependentRoot, err := core.PTCDependentRoot(s, req.Epoch)
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.Internal, "Could not get dependent root: %v", err)
+	}
+	if dependentRoot == nil {
+		r, err := vs.BeaconDB.GenesisBlockRoot(ctx)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "Could not get genesis block root: %v", err)
+		}
+		dependentRoot = r[:]
 	}
 
 	optimistic, err := vs.OptimisticModeFetcher.IsOptimistic(ctx)

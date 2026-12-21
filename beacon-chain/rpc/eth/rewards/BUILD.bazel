@@ -18,7 +18,6 @@ go_library(
         "//beacon-chain/core/gloas:go_default_library",
         "//beacon-chain/core/transition:go_default_library",
         "//beacon-chain/core/validators:go_default_library",
-        "//beacon-chain/db:go_default_library",
         "//beacon-chain/rpc/eth/shared:go_default_library",
         "//beacon-chain/rpc/lookup:go_default_library",
         "//beacon-chain/state:go_default_library",

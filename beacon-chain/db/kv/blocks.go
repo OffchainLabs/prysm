@@ -233,10 +233,13 @@ func (s *Store) Blocks(ctx context.Context, f *filters.QueryFilter) ([]interface
 // from each of these blocks to each of their children. Since we don't have the blocks themselves,
 // we don't know their parent root to efficiently clean the index going the other direction.
 func (s *Store) cleanupMissingBlockIndices(ctx context.Context, badBlocks []slotRoot) {
+	if len(badBlocks) == 0 {
+		return
+	}
 	errs := make([]error, 0)
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		for _, sr := range badBlocks {
-			log.WithField("root", fmt.Sprintf("%#x", sr.root)).WithField("slot", sr.slot).Warn("Cleaning up indices for missing block")
+			log.WithField("root", bytesutil.ShortRoot(sr.root[:])).WithField("slot", sr.slot).Warning("Cleaning up indices for missing block")
 			if err := s.deleteSlotIndexEntry(tx, sr.slot, sr.root); err != nil {
 				errs = append(errs, errors.Wrapf(err, "failed to clean up slot index entry for root %#x and slot %d", sr.root, sr.slot))
 			}
@@ -1205,6 +1208,11 @@ func unmarshalBlock(_ context.Context, enc []byte) (interfaces.ReadOnlySignedBea
 		if err := rawBlock.UnmarshalSSZ(enc[len(gloasKey):]); err != nil {
 			return nil, errors.Wrap(err, "could not unmarshal Gloas block")
 		}
+	case hasHezeKey(enc):
+		rawBlock = &ethpb.SignedBeaconBlockHeze{}
+		if err := rawBlock.UnmarshalSSZ(enc[len(hezeKey):]); err != nil {
+			return nil, errors.Wrap(err, "could not unmarshal Heze block")
+		}
 	default:
 		// Marshal block bytes to phase 0 beacon block.
 		rawBlock = &ethpb.SignedBeaconBlock{}
@@ -1234,6 +1242,10 @@ func encodeBlock(blk interfaces.ReadOnlySignedBeaconBlock) ([]byte, error) {
 
 func keyForBlock(blk interfaces.ReadOnlySignedBeaconBlock) ([]byte, error) {
 	v := blk.Version()
+
+	if v >= version.Heze {
+		return hezeKey, nil
+	}
 
 	if v >= version.Gloas {
 		// Gloas blocks are never blinded (no execution payload in block body).

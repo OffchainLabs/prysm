@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	validatorflags "github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/sirupsen/logrus/hooks/test"
@@ -70,6 +71,31 @@ func TestConfigureBeaconConfig(t *testing.T) {
 	assert.Equal(t, true, c.SaveInvalidBlock)
 }
 
+func TestConfigureBeaconChain_LightClient(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	for _, tt := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "omitted", want: false},
+		{name: "bare flag", args: []string{"--enable-light-client"}, want: true},
+		{name: "explicit true", args: []string{"--enable-light-client=true"}, want: true},
+		{name: "explicit false", args: []string{"--enable-light-client=false"}, want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Cleanup(InitWithReset(&Flags{EnableLightClient: true}))
+			lightClientFlag := *EnableLightClient
+			app := &cli.App{
+				Flags:  []cli.Flag{&lightClientFlag},
+				Action: ConfigureBeaconChain,
+			}
+			require.NoError(t, app.Run(append([]string{"beacon-chain"}, tt.args...)))
+			require.Equal(t, tt.want, Get().EnableLightClient)
+		})
+	}
+}
+
 func TestConfigureBeaconConfig_ReorgLatePayloads(t *testing.T) {
 	app := cli.App{}
 	set := flag.NewFlagSet("test", 0)
@@ -83,6 +109,30 @@ func TestConfigureBeaconConfig_ReorgLatePayloads(t *testing.T) {
 	context = cli.NewContext(&app, set, nil)
 	require.NoError(t, ConfigureBeaconChain(context))
 	assert.Equal(t, true, Get().ReorgLatePayloads)
+}
+
+func TestConfigureBeaconConfig_RejectAttesterSlashings(t *testing.T) {
+	app := cli.App{}
+	set := flag.NewFlagSet("test", 0)
+	context := cli.NewContext(&app, set, nil)
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, true, Get().RejectAttesterSlashings)
+	assert.Equal(t, true, rejectAttesterSlashings.Value)
+	assert.Equal(t, true, rejectAttesterSlashings.Hidden)
+
+	set = flag.NewFlagSet("test", 0)
+	require.NoError(t, rejectAttesterSlashings.Apply(set))
+	context = cli.NewContext(&app, set, nil)
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, true, Get().RejectAttesterSlashings)
+
+	require.NoError(t, context.Set(rejectAttesterSlashings.Name, "false"))
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, false, Get().RejectAttesterSlashings)
+
+	require.NoError(t, context.Set(rejectAttesterSlashings.Name, "true"))
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, true, Get().RejectAttesterSlashings)
 }
 
 func TestValidateNetworkFlags(t *testing.T) {
