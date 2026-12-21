@@ -543,8 +543,8 @@ github.com/libp2p/go-buffer-pool v0.1.0 h1:oK4mSFcQz7cTQIfqbe4MIj9gLW+mnanjyFtc6
 github.com/libp2p/go-buffer-pool v0.1.0/go.mod h1:N+vh8gMqimBzdKkSMVuydVDq+UV5QTWy5HSiZacSbPg=
 github.com/libp2p/go-flow-metrics v0.3.0 h1:q31zcHUvHnwDO0SHaukewPYgwOBSxtt830uJtUx6784=
 github.com/libp2p/go-flow-metrics v0.3.0/go.mod h1:nuhlreIwEguM1IvHAew3ij7A8BMlyHQJ279ao24eZZo=
-github.com/libp2p/go-libp2p v0.54.0 h1:JeH2MCx0N26ZIKLv0MISA2JnYbT2gKVEDyf7gmqzMUc=
-github.com/libp2p/go-libp2p v0.54.0/go.mod h1:9998BpLC1Fl19cbwy/uSn9eALjD4kQJj804BROUfm74=
+github.com/libp2p/go-libp2p v0.55.0 h1:njMabU0+y7UhMfDyjgA0yFiYqUUcm25qvKfhI7kXGkA=
+github.com/libp2p/go-libp2p v0.55.0/go.mod h1:LG6ktPUBVdDQ78nT8qc6sZwfNJ/fUvtfdSJi+amwiFE=
 github.com/libp2p/go-libp2p-asn-util v0.4.1 h1:xqL7++IKD9TBFMgnLPZR6/6iYhawHKHl950SO9L6n94=
 github.com/libp2p/go-libp2p-asn-util v0.4.1/go.mod h1:d/NI6XZ9qxw67b4e+NgpQexCIiFYJjErASrYW4PFDN8=
 github.com/libp2p/go-libp2p-mplex v0.11.0 h1:0vwpLXRSfkTzshEjETIEgJaVxXvg+orbxYoIb3Ty5qM=

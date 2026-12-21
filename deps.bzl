@@ -2003,8 +2003,8 @@ def prysm_deps():
         ],
         build_file_proto_mode = "disable_global",
         importpath = "github.com/libp2p/go-libp2p",
-        sum = "h1:JeH2MCx0N26ZIKLv0MISA2JnYbT2gKVEDyf7gmqzMUc=",
-        version = "v0.54.0",
+        sum = "h1:njMabU0+y7UhMfDyjgA0yFiYqUUcm25qvKfhI7kXGkA=",
+        version = "v0.55.0",
     )
     go_repository(
         name = "com_github_libp2p_go_libp2p_asn_util",
