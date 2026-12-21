@@ -2941,8 +2941,8 @@ def prysm_deps():
             "gazelle:exclude tools.go",
         ],
         importpath = "github.com/quic-go/quic-go",
-        sum = "h1:NCsBBGZrI2HZC6aKt4I89T5i4Crt39EYNqkh0w2Wgmg=",
-        version = "v0.66.0",
+        sum = "h1:Hkbp3hI0oyGE3yAo/+HlqLNnxhoxwdW397waplyrXCQ=",
+        version = "v0.67.0",
     )
     go_repository(
         name = "com_github_quic_go_webtransport_go",
@@ -4642,8 +4642,8 @@ def prysm_deps():
     go_repository(
         name = "org_golang_x_crypto",
         importpath = "golang.org/x/crypto",
-        sum = "h1:xS2jhqYbzNrpvkWP2YTDf4TJwBy3ykR03i8vFDxEc7c=",
-        version = "v0.59.0",
+        sum = "h1:ZZMKc4TJTB73XU6H3cfAlI5bOWTnn47DUwAop52Vv/I=",
+        version = "v0.60.0",
     )
     go_repository(
         name = "org_golang_x_exp",
@@ -4684,8 +4684,8 @@ def prysm_deps():
     go_repository(
         name = "org_golang_x_net",
         importpath = "golang.org/x/net",
-        sum = "h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=",
-        version = "v0.62.0",
+        sum = "h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=",
+        version = "v0.64.0",
     )
     go_repository(
         name = "org_golang_x_oauth2",
