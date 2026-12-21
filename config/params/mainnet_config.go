@@ -416,7 +416,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	},
 	GasLimitSchedule: []GasLimitScheduleEntry{
 		{
-			Epoch:    505600, // January 26, 2027, 02:40:23pm UTC
+			Epoch:    mainnetGloasForkEpoch,
 			GasLimit: 200_000_000,
 		},
 	},
