@@ -122,6 +122,7 @@ go_test(
         "//beacon-chain/state/state-native:go_default_library",
         "//beacon-chain/sync/initial-sync/testing:go_default_library",
         "//beacon-chain/verification:go_default_library",
+        "//config/features:go_default_library",
         "//config/fieldparams:go_default_library",
         "//config/params:go_default_library",
         "//consensus-types/blocks:go_default_library",
