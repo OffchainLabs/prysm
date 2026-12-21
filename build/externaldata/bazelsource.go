@@ -19,7 +19,6 @@ var (
 	e2eDepsContent   = sync.OnceValue(func() string { return readBazelFile(e2eDepsFile) })
 
 	consensusSpecVersion         = sync.OnceValue(func() string { return bazelVar(workspaceContent(), workspaceFile, "consensus_spec_version") })
-	consensusSpecConfigVersion   = sync.OnceValue(func() string { return bazelVar(workspaceContent(), workspaceFile, "consensus_spec_config_version") })
 	cryptographySpecTestsVersion = sync.OnceValue(func() string {
 		return bazelVar(workspaceContent(), workspaceFile, "cryptography_spec_tests_version")
 	})
