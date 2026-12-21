@@ -536,6 +536,10 @@ func TestSettings_WarnUnsetMaxExecutionPayment(t *testing.T) {
 		assert.LogsDoNotContain(t, hook, warning)
 	})
 	t.Run("without gloas scheduled silent", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.GloasForkEpoch = cfg.FarFutureEpoch
+		params.OverrideBeaconConfig(cfg)
 		hook := logtest.NewGlobal()
 		ps := &Settings{Version: SchemaV2, DefaultConfig: &Option{
 			BuilderConfig: &BuilderConfig{Builders: []*BuilderEntry{{URL: "https://b.example"}}},
@@ -563,6 +567,10 @@ func TestSettings_WarnDeprecatedSchema(t *testing.T) {
 		assert.LogsContain(t, hook, "deprecated v1 builder fields")
 	})
 	t.Run("v1 without gloas scheduled silent", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.GloasForkEpoch = cfg.FarFutureEpoch
+		params.OverrideBeaconConfig(cfg)
 		hook := logtest.NewGlobal()
 		v1Settings.WarnDeprecatedSchema()
 		assert.LogsDoNotContain(t, hook, "deprecated v1 builder fields")
