@@ -147,12 +147,7 @@ func main() {
 		},
 		Flags:                appFlags,
 		EnableBashCompletion: true,
-		Before: func(ctx *cli.Context) error {
-			// Load flags from config file, if specified.
-			if err := cmd.LoadFlagsFromConfig(ctx, appFlags); err != nil {
-				return err
-			}
-
+		Before: cmd.WithConfigFile(appFlags, func(ctx *cli.Context) error {
 			// determine default log verbosity
 			verbosity := ctx.String(cmd.VerbosityFlag.Name)
 			verbosityLevel, err := logrus.ParseLevel(verbosity)
@@ -261,7 +256,7 @@ func main() {
 			}
 
 			return cmd.ValidateNoArgs(ctx)
-		},
+		}),
 	}
 
 	defer func() {

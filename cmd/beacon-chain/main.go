@@ -181,11 +181,6 @@ func init() {
 }
 
 func before(ctx *cli.Context) error {
-	// Load flags from config file, if specified.
-	if err := cmd.LoadFlagsFromConfig(ctx, appFlags); err != nil {
-		return errors.Wrap(err, "failed to load flags from config file")
-	}
-
 	// determine default log verbosity
 	verbosity := ctx.String(cmd.VerbosityFlag.Name)
 	verbosityLevel, err := logrus.ParseLevel(verbosity)
@@ -322,7 +317,7 @@ func main() {
 			cmd.CompletionCommand("beacon-chain"),
 		},
 		Flags:                appFlags,
-		Before:               before,
+		Before:               cmd.WithConfigFile(appFlags, before),
 		EnableBashCompletion: true,
 	}
 
