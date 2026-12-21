@@ -2502,8 +2502,8 @@ def prysm_deps():
     go_repository(
         name = "com_github_offchainlabs_methodical_ssz",
         importpath = "github.com/OffchainLabs/methodical-ssz",
-        sum = "h1:fVj9ggTyjmTibk3Fpjd/ExhslJKFiwrT56Ad4CaBZQQ=",
-        version = "v0.0.0-20261026091435-c3f77ce44447",
+        sum = "h1:n/FwUkCH/RzoaSssAoAwhogxCesT1nu5NZgrBtgLuJo=",
+        version = "v0.0.0-20261221193432-473267bc5ac5",
     )
     go_repository(
         name = "com_github_oklog_oklog",

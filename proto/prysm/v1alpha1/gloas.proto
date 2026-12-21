@@ -214,7 +214,9 @@ message BeaconBlockBodyGloas {
       [ (ethereum.eth.ext.ssz_max) = "1" ];
   repeated AttestationGloas attestations = 6
       [ (ethereum.eth.ext.ssz_max) = "8" ];
-  repeated Deposit deposits = 7 [ (ethereum.eth.ext.ssz_max) = "16" ];
+  // Gloas limits the eth1 bridge deposits to 0 (consensus-specs #5642): a
+  // block body carrying any deposit must fail to decode.
+  repeated Deposit deposits = 7 [ (ethereum.eth.ext.ssz_max) = "0" ];
   repeated SignedVoluntaryExit voluntary_exits = 8
       [ (ethereum.eth.ext.ssz_max) = "16" ];
   SyncAggregate sync_aggregate = 9;
