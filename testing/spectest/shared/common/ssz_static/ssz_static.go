@@ -57,6 +57,13 @@ func RunSSZStaticTests(t *testing.T, config, forkOrPhase string, unmarshaller Un
 					}
 					require.NoError(t, err, "Could not unmarshall serialized SSZ")
 
+					// Encoding the decoded value must give back the bytes it was decoded from.
+					marshaler, ok := object.(interface{ MarshalSSZ() ([]byte, error) })
+					require.Equal(t, true, ok, "Object does not implement MarshalSSZ")
+					reserialized, err := marshaler.MarshalSSZ()
+					require.NoError(t, err, "Could not marshal object")
+					require.DeepEqual(t, serializedSSZ, reserialized, "Did not serialize back to the original bytes")
+
 					rootsYamlFile, err := util.BazelFileBytes(innerTestsFolderPath, innerFolder.Name(), "roots.yaml")
 					require.NoError(t, err)
 					rootsYaml := &SSZRoots{}
