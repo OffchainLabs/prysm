@@ -244,11 +244,6 @@ func ProcessConsolidationRequests(ctx context.Context, st state.BeaconState, req
 		if err := st.AppendPendingConsolidation(&eth.PendingConsolidation{SourceIndex: srcIdx, TargetIndex: tgtIdx}); err != nil {
 			return fmt.Errorf("failed to append pending consolidation: %w", err) // This should never happen.
 		}
-		if st.Version() >= version.Heze {
-			if err := st.RemoveValidatorPQRegistration(srcIdx); err != nil {
-				return fmt.Errorf("failed to remove pq registration: %w", err)
-			}
-		}
 	}
 
 	return nil

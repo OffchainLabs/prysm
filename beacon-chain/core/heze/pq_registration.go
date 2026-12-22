@@ -101,6 +101,9 @@ func processValidatorPQRegistrationRequest(st state.BeaconState, req *enginev1.V
 		if !helpers.IsActiveValidatorUsingTrie(target, time.CurrentEpoch(st)) {
 			return nil
 		}
+		if target.ExitEpoch() != params.BeaconConfig().FarFutureEpoch {
+			return nil
+		}
 
 		reg.PqData = make([]byte, fieldparams.ValidatorPQDataLength)
 		reg.TargetIndex = targetIdx
