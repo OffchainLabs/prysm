@@ -2665,7 +2665,8 @@ func TestValidateBeaconBlockPubSub_GloasDeposits(t *testing.T) {
 
 			res, err := r.validateBeaconBlockPubSub(t.Context(), "", m)
 			if tt.reject {
-				require.ErrorContains(t, "block must not contain deposits", err)
+				// The Gloas deposits list has a limit of 0, so the block is already rejected when decoding.
+				require.ErrorContains(t, "c.Deposits has 1 elements, ssz-max is 0", err)
 				require.Equal(t, pubsub.ValidationReject, res)
 				return
 			}

@@ -176,7 +176,7 @@ func TestManifestSourcedFromBazel(t *testing.T) {
 		require.Equal(t, true, ok)
 		return a
 	}
-	require.StringContains(t, "/"+consensusSpecConfigVersion()+".tar.gz", byName(ConsensusSpec).url)
+	require.StringContains(t, "/"+consensusSpecVersion()+".tar.gz", byName(ConsensusSpec).url)
 	require.StringContains(t, "/"+consensusSpecVersion()+"/", byName(ConsensusSpecTestsMainnet).url)
 	require.StringContains(t, blsVersion(), byName(BLSSpecTests).url)
 	require.StringContains(t, lighthouseVersion(), byName(Lighthouse).url)

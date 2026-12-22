@@ -198,6 +198,14 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		t.Skip("Unused type")
 	case "PartialDataColumnHeader", "PartialDataColumnPartsMetadata":
 		t.Skip("Not yet implemented")
+	// Standalone list types of the ssz_limit suite. Prysm has no type for a bare list: the
+	// same limits are checked on the containers that hold these lists.
+	case "AggregationBits", "Attestations", "AttesterSlashings", "AttestingIndices",
+		"BLSToExecutionChanges", "BlobKZGCommitments", "BuilderDepositRequests", "BuilderExitRequests",
+		"CellsBitList", "ConsolidationRequests", "DataColumn", "Deposits", "KZGProofs",
+		"PayloadAttestations", "ProposerSlashings", "Transactions", "VoluntaryExits",
+		"WithdrawalRequests", "Withdrawals":
+		t.Skip("Standalone list type; its limit is tested on the enclosing containers")
 	default:
 		return nil, errors.New("type not found")
 	}

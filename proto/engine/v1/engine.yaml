@@ -32,7 +32,7 @@ types:
   - name: "ExecutionRequestsGloas"
     progressive: {}
     fields:
-      Deposits: {type: "ProgressiveList"}
+      Deposits: {type: "ProgressiveList", unbounded: true}
       Withdrawals: {type: "ProgressiveList"}
       Consolidations: {type: "ProgressiveList"}
       BuilderDeposits: {type: "ProgressiveList"}
