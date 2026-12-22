@@ -369,7 +369,7 @@ func attestationDelta(
 		attDelta.InactivityPenalty = n / inactivityDenominator
 	}
 
-	if val.IsPrevEpochOrbit {
+	if val.IsPrevEpochOrbit && !val.IsSlashed {
 		scaleOrbitDelta(bal, &attDelta)
 	}
 	return attDelta, nil
