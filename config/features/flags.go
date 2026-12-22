@@ -255,6 +255,12 @@ var (
 		Name:  "disable-builder-relay-circuit-breaker",
 		Usage: "Stops the builder circuit breaker from tracking which builders each direct connection endpoint serves, so a failing builder no longer bans the endpoints serving it.",
 	}
+	rejectAttesterSlashings = &cli.BoolFlag{
+		Name:   "reject-attester-slashings",
+		Usage:  "Treats any block from the Gloas fork onwards containing attester slashings as invalid: rejects it over gossip, never imports it and never packs attester slashings in proposed blocks. Attester slashings received over gossip are also ignored from the Gloas fork onwards.",
+		Value:  true,
+		Hidden: true,
+	}
 )
 
 // devModeFlags holds list of flags that are set when development mode is on.
@@ -326,6 +332,7 @@ var BeaconChainFlags = combinedFlags([]cli.Flag{
 	enableHashtree,
 	submitBlacklistedBuilderBids,
 	disableBuilderRelayCircuitBreaker,
+	rejectAttesterSlashings,
 }, deprecatedBeaconFlags, deprecatedFlags, upcomingDeprecation)
 
 func combinedFlags(flags ...[]cli.Flag) []cli.Flag {

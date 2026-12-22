@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"path"
+	"slices"
 	"testing"
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
@@ -49,7 +50,19 @@ func RunSSZStaticTests(t *testing.T, config, forkOrPhase string, unmarshaller Un
 					serializedSSZ, err := snappy.Decode(nil /* dst */, serializedBytes)
 					require.NoError(t, err, "Failed to decompress")
 					object, err := unmarshaller(t, serializedSSZ, folder.Name())
+					if !caseIsValid(t, innerTestsFolderPath, innerFolder.Name()) {
+						// Over-limit cases of the ssz_limit suite carry no roots: a decoder must reject them.
+						require.NotNil(t, err, "Unmarshalled serialized SSZ that must be rejected")
+						return
+					}
 					require.NoError(t, err, "Could not unmarshall serialized SSZ")
+
+					// Encoding the decoded value must give back the bytes it was decoded from.
+					marshaler, ok := object.(interface{ MarshalSSZ() ([]byte, error) })
+					require.Equal(t, true, ok, "Object does not implement MarshalSSZ")
+					reserialized, err := marshaler.MarshalSSZ()
+					require.NoError(t, err, "Could not marshal object")
+					require.DeepEqual(t, serializedSSZ, reserialized, "Did not serialize back to the original bytes")
 
 					rootsYamlFile, err := util.BazelFileBytes(innerTestsFolderPath, innerFolder.Name(), "roots.yaml")
 					require.NoError(t, err)
@@ -111,4 +124,21 @@ func RunSSZStaticTests(t *testing.T, config, forkOrPhase string, unmarshaller Un
 			}
 		}
 	}
+}
+
+// caseIsValid reports whether a decoder must accept the serialized value of a test case.
+// A case is valid unless its meta.yaml says otherwise; most cases have no meta.yaml.
+func caseIsValid(t *testing.T, folderPath, caseName string) bool {
+	files, err := util.BazelListFiles(path.Join(folderPath, caseName))
+	require.NoError(t, err)
+	if !slices.Contains(files, "meta.yaml") {
+		return true
+	}
+
+	metaFile, err := util.BazelFileBytes(folderPath, caseName, "meta.yaml")
+	require.NoError(t, err)
+	meta := &SSZMeta{Valid: true}
+	require.NoError(t, utils.UnmarshalYaml(metaFile, meta), "Failed to Unmarshal")
+
+	return meta.Valid
 }

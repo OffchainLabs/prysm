@@ -27,7 +27,7 @@ const BuilderProposalDelayTolerance = 1 * time.Second
 
 // BuilderBidTolerance is how long the Gloas proposal path waits for execution payload
 // bids from the builder API before falling back to the P2P bid or a self-build.
-const BuilderBidTolerance = 600 * time.Millisecond
+const BuilderBidTolerance = 500 * time.Millisecond
 
 // BeaconChainConfig contains constant configs for node to participate in beacon chain.
 type BeaconChainConfig struct {
