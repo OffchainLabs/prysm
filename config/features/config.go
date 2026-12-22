@@ -344,7 +344,7 @@ func ConfigureBeaconChain(ctx *cli.Context) error {
 
 	intervals, err := aggregateIntervals(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to aggregate intervals: %w", err)
+		return fmt.Errorf("invalid aggregate intervals: %w", err)
 	}
 	cfg.AggregateIntervals = intervals
 	Init(cfg)
