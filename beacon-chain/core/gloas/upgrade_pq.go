@@ -1,7 +1,7 @@
 package gloas
 
 import (
-	"cmp"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"slices"
@@ -20,7 +20,7 @@ import (
 	"github.com/pkg/errors"
 )
 
-// Spec: upgrade_to_izar then upgrade_to_pq, the devnet runs both as the one Izar fork so no state in between is built
+// Spec: upgrade_to_izar
 func UpgradeToPQ(ctx context.Context, beaconState state.BeaconState) (state.BeaconState, error) {
 	pre, err := state_native.ContainerFrom[*ethpb.BeaconStateHeze](beaconState.ToContainer())
 	if err != nil {
@@ -28,18 +28,21 @@ func UpgradeToPQ(ctx context.Context, beaconState state.BeaconState) (state.Beac
 	}
 	cfg := params.BeaconConfig()
 	epoch := slots.ToEpoch(pre.Slot)
-
-	if err := removeUnfinalizedPQRegistrations(pre); err != nil {
+	finalizedSlot, err := slots.EpochStart(pre.FinalizedCheckpoint.Epoch)
+	if err != nil {
 		return nil, err
 	}
-	legacyKeys := make([]xmssPubkey, len(pre.Validators))
-	for i, v := range pre.Validators {
-		legacyKeys[i] = helpers.LegacyXMSSPubkey(v.PublicKey)
+
+	validators, legacy := upgradedValidators(pre, finalizedSlot)
+	processUpgradeConsolidations(pre, validators, legacy, finalizedSlot, epoch)
+	initiateLegacyValidatorExits(pre, validators, legacy, epoch)
+	updateUpgradedEffectiveBalances(validators, pre.Balances)
+
+	registeredBuilders := eligibleBuilderPQRegistrations(pre)
+	quorum, err := builderQuorumThreshold(ctx, beaconState)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not compute builder payment quorum")
 	}
-	registered := validatorPQRegistrations(pre, legacyKeys)
-	thresholds := processValidatorPQRegistrations(pre, registered, epoch)
-	validators := upgradedValidators(pre, registered, thresholds, legacyKeys, epoch)
-	registeredBuilders := builderPQRegistrations(pre)
 
 	window := make([]*ethpb.PTCs, len(pre.PtcWindow))
 	for i, ptc := range pre.PtcWindow {
@@ -80,18 +83,20 @@ func UpgradeToPQ(ctx context.Context, beaconState state.BeaconState) (state.Beac
 		ConsolidationBalanceToConsume: pre.ConsolidationBalanceToConsume,
 		EarliestConsolidationEpoch:    pre.EarliestConsolidationEpoch,
 		PendingDeposits:               upgradedPendingDeposits(beaconState, pre, validators),
-		PendingPartialWithdrawals:     pre.PendingPartialWithdrawals,
-		PendingConsolidations:         pre.PendingConsolidations,
-		ProposerLookahead:             pre.ProposerLookahead,
-		Builders:                      upgradedBuilders(pre, registeredBuilders, epoch),
-		NextWithdrawalBuilderIndex:    pre.NextWithdrawalBuilderIndex,
-		ExecutionPayloadAvailability:  pre.ExecutionPayloadAvailability,
-		BuilderPendingPayments:        upgradedBuilderPendingPayments(pre, registeredBuilders),
-		BuilderPendingWithdrawals:     upgradedBuilderPendingWithdrawals(pre, registeredBuilders, epoch),
-		LatestExecutionPayloadBid:     pre.LatestExecutionPayloadBid,
-		PayloadExpectedWithdrawals:    pre.PayloadExpectedWithdrawals,
-		PtcWindow:                     ethpb.PTCWindowToPQ(window),
-		AttestingSets:                 []*ethpb.AttestingSet{{}, {}, {}},
+		// Spec: process_legacy_partial_withdrawals
+		PendingPartialWithdrawals: slices.DeleteFunc(pre.PendingPartialWithdrawals, func(w *ethpb.PendingPartialWithdrawal) bool {
+			return legacy[w.Index]
+		}),
+		ProposerLookahead:            pre.ProposerLookahead,
+		Builders:                     upgradedBuilders(pre, registeredBuilders, epoch),
+		NextWithdrawalBuilderIndex:   pre.NextWithdrawalBuilderIndex,
+		ExecutionPayloadAvailability: pre.ExecutionPayloadAvailability,
+		BuilderPendingPayments:       upgradedBuilderPendingPayments(pre, registeredBuilders),
+		BuilderPendingWithdrawals:    upgradedBuilderPendingWithdrawals(pre, registeredBuilders, quorum),
+		LatestExecutionPayloadBid:    pre.LatestExecutionPayloadBid,
+		PayloadExpectedWithdrawals:   pre.PayloadExpectedWithdrawals,
+		PtcWindow:                    ethpb.PTCWindowToPQ(window),
+		AttestingSets:                []*ethpb.AttestingSet{{}, {}, {}},
 	}
 	post, err := state_native.NewUnsafe(s)
 	if err != nil {
@@ -126,52 +131,21 @@ func UpgradeToPQ(ctx context.Context, beaconState state.BeaconState) (state.Beac
 	return post, nil
 }
 
-// Spec: remove_unfinalized_pq_registrations
-func removeUnfinalizedPQRegistrations(pre *ethpb.BeaconStateHeze) error {
-	finalizedSlot, err := slots.EpochStart(pre.FinalizedCheckpoint.Epoch)
-	if err != nil {
-		return err
-	}
-	pre.ValidatorPqRegistrations = slices.DeleteFunc(pre.ValidatorPqRegistrations, func(r *ethpb.ValidatorPQRegistration) bool {
-		return r.Slot > finalizedSlot
-	})
-	pre.BuilderPqRegistrations = slices.DeleteFunc(pre.BuilderPqRegistrations, func(r *ethpb.BuilderPQRegistration) bool {
-		return r.Slot > finalizedSlot
-	})
-	return nil
-}
-
-// Spec: get_validator_pq_registrations, keyed by validator index as every caller in the spec does
-func validatorPQRegistrations(pre *ethpb.BeaconStateHeze, legacyKeys []xmssPubkey) map[primitives.ValidatorIndex]*ethpb.ValidatorPQRegistration {
-	legacy := make(map[xmssPubkey]struct{}, len(legacyKeys))
-	for _, key := range legacyKeys {
-		legacy[key] = struct{}{}
-	}
-	registered := make(map[primitives.ValidatorIndex]*ethpb.ValidatorPQRegistration)
-	for _, r := range pre.ValidatorPqRegistrations {
-		if r.TargetIndex != r.ValidatorIndex {
-			continue
-		}
-		if _, ok := legacy[xmssPubkey(r.PqData[:fieldparams.XMSSPubkeyLength])]; ok {
-			continue
-		}
-		registered[r.ValidatorIndex] = r
-	}
-	return registered
-}
-
-// Spec: get_builder_pq_registrations, keyed by BLS pubkey as every caller in the spec does
-func builderPQRegistrations(pre *ethpb.BeaconStateHeze) map[[fieldparams.BLSPubkeyLength]byte][]byte {
-	legacy := make(map[xmssPubkey]struct{}, len(pre.Builders))
+// Spec: get_eligible_builder_pq_registrations, keyed by BLS pubkey as every caller in the spec does
+func eligibleBuilderPQRegistrations(pre *ethpb.BeaconStateHeze) map[[fieldparams.BLSPubkeyLength]byte][]byte {
+	far := params.BeaconConfig().FarFutureEpoch
+	notExiting := make(map[[fieldparams.BLSPubkeyLength]byte]struct{}, len(pre.Builders))
 	for _, b := range pre.Builders {
-		legacy[helpers.LegacyXMSSPubkey(b.Pubkey)] = struct{}{}
+		if b.WithdrawableEpoch == far {
+			notExiting[bytesutil.ToBytes48(b.Pubkey)] = struct{}{}
+		}
 	}
 	registered := make(map[[fieldparams.BLSPubkeyLength]byte][]byte)
 	for _, r := range pre.BuilderPqRegistrations {
-		if _, ok := legacy[xmssPubkey(r.PqData)]; ok {
-			continue
+		key := bytesutil.ToBytes48(r.BuilderPubkey)
+		if _, ok := notExiting[key]; ok {
+			registered[key] = r.PqData
 		}
-		registered[bytesutil.ToBytes48(r.BuilderPubkey)] = r.PqData
 	}
 	return registered
 }
@@ -195,87 +169,20 @@ func upgradeSweepThreshold(v *ethpb.Validator, r *ethpb.ValidatorPQRegistration)
 	return max(threshold, v.EffectiveBalance)
 }
 
-// Spec: get_consolidation_targets
-func consolidationTargets(pre *ethpb.BeaconStateHeze, registered map[primitives.ValidatorIndex]*ethpb.ValidatorPQRegistration, epoch primitives.Epoch) [][2]primitives.ValidatorIndex {
-	registrations := slices.Clone(pre.ValidatorPqRegistrations)
-	slices.SortStableFunc(registrations, func(a, b *ethpb.ValidatorPQRegistration) int {
-		return cmp.Or(cmp.Compare(a.Slot, b.Slot), cmp.Compare(a.ValidatorIndex, b.ValidatorIndex))
-	})
-	var consolidations [][2]primitives.ValidatorIndex
-	for _, r := range registrations {
-		if r.TargetIndex == r.ValidatorIndex {
-			continue
-		}
-		if _, ok := registered[r.TargetIndex]; !ok {
-			continue
-		}
-		if pre.Validators[r.ValidatorIndex].ActivationEpoch > epoch {
-			continue
-		}
-		consolidations = append(consolidations, [2]primitives.ValidatorIndex{r.ValidatorIndex, r.TargetIndex})
-	}
-	for _, pc := range pre.PendingConsolidations {
-		if pre.Validators[pc.SourceIndex].Slashed {
-			continue
-		}
-		if _, ok := registered[pc.TargetIndex]; !ok {
-			continue
-		}
-		consolidations = append(consolidations, [2]primitives.ValidatorIndex{pc.SourceIndex, pc.TargetIndex})
-	}
-	return consolidations
-}
-
-// Spec: process_validator_pq_registrations
-func processValidatorPQRegistrations(pre *ethpb.BeaconStateHeze, registered map[primitives.ValidatorIndex]*ethpb.ValidatorPQRegistration, epoch primitives.Epoch) map[primitives.ValidatorIndex]uint64 {
-	increment := params.BeaconConfig().EffectiveBalanceIncrement
-	thresholds := make(map[primitives.ValidatorIndex]uint64, len(registered))
-	for idx, r := range registered {
-		thresholds[idx] = upgradeSweepThreshold(pre.Validators[idx], r)
-	}
-
-	sources := make(map[primitives.ValidatorIndex]struct{})
-	targets := make(map[primitives.ValidatorIndex]struct{})
-	for _, c := range consolidationTargets(pre, registered, epoch) {
-		source, target := c[0], c[1]
-		sources[source] = struct{}{}
-		if pre.Balances[target] >= thresholds[target] {
-			continue
-		}
-		amount := min(pre.Balances[source], thresholds[target]-pre.Balances[target])
-		// Spec: apply_upgrade_consolidation
-		pre.Balances[target] += amount
-		pre.Balances[source] -= amount
-		floored := pre.Balances[source] - pre.Balances[source]%increment
-		pre.Validators[source].EffectiveBalance = min(pre.Validators[source].EffectiveBalance, floored)
-		targets[target] = struct{}{}
-	}
-
-	pre.PendingConsolidations = slices.DeleteFunc(pre.PendingConsolidations, func(pc *ethpb.PendingConsolidation) bool {
-		_, ok := sources[pc.SourceIndex]
-		return ok
-	})
-	for target := range targets {
-		pre.Validators[target].EffectiveBalance = pre.Balances[target] - pre.Balances[target]%increment
-	}
-	return thresholds
-}
-
-// Spec: compute_validators
-func upgradedValidators(
-	pre *ethpb.BeaconStateHeze,
-	registered map[primitives.ValidatorIndex]*ethpb.ValidatorPQRegistration,
-	thresholds map[primitives.ValidatorIndex]uint64,
-	legacyKeys []xmssPubkey,
-	epoch primitives.Epoch,
-) []*ethpb.ValidatorPQ {
+// Spec: upgrade_validators_to_izar, the second result is is_legacy_validator for each index
+func upgradedValidators(pre *ethpb.BeaconStateHeze, finalizedSlot primitives.Slot) ([]*ethpb.ValidatorPQ, []bool) {
 	cfg := params.BeaconConfig()
 	validators := make([]*ethpb.ValidatorPQ, len(pre.Validators))
+	legacy := make([]bool, len(pre.Validators))
 	for i, v := range pre.Validators {
-		idx := primitives.ValidatorIndex(i)
+		key := helpers.LegacyXMSSPubkey(v.PublicKey)
+		vrfRoot := helpers.LegacyVRFRoot(v.PublicKey)
 		post := &ethpb.ValidatorPQ{
 			Version:                    []byte{0},
+			PublicKey:                  key[:],
+			VrfRoot:                    vrfRoot[:],
 			ExecutionAddress:           make([]byte, fieldparams.FeeRecipientLength),
+			MaxEffectiveBalance:        hezeMaxEffectiveBalance(v),
 			EffectiveBalance:           v.EffectiveBalance,
 			Slashed:                    v.Slashed,
 			ActivationEligibilityEpoch: v.ActivationEligibilityEpoch,
@@ -283,30 +190,100 @@ func upgradedValidators(
 			ExitEpoch:                  v.ExitEpoch,
 			WithdrawableEpoch:          v.WithdrawableEpoch,
 		}
-		if r, ok := registered[idx]; ok {
-			post.PublicKey = r.PqData[:fieldparams.XMSSPubkeyLength]
-			post.VrfRoot = r.PqData[fieldparams.XMSSPubkeyLength:]
-			post.MaxEffectiveBalance = thresholds[idx]
-		} else {
-			vrfRoot := helpers.LegacyVRFRoot(v.PublicKey)
-			post.PublicKey = legacyKeys[i][:]
-			post.VrfRoot = vrfRoot[:]
-			post.MaxEffectiveBalance = hezeMaxEffectiveBalance(v)
-			post.ExitEpoch = min(v.ExitEpoch, epoch)
-			if !v.Slashed {
-				post.WithdrawableEpoch = min(v.WithdrawableEpoch, epoch+cfg.UnregisteredValidatorWithdrawabilityDelay)
-			}
-		}
 		prefix := v.WithdrawalCredentials[0]
 		if prefix == cfg.ETH1AddressWithdrawalPrefixByte || prefix == cfg.CompoundingWithdrawalPrefixByte {
 			post.ExecutionAddress = v.WithdrawalCredentials[12:]
 		}
 		validators[i] = post
+		legacy[i] = true
 	}
-	return validators
+	for _, r := range pre.ValidatorPqRegistrations {
+		if r.Slot > finalizedSlot || r.ValidatorIndex != r.TargetIndex {
+			continue
+		}
+		v := validators[r.ValidatorIndex]
+		pubkey := r.PqData[:fieldparams.XMSSPubkeyLength]
+		legacyKey := helpers.LegacyXMSSPubkey(pre.Validators[r.ValidatorIndex].PublicKey)
+		legacy[r.ValidatorIndex] = bytes.Equal(pubkey, legacyKey[:])
+		v.PublicKey = pubkey
+		v.VrfRoot = r.PqData[fieldparams.XMSSPubkeyLength:]
+		v.MaxEffectiveBalance = upgradeSweepThreshold(pre.Validators[r.ValidatorIndex], r)
+	}
+	return validators, legacy
 }
 
-// Spec: compute_builders
+// Spec: process_consolidations, balances move in place because the post state takes over the pre state's list
+func processUpgradeConsolidations(pre *ethpb.BeaconStateHeze, validators []*ethpb.ValidatorPQ, legacy []bool, finalizedSlot primitives.Slot, epoch primitives.Epoch) {
+	far := params.BeaconConfig().FarFutureEpoch
+	consolidations := make([][2]primitives.ValidatorIndex, 0, len(pre.PendingConsolidations))
+	for _, pc := range pre.PendingConsolidations {
+		consolidations = append(consolidations, [2]primitives.ValidatorIndex{pc.SourceIndex, pc.TargetIndex})
+	}
+	for _, r := range pre.ValidatorPqRegistrations {
+		if r.Slot > finalizedSlot || r.ValidatorIndex == r.TargetIndex || pre.Validators[r.ValidatorIndex].ExitEpoch != far {
+			continue
+		}
+		consolidations = append(consolidations, [2]primitives.ValidatorIndex{r.ValidatorIndex, r.TargetIndex})
+	}
+	// Spec: get_pending_balance_to_withdraw at Heze
+	locked := make(map[primitives.ValidatorIndex]uint64, len(pre.PendingPartialWithdrawals))
+	for _, w := range pre.PendingPartialWithdrawals {
+		locked[w.Index] += w.Amount
+	}
+	balances := pre.Balances
+	for _, c := range consolidations {
+		source, target := c[0], c[1]
+		// Spec: is_valid_consolidation
+		if validators[source].ActivationEpoch > epoch || validators[source].Slashed || validators[target].ExitEpoch != far || legacy[target] {
+			continue
+		}
+		// Spec: apply_consolidation
+		var capacity, unlocked uint64
+		if validators[target].MaxEffectiveBalance > balances[target] {
+			capacity = validators[target].MaxEffectiveBalance - balances[target]
+		}
+		if balances[source] > locked[source] {
+			unlocked = balances[source] - locked[source]
+		}
+		amount := min(capacity, unlocked)
+		balances[source] -= amount
+		balances[target] += amount
+	}
+}
+
+// Spec: initiate_legacy_validator_exits
+func initiateLegacyValidatorExits(pre *ethpb.BeaconStateHeze, validators []*ethpb.ValidatorPQ, legacy []bool, epoch primitives.Epoch) {
+	cfg := params.BeaconConfig()
+	withdrawable := epoch + cfg.UnregisteredValidatorWithdrawabilityDelay
+	for i, v := range pre.Validators {
+		if !legacy[i] || v.Slashed || v.WithdrawableEpoch < epoch {
+			continue
+		}
+		post := validators[i]
+		if v.ExitEpoch == cfg.FarFutureEpoch {
+			post.WithdrawableEpoch = withdrawable
+		} else {
+			post.WithdrawableEpoch = max(v.WithdrawableEpoch, withdrawable)
+		}
+		post.ExitEpoch = min(v.ExitEpoch, epoch)
+	}
+}
+
+// Spec: process_effective_balance_updates at Izar
+func updateUpgradedEffectiveBalances(validators []*ethpb.ValidatorPQ, balances []uint64) {
+	cfg := params.BeaconConfig()
+	hysteresis := cfg.EffectiveBalanceIncrement / cfg.HysteresisQuotient
+	downward := hysteresis * cfg.HysteresisDownwardMultiplier
+	upward := hysteresis * cfg.HysteresisUpwardMultiplier
+	for i, v := range validators {
+		balance := balances[i]
+		if balance+downward < v.EffectiveBalance || v.EffectiveBalance+upward < balance {
+			v.EffectiveBalance = min(balance-balance%cfg.EffectiveBalanceIncrement, v.MaxEffectiveBalance)
+		}
+	}
+}
+
+// Spec: upgrade_builders_to_izar
 func upgradedBuilders(pre *ethpb.BeaconStateHeze, registered map[[fieldparams.BLSPubkeyLength]byte][]byte, epoch primitives.Epoch) []*ethpb.BuilderPQ {
 	builders := make([]*ethpb.BuilderPQ, len(pre.Builders))
 	for i, b := range pre.Builders {
@@ -329,7 +306,7 @@ func upgradedBuilders(pre *ethpb.BeaconStateHeze, registered map[[fieldparams.BL
 	return builders
 }
 
-// Spec: compute_pending_deposits
+// Spec: process_legacy_deposits
 func upgradedPendingDeposits(preState state.ReadOnlyBeaconState, pre *ethpb.BeaconStateHeze, validators []*ethpb.ValidatorPQ) []*ethpb.PendingDeposit {
 	deposits := make([]*ethpb.PendingDeposit, 0, len(pre.PendingDeposits))
 	for _, d := range pre.PendingDeposits {
@@ -355,24 +332,13 @@ func isRegisteredBuilderPayment(pre *ethpb.BeaconStateHeze, registered map[[fiel
 }
 
 // Spec: compute_builder_pending_withdrawals
-func upgradedBuilderPendingWithdrawals(pre *ethpb.BeaconStateHeze, registered map[[fieldparams.BLSPubkeyLength]byte][]byte, epoch primitives.Epoch) []*ethpb.BuilderPendingWithdrawal {
-	cfg := params.BeaconConfig()
-	// The consolidations above changed effective balances, so the cached total of the Heze state is stale.
-	var total uint64
-	for _, v := range pre.Validators {
-		if v.ActivationEpoch <= epoch && epoch < v.ExitEpoch {
-			total += v.EffectiveBalance
-		}
-	}
-	total = max(total, cfg.EffectiveBalanceIncrement)
-	quorum := total / uint64(cfg.SlotsPerEpoch) * cfg.BuilderPaymentThresholdNumerator / cfg.BuilderPaymentThresholdDenominator
-
+func upgradedBuilderPendingWithdrawals(pre *ethpb.BeaconStateHeze, registered map[[fieldparams.BLSPubkeyLength]byte][]byte, quorum primitives.Gwei) []*ethpb.BuilderPendingWithdrawal {
 	withdrawals := slices.Clone(pre.BuilderPendingWithdrawals)
 	for _, payment := range pre.BuilderPendingPayments {
 		if payment.Withdrawal.Amount == 0 {
 			continue
 		}
-		if !isRegisteredBuilderPayment(pre, registered, payment) && uint64(payment.Weight) >= quorum {
+		if !isRegisteredBuilderPayment(pre, registered, payment) && payment.Weight >= quorum {
 			withdrawals = append(withdrawals, payment.Withdrawal)
 		}
 	}
