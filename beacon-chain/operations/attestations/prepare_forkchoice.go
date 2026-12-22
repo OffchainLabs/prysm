@@ -31,6 +31,7 @@ func (s *Service) prepareForkChoiceAtts() {
 			break
 		}
 	}
+	log.WithField("intervals", intervals).Info("Aggregating attestations at fixed times in each slot")
 	ticker := slots.NewSlotTickerWithIntervals(s.genesisTime, intervals[:])
 	for {
 		select {
@@ -46,6 +47,8 @@ func (s *Service) prepareForkChoiceAtts() {
 				batchForkChoiceAttsT1.Observe(float64(duration.Milliseconds()))
 			case 1:
 				batchForkChoiceAttsT2.Observe(float64(time.Since(t).Milliseconds()))
+			case 2:
+				batchForkChoiceAttsT3.Observe(float64(time.Since(t).Milliseconds()))
 			}
 		case <-s.ctx.Done():
 			log.Debug("Context closed, exiting routine")

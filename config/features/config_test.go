@@ -3,6 +3,7 @@ package features
 import (
 	"flag"
 	"testing"
+	"time"
 
 	validatorflags "github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -92,6 +93,48 @@ func TestConfigureBeaconChain_LightClient(t *testing.T) {
 			}
 			require.NoError(t, app.Run(append([]string{"beacon-chain"}, tt.args...)))
 			require.Equal(t, tt.want, Get().EnableLightClient)
+		})
+	}
+}
+
+func TestConfigureBeaconChain_AggregateIntervals(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	defaults := [3]time.Duration{7 * time.Second, 9500 * time.Millisecond, 11800 * time.Millisecond}
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		want    [3]time.Duration
+		wantErr string
+	}{
+		{name: "defaults", want: defaults},
+		{
+			name: "one flag set",
+			args: []string{"--aggregate-first-interval=5s"},
+			want: [3]time.Duration{5 * time.Second, defaults[1], defaults[2]},
+		},
+		{
+			name: "all flags set",
+			args: []string{"--aggregate-first-interval=5s", "--aggregate-second-interval=9700ms", "--aggregate-third-interval=11s"},
+			want: [3]time.Duration{5 * time.Second, 9700 * time.Millisecond, 11 * time.Second},
+		},
+		{name: "zero", args: []string{"--aggregate-first-interval=0s"}, wantErr: "--aggregate-first-interval must be greater than 0s"},
+		{name: "equal", args: []string{"--aggregate-second-interval=7s"}, wantErr: "--aggregate-second-interval must be greater than 7s"},
+		{name: "wrong order", args: []string{"--aggregate-first-interval=10s"}, wantErr: "--aggregate-second-interval must be greater than 10s"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Cleanup(InitWithReset(&Flags{}))
+			first, second, third := *aggregateFirstInterval, *aggregateSecondInterval, *aggregateThirdInterval
+			app := &cli.App{
+				Flags:  []cli.Flag{&first, &second, &third},
+				Action: ConfigureBeaconChain,
+			}
+			err := app.Run(append([]string{"beacon-chain"}, tt.args...))
+			if tt.wantErr != "" {
+				require.ErrorContains(t, tt.wantErr, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, Get().AggregateIntervals)
 		})
 	}
 }

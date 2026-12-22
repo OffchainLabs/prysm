@@ -342,9 +342,29 @@ func ConfigureBeaconChain(ctx *cli.Context) error {
 		cfg.RejectAttesterSlashings = false
 	}
 
-	cfg.AggregateIntervals = [3]time.Duration{aggregateFirstInterval.Value, aggregateSecondInterval.Value, aggregateThirdInterval.Value}
+	intervals, err := aggregateIntervals(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to aggregate intervals: %w", err)
+	}
+	cfg.AggregateIntervals = intervals
 	Init(cfg)
 	return nil
+}
+
+func aggregateIntervals(ctx *cli.Context) ([3]time.Duration, error) {
+	var intervals [3]time.Duration
+	previous := time.Duration(0)
+	for i, f := range []*cli.DurationFlag{aggregateFirstInterval, aggregateSecondInterval, aggregateThirdInterval} {
+		intervals[i] = f.Value
+		if ctx.IsSet(f.Name) {
+			intervals[i] = ctx.Duration(f.Name)
+		}
+		if intervals[i] <= previous {
+			return [3]time.Duration{}, fmt.Errorf("--%s must be greater than %s, got %s", f.Name, previous, intervals[i])
+		}
+		previous = intervals[i]
+	}
+	return intervals, nil
 }
 
 func parseBlacklistedRoots(blacklistedRoots []string) map[[32]byte]struct{} {
