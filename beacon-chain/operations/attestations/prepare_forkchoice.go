@@ -19,18 +19,7 @@ import (
 // This prepares fork choice attestations by running batchForkChoiceAtts
 // every prepareForkChoiceAttsPeriod.
 func (s *Service) prepareForkChoiceAtts() {
-	intervals := features.Get().AggregateIntervals
-	slotDuration := params.BeaconConfig().SlotDuration()
-	// Adjust intervals for networks with a lower slot duration (Hive, e2e, etc)
-	for {
-		if intervals[len(intervals)-1] >= slotDuration {
-			for i, offset := range intervals {
-				intervals[i] = offset / 2
-			}
-		} else {
-			break
-		}
-	}
+	intervals := fitIntervals(features.Get().AggregateIntervals, params.BeaconConfig().SlotDuration())
 	log.WithField("intervals", intervals).Info("Aggregating attestations at fixed times in each slot")
 	ticker := slots.NewSlotTickerWithIntervals(s.genesisTime, intervals[:])
 	for {
@@ -56,6 +45,16 @@ func (s *Service) prepareForkChoiceAtts() {
 			return
 		}
 	}
+}
+
+// fitIntervals adjusts intervals for networks with a lower slot duration (Hive, e2e, etc)
+func fitIntervals(intervals [3]time.Duration, slotDuration time.Duration) [3]time.Duration {
+	for intervals[len(intervals)-1] >= slotDuration {
+		for i := range intervals {
+			intervals[i] /= 2
+		}
+	}
+	return intervals
 }
 
 // This gets the attestations from the unaggregated, aggregated and block

@@ -367,6 +367,19 @@ func aggregateIntervals(ctx *cli.Context) ([3]time.Duration, error) {
 	return intervals, nil
 }
 
+// ValidateAggregateIntervals rejects aggregate interval flags that do not fit in the slot.
+// Call it after the chain config is loaded, because the slot duration can come from a file.
+func ValidateAggregateIntervals(ctx *cli.Context) error {
+	if !ctx.IsSet(aggregateFirstInterval.Name) && !ctx.IsSet(aggregateSecondInterval.Name) && !ctx.IsSet(aggregateThirdInterval.Name) {
+		return nil
+	}
+	intervals, slotDuration := Get().AggregateIntervals, params.BeaconConfig().SlotDuration()
+	if intervals[2] >= slotDuration {
+		return fmt.Errorf("--%s must be less than the slot duration %s, got intervals %s", aggregateThirdInterval.Name, slotDuration, intervals)
+	}
+	return nil
+}
+
 func parseBlacklistedRoots(blacklistedRoots []string) map[[32]byte]struct{} {
 	roots := make(map[[32]byte]struct{})
 	for _, root := range blacklistedRoots {

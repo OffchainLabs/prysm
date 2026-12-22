@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/OffchainLabs/go-bitfield"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
@@ -15,6 +16,23 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"google.golang.org/protobuf/proto"
 )
+
+func TestFitIntervals(t *testing.T) {
+	defaults := [3]time.Duration{7 * time.Second, 9500 * time.Millisecond, 11800 * time.Millisecond}
+	for _, tt := range []struct {
+		name         string
+		slotDuration time.Duration
+		want         [3]time.Duration
+	}{
+		{name: "12s slot", slotDuration: 12 * time.Second, want: defaults},
+		{name: "6s slot", slotDuration: 6 * time.Second, want: [3]time.Duration{3500 * time.Millisecond, 4750 * time.Millisecond, 5900 * time.Millisecond}},
+		{name: "2s slot", slotDuration: 2 * time.Second, want: [3]time.Duration{875 * time.Millisecond, 1187500 * time.Microsecond, 1475 * time.Millisecond}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, fitIntervals(defaults, tt.slotDuration))
+		})
+	}
+}
 
 func TestBatchAttestations_Multiple(t *testing.T) {
 	s, err := NewService(t.Context(), &Config{Pool: NewPool()})

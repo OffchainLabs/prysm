@@ -139,6 +139,43 @@ func TestConfigureBeaconChain_AggregateIntervals(t *testing.T) {
 	}
 }
 
+func TestValidateAggregateIntervals(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		args         []string
+		slotDuration time.Duration
+		wantErr      string
+	}{
+		{name: "just below the slot", args: []string{"--aggregate-third-interval=11.9s"}, slotDuration: 12 * time.Second},
+		{name: "equal to the slot", args: []string{"--aggregate-third-interval=12s"}, slotDuration: 12 * time.Second, wantErr: "must be less than the slot duration 12s, got intervals [7s 9.5s 12s]"},
+		{name: "defaults on a short slot", slotDuration: 6 * time.Second},
+		{name: "only first set on a short slot", args: []string{"--aggregate-first-interval=5s"}, slotDuration: 6 * time.Second, wantErr: "must be less than the slot duration 6s, got intervals [5s 9.5s 11.8s]"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			params.SetupTestConfigCleanup(t)
+			t.Cleanup(InitWithReset(&Flags{}))
+			first, second, third := *aggregateFirstInterval, *aggregateSecondInterval, *aggregateThirdInterval
+			app := &cli.App{
+				Flags:  []cli.Flag{&first, &second, &third},
+				Before: ConfigureBeaconChain,
+				Action: func(ctx *cli.Context) error {
+					cfg := params.BeaconConfig().Copy()
+					cfg.SlotDurationMilliseconds = uint64(tt.slotDuration.Milliseconds())
+					cfg.SecondsPerSlot = uint64(tt.slotDuration.Seconds())
+					params.OverrideBeaconConfig(cfg)
+					return ValidateAggregateIntervals(ctx)
+				},
+			}
+			err := app.Run(append([]string{"beacon-chain"}, tt.args...))
+			if tt.wantErr != "" {
+				require.ErrorContains(t, tt.wantErr, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestConfigureBeaconConfig_ReorgLatePayloads(t *testing.T) {
 	app := cli.App{}
 	set := flag.NewFlagSet("test", 0)
