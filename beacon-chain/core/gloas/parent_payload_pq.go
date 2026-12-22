@@ -18,8 +18,7 @@ func processParentExecutionPayloadPQ(ctx context.Context, st state.BeaconState, 
 	}
 	if !isParentFull {
 		if !IsEmptyExecutionRequests(reqs.Gloas()) || len(reqs.ValidatorPqRegistrations) != 0 || len(reqs.BuilderPqRegistrations) != 0 ||
-			len(reqs.ValidatorPreregistrations) != 0 || len(reqs.BuilderPreregistrations) != 0 || len(reqs.VoluntaryExits) != 0 ||
-			len(reqs.SweepThresholds) != 0 {
+			len(reqs.VoluntaryExits) != 0 || len(reqs.SweepThresholds) != 0 {
 			return errors.New("parent was empty but parent_execution_requests is non-empty")
 		}
 		return nil
@@ -27,8 +26,7 @@ func processParentExecutionPayloadPQ(ctx context.Context, st state.BeaconState, 
 	var hashed interface{ HashTreeRoot() ([32]byte, error) } = reqs
 	// Spec: compute_pre_fork_execution_requests_root, a bid from before the fork commits to the Heze type
 	if slots.ToEpoch(parentBid.Slot()) < params.BeaconConfig().PQForkEpoch {
-		if len(reqs.ValidatorPreregistrations) != 0 || len(reqs.BuilderPreregistrations) != 0 || len(reqs.VoluntaryExits) != 0 ||
-			len(reqs.SweepThresholds) != 0 {
+		if len(reqs.VoluntaryExits) != 0 || len(reqs.SweepThresholds) != 0 {
 			return errors.New("parent from before the fork carries post-fork execution requests")
 		}
 		hashed = reqs.Heze()
@@ -50,12 +48,6 @@ func ApplyParentExecutionPayloadPQ(ctx context.Context, st state.BeaconState, re
 	}
 	if err := ApplyParentExecutionPayload(ctx, st, reqs.Gloas()); err != nil {
 		return err
-	}
-	if err := processValidatorPreregistrationRequests(st, reqs.ValidatorPreregistrations); err != nil {
-		return errors.Wrap(err, "could not process validator preregistration requests")
-	}
-	if err := processBuilderPreregistrationRequests(st, reqs.BuilderPreregistrations); err != nil {
-		return errors.Wrap(err, "could not process builder preregistration requests")
 	}
 	if err := processVoluntaryExitRequests(ctx, st, reqs.VoluntaryExits); err != nil {
 		return errors.Wrap(err, "could not process voluntary exit requests")

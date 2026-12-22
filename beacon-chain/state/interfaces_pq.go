@@ -11,14 +11,10 @@ type writeOnlyPQFields interface {
 	SetMaxEffectiveBalanceAtIndex(idx primitives.ValidatorIndex, maxEffectiveBalance uint64) error
 	SetAttestingSet(*ethpb.AttestingSet) error
 	SetCoreEntryBalance(primitives.Gwei) error
-	SetValidatorPreregistrations([]*ethpb.ValidatorPreregistration) error
-	SetBuilderPreregistrations([]*ethpb.BuilderPreregistration) error
 }
 
 type readOnlyPQFields interface {
 	VrfRootAtIndex(idx primitives.ValidatorIndex) ([fieldparams.VRFNodeLength]byte, error)
 	AttestingSet(epoch primitives.Epoch) (*ethpb.AttestingSet, error)
 	CoreEntryBalance() (primitives.Gwei, error)
-	ValidatorPreregistrations() ([]*ethpb.ValidatorPreregistration, error)
-	BuilderPreregistrations() ([]*ethpb.BuilderPreregistration, error)
 }

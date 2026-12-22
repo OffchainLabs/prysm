@@ -297,15 +297,6 @@ func testSignedHeaderPQProto(value byte) *eth.SignedBeaconBlockHeaderPQ {
 
 func testExecutionRequestsPQProto() *enginev1.ExecutionRequestsPQ {
 	return &enginev1.ExecutionRequestsPQ{
-		ValidatorPreregistrations: []*enginev1.ValidatorPreregistrationRequest{{
-			Pubkey:                fillByteSlice(fieldparams.XMSSPubkeyLength, 0x51),
-			WithdrawalCredentials: fillByteSlice(fieldparams.RootLength, 0x52),
-			VrfRoot:               fillByteSlice(fieldparams.VRFNodeLength, 0x53),
-		}},
-		BuilderPreregistrations: []*enginev1.BuilderPreregistrationRequest{{
-			Pubkey:                fillByteSlice(fieldparams.XMSSPubkeyLength, 0x54),
-			WithdrawalCredentials: fillByteSlice(fieldparams.RootLength, 0x55),
-		}},
 		VoluntaryExits: []*enginev1.VoluntaryExitRequest{{
 			Pubkey: fillByteSlice(fieldparams.XMSSPubkeyLength, 0x56),
 		}},

@@ -53,29 +53,6 @@ func (b *BuilderPQ) Copy() *BuilderPQ {
 	}
 }
 
-func (p *ValidatorPreregistration) Copy() *ValidatorPreregistration {
-	if p == nil {
-		return nil
-	}
-	return &ValidatorPreregistration{
-		Pubkey:                bytesutil.SafeCopyBytes(p.Pubkey),
-		WithdrawalCredentials: bytesutil.SafeCopyBytes(p.WithdrawalCredentials),
-		VrfRoot:               bytesutil.SafeCopyBytes(p.VrfRoot),
-		ExpiryEpoch:           p.ExpiryEpoch,
-	}
-}
-
-func (p *BuilderPreregistration) Copy() *BuilderPreregistration {
-	if p == nil {
-		return nil
-	}
-	return &BuilderPreregistration{
-		Pubkey:                bytesutil.SafeCopyBytes(p.Pubkey),
-		WithdrawalCredentials: bytesutil.SafeCopyBytes(p.WithdrawalCredentials),
-		ExpiryEpoch:           p.ExpiryEpoch,
-	}
-}
-
 func (a *AttestationPQ) Version() int {
 	return version.PQ
 }
@@ -296,17 +273,15 @@ func CopyExecutionRequestsPQ(e *enginev1.ExecutionRequestsPQ) *enginev1.Executio
 		BuilderExits:    e.BuilderExits,
 	})
 	out := &enginev1.ExecutionRequestsPQ{
-		Deposits:                  gloas.Deposits,
-		Withdrawals:               gloas.Withdrawals,
-		Consolidations:            gloas.Consolidations,
-		BuilderDeposits:           gloas.BuilderDeposits,
-		BuilderExits:              gloas.BuilderExits,
-		ValidatorPqRegistrations:  make([]*enginev1.ValidatorPQRegistrationRequest, len(e.ValidatorPqRegistrations)),
-		BuilderPqRegistrations:    make([]*enginev1.BuilderPQRegistrationRequest, len(e.BuilderPqRegistrations)),
-		ValidatorPreregistrations: make([]*enginev1.ValidatorPreregistrationRequest, len(e.ValidatorPreregistrations)),
-		BuilderPreregistrations:   make([]*enginev1.BuilderPreregistrationRequest, len(e.BuilderPreregistrations)),
-		VoluntaryExits:            make([]*enginev1.VoluntaryExitRequest, len(e.VoluntaryExits)),
-		SweepThresholds:           make([]*enginev1.SetSweepThresholdRequest, len(e.SweepThresholds)),
+		Deposits:                 gloas.Deposits,
+		Withdrawals:              gloas.Withdrawals,
+		Consolidations:           gloas.Consolidations,
+		BuilderDeposits:          gloas.BuilderDeposits,
+		BuilderExits:             gloas.BuilderExits,
+		ValidatorPqRegistrations: make([]*enginev1.ValidatorPQRegistrationRequest, len(e.ValidatorPqRegistrations)),
+		BuilderPqRegistrations:   make([]*enginev1.BuilderPQRegistrationRequest, len(e.BuilderPqRegistrations)),
+		VoluntaryExits:           make([]*enginev1.VoluntaryExitRequest, len(e.VoluntaryExits)),
+		SweepThresholds:          make([]*enginev1.SetSweepThresholdRequest, len(e.SweepThresholds)),
 	}
 	for i, r := range e.ValidatorPqRegistrations {
 		out.ValidatorPqRegistrations[i] = &enginev1.ValidatorPQRegistrationRequest{
@@ -320,19 +295,6 @@ func CopyExecutionRequestsPQ(e *enginev1.ExecutionRequestsPQ) *enginev1.Executio
 			SourceAddress: bytesutil.SafeCopyBytes(r.SourceAddress),
 			BuilderPubkey: bytesutil.SafeCopyBytes(r.BuilderPubkey),
 			PqData:        bytesutil.SafeCopyBytes(r.PqData),
-		}
-	}
-	for i, r := range e.ValidatorPreregistrations {
-		out.ValidatorPreregistrations[i] = &enginev1.ValidatorPreregistrationRequest{
-			Pubkey:                bytesutil.SafeCopyBytes(r.Pubkey),
-			WithdrawalCredentials: bytesutil.SafeCopyBytes(r.WithdrawalCredentials),
-			VrfRoot:               bytesutil.SafeCopyBytes(r.VrfRoot),
-		}
-	}
-	for i, r := range e.BuilderPreregistrations {
-		out.BuilderPreregistrations[i] = &enginev1.BuilderPreregistrationRequest{
-			Pubkey:                bytesutil.SafeCopyBytes(r.Pubkey),
-			WithdrawalCredentials: bytesutil.SafeCopyBytes(r.WithdrawalCredentials),
 		}
 	}
 	for i, r := range e.VoluntaryExits {

@@ -136,10 +136,6 @@ func (f FieldIndex) String() string {
 		return "validatorPQRegistrations"
 	case BuilderPQRegistrations:
 		return "builderPQRegistrations"
-	case ValidatorPreregistrations:
-		return "validatorPreregistrations"
-	case BuilderPreregistrations:
-		return "builderPreregistrations"
 	case AttestingSets:
 		return "attestingSets"
 	case CoreEntryBalance:
@@ -249,14 +245,10 @@ func (f FieldIndex) RealPosition() int {
 		return 46
 	case BuilderPQRegistrations:
 		return 47
-	case ValidatorPreregistrations:
-		return 48
-	case BuilderPreregistrations:
-		return 49
 	case AttestingSets:
-		return 50
+		return 48
 	case CoreEntryBalance:
-		return 51
+		return 49
 	default:
 		return -1
 	}
@@ -333,8 +325,6 @@ const (
 	PTCWindow                     // Gloas: EIP-7732
 	ValidatorPQRegistrations      // Heze: EIP-8483
 	BuilderPQRegistrations        // Heze: EIP-8483
-	ValidatorPreregistrations
-	BuilderPreregistrations
 	AttestingSets
 	CoreEntryBalance
 )

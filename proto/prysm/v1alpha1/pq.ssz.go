@@ -1004,7 +1004,7 @@ func (c *BeaconBlockPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 }
 
 func (c *BeaconStatePQ) SizeSSZ() int {
-	size := 2716885
+	size := 2716877
 	size += len(c.HistoricalRoots) * 32
 	size += len(c.Validators) * 150
 	size += len(c.Balances) * 8
@@ -1022,8 +1022,6 @@ func (c *BeaconStatePQ) SizeSSZ() int {
 	}
 	size += c.LatestExecutionPayloadBid.SizeSSZ()
 	size += len(c.PayloadExpectedWithdrawals) * 44
-	size += len(c.ValidatorPreregistrations) * 120
-	size += len(c.BuilderPreregistrations) * 80
 	for _, o := range c.AttestingSets {
 		size += 4
 		size += o.SizeSSZ()
@@ -1038,7 +1036,7 @@ func (c *BeaconStatePQ) MarshalSSZ() ([]byte, error) {
 
 func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 2716885
+	offset := 2716877
 
 	// Field 0: GenesisTime
 	dst = binary.LittleEndian.AppendUint64(dst, c.GenesisTime)
@@ -1280,22 +1278,14 @@ func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 		}
 	}
 
-	// Field 40: ValidatorPreregistrations
-	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.ValidatorPreregistrations) * 120
-
-	// Field 41: BuilderPreregistrations
-	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.BuilderPreregistrations) * 80
-
-	// Field 42: AttestingSets
+	// Field 40: AttestingSets
 	dst = ssz.WriteOffset(dst, offset)
 	for _, o := range c.AttestingSets {
 		offset += 4
 		offset += o.SizeSSZ()
 	}
 
-	// Field 43: CoreEntryBalance
+	// Field 41: CoreEntryBalance
 	if dst, err = c.CoreEntryBalance.MarshalSSZTo(dst); err != nil {
 		return nil, fmt.Errorf("CoreEntryBalance: %w", err)
 	}
@@ -1391,21 +1381,7 @@ func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 		}
 	}
 
-	// Field 40: ValidatorPreregistrations
-	for _, o := range c.ValidatorPreregistrations {
-		if dst, err = o.MarshalSSZTo(dst); err != nil {
-			return nil, fmt.Errorf("ValidatorPreregistrations: %w", err)
-		}
-	}
-
-	// Field 41: BuilderPreregistrations
-	for _, o := range c.BuilderPreregistrations {
-		if dst, err = o.MarshalSSZTo(dst); err != nil {
-			return nil, fmt.Errorf("BuilderPreregistrations: %w", err)
-		}
-	}
-
-	// Field 42: AttestingSets
+	// Field 40: AttestingSets
 	if len(c.AttestingSets) != 3 {
 		return nil, ssz.ErrBytesLength
 	}
@@ -1427,7 +1403,7 @@ func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 2716885 {
+	if size < 2716877 {
 		return ssz.ErrSize
 	}
 
@@ -1457,10 +1433,10 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	sszSlice34 := buf[2687925:2688949] // c.ExecutionPayloadAvailability
 	sszSlice35 := buf[2688949:2692277] // c.BuilderPendingPayments
 	sszSlice39 := buf[2692289:2716865] // c.PtcWindow
-	sszSlice43 := buf[2716877:2716885] // c.CoreEntryBalance
+	sszSlice41 := buf[2716869:2716877] // c.CoreEntryBalance
 
 	sszVarOffset7 := ssz.ReadOffset(buf[524464:524468]) // c.HistoricalRoots
-	if sszVarOffset7 != 2716885 {
+	if sszVarOffset7 != 2716877 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset7 > size {
@@ -1518,16 +1494,8 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	if sszVarOffset38 > size || sszVarOffset38 < sszVarOffset37 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset40 := ssz.ReadOffset(buf[2716865:2716869]) // c.ValidatorPreregistrations
+	sszVarOffset40 := ssz.ReadOffset(buf[2716865:2716869]) // c.AttestingSets
 	if sszVarOffset40 > size || sszVarOffset40 < sszVarOffset38 {
-		return ssz.ErrOffset
-	}
-	sszVarOffset41 := ssz.ReadOffset(buf[2716869:2716873]) // c.BuilderPreregistrations
-	if sszVarOffset41 > size || sszVarOffset41 < sszVarOffset40 {
-		return ssz.ErrOffset
-	}
-	sszVarOffset42 := ssz.ReadOffset(buf[2716873:2716877]) // c.AttestingSets
-	if sszVarOffset42 > size || sszVarOffset42 < sszVarOffset41 {
 		return ssz.ErrOffset
 	}
 	sszSlice7 := buf[sszVarOffset7:sszVarOffset8]    // c.HistoricalRoots
@@ -1544,9 +1512,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	sszSlice36 := buf[sszVarOffset36:sszVarOffset37] // c.BuilderPendingWithdrawals
 	sszSlice37 := buf[sszVarOffset37:sszVarOffset38] // c.LatestExecutionPayloadBid
 	sszSlice38 := buf[sszVarOffset38:sszVarOffset40] // c.PayloadExpectedWithdrawals
-	sszSlice40 := buf[sszVarOffset40:sszVarOffset41] // c.ValidatorPreregistrations
-	sszSlice41 := buf[sszVarOffset41:sszVarOffset42] // c.BuilderPreregistrations
-	sszSlice42 := buf[sszVarOffset42:]               // c.AttestingSets
+	sszSlice40 := buf[sszVarOffset40:]               // c.AttestingSets
 
 	// Field 0: GenesisTime
 	c.GenesisTime = binary.LittleEndian.Uint64(sszSlice0)
@@ -1971,58 +1937,16 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 40: ValidatorPreregistrations
+	// Field 40: AttestingSets
 	{
-		if len(sszSlice40)%120 != 0 {
-			return fmt.Errorf("misaligned bytes: c.ValidatorPreregistrations length is %d, which is not a multiple of 120: %w", len(sszSlice40), ssz.ErrIncorrectListSize)
-		}
-		numElem := len(sszSlice40) / 120
-		if numElem > 1099511627776 {
-			return fmt.Errorf("ssz-max exceeded: c.ValidatorPreregistrations has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
-		}
-		c.ValidatorPreregistrations = make([]*ValidatorPreregistration, numElem)
-		for i := 0; i < numElem; i++ {
-			var tmp *ValidatorPreregistration
-			tmp = new(ValidatorPreregistration)
-			tmpSlice := sszSlice40[i*120 : (1+i)*120]
-			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
-				return fmt.Errorf("ValidatorPreregistrations: %w", err)
-			}
-			c.ValidatorPreregistrations[i] = tmp
-		}
-	}
-
-	// Field 41: BuilderPreregistrations
-	{
-		if len(sszSlice41)%80 != 0 {
-			return fmt.Errorf("misaligned bytes: c.BuilderPreregistrations length is %d, which is not a multiple of 80: %w", len(sszSlice41), ssz.ErrIncorrectListSize)
-		}
-		numElem := len(sszSlice41) / 80
-		if numElem > 1099511627776 {
-			return fmt.Errorf("ssz-max exceeded: c.BuilderPreregistrations has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
-		}
-		c.BuilderPreregistrations = make([]*BuilderPreregistration, numElem)
-		for i := 0; i < numElem; i++ {
-			var tmp *BuilderPreregistration
-			tmp = new(BuilderPreregistration)
-			tmpSlice := sszSlice41[i*80 : (1+i)*80]
-			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
-				return fmt.Errorf("BuilderPreregistrations: %w", err)
-			}
-			c.BuilderPreregistrations[i] = tmp
-		}
-	}
-
-	// Field 42: AttestingSets
-	{
-		if len(sszSlice42) < 4*3 {
+		if len(sszSlice40) < 4*3 {
 			return fmt.Errorf("vector bytes too short to contain offsets when decoding c.AttestingSets: %w", ssz.ErrSize)
 		}
-		startOffset := ssz.ReadOffset(sszSlice42[0:4])
+		startOffset := ssz.ReadOffset(sszSlice40[0:4])
 		if startOffset != 4*3 {
 			return fmt.Errorf("invalid initial offset %d when decoding c.AttestingSets, expected %d: %w", startOffset, 4*3, ssz.ErrInvalidVariableOffset)
 		}
-		totalVarBytes := uint64(len(sszSlice42))
+		totalVarBytes := uint64(len(sszSlice40))
 		c.AttestingSets = make([]*AttestingSet, 3)
 		var tmpSlice []byte
 		for i := uint64(0); i < 3; i++ {
@@ -2030,7 +1954,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 			tmp = new(AttestingSet)
 			endOffset := totalVarBytes
 			if i+1 != 3 {
-				endOffset = ssz.ReadOffset(sszSlice42[(i+1)*4 : (i+2)*4])
+				endOffset = ssz.ReadOffset(sszSlice40[(i+1)*4 : (i+2)*4])
 				if totalVarBytes < endOffset {
 					return fmt.Errorf("offset %d points past the end of buffer when decoding c.AttestingSets", endOffset)
 				}
@@ -2038,7 +1962,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 			if endOffset < startOffset {
 				return fmt.Errorf("offset %d is not greater than start offset %d when decoding c.AttestingSets", endOffset, startOffset)
 			}
-			tmpSlice = sszSlice42[startOffset:endOffset]
+			tmpSlice = sszSlice40[startOffset:endOffset]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("AttestingSets: %w", err)
 			}
@@ -2047,8 +1971,8 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 43: CoreEntryBalance
-	if err = c.CoreEntryBalance.UnmarshalSSZ(sszSlice43); err != nil {
+	// Field 41: CoreEntryBalance
+	if err = c.CoreEntryBalance.UnmarshalSSZ(sszSlice41); err != nil {
 		return fmt.Errorf("CoreEntryBalance: %w", err)
 	}
 	return err
@@ -2062,7 +1986,7 @@ func (c *BeaconStatePQ) HashTreeRootWith(hh *ssz.Hasher) error {
 	return c.ProgressiveHashTreeRootWith(hh)
 }
 
-var activeFieldsBeaconStatePQ = []byte{0b11111111, 0b11111000, 0b00111111, 0b11101111, 0b11111111, 0b00111111, 0b00001111}
+var activeFieldsBeaconStatePQ = []byte{0b11111111, 0b11111000, 0b00111111, 0b11101111, 0b11111111, 0b00111111, 0b00000011}
 
 func (c *BeaconStatePQ) ProgressiveHashTreeRoot() ([32]byte, error) {
 	hh := ssz.DefaultHasherPool.Get()
@@ -2390,27 +2314,7 @@ func (c *BeaconStatePQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) 
 	hh.PutBool(false)
 	// Position 47: inactive (zero chunk)
 	hh.PutBool(false)
-	// Position 48: ValidatorPreregistrations
-	{
-		subIndx := hh.Index()
-		for _, o := range c.ValidatorPreregistrations {
-			if err := o.HashTreeRootWith(hh); err != nil {
-				return fmt.Errorf("ValidatorPreregistrations: %w", err)
-			}
-		}
-		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.ValidatorPreregistrations)))
-	}
-	// Position 49: BuilderPreregistrations
-	{
-		subIndx := hh.Index()
-		for _, o := range c.BuilderPreregistrations {
-			if err := o.HashTreeRootWith(hh); err != nil {
-				return fmt.Errorf("BuilderPreregistrations: %w", err)
-			}
-		}
-		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BuilderPreregistrations)))
-	}
-	// Position 50: AttestingSets
+	// Position 48: AttestingSets
 	{
 		if len(c.AttestingSets) != 3 {
 			return ssz.ErrVectorLength
@@ -2423,7 +2327,7 @@ func (c *BeaconStatePQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) 
 		}
 		hh.Merkleize(subIndx)
 	}
-	// Position 51: CoreEntryBalance
+	// Position 49: CoreEntryBalance
 	if err := c.CoreEntryBalance.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("CoreEntryBalance: %w", err)
 	}

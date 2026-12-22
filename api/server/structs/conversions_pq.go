@@ -522,23 +522,6 @@ func (b *SignedExecutionPayloadBid) ToConsensusPQ() (*eth.SignedExecutionPayload
 // ----------------------------------------------------------------------------
 
 func ExecutionRequestsPQFromConsensus(r *enginev1.ExecutionRequestsPQ) *ExecutionRequestsPQ {
-	validatorPreregistrations := make([]*ValidatorPreregistrationRequest, len(r.ValidatorPreregistrations))
-	for i, request := range r.ValidatorPreregistrations {
-		validatorPreregistrations[i] = &ValidatorPreregistrationRequest{
-			Pubkey:                hexutil.Encode(request.Pubkey),
-			WithdrawalCredentials: hexutil.Encode(request.WithdrawalCredentials),
-			VrfRoot:               hexutil.Encode(request.VrfRoot),
-		}
-	}
-
-	builderPreregistrations := make([]*BuilderPreregistrationRequest, len(r.BuilderPreregistrations))
-	for i, request := range r.BuilderPreregistrations {
-		builderPreregistrations[i] = &BuilderPreregistrationRequest{
-			Pubkey:                hexutil.Encode(request.Pubkey),
-			WithdrawalCredentials: hexutil.Encode(request.WithdrawalCredentials),
-		}
-	}
-
 	voluntaryExits := make([]*VoluntaryExitRequest, len(r.VoluntaryExits))
 	for i, request := range r.VoluntaryExits {
 		voluntaryExits[i] = &VoluntaryExitRequest{Pubkey: hexutil.Encode(request.Pubkey)}
@@ -573,66 +556,16 @@ func ExecutionRequestsPQFromConsensus(r *enginev1.ExecutionRequestsPQ) *Executio
 	}
 
 	return &ExecutionRequestsPQ{
-		Deposits:                  DepositRequestsFromConsensus(r.Deposits),
-		Withdrawals:               WithdrawalRequestsFromConsensus(r.Withdrawals),
-		Consolidations:            ConsolidationRequestsFromConsensus(r.Consolidations),
-		BuilderDeposits:           BuilderDepositRequestsFromConsensus(r.BuilderDeposits),
-		BuilderExits:              BuilderExitRequestsFromConsensus(r.BuilderExits),
-		ValidatorPQRegistrations:  validatorPQRegistrations,
-		BuilderPQRegistrations:    builderPQRegistrations,
-		ValidatorPreregistrations: validatorPreregistrations,
-		BuilderPreregistrations:   builderPreregistrations,
-		VoluntaryExits:            voluntaryExits,
-		SweepThresholds:           sweepThresholds,
+		Deposits:                 DepositRequestsFromConsensus(r.Deposits),
+		Withdrawals:              WithdrawalRequestsFromConsensus(r.Withdrawals),
+		Consolidations:           ConsolidationRequestsFromConsensus(r.Consolidations),
+		BuilderDeposits:          BuilderDepositRequestsFromConsensus(r.BuilderDeposits),
+		BuilderExits:             BuilderExitRequestsFromConsensus(r.BuilderExits),
+		ValidatorPQRegistrations: validatorPQRegistrations,
+		BuilderPQRegistrations:   builderPQRegistrations,
+		VoluntaryExits:           voluntaryExits,
+		SweepThresholds:          sweepThresholds,
 	}
-}
-
-func (r *ValidatorPreregistrationRequest) ToConsensus() (*enginev1.ValidatorPreregistrationRequest, error) {
-	if r == nil {
-		return nil, errNilValue
-	}
-
-	pubkey, err := bytesutil.DecodeHexWithLength(r.Pubkey, fieldparams.XMSSPubkeyLength)
-	if err != nil {
-		return nil, server.NewDecodeError(err, "Pubkey")
-	}
-
-	withdrawalCredentials, err := bytesutil.DecodeHexWithLength(r.WithdrawalCredentials, fieldparams.RootLength)
-	if err != nil {
-		return nil, server.NewDecodeError(err, "WithdrawalCredentials")
-	}
-
-	vrfRoot, err := bytesutil.DecodeHexWithLength(r.VrfRoot, fieldparams.VRFNodeLength)
-	if err != nil {
-		return nil, server.NewDecodeError(err, "VrfRoot")
-	}
-
-	return &enginev1.ValidatorPreregistrationRequest{
-		Pubkey:                pubkey,
-		WithdrawalCredentials: withdrawalCredentials,
-		VrfRoot:               vrfRoot,
-	}, nil
-}
-
-func (r *BuilderPreregistrationRequest) ToConsensus() (*enginev1.BuilderPreregistrationRequest, error) {
-	if r == nil {
-		return nil, errNilValue
-	}
-
-	pubkey, err := bytesutil.DecodeHexWithLength(r.Pubkey, fieldparams.XMSSPubkeyLength)
-	if err != nil {
-		return nil, server.NewDecodeError(err, "Pubkey")
-	}
-
-	withdrawalCredentials, err := bytesutil.DecodeHexWithLength(r.WithdrawalCredentials, fieldparams.RootLength)
-	if err != nil {
-		return nil, server.NewDecodeError(err, "WithdrawalCredentials")
-	}
-
-	return &enginev1.BuilderPreregistrationRequest{
-		Pubkey:                pubkey,
-		WithdrawalCredentials: withdrawalCredentials,
-	}, nil
 }
 
 func (r *SetSweepThresholdRequest) ToConsensus() (*enginev1.SetSweepThresholdRequest, error) {
@@ -754,28 +687,6 @@ func (r *ExecutionRequestsPQ) ToConsensus() (*enginev1.ExecutionRequestsPQ, erro
 
 	config := params.BeaconConfig()
 
-	if err := slice.VerifyMaxLength(r.ValidatorPreregistrations, config.MaxValidatorPreregistrationRequestsPerPayload); err != nil {
-		return nil, server.NewDecodeError(err, "ValidatorPreregistrations")
-	}
-
-	validatorPreregistrations := make([]*enginev1.ValidatorPreregistrationRequest, len(r.ValidatorPreregistrations))
-	for i, request := range r.ValidatorPreregistrations {
-		if validatorPreregistrations[i], err = request.ToConsensus(); err != nil {
-			return nil, server.NewDecodeError(err, fmt.Sprintf("ValidatorPreregistrations[%d]", i))
-		}
-	}
-
-	if err := slice.VerifyMaxLength(r.BuilderPreregistrations, config.MaxBuilderPreregistrationRequestsPerPayload); err != nil {
-		return nil, server.NewDecodeError(err, "BuilderPreregistrations")
-	}
-
-	builderPreregistrations := make([]*enginev1.BuilderPreregistrationRequest, len(r.BuilderPreregistrations))
-	for i, request := range r.BuilderPreregistrations {
-		if builderPreregistrations[i], err = request.ToConsensus(); err != nil {
-			return nil, server.NewDecodeError(err, fmt.Sprintf("BuilderPreregistrations[%d]", i))
-		}
-	}
-
 	if err := slice.VerifyMaxLength(r.VoluntaryExits, config.MaxVoluntaryExitRequestsPerPayload); err != nil {
 		return nil, server.NewDecodeError(err, "VoluntaryExits")
 	}
@@ -821,17 +732,15 @@ func (r *ExecutionRequestsPQ) ToConsensus() (*enginev1.ExecutionRequestsPQ, erro
 	}
 
 	return &enginev1.ExecutionRequestsPQ{
-		Deposits:                  gloas.Deposits,
-		Withdrawals:               gloas.Withdrawals,
-		Consolidations:            gloas.Consolidations,
-		BuilderDeposits:           gloas.BuilderDeposits,
-		BuilderExits:              gloas.BuilderExits,
-		ValidatorPqRegistrations:  validatorPQRegistrations,
-		BuilderPqRegistrations:    builderPQRegistrations,
-		ValidatorPreregistrations: validatorPreregistrations,
-		BuilderPreregistrations:   builderPreregistrations,
-		VoluntaryExits:            voluntaryExits,
-		SweepThresholds:           sweepThresholds,
+		Deposits:                 gloas.Deposits,
+		Withdrawals:              gloas.Withdrawals,
+		Consolidations:           gloas.Consolidations,
+		BuilderDeposits:          gloas.BuilderDeposits,
+		BuilderExits:             gloas.BuilderExits,
+		ValidatorPqRegistrations: validatorPQRegistrations,
+		BuilderPqRegistrations:   builderPQRegistrations,
+		VoluntaryExits:           voluntaryExits,
+		SweepThresholds:          sweepThresholds,
 	}, nil
 }
 

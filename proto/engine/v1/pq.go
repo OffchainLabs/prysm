@@ -8,18 +8,14 @@ import (
 )
 
 const (
-	ValidatorPreregistrationRequestType = 7
-	BuilderPreregistrationRequestType   = 8
-	VoluntaryExitRequestType            = 9
-	SweepThresholdRequestType           = 10
+	VoluntaryExitRequestType  = 7
+	SweepThresholdRequestType = 8
 )
 
 const (
 	maxPQRegistrationRequestsPerPayload = 1024
 	validatorPQRegistrationRequestSize  = 150
 	builderPQRegistrationRequestSize    = 108
-	validatorPreregistrationRequestSize = 112
-	builderPreregistrationRequestSize   = 72
 	voluntaryExitRequestSize            = 40
 	setSweepThresholdRequestSize        = 68
 )
@@ -81,14 +77,6 @@ func EncodeExecutionRequestsPQ(requests *ExecutionRequestsPQ) ([]hexutil.Bytes, 
 	if err != nil {
 		return nil, err
 	}
-	out, err = appendRequests(out, ValidatorPreregistrationRequestType, requests.ValidatorPreregistrations)
-	if err != nil {
-		return nil, err
-	}
-	out, err = appendRequests(out, BuilderPreregistrationRequestType, requests.BuilderPreregistrations)
-	if err != nil {
-		return nil, err
-	}
 	out, err = appendRequests(out, VoluntaryExitRequestType, requests.VoluntaryExits)
 	if err != nil {
 		return nil, err
@@ -142,10 +130,6 @@ func DecodeExecutionRequestsPQ(raw [][]byte, limits ExecutionRequestLimits) (*Ex
 			requests.ValidatorPqRegistrations, err = unmarshalRequests(data, validatorPQRegistrationRequestSize, maxPQRegistrationRequestsPerPayload, func() *ValidatorPQRegistrationRequest { return &ValidatorPQRegistrationRequest{} })
 		case BuilderPQRegistrationRequestType:
 			requests.BuilderPqRegistrations, err = unmarshalRequests(data, builderPQRegistrationRequestSize, maxPQRegistrationRequestsPerPayload, func() *BuilderPQRegistrationRequest { return &BuilderPQRegistrationRequest{} })
-		case ValidatorPreregistrationRequestType:
-			requests.ValidatorPreregistrations, err = unmarshalRequests(data, validatorPreregistrationRequestSize, limits.ValidatorPreregistrations, func() *ValidatorPreregistrationRequest { return &ValidatorPreregistrationRequest{} })
-		case BuilderPreregistrationRequestType:
-			requests.BuilderPreregistrations, err = unmarshalRequests(data, builderPreregistrationRequestSize, limits.BuilderPreregistrations, func() *BuilderPreregistrationRequest { return &BuilderPreregistrationRequest{} })
 		case VoluntaryExitRequestType:
 			requests.VoluntaryExits, err = unmarshalRequests(data, voluntaryExitRequestSize, limits.VoluntaryExits, func() *VoluntaryExitRequest { return &VoluntaryExitRequest{} })
 		case SweepThresholdRequestType:

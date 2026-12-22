@@ -148,8 +148,6 @@ func init() {
 		slices.Concat(gloasFields, []types.FieldIndex{
 			types.ValidatorPQRegistrations,
 			types.BuilderPQRegistrations,
-			types.ValidatorPreregistrations,
-			types.BuilderPreregistrations,
 			types.AttestingSets,
 			types.CoreEntryBalance,
 		}),

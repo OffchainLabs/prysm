@@ -16,7 +16,6 @@ go_library(
         "payload.go",
         "payload_attestation.go",
         "pending_payment.go",
-        "preregistration_pq.go",
         "proposer_lookahead.go",
         "sweep_threshold_request_pq.go",
         "upgrade.go",

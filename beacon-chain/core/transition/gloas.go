@@ -200,11 +200,5 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 			return errors.Wrap(err, "could not update attesting set")
 		}
 	}
-	if err := gloas.ProcessPTCWindow(ctx, state); err != nil {
-		return err
-	}
-	if state.Version() == version.PQ {
-		return errors.Wrap(gloas.ProcessPreregistrationExpiry(state), "could not process preregistration expiry")
-	}
-	return nil
+	return gloas.ProcessPTCWindow(ctx, state)
 }

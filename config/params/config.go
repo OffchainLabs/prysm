@@ -343,26 +343,22 @@ type BeaconChainConfig struct {
 	BalancePerAdditionalCustodyGroup      uint64           `yaml:"BALANCE_PER_ADDITIONAL_CUSTODY_GROUP" spec:"true"`         // BalancePerAdditionalCustodyGroup is the balance increment corresponding to one additional group to custody.
 
 	// Values introduced in PQ upgrade
-	MinAttestationInclusionDelayPQ                primitives.Slot  `yaml:"MIN_ATTESTATION_INCLUSION_DELAY_PQ" spec:"true"`
-	MaxStarkProofSize                             uint64           `yaml:"MAX_STARK_PROOF_SIZE" spec:"true"`
-	MaxAttestationsPQ                             uint64           `yaml:"MAX_ATTESTATIONS_PQ" spec:"true"`
-	MaxValidatorPreregistrationRequestsPerPayload uint64           `yaml:"MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD" spec:"true"`
-	MaxBuilderPreregistrationRequestsPerPayload   uint64           `yaml:"MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD" spec:"true"`
-	MaxVoluntaryExitRequestsPerPayload            uint64           `yaml:"MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD" spec:"true"`
-	MaxSetSweepThresholdRequestsPerPayload        uint64           `yaml:"MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD" spec:"true"`
-	PreregistrationsLimit                         uint64           `yaml:"PREREGISTRATIONS_LIMIT" spec:"true"`
-	PreregistrationExpiryEpochs                   primitives.Epoch `yaml:"PREREGISTRATION_EXPIRY_EPOCHS" spec:"true"`
-	UnregisteredValidatorWithdrawabilityDelay     primitives.Epoch `yaml:"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY" spec:"true"`
-	AttestationSubnetCountPQ                      uint64           `yaml:"ATTESTATION_SUBNET_COUNT_PQ" spec:"true"`
-	MaxAttestationSignaturesPerBlock              uint64           `yaml:"MAX_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
-	MaxAttesterSlashingSignaturesPerBlock         uint64           `yaml:"MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK" spec:"true"`
-	MaxOrbitAttestationSignaturesPerBlock         uint64           `yaml:"MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
-	MaxAttesterSlashingsPQ                        uint64           `yaml:"MAX_ATTESTER_SLASHINGS_PQ" spec:"true"`
-	CoreSize                                      uint64           `yaml:"CORE_SIZE" spec:"true"`
-	MaxEffectiveBalanceIzar                       uint64           `yaml:"MAX_EFFECTIVE_BALANCE_IZAR" spec:"true"`
-	OrbitSize                                     uint64           `yaml:"ORBIT_SIZE" spec:"true"`
-	MaxAttesterSlashingSizePQ                     uint64           `yaml:"MAX_ATTESTER_SLASHING_SIZE_PQ" spec:"true"`
-	MaxSignedExecutionPayloadBidSizePQ            uint64           `yaml:"MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_PQ" spec:"true"`
+	MinAttestationInclusionDelayPQ            primitives.Slot  `yaml:"MIN_ATTESTATION_INCLUSION_DELAY_PQ" spec:"true"`
+	MaxStarkProofSize                         uint64           `yaml:"MAX_STARK_PROOF_SIZE" spec:"true"`
+	MaxAttestationsPQ                         uint64           `yaml:"MAX_ATTESTATIONS_IZAR" spec:"true"`
+	MaxVoluntaryExitRequestsPerPayload        uint64           `yaml:"MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD" spec:"true"`
+	MaxSetSweepThresholdRequestsPerPayload    uint64           `yaml:"MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD" spec:"true"`
+	UnregisteredValidatorWithdrawabilityDelay primitives.Epoch `yaml:"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY" spec:"true"`
+	AttestationSubnetCountPQ                  uint64           `yaml:"ATTESTATION_SUBNET_COUNT_IZAR" spec:"true"`
+	MaxAttestationSignaturesPerBlock          uint64           `yaml:"MAX_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
+	MaxAttesterSlashingSignaturesPerBlock     uint64           `yaml:"MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK" spec:"true"`
+	MaxOrbitAttestationSignaturesPerBlock     uint64           `yaml:"MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
+	MaxAttesterSlashingsPQ                    uint64           `yaml:"MAX_ATTESTER_SLASHINGS_IZAR" spec:"true"`
+	CoreSize                                  uint64           `yaml:"CORE_SIZE" spec:"true"`
+	MaxEffectiveBalanceIzar                   uint64           `yaml:"MAX_EFFECTIVE_BALANCE_IZAR" spec:"true"`
+	OrbitSize                                 uint64           `yaml:"ORBIT_SIZE" spec:"true"`
+	MaxAttesterSlashingSizePQ                 uint64           `yaml:"MAX_ATTESTER_SLASHING_SIZE_PQ" spec:"true"`
+	MaxSignedExecutionPayloadBidSizePQ        uint64           `yaml:"MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_PQ" spec:"true"`
 
 	// Values introduced in Gloas upgrade
 	BuilderPaymentThresholdNumerator             uint64 `yaml:"BUILDER_PAYMENT_THRESHOLD_NUMERATOR" spec:"true"`        // BuilderPaymentThresholdNumerator is the numerator for builder payment quorum threshold calculation.
@@ -444,10 +440,8 @@ func (b *BeaconChainConfig) ExecutionRequestLimits() enginev1.ExecutionRequestLi
 		ValidatorPQRegistrations: b.MaxValidatorPQRegistrationRequestsPerPayload,
 		BuilderPQRegistrations:   b.MaxBuilderPQRegistrationRequestsPerPayload,
 
-		ValidatorPreregistrations: b.MaxValidatorPreregistrationRequestsPerPayload,
-		BuilderPreregistrations:   b.MaxBuilderPreregistrationRequestsPerPayload,
-		VoluntaryExits:            b.MaxVoluntaryExitRequestsPerPayload,
-		SweepThresholds:           b.MaxSetSweepThresholdRequestsPerPayload,
+		VoluntaryExits:  b.MaxVoluntaryExitRequestsPerPayload,
+		SweepThresholds: b.MaxSetSweepThresholdRequestsPerPayload,
 	}
 }
 

@@ -45,7 +45,7 @@ const (
 	fuluSharedFieldRefCount      = 11
 	gloasSharedFieldRefCount     = 13 // Fulu 11 + Builders, BuilderPendingWithdrawals, PTCWindow - LatestExecutionPayloadHeaderDeneb
 	hezeSharedFieldRefCount      = 14 // Gloas set minus Eth1DataVotes (EIP-8015), plus the two PQ registration lists (EIP-8483)
-	pqSharedFieldRefCount        = 16
+	pqSharedFieldRefCount        = 14
 )
 
 // Container is the set of per-fork beacon state containers that New and
@@ -862,8 +862,6 @@ func newPQ(st *ethpb.BeaconStatePQ) (state.BeaconState, error) {
 		latestBlockHash:               st.LatestBlockHash,
 		payloadExpectedWithdrawals:    st.PayloadExpectedWithdrawals,
 		ptcWindow:                     ethpb.PTCWindowFromPQ(st.PtcWindow),
-		validatorPreregistrations:     st.ValidatorPreregistrations,
-		builderPreregistrations:       st.BuilderPreregistrations,
 		attestingSets:                 st.AttestingSets,
 		coreEntryBalance:              st.CoreEntryBalance,
 		dirtyFields:                   make(map[types.FieldIndex]bool, fieldCount),
@@ -911,8 +909,6 @@ func newPQ(st *ethpb.BeaconStatePQ) (state.BeaconState, error) {
 	b.sharedFieldReferences[types.Builders] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.BuilderPendingWithdrawals] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.PTCWindow] = stateutil.NewRef(1)
-	b.sharedFieldReferences[types.ValidatorPreregistrations] = stateutil.NewRef(1)
-	b.sharedFieldReferences[types.BuilderPreregistrations] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.AttestingSets] = stateutil.NewRef(1)
 
 	state.Count.Inc()
@@ -1089,8 +1085,6 @@ func (b *BeaconState) Copy() state.BeaconState {
 		slashings:                 b.slashings,
 		proposerLookahead:         b.proposerLookahead,
 		ptcWindow:                 b.ptcWindow,
-		validatorPreregistrations: b.validatorPreregistrations,
-		builderPreregistrations:   b.builderPreregistrations,
 		attestingSets:             b.attestingSets,
 
 		// Large arrays, increases over time.
@@ -1668,10 +1662,6 @@ func (b *BeaconState) rootSelector(ctx context.Context, field types.FieldIndex) 
 		return ssz.SliceRootProgressive(b.validatorPQRegistrations)
 	case types.BuilderPQRegistrations:
 		return ssz.SliceRootProgressive(b.builderPQRegistrations)
-	case types.ValidatorPreregistrations:
-		return ssz.SliceRootProgressive(b.validatorPreregistrations)
-	case types.BuilderPreregistrations:
-		return ssz.SliceRootProgressive(b.builderPreregistrations)
 	case types.AttestingSets:
 		return stateutil.AttestingSetsRoot(b.attestingSets)
 	case types.CoreEntryBalance:

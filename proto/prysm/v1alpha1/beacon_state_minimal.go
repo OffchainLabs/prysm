@@ -338,11 +338,9 @@ type BeaconStatePQ struct {
 	BuilderPendingPayments        []*BuilderPendingPayment    `ssz-size:"16"`
 	BuilderPendingWithdrawals     []*BuilderPendingWithdrawal `ssz-max:"1048576"`
 	LatestExecutionPayloadBid     *ExecutionPayloadBid
-	PayloadExpectedWithdrawals    []*enginev1.Withdrawal      `ssz-max:"4"`
-	PtcWindow                     []*PTCsPQ                   `ssz-size:"24"`
-	ValidatorPreregistrations     []*ValidatorPreregistration `ssz-max:"1099511627776"`
-	BuilderPreregistrations       []*BuilderPreregistration   `ssz-max:"1099511627776"`
-	AttestingSets                 []*AttestingSet             `ssz-size:"3"`
+	PayloadExpectedWithdrawals    []*enginev1.Withdrawal `ssz-max:"4"`
+	PtcWindow                     []*PTCsPQ              `ssz-size:"24"`
+	AttestingSets                 []*AttestingSet        `ssz-size:"3"`
 	CoreEntryBalance              primitives.Gwei
 }
 

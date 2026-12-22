@@ -33,8 +33,6 @@ types:
       Builders:                   {type: "ProgressiveList"}
       BuilderPendingWithdrawals:  {type: "ProgressiveList"}
       PayloadExpectedWithdrawals: {type: "ProgressiveList"}
-      ValidatorPreregistrations:  {type: "ProgressiveList"}
-      BuilderPreregistrations:    {type: "ProgressiveList"}
   - name: "BeaconStatePQGenesis"
     progressive:
       inactive_indices: [8, 9, 10, 22, 23, 28, 46, 47]

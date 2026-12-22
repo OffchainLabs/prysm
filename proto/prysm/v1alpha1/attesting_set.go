@@ -79,8 +79,6 @@ func (st *BeaconStatePQGenesis) ToBeaconStatePQ() *BeaconStatePQ {
 		LatestExecutionPayloadBid:     st.LatestExecutionPayloadBid,
 		PayloadExpectedWithdrawals:    st.PayloadExpectedWithdrawals,
 		PtcWindow:                     st.PtcWindow,
-		ValidatorPreregistrations:     st.ValidatorPreregistrations,
-		BuilderPreregistrations:       st.BuilderPreregistrations,
 		AttestingSets:                 []*AttestingSet{{}, {}, {}},
 	}
 }

@@ -87,17 +87,6 @@ type AttesterSlashingPQ struct {
 	Attestation2 *IndexedAttestationPQ `json:"attestation_2"`
 }
 
-type ValidatorPreregistrationRequest struct {
-	Pubkey                string `json:"pubkey"`
-	WithdrawalCredentials string `json:"withdrawal_credentials"`
-	VrfRoot               string `json:"vrf_root"`
-}
-
-type BuilderPreregistrationRequest struct {
-	Pubkey                string `json:"pubkey"`
-	WithdrawalCredentials string `json:"withdrawal_credentials"`
-}
-
 type VoluntaryExitRequest struct {
 	Pubkey string `json:"pubkey"`
 }
@@ -109,17 +98,15 @@ type SetSweepThresholdRequest struct {
 }
 
 type ExecutionRequestsPQ struct {
-	Deposits                  []*DepositRequest                  `json:"deposits"`
-	Withdrawals               []*WithdrawalRequest               `json:"withdrawals"`
-	Consolidations            []*ConsolidationRequest            `json:"consolidations"`
-	BuilderDeposits           []*BuilderDepositRequest           `json:"builder_deposits"`
-	BuilderExits              []*BuilderExitRequest              `json:"builder_exits"`
-	ValidatorPQRegistrations  []*ValidatorPQRegistrationRequest  `json:"validator_pq_registrations"`
-	BuilderPQRegistrations    []*BuilderPQRegistrationRequest    `json:"builder_pq_registrations"`
-	ValidatorPreregistrations []*ValidatorPreregistrationRequest `json:"validator_preregistrations"`
-	BuilderPreregistrations   []*BuilderPreregistrationRequest   `json:"builder_preregistrations"`
-	VoluntaryExits            []*VoluntaryExitRequest            `json:"voluntary_exits"`
-	SweepThresholds           []*SetSweepThresholdRequest        `json:"sweep_thresholds"`
+	Deposits                 []*DepositRequest                 `json:"deposits"`
+	Withdrawals              []*WithdrawalRequest              `json:"withdrawals"`
+	Consolidations           []*ConsolidationRequest           `json:"consolidations"`
+	BuilderDeposits          []*BuilderDepositRequest          `json:"builder_deposits"`
+	BuilderExits             []*BuilderExitRequest             `json:"builder_exits"`
+	ValidatorPQRegistrations []*ValidatorPQRegistrationRequest `json:"validator_pq_registrations"`
+	BuilderPQRegistrations   []*BuilderPQRegistrationRequest   `json:"builder_pq_registrations"`
+	VoluntaryExits           []*VoluntaryExitRequest           `json:"voluntary_exits"`
+	SweepThresholds          []*SetSweepThresholdRequest       `json:"sweep_thresholds"`
 }
 
 type ExecutionPayloadEnvelopePQ struct {

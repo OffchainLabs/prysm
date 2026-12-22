@@ -348,8 +348,6 @@ func (b *BeaconState) ToContainerUnsafe() any {
 			LatestBlockHash:               b.latestBlockHash,
 			PayloadExpectedWithdrawals:    b.payloadExpectedWithdrawals,
 			PtcWindow:                     ethpb.PTCWindowToPQ(b.ptcWindow),
-			ValidatorPreregistrations:     b.validatorPreregistrations,
-			BuilderPreregistrations:       b.builderPreregistrations,
 			AttestingSets:                 b.attestingSets,
 			CoreEntryBalance:              b.coreEntryBalance,
 		}
@@ -738,8 +736,6 @@ func (b *BeaconState) ToContainer() any {
 			LatestBlockHash:               b.latestBlockHashVal(),
 			PayloadExpectedWithdrawals:    b.payloadExpectedWithdrawalsVal(),
 			PtcWindow:                     ethpb.PTCWindowToPQ(b.ptcWindowVal()),
-			ValidatorPreregistrations:     ethpb.CopySlice(b.validatorPreregistrations),
-			BuilderPreregistrations:       ethpb.CopySlice(b.builderPreregistrations),
 			AttestingSets:                 ethpb.CopyAttestingSets(b.attestingSets),
 			CoreEntryBalance:              b.coreEntryBalance,
 		}
