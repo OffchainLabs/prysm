@@ -15,6 +15,7 @@ var (
 	ErrInvalidBlockHashPayloadStatus = invalidBlock{error: errors.New("received an INVALID_BLOCK_HASH payload from execution engine")}
 	// ErrUndefinedExecutionEngineError is returned when the execution engine returns an error that is not defined
 	ErrUndefinedExecutionEngineError = errors.New("received an undefined execution engine error")
+	errAttesterSlashingsDisabled     = errors.New("block contains attester slashings while they are disabled")
 	// errNilFinalizedInStore is returned when a nil finalized checkpt is returned from store.
 	errNilFinalizedInStore = errors.New("nil finalized checkpoint returned from store")
 	// errDependentRootBeforeForkchoice is returned when a head event dependent root is older than the forkchoice tree root.

@@ -32,6 +32,10 @@ func (s *Service) validateAttesterSlashing(ctx context.Context, pid peer.ID, msg
 		return pubsub.ValidationIgnore, nil
 	}
 
+	if blocks.AttesterSlashingsDisabled(slots.ToForkVersion(s.cfg.clock.CurrentSlot())) {
+		return pubsub.ValidationIgnore, nil
+	}
+
 	ctx, span := trace.StartSpan(ctx, "sync.validateAttesterSlashing")
 	defer span.End()
 

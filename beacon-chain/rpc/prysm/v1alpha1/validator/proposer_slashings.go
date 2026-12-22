@@ -13,7 +13,10 @@ import (
 func (vs *Server) getSlashings(ctx context.Context, head state.BeaconState) ([]*ethpb.ProposerSlashing, []ethpb.AttSlashing) {
 	var err error
 	proposerSlashings := vs.SlashingsPool.PendingProposerSlashings(ctx, head, false /*noLimit*/)
-	attSlashings := vs.SlashingsPool.PendingAttesterSlashings(ctx, head, false /*noLimit*/)
+	var attSlashings []ethpb.AttSlashing
+	if !blocks.AttesterSlashingsDisabled(head.Version()) {
+		attSlashings = vs.SlashingsPool.PendingAttesterSlashings(ctx, head, false /*noLimit*/)
+	}
 	validProposerSlashings := make([]*ethpb.ProposerSlashing, 0, len(proposerSlashings))
 	validAttSlashings := make([]ethpb.AttSlashing, 0, len(attSlashings))
 	if len(proposerSlashings) == 0 && len(attSlashings) == 0 {
