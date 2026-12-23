@@ -62,7 +62,13 @@ func CheckBlockAttestations(atts []ethpb.Att, slashings []ethpb.AttSlashing) err
 		if slashing == nil || slashing.IsNil() {
 			return errors.New("nil attester slashing")
 		}
-		total += uint64(len(slashing.FirstAttestation().GetAttestingIndices()) + len(slashing.SecondAttestation().GetAttestingIndices()))
+		for _, att := range []ethpb.IndexedAtt{slashing.FirstAttestation(), slashing.SecondAttestation()} {
+			count := uint64(len(att.GetAttestingIndices()))
+			if uint64(len(att.GetSignature())) != count*XMSSSignatureLength {
+				return errors.Errorf("attester slashing attestation has %d signature bytes for %d attesters", len(att.GetSignature()), count)
+			}
+			total += count
+		}
 	}
 	if total > cfg.MaxAttesterSlashingSignaturesPerBlock {
 		return errors.Errorf("block has %d attester slashing signatures, the limit is %d", total, cfg.MaxAttesterSlashingSignaturesPerBlock)
