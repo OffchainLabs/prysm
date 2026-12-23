@@ -15,6 +15,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
@@ -55,6 +56,8 @@ func RunFastConfirmation(t *testing.T, config string, fork int) {
 
 func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) { // nolint:gocognit
 	require.NoError(t, utils.SetConfig(t, config))
+	resetFeatures := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
+	defer resetFeatures()
 	cfg := params.BeaconConfig()
 	params.SetGenesisFork(t, cfg, fork)
 	testFolders, _ := utils.TestFolders(t, config, version.String(fork), basePath)
