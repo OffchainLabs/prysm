@@ -5,7 +5,6 @@ import (
 	"context"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
@@ -73,16 +72,10 @@ func (s *Service) PtcLookupState(ctx context.Context, blockRoot [32]byte, blockS
 			return s.HeadStateReadOnly(ctx)
 		}
 	}
-	if bytes.Equal(blockDependent[:], headRoot) {
-		headState, err := s.HeadStateReadOnly(ctx)
-		if err != nil {
-			return nil, err
-		}
 
-		return transition.ProcessSlotsIfNeeded(ctx, headState, headRoot, blockSlot)
-	}
 	if st := s.cfg.StateGen.StateByRootIfCachedNoCopy(blockRoot); st != nil && slots.ToEpoch(st.Slot()) == blockEpoch {
 		return st, nil
 	}
+
 	return nil, nil
 }
