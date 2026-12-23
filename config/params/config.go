@@ -348,8 +348,6 @@ type BeaconChainConfig struct {
 	MinAttestationInclusionDelayPQ            primitives.Slot  `yaml:"MIN_ATTESTATION_INCLUSION_DELAY_PQ" spec:"true"`
 	MaxStarkProofSize                         uint64           `yaml:"MAX_STARK_PROOF_SIZE" spec:"true"`
 	MaxAttestationsPQ                         uint64           `yaml:"MAX_ATTESTATIONS_IZAR" spec:"true"`
-	MaxVoluntaryExitRequestsPerPayload        uint64           `yaml:"MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD" spec:"true"`
-	MaxSetSweepThresholdRequestsPerPayload    uint64           `yaml:"MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD" spec:"true"`
 	UnregisteredValidatorWithdrawabilityDelay primitives.Epoch `yaml:"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY" spec:"true"`
 	AttestationSubnetCountPQ                  uint64           `yaml:"ATTESTATION_SUBNET_COUNT_IZAR" spec:"true"`
 	MaxAttestationSignaturesPerBlock          uint64           `yaml:"MAX_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
@@ -441,9 +439,6 @@ func (b *BeaconChainConfig) ExecutionRequestLimits() enginev1.ExecutionRequestLi
 		BuilderExits:             b.MaxBuilderExitRequestsPerPayload,
 		ValidatorPQRegistrations: b.MaxValidatorPQRegistrationRequestsPerPayload,
 		BuilderPQRegistrations:   b.MaxBuilderPQRegistrationRequestsPerPayload,
-
-		VoluntaryExits:  b.MaxVoluntaryExitRequestsPerPayload,
-		SweepThresholds: b.MaxSetSweepThresholdRequestsPerPayload,
 	}
 }
 

@@ -51,9 +51,6 @@ type ExecutionRequestLimits struct {
 	BuilderExits             uint64
 	ValidatorPQRegistrations uint64
 	BuilderPQRegistrations   uint64
-
-	VoluntaryExits  uint64
-	SweepThresholds uint64
 }
 
 func (ebe *ExecutionBundleElectra) GetDecodedExecutionRequests(limits ExecutionRequestLimits) (*ExecutionRequests, error) {
