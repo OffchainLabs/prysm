@@ -2,8 +2,11 @@ package client
 
 import (
 	"context"
+	"slices"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -66,7 +69,14 @@ func (v *validator) waitForActivation(ctx context.Context, accountsChanged bool)
 			return nil
 		}
 
-		// Step 5: If no active validators, wait for accounts change, context cancellation, or next epoch.
+		// Step 5: An exited validator keeps its sync committee seat until the period
+		// ends: that duty is still to be served with no active validator left.
+		if v.exitedKeysHoldSyncDuty(ctx) {
+			log.Info("No active validator keys, but an exited validator still holds a sync committee duty")
+			return nil
+		}
+
+		// Step 6: If no active validators, wait for accounts change, context cancellation, or next epoch.
 		changed, err := v.waitForNextEpoch(ctx, v.genesisTime)
 		if err != nil {
 			return errors.Wrap(err, "could not wait for next epoch")
@@ -75,6 +85,45 @@ func (v *validator) waitForActivation(ctx context.Context, accountsChanged bool)
 			accountsChanged = true
 		}
 	}
+}
+
+// exitedKeysHoldSyncDuty reports whether an exited validator sits in the sync
+// committee of the current or of the next epoch: the last slot of an epoch signs
+// for the next epoch's committee. A failed lookup counts as no duty, which leaves
+// the caller waiting and checking again at the next epoch. Keys held pending a
+// doppelganger check count too: only the duty loop can clear them.
+func (v *validator) exitedKeysHoldSyncDuty(ctx context.Context) bool {
+	epoch := slots.ToEpoch(slots.CurrentSlot(v.genesisTime))
+	if epoch < params.BeaconConfig().AltairForkEpoch {
+		return false
+	}
+	var indices []primitives.ValidatorIndex
+	for _, st := range v.statusCache() {
+		if mayHoldSyncDuty(st.status) {
+			indices = append(indices, st.index)
+		}
+	}
+	if len(indices) == 0 {
+		return false
+	}
+	slices.Sort(indices)
+
+	epochs := []primitives.Epoch{epoch}
+	// The next epoch has a different committee only across a period boundary.
+	if slots.SyncCommitteePeriod(epoch+1) != slots.SyncCommitteePeriod(epoch) {
+		epochs = append(epochs, epoch+1)
+	}
+	for _, e := range epochs {
+		resp, err := v.validatorClient.SyncCommitteeDuties(ctx, e, indices)
+		if err != nil {
+			log.WithError(err).Warn("Could not check the sync committee duties of exited validators")
+			continue
+		}
+		if resp != nil && len(resp.Duties) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // waitForAccountsChange blocks until the keymanager reports a key change.

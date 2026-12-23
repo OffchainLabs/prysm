@@ -9,6 +9,7 @@ import (
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -17,6 +18,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/validator/keymanager/derived"
 	constant "github.com/OffchainLabs/prysm/v7/validator/testing"
 	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 	logTest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/tyler-smith/go-bip39"
 	util "github.com/wealdtech/go-eth2-util"
@@ -414,6 +416,141 @@ func TestWaitForActivation_NextEpoch(t *testing.T) {
 		time.AfterFunc(100*time.Millisecond, cancel)
 
 		require.ErrorIs(t, v.WaitForActivation(ctx), context.Canceled)
+	})
+}
+
+// An exited validator keeps its sync committee seat until the period ends, so a
+// client left without any active key must still start and serve that duty.
+func TestWaitForActivation_ExitedKeyWithSyncDuty(t *testing.T) {
+	const exitedIdx = primitives.ValidatorIndex(42)
+	indices := []primitives.ValidatorIndex{exitedIdx}
+
+	exitedStatuses := func(_ context.Context, req *ethpb.MultipleValidatorStatusRequest) (*ethpb.MultipleValidatorStatusResponse, error) {
+		resp := generateMultipleValidatorStatusResponse(req.PublicKeys)
+		for i := range resp.Statuses {
+			resp.Statuses[i].Status = ethpb.ValidatorStatus_EXITED
+			resp.Indices[i] = exitedIdx
+		}
+		return resp, nil
+	}
+
+	// setup returns a validator whose only key has exited, at the given epoch.
+	setup := func(t *testing.T, epoch primitives.Epoch) (*validator, *validatormock.MockValidatorClient, keypair) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.AltairForkEpoch = 0
+		params.OverrideBeaconConfig(cfg)
+
+		ctrl := gomock.NewController(t)
+		client := validatormock.NewMockValidatorClient(ctrl)
+		kp := randKeypair(t)
+		sinceGenesis := time.Duration(uint64(epoch)*uint64(params.BeaconConfig().SlotsPerEpoch)) * params.BeaconConfig().SlotDuration()
+		v := &validator{
+			validatorClient:        client,
+			km:                     newMockKeymanager(t, kp),
+			pubkeyToStatus:         make(map[[48]byte]*validatorStatus),
+			accountsChangedChannel: make(chan [][fieldparams.BLSPubkeyLength]byte, 1),
+			genesisTime:            time.Now().Add(-sinceGenesis),
+		}
+		client.EXPECT().MultipleValidatorStatus(gomock.Any(), gomock.Any()).DoAndReturn(exitedStatuses)
+		return v, client, kp
+	}
+
+	member := func(kp keypair) *ethpb.SyncCommitteeDutiesResponse {
+		return &ethpb.SyncCommitteeDutiesResponse{
+			Duties: []*ethpb.SyncCommitteeDuty{{Pubkey: kp.pub[:], ValidatorIndex: exitedIdx}},
+		}
+	}
+
+	// waitBriefly runs WaitForActivation under a deadline far shorter than an
+	// epoch: only a return that does not wait for the next epoch beats it.
+	waitBriefly := func(t *testing.T, v *validator) error {
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		return v.WaitForActivation(ctx)
+	}
+
+	t.Run("starts when an exited key sits in the current sync committee", func(t *testing.T) {
+		hook := logTest.NewGlobal()
+		v, client, kp := setup(t, 3)
+		// Epochs 3 and 4 share a committee: a single request settles it.
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), primitives.Epoch(3), indices).Return(member(kp), nil)
+
+		require.NoError(t, waitBriefly(t, v))
+		assert.LogsContain(t, hook, "still holds a sync committee duty")
+	})
+
+	t.Run("starts when an exited key joins the sync committee at the next epoch", func(t *testing.T) {
+		// The last epoch of a period: the next epoch's committee is a different one,
+		// and its first sync message is due in this epoch's last slot.
+		last := params.BeaconConfig().EpochsPerSyncCommitteePeriod - 1
+		v, client, kp := setup(t, last)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), last, indices).Return(&ethpb.SyncCommitteeDutiesResponse{}, nil)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), last+1, indices).Return(member(kp), nil)
+
+		require.NoError(t, waitBriefly(t, v))
+	})
+
+	t.Run("a failed lookup for the current epoch does not skip the next one", func(t *testing.T) {
+		last := params.BeaconConfig().EpochsPerSyncCommitteePeriod - 1
+		v, client, kp := setup(t, last)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), last, indices).Return(nil, errors.New("unavailable"))
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), last+1, indices).Return(member(kp), nil)
+
+		require.NoError(t, waitBriefly(t, v))
+	})
+
+	t.Run("asks for the current epoch only one epoch short of the period boundary", func(t *testing.T) {
+		// The next epoch still shares the committee: gomock fails the test on a
+		// request for it.
+		beforeLast := params.BeaconConfig().EpochsPerSyncCommitteePeriod - 2
+		v, client, _ := setup(t, beforeLast)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), beforeLast, indices).Return(&ethpb.SyncCommitteeDutiesResponse{}, nil)
+
+		require.ErrorIs(t, waitBriefly(t, v), context.DeadlineExceeded)
+	})
+
+	t.Run("keeps waiting when no exited key holds a sync duty", func(t *testing.T) {
+		v, client, _ := setup(t, 3)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), primitives.Epoch(3), indices).Return(&ethpb.SyncCommitteeDutiesResponse{}, nil)
+
+		require.ErrorIs(t, waitBriefly(t, v), context.DeadlineExceeded)
+	})
+
+	t.Run("keeps waiting when the sync duties cannot be fetched", func(t *testing.T) {
+		hook := logTest.NewGlobal()
+		v, client, _ := setup(t, 3)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), primitives.Epoch(3), indices).Return(nil, errors.New("unimplemented"))
+
+		require.ErrorIs(t, waitBriefly(t, v), context.DeadlineExceeded)
+		// Said out loud, at a level shown by default: a duty may be going unserved.
+		warned := false
+		for _, entry := range hook.AllEntries() {
+			if entry.Message == "Could not check the sync committee duties of exited validators" {
+				warned = entry.Level == logrus.WarnLevel
+			}
+		}
+		assert.Equal(t, true, warned, "Expected a warning about the failed lookup")
+	})
+
+	t.Run("does not look for sync duties before Altair", func(t *testing.T) {
+		v, _, _ := setup(t, 3)
+		cfg := params.BeaconConfig().Copy()
+		cfg.AltairForkEpoch = 4
+		params.OverrideBeaconConfig(cfg)
+
+		// No SyncCommitteeDuties expectation: gomock fails the test on a request.
+		require.ErrorIs(t, waitBriefly(t, v), context.DeadlineExceeded)
+	})
+
+	t.Run("looks for sync duties from the Altair fork epoch on", func(t *testing.T) {
+		v, client, kp := setup(t, 3)
+		cfg := params.BeaconConfig().Copy()
+		cfg.AltairForkEpoch = 3
+		params.OverrideBeaconConfig(cfg)
+		client.EXPECT().SyncCommitteeDuties(gomock.Any(), primitives.Epoch(3), indices).Return(member(kp), nil)
+
+		require.NoError(t, waitBriefly(t, v))
 	})
 }
 

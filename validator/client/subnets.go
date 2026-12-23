@@ -30,10 +30,6 @@ func (v *validator) subscribeToSubnets(ctx context.Context, duties *ethpb.Valida
 		CommitteesAtSlot: make([]uint64, 0, total),
 	}
 
-	if err := v.aggSelector.RefreshSelectionProofs(ctx); err != nil {
-		return fmt.Errorf("could not prepare aggregated selection proofs: %w", err)
-	}
-
 	for _, set := range [][]*ethpb.ValidatorDuty{duties.CurrentEpochDuties, duties.NextEpochDuties} {
 		for _, duty := range set {
 			if duty.Status != ethpb.ValidatorStatus_ACTIVE && duty.Status != ethpb.ValidatorStatus_EXITING {
@@ -45,6 +41,17 @@ func (v *validator) subscribeToSubnets(ctx context.Context, duties *ethpb.Valida
 			req.ValidatorIndices = append(req.ValidatorIndices, duty.ValidatorIndex)
 			req.CommitteesAtSlot = append(req.CommitteesAtSlot, duty.CommitteesAtSlot)
 		}
+	}
+
+	if len(subscribeDuties) == 0 {
+		// No attester among the duties (exited validators serving out a sync
+		// committee seat, say): there is no selection proof to prepare, and the
+		// beacon node rejects an empty subscription.
+		return nil
+	}
+
+	if err := v.aggSelector.RefreshSelectionProofs(ctx); err != nil {
+		return fmt.Errorf("could not prepare aggregated selection proofs: %w", err)
 	}
 
 	// Run concurrently to check if each validator is an aggregator.
