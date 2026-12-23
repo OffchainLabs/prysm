@@ -573,8 +573,8 @@ func TestValidateBeaconBlockPubSub_RejectAttesterSlashings(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		gloas    bool
 		slot     primitives.Slot
+		gloas    bool
 		disabled bool
 		reject   bool
 	}{

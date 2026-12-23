@@ -335,10 +335,10 @@ func TestValidateAttesterSlashing_RejectAttesterSlashings(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		gloas    bool
 		epoch    primitives.Epoch
-		disabled bool
 		want     pubsub.ValidationResult
+		gloas    bool
+		disabled bool
 	}{
 		{name: "gloas", gloas: true, want: pubsub.ValidationIgnore},
 		{name: "gloas with the feature disabled", gloas: true, disabled: true, want: pubsub.ValidationAccept},

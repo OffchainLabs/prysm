@@ -139,8 +139,8 @@ func TestConfigureBeaconConfig_RejectAttesterSlashings(t *testing.T) {
 func TestRejectAttesterSlashings(t *testing.T) {
 	tests := []struct {
 		name     string
-		disabled bool
 		epoch    primitives.Epoch
+		disabled bool
 		want     bool
 	}{
 		{name: "before the epoch", epoch: 9},
