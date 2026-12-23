@@ -56,6 +56,7 @@ go_test(
         "effective_balance_updates_test.go",
         "error_test.go",
         "export_test.go",
+        "frozen_skip_test.go",
         "registry_updates_test.go",
         "transition_test.go",
         "upgrade_test.go",
@@ -64,6 +65,7 @@ go_test(
     data = glob(["testdata/**"]),
     embed = [":go_default_library"],
     deps = [
+        "//beacon-chain/core/epoch/precompute:go_default_library",
         "//beacon-chain/core/helpers:go_default_library",
         "//beacon-chain/core/time:go_default_library",
         "//beacon-chain/state:go_default_library",

@@ -226,6 +226,12 @@ func (b *BeaconState) NumValidators() int {
 // must not call mutating state methods from inside the loop. Each read-only validator is valid
 // only until yield returns and must not be retained.
 func (b *BeaconState) ValidatorsReadOnlySeq() iter.Seq2[primitives.ValidatorIndex, state.ReadOnlyValidator] {
+	return b.ValidatorsReadOnlySeqWhere(nil)
+}
+
+// ValidatorsReadOnlySeqWhere is ValidatorsReadOnlySeq without the validators that keep rejects.
+// A rejected validator is not read. A nil keep accepts every validator.
+func (b *BeaconState) ValidatorsReadOnlySeqWhere(keep func(primitives.ValidatorIndex) bool) iter.Seq2[primitives.ValidatorIndex, state.ReadOnlyValidator] {
 	return func(yield func(primitives.ValidatorIndex, state.ReadOnlyValidator) bool) {
 		b.lock.RLock()
 		defer b.lock.RUnlock()
@@ -236,6 +242,9 @@ func (b *BeaconState) ValidatorsReadOnlySeq() iter.Seq2[primitives.ValidatorInde
 
 		rov := new(readOnlyValidator)
 		for i := range b.validatorsMultiValue.Len(b) {
+			if keep != nil && !keep(primitives.ValidatorIndex(i)) {
+				continue
+			}
 			v, err := b.validatorsMultiValue.At(b, uint64(i))
 			if err != nil {
 				log.WithError(err).WithField("index", i).Error("Failed to get validator, should never happen")
