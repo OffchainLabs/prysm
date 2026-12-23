@@ -151,7 +151,6 @@ var skipCases = map[string]string{
 	"gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation":            "parent state only from the next slot cache",
 	"gossip_execution_payload_bid__valid_on_head_parent_uses_parent_randao":               "parent state only from the next slot cache",
 	"gossip_execution_payload_bid__valid_requires_state_advanced_across_epoch":            "parent state only from the next slot cache",
-	"gossip_execution_payload_bid__reject_slot_not_higher_than_parent":                    "parent state only from the next slot cache",
 	"gossip_proposer_preferences__valid_at_lookahead_disparity_edge":                      "no clock disparity on the proposal epoch",
 }
 
