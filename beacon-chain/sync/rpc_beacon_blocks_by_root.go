@@ -17,6 +17,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -336,6 +337,11 @@ func (s *Service) beaconBlocksRootRPCHandler(ctx context.Context, msg any, strea
 		if blk.Block().IsBlinded() {
 			blk, err = s.cfg.executionReconstructor.ReconstructFullBlock(ctx, blk)
 			if err != nil {
+				if errors.Is(err, execution.ErrNilPayloadBody) {
+					log.WithError(err).WithField("root", bytesutil.ShortRoot(root[:])).Debug("Skipping block by root: execution client is missing its payload body")
+					continue
+				}
+
 				if errors.Is(err, execution.ErrEmptyBlockHash) {
 					log.WithError(err).Warn("Could not reconstruct block from header with syncing execution client. Waiting to complete syncing")
 				} else {

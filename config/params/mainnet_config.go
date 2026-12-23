@@ -33,7 +33,7 @@ const (
 	// Fulu Fork Epoch for mainnet config
 	mainnetFuluForkEpoch = 411392 // December 3, 2025, 09:49:11pm UTC
 	// Gloas Fork Epoch for mainnet config
-	mainnetGloasForkEpoch = math.MaxUint64
+	mainnetGloasForkEpoch = 505600 // January 26, 2027, 02:40:23pm UTC
 	// Heze Fork Epoch for mainnet config
 	mainnetHezeForkEpoch = math.MaxUint64
 )
@@ -414,6 +414,12 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 		{
 			Epoch:            419072, // January 7, 2026, 01:01:11am UTC
 			MaxBlobsPerBlock: 21,
+		},
+	},
+	GasLimitSchedule: []GasLimitScheduleEntry{
+		{
+			Epoch:    mainnetGloasForkEpoch,
+			GasLimit: 200_000_000,
 		},
 	},
 }

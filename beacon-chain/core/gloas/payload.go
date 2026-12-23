@@ -24,7 +24,7 @@ import (
 // Actual state mutations are deferred to process_parent_execution_payload in
 // the next block.
 //
-//	<spec fn="verify_execution_payload_envelope" fork="gloas" hash="ba960f77">
+//	<spec fn="verify_execution_payload_envelope" fork="gloas" hash="d9d60cd7">
 //	def verify_execution_payload_envelope(
 //	    state: BeaconState,
 //	    signed_envelope: SignedExecutionPayloadEnvelope,
@@ -33,32 +33,25 @@ import (
 //	    envelope = signed_envelope.message
 //	    payload = envelope.payload
 //
-//	    # Verify signature
-//	    assert verify_execution_payload_envelope_signature(state, signed_envelope)
-//
-//	    # Verify consistency with the beacon block
 //	    header = state.latest_block_header.copy()
 //	    header.state_root = hash_tree_root(state)
-//	    assert envelope.beacon_block_root == hash_tree_root(header)
-//	    assert envelope.parent_beacon_block_root == state.latest_block_header.parent_root
+//	    block_root = hash_tree_root(header)
 //
-//	    # Verify consistency with the committed bid
-//	    bid = state.latest_execution_payload_bid
-//	    assert envelope.builder_index == bid.builder_index
-//	    assert payload.prev_randao == bid.prev_randao
-//	    assert payload.gas_limit == bid.gas_limit
-//	    assert payload.block_hash == bid.block_hash
-//	    assert hash_tree_root(envelope.execution_requests) == bid.execution_requests_root
+//	    assert execution_payload_envelope_matches_block(
+//	        envelope,
+//	        block_root,
+//	        state.slot,
+//	        state.latest_block_header.parent_root,
+//	        state.latest_block_hash,
+//	        state.latest_execution_payload_bid,
+//	    )
 //
-//	    # Verify the execution payload is valid
-//	    assert payload.slot_number == state.slot
-//	    assert payload.parent_hash == state.latest_block_hash
 //	    assert payload.timestamp == compute_time_at_slot(state.genesis_time, state.slot)
 //	    assert hash_tree_root(payload.withdrawals) == hash_tree_root(state.payload_expected_withdrawals)
+//	    assert verify_execution_payload_envelope_signature(state, signed_envelope)
 //
-//	    # Compute versioned hashes
 //	    versioned_hashes = VersionedHashes()
-//	    for commitment in bid.blob_kzg_commitments:
+//	    for commitment in state.latest_execution_payload_bid.blob_kzg_commitments:
 //	        versioned_hashes.append(kzg_commitment_to_versioned_hash(commitment))
 //
 //	    assert execution_engine.verify_and_notify_new_payload(

@@ -111,6 +111,30 @@ func TestConfigureBeaconConfig_ReorgLatePayloads(t *testing.T) {
 	assert.Equal(t, true, Get().ReorgLatePayloads)
 }
 
+func TestConfigureBeaconConfig_RejectAttesterSlashings(t *testing.T) {
+	app := cli.App{}
+	set := flag.NewFlagSet("test", 0)
+	context := cli.NewContext(&app, set, nil)
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, true, Get().RejectAttesterSlashings)
+	assert.Equal(t, true, rejectAttesterSlashings.Value)
+	assert.Equal(t, true, rejectAttesterSlashings.Hidden)
+
+	set = flag.NewFlagSet("test", 0)
+	require.NoError(t, rejectAttesterSlashings.Apply(set))
+	context = cli.NewContext(&app, set, nil)
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, true, Get().RejectAttesterSlashings)
+
+	require.NoError(t, context.Set(rejectAttesterSlashings.Name, "false"))
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, false, Get().RejectAttesterSlashings)
+
+	require.NoError(t, context.Set(rejectAttesterSlashings.Name, "true"))
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, true, Get().RejectAttesterSlashings)
+}
+
 func TestValidateNetworkFlags(t *testing.T) {
 	// Define the test cases
 	tests := []struct {

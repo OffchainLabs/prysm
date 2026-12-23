@@ -128,12 +128,18 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 		return err
 	}
 
+	// After a restart the DB can hold this envelope while fork choice has no full node for it.
+	// Such an envelope is not overwritten, and not deleted on an engine error.
+	stored := s.cfg.BeaconDB.HasExecutionPayloadEnvelope(ctx, root)
+
 	// Persist the envelope before announcing its availability so that consumers of the
 	// execution_payload_available event can immediately fetch it through the beacon API.
-	if err := s.savePostPayload(ctx, signed); err != nil {
-		cancelEL()
-		_ = elGroup.Wait()
-		return err
+	if !stored {
+		if err := s.savePostPayload(ctx, signed); err != nil {
+			cancelEL()
+			_ = elGroup.Wait()
+			return errors.Wrap(err, "could not save execution payload envelope")
+		}
 	}
 
 	// execution_payload_available is emitted when an execution payload
@@ -149,8 +155,10 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 
 	// Join EL validation group after firing availability event.
 	if err := elGroup.Wait(); err != nil {
-		if dErr := s.cfg.BeaconDB.DeleteExecutionPayloadEnvelope(ctx, root); dErr != nil {
-			log.WithError(dErr).WithField("blockRoot", bytesutil.ShortRoot(root[:])).Error("Could not delete execution payload envelope after failed execution validation")
+		if !stored {
+			if dErr := s.cfg.BeaconDB.DeleteExecutionPayloadEnvelope(ctx, root); dErr != nil {
+				log.WithError(dErr).WithField("blockRoot", bytesutil.ShortRoot(root[:])).Error("Could not delete execution payload envelope after failed execution validation")
+			}
 		}
 		return err
 	}

@@ -142,6 +142,10 @@ func TestGetState(t *testing.T) {
 	})
 
 	t.Run("hex", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.GloasForkEpoch = cfg.FarFutureEpoch
+		params.OverrideBeaconConfig(cfg)
 		hex := "0x" + strings.Repeat("0", 63) + "1"
 		root, err := hexutil.Decode(hex)
 		require.NoError(t, err)
@@ -161,6 +165,10 @@ func TestGetState(t *testing.T) {
 	})
 
 	t.Run("root", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.GloasForkEpoch = cfg.FarFutureEpoch
+		params.OverrideBeaconConfig(cfg)
 		stateId, err := hexutil.Decode("0x" + strings.Repeat("0", 63) + "1")
 		require.NoError(t, err)
 		stateGen := mockstategen.NewService()
@@ -179,6 +187,10 @@ func TestGetState(t *testing.T) {
 	})
 
 	t.Run("root not found", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.GloasForkEpoch = cfg.FarFutureEpoch
+		params.OverrideBeaconConfig(cfg)
 		p := BeaconDbStater{
 			ChainInfoFetcher: &chainMock.ChainService{State: newBeaconState},
 		}

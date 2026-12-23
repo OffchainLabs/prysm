@@ -373,9 +373,9 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 """,
-    integrity = "sha256-+mqMXyboedVw8Yp0v+U9GDz98QoC1SZET8mjaKPX+AI=",
-    strip_prefix = "mainnet-980aee8893a2291d473c38f63797d5bc370fa381",
-    url = "https://github.com/eth-clients/mainnet/archive/980aee8893a2291d473c38f63797d5bc370fa381.tar.gz",
+    integrity = "sha256-X94XswQmi//mTYp7ma/vwDv7rcorUbojwZF04wo3gB4=",
+    strip_prefix = "mainnet-3a84741ff96881da10c59bc120a3636a3a6a5ecc",
+    url = "https://github.com/eth-clients/mainnet/archive/3a84741ff96881da10c59bc120a3636a3a6a5ecc.tar.gz",
 )
 
 http_archive(
