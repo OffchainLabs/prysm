@@ -385,6 +385,7 @@ func TestService_ValidateSyncContributionAndProof(t *testing.T) {
 				}
 				subCommitteeSize := params.BeaconConfig().SyncCommitteeSize / params.BeaconConfig().SyncCommitteeSubnetCount
 				s.cfg.chain = &mockChain.ChainService{
+					State:                hState,
 					Genesis:              time.Now(),
 					SyncCommitteeIndices: []primitives.CommitteeIndex{primitives.CommitteeIndex(msg.Message.Contribution.SubcommitteeIndex * subCommitteeSize)},
 				}
@@ -462,6 +463,7 @@ func TestService_ValidateSyncContributionAndProof(t *testing.T) {
 				require.NoError(t, err)
 				subCommitteeSize := params.BeaconConfig().SyncCommitteeSize / params.BeaconConfig().SyncCommitteeSubnetCount
 				s.cfg.chain = &mockChain.ChainService{
+					State:                    hState,
 					SyncCommitteeIndices:     []primitives.CommitteeIndex{primitives.CommitteeIndex(msg.Message.Contribution.SubcommitteeIndex * subCommitteeSize)},
 					PublicKey:                bytesutil.ToBytes48(pubkey),
 					SyncSelectionProofDomain: d,
@@ -544,6 +546,7 @@ func TestService_ValidateSyncContributionAndProof(t *testing.T) {
 					}
 				}
 				s.cfg.chain = &mockChain.ChainService{
+					State:                hState,
 					SyncCommitteeIndices: []primitives.CommitteeIndex{1},
 					Genesis:              time.Now(),
 				}
@@ -623,6 +626,7 @@ func TestService_ValidateSyncContributionAndProof(t *testing.T) {
 				require.NoError(t, err)
 				subCommitteeSize := params.BeaconConfig().SyncCommitteeSize / params.BeaconConfig().SyncCommitteeSubnetCount
 				s.cfg.chain = &mockChain.ChainService{
+					State:                       hState,
 					SyncCommitteeIndices:        []primitives.CommitteeIndex{primitives.CommitteeIndex(msg.Message.Contribution.SubcommitteeIndex * subCommitteeSize)},
 					PublicKey:                   bytesutil.ToBytes48(keys[msg.Message.AggregatorIndex].PublicKey().Marshal()),
 					SyncSelectionProofDomain:    d,
@@ -716,6 +720,7 @@ func TestService_ValidateSyncContributionAndProof(t *testing.T) {
 				require.NoError(t, err)
 				subCommitteeSize := params.BeaconConfig().SyncCommitteeSize / params.BeaconConfig().SyncCommitteeSubnetCount
 				s.cfg.chain = &mockChain.ChainService{
+					State:                       hState,
 					SyncCommitteeIndices:        []primitives.CommitteeIndex{primitives.CommitteeIndex(msg.Message.Contribution.SubcommitteeIndex * subCommitteeSize)},
 					PublicKey:                   bytesutil.ToBytes48(keys[msg.Message.AggregatorIndex].PublicKey().Marshal()),
 					SyncSelectionProofDomain:    pd,
@@ -812,6 +817,7 @@ func TestService_ValidateSyncContributionAndProof(t *testing.T) {
 				require.NoError(t, err)
 				subCommitteeSize := params.BeaconConfig().SyncCommitteeSize / params.BeaconConfig().SyncCommitteeSubnetCount
 				s.cfg.chain = &mockChain.ChainService{
+					State:                       hState,
 					SyncCommitteeIndices:        []primitives.CommitteeIndex{primitives.CommitteeIndex(msg.Message.Contribution.SubcommitteeIndex * subCommitteeSize)},
 					PublicKey:                   bytesutil.ToBytes48(keys[msg.Message.AggregatorIndex].PublicKey().Marshal()),
 					SyncSelectionProofDomain:    pd,
@@ -968,6 +974,7 @@ func TestValidateSyncContributionAndProof(t *testing.T) {
 	require.NoError(t, err)
 	subCommitteeSize := params.BeaconConfig().SyncCommitteeSize / params.BeaconConfig().SyncCommitteeSubnetCount
 	s.cfg.chain = &mockChain.ChainService{
+		State:                       hState,
 		ValidatorsRoot:              [32]byte{'A'},
 		Genesis:                     time.Now().Add(-time.Second * time.Duration(params.BeaconConfig().SecondsPerSlot) * time.Duration(msg.Message.Contribution.Slot)),
 		SyncCommitteeIndices:        []primitives.CommitteeIndex{primitives.CommitteeIndex(msg.Message.Contribution.SubcommitteeIndex * subCommitteeSize)},
@@ -1216,6 +1223,32 @@ func TestService_ignoreSeenSyncContribution(t *testing.T) {
 			got, err := s.ignoreSeenSyncContribution(m)(t.Context())
 			require.NoError(t, err)
 			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestService_rejectInvalidIndexInSubCommittee(t *testing.T) {
+	subCommitteeSize := params.BeaconConfig().SyncCommitteeSize / params.BeaconConfig().SyncCommitteeSubnetCount
+	tests := []struct {
+		name    string
+		indices []primitives.CommitteeIndex
+		want    pubsub.ValidationResult
+	}{
+		{name: "not in the sync committee", indices: nil, want: pubsub.ValidationReject},
+		{name: "in another subcommittee", indices: []primitives.CommitteeIndex{0}, want: pubsub.ValidationReject},
+		{name: "in the subcommittee", indices: []primitives.CommitteeIndex{primitives.CommitteeIndex(subCommitteeSize)}, want: pubsub.ValidationAccept},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &Service{cfg: &config{chain: &mockChain.ChainService{SyncCommitteeIndices: tt.indices}}}
+			m := &ethpb.SignedContributionAndProof{
+				Message: &ethpb.ContributionAndProof{
+					AggregatorIndex: 1,
+					Contribution:    &ethpb.SyncCommitteeContribution{SubcommitteeIndex: 1},
+				},
+			}
+			result, _ := s.rejectInvalidIndexInSubCommittee(m)(t.Context())
+			require.Equal(t, tt.want, result)
 		})
 	}
 }
