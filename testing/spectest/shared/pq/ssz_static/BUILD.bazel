@@ -11,6 +11,7 @@ go_library(
         "//consensus-types/blocks:go_default_library",
         "//proto/engine/v1:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
+        "//runtime/version:go_default_library",
         "//testing/require:go_default_library",
         "//testing/spectest/shared/common/ssz_static:go_default_library",
         "@com_github_offchainlabs_methodical_ssz//ssz:go_default_library",

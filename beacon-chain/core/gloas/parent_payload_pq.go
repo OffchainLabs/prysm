@@ -49,7 +49,7 @@ func ApplyParentExecutionPayloadPQ(ctx context.Context, st state.BeaconState, re
 	if err := ApplyParentExecutionPayload(ctx, st, reqs.Gloas()); err != nil {
 		return err
 	}
-	if err := processVoluntaryExitRequests(ctx, st, reqs.VoluntaryExits); err != nil {
+	if err := ProcessVoluntaryExitRequests(ctx, st, reqs.VoluntaryExits); err != nil {
 		return errors.Wrap(err, "could not process voluntary exit requests")
 	}
 	return errors.Wrap(processSetSweepThresholdRequests(st, reqs.SweepThresholds), "could not process sweep threshold requests")

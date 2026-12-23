@@ -14,7 +14,7 @@ import (
 )
 
 // Spec: process_voluntary_exit_request
-func processVoluntaryExitRequests(ctx context.Context, st state.BeaconState, requests []*enginev1.VoluntaryExitRequest) error {
+func ProcessVoluntaryExitRequests(ctx context.Context, st state.BeaconState, requests []*enginev1.VoluntaryExitRequest) error {
 	cfg := params.BeaconConfig()
 	epoch := slots.ToEpoch(st.Slot())
 	for _, request := range requests {
