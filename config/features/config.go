@@ -342,8 +342,41 @@ func ConfigureBeaconChain(ctx *cli.Context) error {
 		cfg.RejectAttesterSlashings = false
 	}
 
-	cfg.AggregateIntervals = [3]time.Duration{aggregateFirstInterval.Value, aggregateSecondInterval.Value, aggregateThirdInterval.Value}
+	intervals, err := aggregateIntervals(ctx)
+	if err != nil {
+		return fmt.Errorf("invalid aggregate intervals: %w", err)
+	}
+	cfg.AggregateIntervals = intervals
 	Init(cfg)
+	return nil
+}
+
+func aggregateIntervals(ctx *cli.Context) ([3]time.Duration, error) {
+	var intervals [3]time.Duration
+	previous := time.Duration(0)
+	for i, f := range []*cli.DurationFlag{aggregateFirstInterval, aggregateSecondInterval, aggregateThirdInterval} {
+		intervals[i] = f.Value
+		if ctx.IsSet(f.Name) {
+			intervals[i] = ctx.Duration(f.Name)
+		}
+		if intervals[i] <= previous {
+			return [3]time.Duration{}, fmt.Errorf("--%s must be greater than %s, got %s", f.Name, previous, intervals[i])
+		}
+		previous = intervals[i]
+	}
+	return intervals, nil
+}
+
+// ValidateAggregateIntervals rejects aggregate interval flags that do not fit in the slot.
+// Call it after the chain config is loaded, because the slot duration can come from a file.
+func ValidateAggregateIntervals(ctx *cli.Context) error {
+	if !ctx.IsSet(aggregateFirstInterval.Name) && !ctx.IsSet(aggregateSecondInterval.Name) && !ctx.IsSet(aggregateThirdInterval.Name) {
+		return nil
+	}
+	intervals, slotDuration := Get().AggregateIntervals, params.BeaconConfig().SlotDuration()
+	if intervals[2] >= slotDuration {
+		return fmt.Errorf("--%s must be less than the slot duration %s, got intervals %s", aggregateThirdInterval.Name, slotDuration, intervals)
+	}
 	return nil
 }
 

@@ -315,6 +315,10 @@ func configureBeacon(cliCtx *cli.Context) error {
 		return errors.Wrap(err, "could not configure chain config")
 	}
 
+	if err := features.ValidateAggregateIntervals(cliCtx); err != nil {
+		return fmt.Errorf("validate aggregate intervals: %w", err)
+	}
+
 	if err := configureHistoricalSlasher(cliCtx); err != nil {
 		return errors.Wrap(err, "could not configure historical slasher")
 	}
