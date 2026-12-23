@@ -153,7 +153,7 @@ func (s *Store) setNodeAndParentValidated(ctx context.Context, pn *PayloadNode) 
 func (s *Store) setEmptyDescendantsValidated(pn *PayloadNode) {
 	for _, child := range pn.children {
 		en := s.emptyNodeByRoot[child.root]
-		if en == nil || !en.optimistic {
+		if !en.optimistic {
 			continue
 		}
 		en.optimistic = false
