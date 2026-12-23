@@ -566,15 +566,24 @@ func TestValidateBeaconBlockPubSub_RejectAttesterSlashings(t *testing.T) {
 	}
 	slashing := &ethpb.AttesterSlashingElectra{Attestation_1: att(), Attestation_2: att()}
 
+	disabledEpoch := params.BeaconConfig().AttesterSlashingsDisabledEpoch
+	require.Equal(t, true, disabledEpoch < params.BeaconConfig().GloasForkEpoch)
+	start, err := slots.EpochStart(disabledEpoch)
+	require.NoError(t, err)
+
 	tests := []struct {
 		name     string
 		gloas    bool
+		slot     primitives.Slot
 		disabled bool
 		reject   bool
 	}{
-		{name: "gloas", gloas: true, reject: true},
-		{name: "gloas with the feature disabled", gloas: true, disabled: true},
-		{name: "pre-gloas"},
+		{name: "gloas", gloas: true, slot: 1, reject: true},
+		{name: "gloas with the feature disabled", gloas: true, slot: 1, disabled: true},
+		{name: "pre-gloas", slot: 1},
+		{name: "pre-gloas before the disabled epoch", slot: start - 1},
+		{name: "pre-gloas at the disabled epoch", slot: start, reject: true},
+		{name: "pre-gloas at the disabled epoch with the feature disabled", slot: start, disabled: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -585,13 +594,14 @@ func TestValidateBeaconBlockPubSub_RejectAttesterSlashings(t *testing.T) {
 			cfg.FuluForkEpoch = 0
 			if tt.gloas {
 				cfg.GloasForkEpoch = 0
+				cfg.AttesterSlashingsDisabledEpoch = 0
 			}
 			params.OverrideBeaconConfig(cfg)
 
 			db := dbtest.SetupDB(t)
 			p := p2ptest.NewTestP2P(t)
 			chainService := &mock.ChainService{
-				Genesis: time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
+				Genesis: time.Unix(time.Now().Unix()-int64(tt.slot)*int64(params.BeaconConfig().SecondsPerSlot), 0),
 				FinalizedCheckPoint: &ethpb.Checkpoint{
 					Epoch: 0,
 					Root:  make([]byte, 32),
@@ -618,12 +628,12 @@ func TestValidateBeaconBlockPubSub_RejectAttesterSlashings(t *testing.T) {
 			var msg any
 			if tt.gloas {
 				b := util.NewBeaconBlockGloas()
-				b.Block.Slot = 1
+				b.Block.Slot = tt.slot
 				b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashingGloas{ethpb.AttesterSlashingElectraToGloas(slashing)}
 				msg = b
 			} else {
 				b := util.NewBeaconBlockFulu()
-				b.Block.Slot = 1
+				b.Block.Slot = tt.slot
 				b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashingElectra{slashing}
 				msg = b
 			}

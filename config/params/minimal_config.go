@@ -110,6 +110,7 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.FuluForkEpoch = math.MaxUint64
 	minimalConfig.GloasForkVersion = []byte{7, 0, 0, 1}
 	minimalConfig.GloasForkEpoch = minimalConfig.FarFutureEpoch
+	minimalConfig.AttesterSlashingsDisabledEpoch = minimalConfig.GloasForkEpoch
 	minimalConfig.HezeForkVersion = []byte{8, 0, 0, 1}
 	minimalConfig.HezeForkEpoch = minimalConfig.FarFutureEpoch
 

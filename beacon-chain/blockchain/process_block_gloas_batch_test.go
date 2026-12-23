@@ -322,6 +322,10 @@ func TestOnBlockBatchGloasAttesterSlashings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: !tc.disabled})
 			defer resetCfg()
+			params.SetupTestConfigCleanup(t)
+			cfg := params.BeaconConfig().Copy()
+			cfg.AttesterSlashingsDisabledEpoch = 0
+			params.OverrideBeaconConfig(cfg)
 			link := gloasBlock(t, genesisState, genesisRoot, 1, bytesutil.ToBytes32([]byte("payload")), true, keys, slashing)
 			require.Equal(t, 1, len(link.block.Block().Body().AttesterSlashings()))
 

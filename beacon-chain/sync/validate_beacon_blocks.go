@@ -155,7 +155,7 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 	if s.cfg.beaconDB.HasBlock(ctx, blockRoot) {
 		return pubsub.ValidationIgnore, nil
 	}
-	if features.Get().RejectAttesterSlashings && blk.Version() >= version.Gloas && len(blk.Block().Body().AttesterSlashings()) > 0 {
+	if features.RejectAttesterSlashings(slots.ToEpoch(blk.Block().Slot())) && len(blk.Block().Body().AttesterSlashings()) > 0 {
 		s.setBadBlock(ctx, blockRoot)
 		return pubsub.ValidationReject, errRejectAttesterSlashings
 	}
