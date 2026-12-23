@@ -141,13 +141,11 @@ var skipCases = map[string]string{
 	"gossip_beacon_aggregate_and_proof__reject_zero_committees":                      "aggregate pool lookup error is ignored",
 	"gossip_beacon_attestation__ignore_payload_pending_el_validation":                "optimistic payload is not ignored",
 	"gossip_beacon_aggregate_and_proof__ignore_payload_pending_el_validation":        "optimistic payload is not ignored",
-	"gossip_data_column_sidecar__reject_block_failed_validation":                     "unseen block is checked before failed block",
 	"gossip_execution_payload_envelope__reject_withdrawals_mismatch":                 "withdrawals are checked on import, not on gossip",
 	"gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation":       "parent state only from the next slot cache",
 	"gossip_execution_payload_bid__valid_on_head_parent_uses_parent_randao":          "parent state only from the next slot cache",
 	"gossip_execution_payload_bid__valid_requires_state_advanced_across_epoch":       "parent state only from the next slot cache",
 	"gossip_execution_payload_bid__reject_slot_not_higher_than_parent":               "parent state only from the next slot cache",
-	"gossip_proposer_preferences__valid_at_lookahead_disparity_edge":                 "no clock disparity on the proposal epoch",
 }
 
 // realSignatureCases expect a signature failure but lack bls_setting 1, so TestFolders keeps them with fake crypto.
