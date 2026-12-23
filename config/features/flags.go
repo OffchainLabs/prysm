@@ -257,7 +257,7 @@ var (
 	}
 	rejectAttesterSlashings = &cli.BoolFlag{
 		Name:   "reject-attester-slashings",
-		Usage:  "Treats any block from the Gloas fork onwards containing attester slashings as invalid: rejects it over gossip, never imports it and never packs attester slashings in proposed blocks. Attester slashings received over gossip are also ignored from the Gloas fork onwards.",
+		Usage:  "Treats any block from ATTESTER_SLASHINGS_DISABLED_EPOCH onwards containing attester slashings as invalid: rejects it over gossip, never imports it and never packs attester slashings in proposed blocks. Attester slashings received over gossip are also ignored from that epoch onwards. The epoch is 501248 on mainnet, 373880 on Sepolia and 148672 on Hoodi. A network that does not set it never applies this.",
 		Value:  true,
 		Hidden: true,
 	}

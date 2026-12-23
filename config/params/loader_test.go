@@ -15,6 +15,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/build/bazel"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -534,6 +535,59 @@ func TestUnmarshalConfig_SlotDurationReconciliation(t *testing.T) {
 			require.Equal(t, tt.wantSeconds, cfg.SecondsPerSlot)
 			require.Equal(t, tt.wantMillis, cfg.SlotDurationMillis())
 			require.Equal(t, time.Duration(tt.wantMillis)*time.Millisecond, cfg.SlotDuration())
+		})
+	}
+}
+
+func TestUnmarshalConfig_AttesterSlashingsDisabledEpoch(t *testing.T) {
+	farFuture := params.MainnetConfig().FarFutureEpoch
+	tests := []struct {
+		name string
+		yaml string
+		want primitives.Epoch
+	}{
+		{
+			name: "omitted",
+			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 7\n",
+			want: farFuture,
+		},
+		{
+			name: "omitted without a config name",
+			yaml: "PRESET_BASE: 'mainnet'\nGLOAS_FORK_EPOCH: 7\n",
+			want: farFuture,
+		},
+		{
+			name: "omitted with the minimal preset",
+			yaml: "PRESET_BASE: 'minimal'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 7\n",
+			want: farFuture,
+		},
+		{
+			name: "set",
+			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 7\nATTESTER_SLASHINGS_DISABLED_EPOCH: 3\n",
+			want: 3,
+		},
+		{
+			name: "set after the gloas fork",
+			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 7\nATTESTER_SLASHINGS_DISABLED_EPOCH: 9\n",
+			want: 9,
+		},
+		{
+			name: "omitted on mainnet",
+			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'mainnet'\n",
+			want: params.MainnetConfig().AttesterSlashingsDisabledEpoch,
+		},
+		{
+			name: "set on mainnet",
+			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'mainnet'\nATTESTER_SLASHINGS_DISABLED_EPOCH: 3\n",
+			want: 3,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := params.UnmarshalConfig([]byte(tt.yaml), nil)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, cfg.AttesterSlashingsDisabledEpoch)
 		})
 	}
 }

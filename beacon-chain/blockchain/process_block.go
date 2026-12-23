@@ -247,7 +247,7 @@ func (s *Service) onBlockBatch(ctx context.Context, blks []consensusblocks.ROBlo
 		if features.BlacklistedBlock(b.Root()) {
 			return errBlacklistedRoot
 		}
-		if features.Get().RejectAttesterSlashings && b.Version() >= version.Gloas && len(b.Block().Body().AttesterSlashings()) > 0 {
+		if features.RejectAttesterSlashings(slots.ToEpoch(b.Block().Slot())) && len(b.Block().Body().AttesterSlashings()) > 0 {
 			return invalidBlock{error: errAttesterSlashingsRejected, root: b.Root()}
 		}
 		v, h, err := getStateVersionAndPayload(preState)
