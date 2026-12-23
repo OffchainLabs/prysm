@@ -23,7 +23,7 @@ const consolidationMarkerLength = fieldparams.ValidatorPQDataLength - fieldparam
 // ProcessValidatorPQRegistrationRequests applies validator PQ registration requests, following
 // process_validator_pq_registration_request. Invalid requests are ignored.
 //
-// Spec: https://github.com/ethereum/consensus-specs/blob/v1.7.0/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
+// Spec: https://github.com/ethereum/consensus-specs/blob/v1.7.2/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
 func ProcessValidatorPQRegistrationRequests(st state.BeaconState, reqs []*enginev1.ValidatorPQRegistrationRequest) error {
 	for _, req := range reqs {
 		if err := processValidatorPQRegistrationRequest(st, req); err != nil {
@@ -101,6 +101,9 @@ func processValidatorPQRegistrationRequest(st state.BeaconState, req *enginev1.V
 		if !helpers.IsActiveValidatorUsingTrie(target, time.CurrentEpoch(st)) {
 			return nil
 		}
+		if target.ExitEpoch() != params.BeaconConfig().FarFutureEpoch {
+			return nil
+		}
 
 		reg.PqData = make([]byte, fieldparams.ValidatorPQDataLength)
 		reg.TargetIndex = targetIdx
@@ -116,7 +119,7 @@ func processValidatorPQRegistrationRequest(st state.BeaconState, req *enginev1.V
 // ProcessBuilderPQRegistrationRequests applies builder PQ registration requests, following
 // process_builder_pq_registration_request. Invalid requests are ignored.
 //
-// Spec: https://github.com/ethereum/consensus-specs/blob/v1.7.0/specs/heze/beacon-chain.md#new-process_builder_pq_registration_request
+// Spec: https://github.com/ethereum/consensus-specs/blob/v1.7.2/specs/heze/beacon-chain.md#new-process_builder_pq_registration_request
 func ProcessBuilderPQRegistrationRequests(st state.BeaconState, reqs []*enginev1.BuilderPQRegistrationRequest) error {
 	for _, req := range reqs {
 		if req == nil {

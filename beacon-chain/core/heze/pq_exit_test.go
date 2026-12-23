@@ -12,7 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 )
 
-func TestValidatorExit_RemovesPQRegistration(t *testing.T) {
+func TestValidatorExit_KeepsPQRegistration(t *testing.T) {
 	st := pqState(t)
 	require.NoError(t, heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{
 		selfRequest(1, 1),
@@ -24,28 +24,32 @@ func TestValidatorExit_RemovesPQRegistration(t *testing.T) {
 
 	regs, err := st.ValidatorPQRegistrations()
 	require.NoError(t, err)
-	require.Equal(t, 1, len(regs))
-	require.Equal(t, primitives.ValidatorIndex(3), regs[0].ValidatorIndex)
+	require.Equal(t, 2, len(regs))
+	require.Equal(t, primitives.ValidatorIndex(0), regs[0].ValidatorIndex)
+	require.Equal(t, primitives.ValidatorIndex(3), regs[1].ValidatorIndex)
 }
 
-func TestValidatorExit_KeepsConsolidationsIntoValidator(t *testing.T) {
+func TestValidatorPQConsolidation_IgnoredWhenTargetIsExiting(t *testing.T) {
 	st := pqState(t)
 	require.NoError(t, heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{
 		selfRequest(4, 1),
-		consolidationRequest(1, 4),
 	}))
 
 	_, err := validators.InitiateValidatorExit(t.Context(), st, 3, nil)
 	require.NoError(t, err)
 
+	require.NoError(t, heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{
+		consolidationRequest(1, 4),
+	}))
+
 	regs, err := st.ValidatorPQRegistrations()
 	require.NoError(t, err)
 	require.Equal(t, 1, len(regs))
-	require.Equal(t, primitives.ValidatorIndex(0), regs[0].ValidatorIndex)
+	require.Equal(t, primitives.ValidatorIndex(3), regs[0].ValidatorIndex)
 	require.Equal(t, primitives.ValidatorIndex(3), regs[0].TargetIndex)
 }
 
-func TestBuilderExit_RemovesPQRegistration(t *testing.T) {
+func TestBuilderExit_KeepsPQRegistration(t *testing.T) {
 	st := pqState(t)
 	_, err := st.SetBuilderPQRegistration(bytesutil.ToBytes48(pqPubkey(11)), [40]byte{1}, 0)
 	require.NoError(t, err)
@@ -56,6 +60,7 @@ func TestBuilderExit_RemovesPQRegistration(t *testing.T) {
 
 	regs, err := st.BuilderPQRegistrations()
 	require.NoError(t, err)
-	require.Equal(t, 1, len(regs))
-	require.DeepEqual(t, pqPubkey(13), regs[0].BuilderPubkey)
+	require.Equal(t, 2, len(regs))
+	require.DeepEqual(t, pqPubkey(11), regs[0].BuilderPubkey)
+	require.DeepEqual(t, pqPubkey(13), regs[1].BuilderPubkey)
 }
