@@ -121,10 +121,19 @@ type PartialColumnBroadcaster struct {
 	// validHeaderCache caches validated headers by group ID (works across topics)
 	validHeaderCache map[string]*ethpb.PartialDataColumnHeader
 	// map groupID -> map[peer.ID]bool
-	headerSentCache  map[string]map[peer.ID]bool
-	incomingReq      chan request
-	eagerPushed      map[string]*eagerPushAgg
-	republishSkipped map[string]map[uint64]bool
+	headerSentCache     map[string]map[peer.ID]bool
+	incomingReq         chan request
+	priorityReq         chan request
+	eagerPushed         map[string]*eagerPushAgg
+	republishSkipped    map[string]map[uint64]bool
+	republishDirty      map[republishKey]struct{}
+	republishDirtySince time.Time
+	republishMaxDelay   time.Duration
+}
+
+type republishKey struct {
+	topic string
+	group string
 }
 
 type eagerPushAgg struct {
@@ -207,6 +216,18 @@ func (p *PartialColumnBroadcaster) enqueue(ctx context.Context, kind requestKind
 	}
 }
 
+func (p *PartialColumnBroadcaster) enqueuePriority(ctx context.Context, kind requestKind, v requestValues) (request, error) {
+	req := newRequest(ctx, kind, v)
+	select {
+	case p.priorityReq <- req:
+		return req, nil
+	case <-p.ctx.Done():
+		return req, errPartialBroadcasterStopped
+	case <-ctx.Done():
+		return req, ctx.Err()
+	}
+}
+
 // tryEnqueue creates and enqueues a request without blocking.
 // Returns false if the request channel is full.
 func (p *PartialColumnBroadcaster) tryEnqueue(kind requestKind, v requestValues) (request, bool) {
@@ -219,14 +240,14 @@ func (p *PartialColumnBroadcaster) tryEnqueue(kind requestKind, v requestValues)
 	}
 }
 
-// waitForResponse blocks until the request has been processed and returns the result.
-// If the request's context is cancelled before a response arrives, it returns the context error.
-func (r request) waitForResponse() error {
+func (p *PartialColumnBroadcaster) waitForResponse(r request) error {
 	select {
 	case err := <-r.response:
 		return err
 	case <-r.ctx.Done():
 		return r.ctx.Err()
+	case <-p.ctx.Done():
+		return errPartialBroadcasterStopped
 	}
 }
 
@@ -294,12 +315,16 @@ func NewBroadcaster(ctx context.Context, logger *logrus.Logger) *PartialColumnBr
 
 		// GossipSub sends the messages to this channel. The buffer should be
 		// big enough to avoid dropping messages. We don't want to block the gossipsub event loop for this.
-		incomingReq: make(chan request, 128*16),
+		incomingReq: make(chan request, 128*64),
+		priorityReq: make(chan request, 128),
 		logger:      logger.WithField("package", logPackage),
 
 		peerFeedbackSemaphore:            make(chan struct{}, concurrency),
 		concurrentValidatorSemaphore:     make(chan struct{}, concurrency),
 		concurrentHeaderHandlerSemaphore: make(chan struct{}, concurrency),
+
+		republishDirty:    make(map[republishKey]struct{}),
+		republishMaxDelay: defaultRepublishMaxDelay,
 	}
 }
 
@@ -476,42 +501,27 @@ var (
 func (p *PartialColumnBroadcaster) loop() {
 	cleanup := time.NewTicker(params.BeaconConfig().SlotDuration())
 	for {
+		if p.republishDue() {
+			p.flushRepublish()
+		}
+		// Own requests first, so a burst of peer RPCs never delays publishing our own columns.
 		select {
+		case req := <-p.priorityReq:
+			p.handle(req)
+			continue
+		default:
+		}
+		select {
+		case req := <-p.priorityReq:
+			p.handle(req)
 		case req := <-p.incomingReq:
-			// This check enables the requester to cancel the request by cancelling the given context.
-			if req.ctx.Err() != nil {
-				p.logger.WithError(req.ctx.Err()).WithField("kind", req.kind.String()).
-					Debug("Context canceled for PartialColumnBroadcaster event.") // Debug log level to avoid log storm at node shutdown.
-				req.finish(req.ctx.Err())
-				continue
-			}
-			var err error
-			switch req.kind {
-			case requestKindPublish:
-				err = p.publish(req.publish.topicsAndColumns)
-			case requestKindSubscribe:
-				err = p.subscribe(req.sub.t)
-			case requestKindUnsubscribe:
-				err = p.unsubscribe(req.unsub.topic)
-			case requestKindGossip:
-				p.gossip(req.gossip.topic, req.gossip.groupID)
-			case requestKindHandleIncomingRPC:
-				err = p.handleIncomingRPC(req.incomingRPC)
-			case requestKindCellsValidated:
-				err = p.handleCellsValidated(req.cellsValidated)
-			default:
-				err = errUnknownRequestKind
-			}
-			if err != nil {
-				p.logger.WithField("kind", req.kind.String()).WithError(err).
-					Error("Failure handling PartialColumnBroadcaster event.")
-				err = errors.Wrap(err, "partial column broadcaster "+req.kind.String()+" event")
-			}
-			req.finish(err)
+			p.handle(req)
 		case <-p.ctx.Done():
 			// Drain remaining requests before exiting the loop.
 			for {
 				select {
+				case req := <-p.priorityReq:
+					req.finish(errPartialBroadcasterStopped)
 				case req := <-p.incomingReq:
 					req.finish(errPartialBroadcasterStopped)
 				default:
@@ -523,6 +533,40 @@ func (p *PartialColumnBroadcaster) loop() {
 			p.evictExpiredGroups()
 		}
 	}
+}
+
+// handle runs one request on the event loop.
+func (p *PartialColumnBroadcaster) handle(req request) {
+	// This check enables the requester to cancel the request by cancelling the given context.
+	if req.ctx.Err() != nil {
+		p.logger.WithError(req.ctx.Err()).WithField("kind", req.kind.String()).
+			Debug("Context canceled for PartialColumnBroadcaster event.") // Debug log level to avoid log storm at node shutdown.
+		req.finish(req.ctx.Err())
+		return
+	}
+	var err error
+	switch req.kind {
+	case requestKindPublish:
+		err = p.publish(req.publish.topicsAndColumns)
+	case requestKindSubscribe:
+		err = p.subscribe(req.sub.t)
+	case requestKindUnsubscribe:
+		err = p.unsubscribe(req.unsub.topic)
+	case requestKindGossip:
+		p.gossip(req.gossip.topic, req.gossip.groupID)
+	case requestKindHandleIncomingRPC:
+		err = p.handleIncomingRPC(req.incomingRPC)
+	case requestKindCellsValidated:
+		err = p.handleCellsValidated(req.cellsValidated)
+	default:
+		err = errUnknownRequestKind
+	}
+	if err != nil {
+		p.logger.WithField("kind", req.kind.String()).WithError(err).
+			Error("Failure handling PartialColumnBroadcaster event.")
+		err = errors.Wrap(err, "partial column broadcaster "+req.kind.String()+" event")
+	}
+	req.finish(err)
 }
 
 func (p *PartialColumnBroadcaster) headerSentCacheFor(groupID []byte, col *blocks.PartialDataColumn) map[peer.ID]bool {
@@ -903,7 +947,7 @@ func (p *PartialColumnBroadcaster) republishColumn(ourDataColumn *blocks.Partial
 	}
 
 	if shouldRepublish {
-		err := p.publishPartialCol(topicId, ourDataColumn.GroupID(), ourDataColumn)
+		err := p.requestRepublish(topicId, ourDataColumn)
 		if err != nil {
 			return errors.Wrap(err, "publish partial column")
 		}
@@ -1010,7 +1054,7 @@ func (p *PartialColumnBroadcaster) handleCellsValidated(cells *cellsValidated) e
 			return nil
 		}
 
-		err = p.publishPartialCol(cells.topic, ourDataColumn.GroupID(), ourDataColumn)
+		err = p.requestRepublish(cells.topic, ourDataColumn)
 		if err != nil {
 			return errors.Wrap(err, "publish partial column")
 		}
@@ -1023,7 +1067,7 @@ func (p *PartialColumnBroadcaster) Publish(ctx context.Context, topicsAndColumns
 	if p.peerFeedback == nil || p.publishPartialCol == nil {
 		return errors.New("pubsub not initialized")
 	}
-	req, err := p.enqueue(ctx, requestKindPublish, requestValues{
+	req, err := p.enqueuePriority(ctx, requestKindPublish, requestValues{
 		publish: publish{
 			topicsAndColumns: topicsAndColumns,
 		},
@@ -1031,7 +1075,7 @@ func (p *PartialColumnBroadcaster) Publish(ctx context.Context, topicsAndColumns
 	if err != nil {
 		return err
 	}
-	return req.waitForResponse()
+	return p.waitForResponse(req)
 }
 
 func (p *PartialColumnBroadcaster) gossip(topic string, groupID []byte) {
@@ -1050,7 +1094,7 @@ func (p *PartialColumnBroadcaster) gossip(topic string, groupID []byte) {
 	if !existing.Column.Published {
 		return
 	}
-	err := p.publishPartialCol(topic, existing.Column.GroupID(), existing.Column)
+	err := p.requestRepublish(topic, existing.Column)
 	if err != nil {
 		p.logger.WithFields(logrus.Fields{"err": err}).Warn("Failed to publish gossip")
 	}
@@ -1127,7 +1171,7 @@ func (p *PartialColumnBroadcaster) publish(topicsAndColumns iter.Seq2[string, bl
 }
 
 func (p *PartialColumnBroadcaster) Subscribe(ctx context.Context, t *pubsub.Topic) error {
-	req, err := p.enqueue(ctx, requestKindSubscribe, requestValues{
+	req, err := p.enqueuePriority(ctx, requestKindSubscribe, requestValues{
 		sub: subscribe{
 			t: t,
 		},
@@ -1135,7 +1179,7 @@ func (p *PartialColumnBroadcaster) Subscribe(ctx context.Context, t *pubsub.Topi
 	if err != nil {
 		return err
 	}
-	return req.waitForResponse()
+	return p.waitForResponse(req)
 }
 
 func (p *PartialColumnBroadcaster) subscribe(t *pubsub.Topic) error {
@@ -1150,7 +1194,7 @@ func (p *PartialColumnBroadcaster) subscribe(t *pubsub.Topic) error {
 }
 
 func (p *PartialColumnBroadcaster) Unsubscribe(ctx context.Context, topic string) error {
-	req, err := p.enqueue(ctx, requestKindUnsubscribe, requestValues{
+	req, err := p.enqueuePriority(ctx, requestKindUnsubscribe, requestValues{
 		unsub: unsubscribe{
 			topic: topic,
 		},
@@ -1158,7 +1202,7 @@ func (p *PartialColumnBroadcaster) Unsubscribe(ctx context.Context, topic string
 	if err != nil {
 		return err
 	}
-	return req.waitForResponse()
+	return p.waitForResponse(req)
 }
 
 func (p *PartialColumnBroadcaster) unsubscribe(topic string) error {
@@ -1170,4 +1214,41 @@ func (p *PartialColumnBroadcaster) unsubscribe(topic string) error {
 	delete(p.partialMsgStore, topic)
 	p.publishedTopics.Delete(topic)
 	return nil
+}
+
+// defaultRepublishMaxDelay bounds how long a deferred republish waits while the request queues stay busy.
+const defaultRepublishMaxDelay = 50 * time.Millisecond
+
+func (p *PartialColumnBroadcaster) requestRepublish(topic string, col *blocks.PartialDataColumn) error {
+	key := republishKey{topic: topic, group: string(col.GroupID())}
+	if len(p.incomingReq) == 0 && len(p.priorityReq) == 0 {
+		delete(p.republishDirty, key)
+		return p.publishPartialCol(topic, col.GroupID(), col)
+	}
+	if len(p.republishDirty) == 0 {
+		p.republishDirtySince = time.Now()
+	}
+	p.republishDirty[key] = struct{}{}
+	return nil
+}
+
+func (p *PartialColumnBroadcaster) republishDue() bool {
+	if len(p.republishDirty) == 0 || len(p.priorityReq) > 0 {
+		return false
+	}
+	return len(p.incomingReq) == 0 || time.Since(p.republishDirtySince) >= p.republishMaxDelay
+}
+
+// flushRepublish publishes every deferred column once, skipping columns evicted or unpublished since.
+func (p *PartialColumnBroadcaster) flushRepublish() {
+	for key := range p.republishDirty {
+		delete(p.republishDirty, key)
+		verifier := p.getPartialVerifier(key.topic, []byte(key.group))
+		if verifier == nil || !verifier.Column.Published {
+			continue
+		}
+		if err := p.publishPartialCol(key.topic, verifier.Column.GroupID(), verifier.Column); err != nil {
+			p.logger.WithError(err).WithFields(logrus.Fields{"topic": key.topic, "group": fmt.Sprintf("%#x", key.group)}).Warn("Failed to republish partial column")
+		}
+	}
 }
