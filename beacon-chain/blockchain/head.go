@@ -6,8 +6,10 @@ import (
 	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/api"
+	coreblocks "github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	statefeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/state"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice"
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -16,9 +18,11 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
+	payloadattribute "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attribute"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
@@ -219,8 +223,46 @@ func (s *Service) saveHeadNoDB(ctx context.Context, b interfaces.ReadOnlySignedB
 				log.WithError(err).Error("Could not notify forkchoice update after batch import")
 			}
 		}()
+	} else if b.Version() >= version.Bellatrix {
+		s.notifyEngineOfInitSyncHead(b)
 	}
 	return nil
+}
+
+// notifyEngineOfInitSyncHead notifies the execution engine in the background of
+// the head of a batch imported during pre-Gloas initial sync, ignoring any
+// errors. Without it the engine only receives newPayload calls until initial
+// sync is done, so its head does not move while it executes the payloads. Some
+// engines only keep the state of the most recent blocks in memory, and lose the
+// state of their head after a long enough catch-up, which can force them into a
+// resync of the state.
+func (s *Service) notifyEngineOfInitSyncHead(b interfaces.ReadOnlySignedBeaconBlock) {
+	isExecutionBlk, err := coreblocks.IsExecutionBlock(b.Block().Body())
+	if err != nil || !isExecutionBlk {
+		return
+	}
+	payload, err := b.Block().Body().Execution()
+	if err != nil {
+		log.WithError(err).Error("Could not get execution payload for forkchoice update")
+		return
+	}
+	headHash := bytesutil.ToBytes32(payload.BlockHash())
+	attributes := payloadattribute.EmptyWithVersion(b.Version())
+	go func() {
+		s.cfg.ForkChoiceStore.RLock()
+		finalizedHash := s.cfg.ForkChoiceStore.FinalizedPayloadBlockHash()
+		safeHash := s.safeBlockHash()
+		s.cfg.ForkChoiceStore.RUnlock()
+		fcs := &enginev1.ForkchoiceState{
+			HeadBlockHash:      headHash[:],
+			SafeBlockHash:      safeHash[:],
+			FinalizedBlockHash: finalizedHash[:],
+		}
+		_, _, err := s.cfg.ExecutionEngineCaller.ForkchoiceUpdated(s.ctx, fcs, attributes)
+		if err != nil && !errors.Is(err, execution.ErrAcceptedSyncingPayloadStatus) {
+			log.WithError(err).Debug("Could not notify forkchoice update after batch import")
+		}
+	}()
 }
 
 // This sets head view object which is used to track the head slot, root, block, state and optimistic status
