@@ -7,14 +7,16 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	v "github.com/OffchainLabs/prysm/v7/beacon-chain/core/validators"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
 func (vs *Server) getSlashings(ctx context.Context, head state.BeaconState) ([]*ethpb.ProposerSlashing, []ethpb.AttSlashing) {
 	var err error
 	proposerSlashings := vs.SlashingsPool.PendingProposerSlashings(ctx, head, false /*noLimit*/)
 	var attSlashings []ethpb.AttSlashing
-	if !blocks.AttesterSlashingsDisabled(head.Version()) {
+	if !blocks.AttesterSlashingsDisabled(head.Version()) && !features.RejectAttesterSlashings(slots.ToEpoch(head.Slot())) {
 		attSlashings = vs.SlashingsPool.PendingAttesterSlashings(ctx, head, false /*noLimit*/)
 	}
 	validProposerSlashings := make([]*ethpb.ProposerSlashing, 0, len(proposerSlashings))

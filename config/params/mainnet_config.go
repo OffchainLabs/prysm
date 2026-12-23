@@ -33,9 +33,11 @@ const (
 	// Fulu Fork Epoch for mainnet config
 	mainnetFuluForkEpoch = 411392 // December 3, 2025, 09:49:11pm UTC
 	// Gloas Fork Epoch for mainnet config
-	mainnetGloasForkEpoch = math.MaxUint64
+	mainnetGloasForkEpoch = 505600 // January 26, 2027, 02:40:23pm UTC
 	// Heze Fork Epoch for mainnet config
 	mainnetHezeForkEpoch = math.MaxUint64
+	// Attester Slashings Disabled Epoch for mainnet config
+	mainnetAttesterSlashingsDisabledEpoch = 501248 // January 7, 2027, 06:27:35am UTC
 )
 
 var mainnetNetworkConfig = &NetworkConfig{
@@ -263,6 +265,8 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	HezeForkVersion:      []byte{8, 0, 0, 0},
 	HezeForkEpoch:        mainnetHezeForkEpoch,
 
+	AttesterSlashingsDisabledEpoch: mainnetAttesterSlashingsDisabledEpoch,
+
 	// New values introduced in Altair hard fork 1.
 	// Participation flag indices.
 	TimelySourceFlagIndex: 0,
@@ -435,6 +439,12 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 		{
 			Epoch:            419072, // January 7, 2026, 01:01:11am UTC
 			MaxBlobsPerBlock: 21,
+		},
+	},
+	GasLimitSchedule: []GasLimitScheduleEntry{
+		{
+			Epoch:    mainnetGloasForkEpoch,
+			GasLimit: 200_000_000,
 		},
 	},
 }

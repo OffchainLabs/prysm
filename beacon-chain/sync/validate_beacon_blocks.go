@@ -42,6 +42,7 @@ var (
 	errRejectCommitmentLen      = errors.New("[REJECT] The length of KZG commitments is less than or equal to the limitation defined in Consensus Layer")
 	ErrSlashingSignatureFailure = errors.New("proposer slashing signature verification failed")
 	errBlockSlotNotAfterParent  = errors.New("block slot is not higher than its parent slot")
+	errRejectAttesterSlashings  = errors.New("block contains attester slashings")
 )
 
 // validateBeaconBlockPubSub checks that the incoming block has a valid BLS signature.
@@ -171,6 +172,10 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 	if s.cfg.beaconDB.HasBlock(ctx, blockRoot) {
 		attempt.Duplicate()
 		return pubsub.ValidationIgnore, nil
+	}
+	if features.RejectAttesterSlashings(slots.ToEpoch(blk.Block().Slot())) && len(blk.Block().Body().AttesterSlashings()) > 0 {
+		s.setBadBlock(ctx, blockRoot)
+		return pubsub.ValidationReject, errRejectAttesterSlashings
 	}
 	// Check if parent is a bad block and then reject the block.
 	if s.hasBadBlock(blk.Block().ParentRoot()) {

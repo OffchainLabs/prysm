@@ -4649,9 +4649,7 @@
     </spec>
 
 - name: get_data_column_sidecars#gloas
-  sources:
-    - file: beacon-chain/core/peerdas/validator.go
-      search: func DataColumnSidecarsGloas(
+  sources: []
   spec: |
     <spec fn="get_data_column_sidecars" fork="gloas" hash="42e40dca">
     def get_data_column_sidecars(
@@ -11072,14 +11070,10 @@
         )
     </spec>
 
-- name: prepare_execution_payload#gloas
-  sources:
-    - file: beacon-chain/rpc/prysm/v1alpha1/validator/proposer_execution_payload.go
-      search: func (vs *Server) getLocalPayloadFromEngine(
-    - file: beacon-chain/blockchain/gloas.go
-      search: func (s *Service) shouldBuildOnFull(
+- name: prepare_execution_payload#heze
+  sources: []
   spec: |
-    <spec fn="prepare_execution_payload" fork="gloas" hash="176524e4">
+    <spec fn="prepare_execution_payload" fork="heze" hash="176524e4">
     def prepare_execution_payload(
         # [New in Gloas:EIP7732]
         store: Store,

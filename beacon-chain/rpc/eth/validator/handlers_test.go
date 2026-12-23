@@ -2351,6 +2351,10 @@ func TestServer_RegisterValidator_PostGloasNoOp(t *testing.T) {
 }
 
 func TestServer_RegisterValidator(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = cfg.FarFutureEpoch
+	params.OverrideBeaconConfig(cfg)
 
 	tests := []struct {
 		name    string
@@ -4084,6 +4088,11 @@ func TestPrepareBeaconProposer(t *testing.T) {
 }
 
 func TestProposer_PrepareBeaconProposerOverlapping(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = cfg.FarFutureEpoch
+	params.OverrideBeaconConfig(cfg)
+
 	hook := logTest.NewGlobal()
 	logrus.SetLevel(logrus.DebugLevel)
 

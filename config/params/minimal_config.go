@@ -117,6 +117,7 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.MaxAttestationSignaturesPerBlock = 128
 	minimalConfig.MaxAttesterSlashingSignaturesPerBlock = 64
 	minimalConfig.MaxAttesterSlashingsPQ = 32
+	minimalConfig.AttesterSlashingsDisabledEpoch = minimalConfig.FarFutureEpoch
 	minimalConfig.HezeForkVersion = []byte{8, 0, 0, 1}
 	minimalConfig.HezeForkEpoch = minimalConfig.FarFutureEpoch
 
@@ -154,6 +155,7 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.PresetBase = "minimal"
 
 	minimalConfig.BlobSchedule = make([]BlobScheduleEntry, 0)
+	minimalConfig.GasLimitSchedule = make([]GasLimitScheduleEntry, 0)
 
 	minimalConfig.InitializeForkSchedule()
 	return minimalConfig

@@ -15,6 +15,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
@@ -23,6 +24,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	pubsubpb "github.com/libp2p/go-libp2p-pubsub/pb"
 )
@@ -325,6 +327,79 @@ func TestValidateAttesterSlashing_CanFilter(t *testing.T) {
 	_ = err
 	ignored = res == pubsub.ValidationIgnore
 	assert.Equal(t, true, ignored)
+}
+
+func TestValidateAttesterSlashing_RejectAttesterSlashings(t *testing.T) {
+	disabledEpoch := params.BeaconConfig().AttesterSlashingsDisabledEpoch
+	require.Equal(t, true, disabledEpoch < params.BeaconConfig().GloasForkEpoch)
+
+	tests := []struct {
+		name     string
+		epoch    primitives.Epoch
+		want     pubsub.ValidationResult
+		gloas    bool
+		disabled bool
+	}{
+		{name: "gloas", gloas: true, want: pubsub.ValidationIgnore},
+		{name: "gloas with the feature disabled", gloas: true, disabled: true, want: pubsub.ValidationAccept},
+		{name: "pre-gloas", want: pubsub.ValidationAccept},
+		{name: "pre-gloas before the disabled epoch", epoch: disabledEpoch - 1, want: pubsub.ValidationAccept},
+		{name: "pre-gloas at the disabled epoch", epoch: disabledEpoch, want: pubsub.ValidationIgnore},
+		{name: "pre-gloas at the disabled epoch with the feature disabled", epoch: disabledEpoch, disabled: true, want: pubsub.ValidationAccept},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: !tt.disabled})
+			defer resetCfg()
+			params.SetupTestConfigCleanup(t)
+			cfg := params.BeaconConfig().Copy()
+			cfg.FuluForkEpoch = 0
+			genesis := util.DeterministicGenesisStateFulu
+			if tt.gloas {
+				cfg.GloasForkEpoch = 0
+				cfg.AttesterSlashingsDisabledEpoch = 0
+				genesis = util.DeterministicGenesisStateGloas
+			}
+			params.OverrideBeaconConfig(cfg)
+
+			st, keys := genesis(t, 64)
+			slashing, err := util.GenerateAttesterSlashingForValidator(st, keys[5], 5)
+			require.NoError(t, err)
+
+			p := p2ptest.NewTestP2P(t)
+			sinceGenesis := time.Duration(slots.UnsafeEpochStart(tt.epoch)) * time.Duration(cfg.SecondsPerSlot) * time.Second
+			chain := &mock.ChainService{State: st, Genesis: time.Now().Add(-sinceGenesis)}
+			r := &Service{
+				cfg: &config{
+					p2p:               p,
+					chain:             chain,
+					clock:             startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
+					initialSync:       &mockSync.Sync{IsSyncing: false},
+					operationNotifier: chain.OperationNotifier(),
+				},
+				seenAttesterSlashingCache: make(map[uint64]bool),
+				subHandler:                newSubTopicHandler(),
+			}
+			require.Equal(t, tt.epoch, r.cfg.clock.CurrentEpoch())
+
+			buf := new(bytes.Buffer)
+			_, err = p.Encoding().EncodeGossip(buf, slashing.(*ethpb.AttesterSlashingElectra))
+			require.NoError(t, err)
+			topic := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.AttesterSlashingElectra]()]
+			topic = r.addDigestToTopic(topic, r.currentForkDigest())
+			msg := &pubsub.Message{
+				Message: &pubsubpb.Message{
+					Data:  buf.Bytes(),
+					Topic: &topic,
+				},
+			}
+
+			res, err := r.validateAttesterSlashing(t.Context(), "foobar", msg)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, res)
+			require.Equal(t, tt.want == pubsub.ValidationAccept, msg.ValidatorData != nil)
+		})
+	}
 }
 
 func TestValidateAttesterSlashing_ContextTimeout(t *testing.T) {

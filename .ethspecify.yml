@@ -55,17 +55,18 @@ exceptions:
     - BUILDER_INDEX_SELF_BUILD#gloas
     - NUM_BLOCK_TIMELINESS_DEADLINES#gloas
     - PTC_TIMELINESS_INDEX#gloas
-    - DATA_AVAILABILITY_THRESHOLD_DENOMINATOR#gloas
-    - PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR#gloas
-    # heze (EIP-8483)
-    - BUILDER_PQ_REGISTRATION_REQUEST_TYPE#heze
-    - VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE#heze
 
     # gloas (EIP-8282)
     - BUILDER_DEPOSIT_REQUEST_TYPE#gloas
     - BUILDER_EXIT_REQUEST_TYPE#gloas
     - DOMAIN_BUILDER_DEPOSIT#gloas
     - PAYLOAD_BUILDER_VERSION#gloas
+    # gloas
+    - DATA_AVAILABILITY_THRESHOLD_DENOMINATOR#gloas
+    - PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR#gloas
+    # heze
+    - BUILDER_PQ_REGISTRATION_REQUEST_TYPE#heze
+    - VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE#heze
     # izar
     - BUILDER_PREREGISTRATION_REQUEST_TYPE#izar
     - LEGACY_DEPOSIT_PUBKEY_DOMAIN#izar
@@ -121,16 +122,6 @@ exceptions:
     - ExecutionPayloadBid#heze
     - SignedExecutionPayloadBid#heze
     - BeaconBlockBody#heze
-    # heze (EIP-8483)
-    - BuilderPQRegistration#heze
-    - BuilderPQRegistrationRequest#heze
-    - BuilderPQRegistrationRequests#heze
-    - BuilderPQRegistrations#heze
-    - ExecutionRequests#heze
-    - ValidatorPQRegistration#heze
-    - ValidatorPQRegistrationRequest#heze
-    - ValidatorPQRegistrationRequests#heze
-    - ValidatorPQRegistrations#heze
     # capella
     - LightClientBootstrap#capella
     - LightClientFinalityUpdate#capella
@@ -285,6 +276,16 @@ exceptions:
     - Withdrawals#gloas
     # deneb
     - VersionedHashes#deneb
+    # heze
+    - BuilderPQRegistration#heze
+    - BuilderPQRegistrationRequest#heze
+    - BuilderPQRegistrationRequests#heze
+    - BuilderPQRegistrations#heze
+    - ExecutionRequests#heze
+    - ValidatorPQRegistration#heze
+    - ValidatorPQRegistrationRequest#heze
+    - ValidatorPQRegistrationRequests#heze
+    - ValidatorPQRegistrations#heze
     # izar
     - Attestation#izar
     - BeaconBlockBody#izar
@@ -362,7 +363,6 @@ exceptions:
 
   functions:
     # phase0
-    - bls_aggregate_signatures#phase0
     - compute_adversarial_weight#phase0
     - compute_committee_weight_between_slots#phase0
     - compute_empty_slot_support_discount#phase0
@@ -614,6 +614,7 @@ exceptions:
     - get_builder_payment_quorum_threshold#gloas
     - get_checkpoint_block#gloas
     - get_contribution_due_ms#gloas
+    - get_data_column_sidecars#gloas
     - get_data_column_sidecars_from_block#gloas
     - get_data_column_sidecars_from_column_sidecar#gloas
     - get_execution_payload_envelope_signature#gloas
@@ -650,6 +651,7 @@ exceptions:
     - notify_ptc_messages#gloas
     - on_block#gloas
     - on_payload_attestation_message#gloas
+    - prepare_execution_payload#gloas
     - process_attestation#gloas
     - process_block#gloas
     - process_builder_pending_payments#gloas
@@ -726,24 +728,13 @@ exceptions:
     - on_execution_payload_envelope#heze
     - compute_fork_version#heze
     - get_forkchoice_store#heze
+    - prepare_execution_payload#heze
     - should_extend_payload#heze
     - upgrade_to_heze#heze
     - process_block#heze
     - process_epoch#heze
     - process_operations#heze
     - validate_execution_payload_bid_gossip#heze
-    # heze (EIP-8483)
-    - apply_parent_execution_payload#heze
-    - get_execution_requests#heze
-    - get_execution_requests_list#heze
-    - initiate_builder_exit#heze
-    - initiate_validator_consolidation#heze
-    - initiate_validator_exit#heze
-    - process_builder_pq_registration_request#heze
-    - process_parent_execution_payload#heze
-    - process_validator_pq_registration_request#heze
-    - remove_builder_pq_registration#heze
-    - remove_validator_pq_registration#heze
 
     # gloas (EIP-8282)
     - get_execution_requests#gloas
@@ -772,11 +763,25 @@ exceptions:
     - validate_payload_attestation_message_gossip#gloas
     - validate_proposer_preferences_gossip#gloas
     - verify_attestation_payload_status#gloas
+    # phase0
+    - bls_aggregate_signatures#phase0
     # gloas
     - execution_payload_envelope_matches_block#gloas
     - is_original_builder#gloas
     - verify_backfilled_execution_payload_envelope#gloas
     - verify_backfilled_execution_payload_envelope_signature#gloas
+    # heze
+    - apply_parent_execution_payload#heze
+    - get_execution_requests#heze
+    - get_execution_requests_list#heze
+    - initiate_builder_exit#heze
+    - initiate_validator_consolidation#heze
+    - initiate_validator_exit#heze
+    - process_builder_pq_registration_request#heze
+    - process_parent_execution_payload#heze
+    - process_validator_pq_registration_request#heze
+    - remove_builder_pq_registration#heze
+    - remove_validator_pq_registration#heze
     # izar
     - add_builder_to_registry#izar
     - add_validator_to_registry#izar
@@ -881,12 +886,12 @@ exceptions:
     - MAX_BUILDERS_PER_WITHDRAWALS_SWEEP#gloas
     - MAX_PAYLOAD_ATTESTATIONS#gloas
     - PTC_SIZE#gloas
-    # heze (EIP-8483)
-    - MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
-    - MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
     # gloas (EIP-8282)
     - MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD#gloas
     - MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD#gloas
+    # heze
+    - MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
+    - MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
     # izar
     - MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD#izar
     - MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD#izar

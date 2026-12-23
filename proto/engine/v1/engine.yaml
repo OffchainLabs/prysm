@@ -33,7 +33,7 @@ types:
   - name: "ExecutionRequestsGloas"
     progressive: {}
     fields:
-      Deposits: {type: "ProgressiveList"}
+      Deposits: {type: "ProgressiveList", unbounded: true}
       Withdrawals: {type: "ProgressiveList"}
       Consolidations: {type: "ProgressiveList"}
       BuilderDeposits: {type: "ProgressiveList"}
@@ -41,7 +41,7 @@ types:
   - name: "ExecutionRequestsHeze"
     progressive: {}
     fields:
-      Deposits: {type: "ProgressiveList"}
+      Deposits: {type: "ProgressiveList", unbounded: true}
       Withdrawals: {type: "ProgressiveList"}
       Consolidations: {type: "ProgressiveList"}
       BuilderDeposits: {type: "ProgressiveList"}
@@ -51,7 +51,7 @@ types:
   - name: "ExecutionRequestsPQ"
     progressive: {}
     fields:
-      Deposits: {type: "ProgressiveList"}
+      Deposits: {type: "ProgressiveList", unbounded: true}
       Withdrawals: {type: "ProgressiveList"}
       Consolidations: {type: "ProgressiveList"}
       BuilderDeposits: {type: "ProgressiveList"}

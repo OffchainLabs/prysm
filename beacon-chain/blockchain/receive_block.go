@@ -83,6 +83,9 @@ func (s *Service) ReceiveBlock(ctx context.Context, block interfaces.ReadOnlySig
 	if features.BlacklistedBlock(blockRoot) {
 		return errBlacklistedRoot
 	}
+	if features.RejectAttesterSlashings(slots.ToEpoch(block.Block().Slot())) && len(block.Block().Body().AttesterSlashings()) > 0 {
+		return invalidBlock{error: errAttesterSlashingsRejected, root: blockRoot}
+	}
 	// Return early if the block has been synced
 	if s.InForkchoice(blockRoot) {
 		log.WithField("blockRoot", bytesutil.ShortRoot(blockRoot[:])).Debug("Ignoring already synced block")

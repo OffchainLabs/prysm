@@ -28,6 +28,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/cmd"
 	validatorflags "github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/urfave/cli/v2"
 )
@@ -55,6 +56,7 @@ type Flags struct {
 	ReorgLatePayloads                   bool // ReorgLatePayloads enables reorging late payloads in the beacon node.
 	SubmitBlacklistedBuilderBids        bool // SubmitBlacklistedBuilderBids skips the circuit breaker check when submitting a signed execution payload bid.
 	DisableBuilderRelayCircuitBreaker   bool // DisableBuilderRelayCircuitBreaker stops the circuit breaker from tracking and banning direct connection endpoints.
+	RejectAttesterSlashings             bool // RejectAttesterSlashings treats blocks containing attester slashings as invalid, never packs them and ignores them over gossip, from the configured AttesterSlashingsDisabledEpoch.
 
 	// Logging related toggles.
 	DisableGRPCConnectionLogs bool // Disables logging when a new grpc client has connected.
@@ -335,6 +337,11 @@ func ConfigureBeaconChain(ctx *cli.Context) error {
 		logEnabled(disableBuilderRelayCircuitBreaker)
 		cfg.DisableBuilderRelayCircuitBreaker = true
 	}
+	cfg.RejectAttesterSlashings = true
+	if ctx.IsSet(rejectAttesterSlashings.Name) && !ctx.Bool(rejectAttesterSlashings.Name) {
+		logDisabled(rejectAttesterSlashings)
+		cfg.RejectAttesterSlashings = false
+	}
 
 	cfg.AggregateIntervals = [3]time.Duration{aggregateFirstInterval.Value, aggregateSecondInterval.Value, aggregateThirdInterval.Value}
 	Init(cfg)
@@ -477,6 +484,13 @@ func ValidateNetworkFlags(ctx *cli.Context) error {
 		}
 	}
 	return nil
+}
+
+// RejectAttesterSlashings returns whether attester slashings are rejected at the given epoch.
+func RejectAttesterSlashings(epoch primitives.Epoch) bool {
+	cfg := params.BeaconConfig()
+	// Spec: EIP8560, Izar turns attester slashings back on.
+	return Get().RejectAttesterSlashings && epoch >= cfg.AttesterSlashingsDisabledEpoch && epoch < cfg.PQForkEpoch
 }
 
 // BlacklistedBlock returns weather the given block root belongs to the list of blacklisted roots.

@@ -27,7 +27,7 @@ const BuilderProposalDelayTolerance = 1 * time.Second
 
 // BuilderBidTolerance is how long the Gloas proposal path waits for execution payload
 // bids from the builder API before falling back to the P2P bid or a self-build.
-const BuilderBidTolerance = 600 * time.Millisecond
+const BuilderBidTolerance = 500 * time.Millisecond
 
 // BeaconChainConfig contains constant configs for node to participate in beacon chain.
 type BeaconChainConfig struct {
@@ -220,6 +220,8 @@ type BeaconChainConfig struct {
 	PQForkEpoch          primitives.Epoch `yaml:"IZAR_FORK_EPOCH" spec:"true"`
 	HezeForkVersion      []byte           `yaml:"HEZE_FORK_VERSION" spec:"true"` // HezeForkVersion is used to represent the fork version for heze.
 	HezeForkEpoch        primitives.Epoch `yaml:"HEZE_FORK_EPOCH" spec:"true"`   // HezeForkEpoch is used to represent the assigned fork epoch for heze.
+
+	AttesterSlashingsDisabledEpoch primitives.Epoch `yaml:"ATTESTER_SLASHINGS_DISABLED_EPOCH"` // AttesterSlashingsDisabledEpoch is the epoch from which --reject-attester-slashings applies.
 
 	ForkVersionSchedule map[[fieldparams.VersionLength]byte]primitives.Epoch // Schedule of fork epochs by version.
 	ForkVersionNames    map[[fieldparams.VersionLength]byte]string           // Human-readable names of fork versions.
