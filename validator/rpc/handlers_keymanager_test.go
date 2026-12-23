@@ -12,11 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/config/proposer"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/validator"
+	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -38,27 +40,37 @@ import (
 	mocks "github.com/OffchainLabs/prysm/v7/validator/testing"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/google/uuid"
+	keystorev4 "github.com/wealdtech/go-eth2-wallet-encryptor-keystorev4"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+const strongPass = "29384283xasjasd32%%&*@*#*"
+
+var defaultWalletPath = filepath.Join(flags.DefaultValidatorDir(), flags.WalletDefaultDirName)
+
+func createRandomKeystore(t testing.TB, password string) *keymanager.Keystore {
+	encryptor := keystorev4.New()
+	id, err := uuid.NewRandom()
+	require.NoError(t, err)
+	validatingKey, err := bls.RandKey()
+	require.NoError(t, err)
+	pubKey := validatingKey.PublicKey().Marshal()
+	cryptoFields, err := encryptor.Encrypt(validatingKey.Marshal(), password)
+	require.NoError(t, err)
+	return &keymanager.Keystore{
+		Crypto:      cryptoFields,
+		Pubkey:      fmt.Sprintf("%x", pubKey),
+		ID:          id.String(),
+		Version:     encryptor.Version(),
+		Description: encryptor.Name(),
+	}
+}
+
 func TestServer_ListKeystores(t *testing.T) {
 	ctx := t.Context()
-	t.Run("wallet not ready", func(t *testing.T) {
-		vs := validatormock.NewMockValidatorService(gomock.NewController(t))
-		vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
-		s := Server{
-			validatorService: vs,
-		}
-		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/eth/v1/keystores"), nil)
-		w := httptest.NewRecorder()
-		w.Body = &bytes.Buffer{}
-		s.ListKeystores(w, req)
-		require.NotEqual(t, http.StatusOK, w.Code)
-		require.StringContains(t, "Prysm Wallet not initialized. Please create a new wallet.", w.Body.String())
-	})
-
 	localWalletDir := setupWalletDir(t)
 	defaultWalletPath = localWalletDir
 	opts := []accounts.Option{
@@ -77,9 +89,8 @@ func TestServer_ListKeystores(t *testing.T) {
 	vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
 	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 	s := &Server{
-		walletInitialized: true,
-		wallet:            w,
-		validatorService:  vs,
+		wallet:           w,
+		validatorService: vs,
 	}
 	numAccounts := 50
 	dr, ok := km.(*derived.Keymanager)
@@ -139,9 +150,8 @@ func TestServer_ImportKeystores(t *testing.T) {
 	vs.EXPECT().RemoteSignerConfig().Return(nil).AnyTimes()
 	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 	s := &Server{
-		walletInitialized: true,
-		wallet:            w,
-		validatorService:  vs,
+		wallet:           w,
+		validatorService: vs,
 	}
 	t.Run("200 response even if faulty keystore in request", func(t *testing.T) {
 		request := &ImportKeystoresRequest{
@@ -351,8 +361,7 @@ func TestServer_ImportKeystores_WrongKeymanagerKind(t *testing.T) {
 	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 	vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
 	s := &Server{
-		walletInitialized: true,
-		validatorService:  vs,
+		validatorService: vs,
 	}
 
 	request := &ImportKeystoresRequest{
@@ -420,20 +429,10 @@ func TestServer_DeleteKeystores(t *testing.T) {
 		mockJSON, err := mocks.MockSlashingProtectionJSON(publicKeys, attestingHistory, proposalHistory)
 		require.NoError(t, err)
 
-		// JSON encode the protection JSON and save it.
+		// JSON encode the protection JSON and import it into the validator DB.
 		encoded, err := json.Marshal(mockJSON)
 		require.NoError(t, err)
-		request := &ImportSlashingProtectionRequest{
-			SlashingProtectionJson: string(encoded),
-		}
-		var buf bytes.Buffer
-		err = json.NewEncoder(&buf).Encode(request)
-		require.NoError(t, err)
-
-		req := httptest.NewRequest(http.MethodPost, "/v2/validator/slashing-protection/import", &buf)
-		wr := httptest.NewRecorder()
-		srv.ImportSlashingProtection(wr, req)
-		require.Equal(t, http.StatusOK, wr.Code)
+		require.NoError(t, srv.db.ImportStandardProtectionJSON(ctx, bytes.NewBuffer(encoded)))
 		t.Run(fmt.Sprintf("no slashing protection response if no keys in request even if we have a history in DB/mininalSlaghinProtection:%v", isSlashingProtectionMinimal), func(t *testing.T) {
 			request := &DeleteKeystoresRequest{
 				Pubkeys: nil,
@@ -682,8 +681,7 @@ func TestServer_DeleteKeystores_WrongKeymanagerKind(t *testing.T) {
 	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 	vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
 	s := &Server{
-		walletInitialized: true,
-		validatorService:  vs,
+		validatorService: vs,
 	}
 	request := &DeleteKeystoresRequest{
 		Pubkeys: []string{"0xaf2e7ba294e03438ea819bd4033c6c1bf6b04320ee2075b77273c08d02f8a61bcc303c2c06bd3713cb442072ae591494"},
@@ -721,9 +719,8 @@ func setupServerWithWallet(t testing.TB) *Server {
 	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 
 	return &Server{
-		walletInitialized: true,
-		wallet:            w,
-		validatorService:  vs,
+		wallet:           w,
+		validatorService: vs,
 	}
 }
 
@@ -784,7 +781,6 @@ func TestServer_SetVoluntaryExit(t *testing.T) {
 		beaconNodeValidatorClient: beaconClient,
 		wallet:                    w,
 		nodeClient:                mockNodeClient,
-		walletInitialized:         w != nil,
 	}
 
 	type want struct {
@@ -840,20 +836,6 @@ func TestServer_SetVoluntaryExit(t *testing.T) {
 			wError: &wantError{
 				expectedStatusCode: http.StatusBadRequest,
 				expectedErrorMsg:   "pubkey is invalid: invalid hex string",
-			},
-		},
-		{
-			name:   "Error: No Wallet Found",
-			epoch:  "30000000",
-			pubkey: hexutil.Encode(pubKeys[0][:]),
-			wError: &wantError{
-				expectedStatusCode: http.StatusServiceUnavailable,
-				expectedErrorMsg:   "No wallet found",
-			},
-			mockSetup: func(s *Server) error {
-				s.wallet = nil
-				s.walletInitialized = false
-				return nil
 			},
 		},
 	}
@@ -1494,8 +1476,7 @@ func TestServer_ListRemoteKeys(t *testing.T) {
 	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 	vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
 	s := &Server{
-		walletInitialized: true,
-		validatorService:  vs,
+		validatorService: vs,
 	}
 	t.Run("returns proper data with existing pub keystores", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/eth/v1/remotekeys", nil)
@@ -1542,8 +1523,7 @@ func TestServer_ImportRemoteKeys(t *testing.T) {
 	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 	vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
 	s := &Server{
-		walletInitialized: true,
-		validatorService:  vs,
+		validatorService: vs,
 	}
 	pubkey := "0x93247f2209abcacf57b75a51dafae777f9dd38bc7053d1af526f220a7489a6d3a2753e5f3e8b1cfe39b56f43611df74a"
 	remoteKeys := []*RemoteKey{
@@ -1586,7 +1566,7 @@ func TestServer_ImportRemoteKeys(t *testing.T) {
 		vs := validatormock.NewMockValidatorService(gomock.NewController(t))
 		vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 		vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
-		s := &Server{walletInitialized: true, validatorService: vs}
+		s := &Server{validatorService: vs}
 
 		b, err := json.Marshal(&ImportRemoteKeysRequest{RemoteKeys: []*RemoteKey{{Pubkey: pubkey}}})
 		require.NoError(t, err)
@@ -1622,8 +1602,7 @@ func TestServer_DeleteRemoteKeys(t *testing.T) {
 	vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 	vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
 	s := &Server{
-		walletInitialized: true,
-		validatorService:  vs,
+		validatorService: vs,
 	}
 
 	t.Run("returns proper data with existing pub keystores", func(t *testing.T) {
@@ -1671,7 +1650,7 @@ func TestServer_DeleteRemoteKeys(t *testing.T) {
 		vs := validatormock.NewMockValidatorService(gomock.NewController(t))
 		vs.EXPECT().Keymanager().Return(km, nil).AnyTimes()
 		vs.EXPECT().RemoteSignerConfig().Return(config).AnyTimes()
-		s := &Server{walletInitialized: true, validatorService: vs}
+		s := &Server{validatorService: vs}
 
 		b, err := json.Marshal(&DeleteRemoteKeysRequest{Pubkeys: []string{pkey, unknownKey}})
 		require.NoError(t, err)

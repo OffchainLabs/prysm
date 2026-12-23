@@ -40,16 +40,12 @@ func (s *Server) ListKeystores(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, "Validator service not ready.", http.StatusServiceUnavailable)
 		return
 	}
-	if !s.walletInitialized {
-		httputil.HandleError(w, "Prysm Wallet not initialized. Please create a new wallet.", http.StatusServiceUnavailable)
-		return
-	}
 	km, err := s.validatorService.Keymanager()
 	if err != nil {
 		httputil.HandleError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	kind, _ := s.keymanagerKind()
+	kind := s.keymanagerKind()
 	if kind != keymanager.Derived && kind != keymanager.Local {
 		log.Debugf("List keystores keymanager api expected wallet type %s or %s but got %s", keymanager.Derived.String(), keymanager.Local.String(), kind.String())
 		response := &ListKeystoresResponse{
@@ -85,10 +81,6 @@ func (s *Server) ImportKeystores(w http.ResponseWriter, r *http.Request) {
 
 	if s.validatorService == nil {
 		httputil.HandleError(w, "Validator service not ready.", http.StatusServiceUnavailable)
-		return
-	}
-	if !s.walletInitialized {
-		httputil.HandleError(w, "Prysm Wallet not initialized. Please create a new wallet.", http.StatusServiceUnavailable)
 		return
 	}
 	km, err := s.validatorService.Keymanager()
@@ -181,10 +173,6 @@ func (s *Server) DeleteKeystores(w http.ResponseWriter, r *http.Request) {
 
 	if s.validatorService == nil {
 		httputil.HandleError(w, "Validator service not ready.", http.StatusServiceUnavailable)
-		return
-	}
-	if !s.walletInitialized {
-		httputil.HandleError(w, "Prysm Wallet not initialized. Please create a new wallet.", http.StatusServiceUnavailable)
 		return
 	}
 	km, err := s.validatorService.Keymanager()
@@ -331,11 +319,6 @@ func (s *Server) SetVoluntaryExit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !s.walletInitialized {
-		httputil.HandleError(w, "No wallet found", http.StatusServiceUnavailable)
-		return
-	}
-
 	km, err := s.validatorService.Keymanager()
 	if err != nil {
 		httputil.HandleError(w, err.Error(), http.StatusInternalServerError)
@@ -401,13 +384,8 @@ func (s *Server) ListRemoteKeys(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, "Validator service not ready.", http.StatusServiceUnavailable)
 		return
 	}
-	if !s.walletInitialized {
-		httputil.HandleError(w, "Prysm Wallet not initialized. Please create a new wallet.", http.StatusServiceUnavailable)
-		return
-	}
 
-	kind, _ := s.keymanagerKind()
-	if kind != keymanager.Web3Signer {
+	if kind := s.keymanagerKind(); kind != keymanager.Web3Signer {
 		log.Debugf("List remote keys keymanager api expected keymanager type %s but got %s", keymanager.Web3Signer.String(), kind.String())
 		response := &ListKeystoresResponse{
 			Data: make([]*Keystore, 0),
@@ -459,16 +437,12 @@ func (s *Server) ImportRemoteKeys(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, "Validator service not ready.", http.StatusServiceUnavailable)
 		return
 	}
-	if !s.walletInitialized {
-		httputil.HandleError(w, "Prysm Wallet not initialized. Please create a new wallet.", http.StatusServiceUnavailable)
-		return
-	}
 	km, err := s.validatorService.Keymanager()
 	if err != nil {
 		httputil.HandleError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if kind, _ := s.keymanagerKind(); kind != keymanager.Web3Signer {
+	if s.keymanagerKind() != keymanager.Web3Signer {
 		httputil.HandleError(w, "Validator client is not configured for Web3Signer. Please execute validator client with web3signer flags.", http.StatusInternalServerError)
 		return
 	}
@@ -526,16 +500,12 @@ func (s *Server) DeleteRemoteKeys(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, "Validator service not ready.", http.StatusServiceUnavailable)
 		return
 	}
-	if !s.walletInitialized {
-		httputil.HandleError(w, "Prysm Wallet not initialized. Please create a new wallet.", http.StatusServiceUnavailable)
-		return
-	}
 	km, err := s.validatorService.Keymanager()
 	if err != nil {
 		httputil.HandleError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if kind, _ := s.keymanagerKind(); kind != keymanager.Web3Signer {
+	if s.keymanagerKind() != keymanager.Web3Signer {
 		httputil.HandleError(w, "Validator client is not configured for Web3Signer. Please execute validator client with web3signer flags.", http.StatusInternalServerError)
 		return
 	}
