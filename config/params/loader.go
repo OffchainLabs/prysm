@@ -112,7 +112,7 @@ func UnmarshalConfig(yamlFile []byte, conf *BeaconChainConfig) (*BeaconChainConf
 		conf.ConfigName = DevnetName
 	}
 	if !hasAttesterSlashingsDisabledEpoch && conf.ConfigName != MainnetName {
-		conf.AttesterSlashingsDisabledEpoch = conf.GloasForkEpoch
+		conf.AttesterSlashingsDisabledEpoch = conf.FarFutureEpoch
 	}
 	if err := reconcileSlotDuration(conf, hasSecondsPerSlot, hasSlotDurationMs); err != nil {
 		return nil, err

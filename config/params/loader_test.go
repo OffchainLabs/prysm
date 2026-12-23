@@ -540,6 +540,7 @@ func TestUnmarshalConfig_SlotDurationReconciliation(t *testing.T) {
 }
 
 func TestUnmarshalConfig_AttesterSlashingsDisabledEpoch(t *testing.T) {
+	farFuture := params.MainnetConfig().FarFutureEpoch
 	tests := []struct {
 		name string
 		yaml string
@@ -548,27 +549,27 @@ func TestUnmarshalConfig_AttesterSlashingsDisabledEpoch(t *testing.T) {
 		{
 			name: "omitted",
 			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 7\n",
-			want: 7,
+			want: farFuture,
 		},
 		{
 			name: "omitted without a config name",
 			yaml: "PRESET_BASE: 'mainnet'\nGLOAS_FORK_EPOCH: 7\n",
-			want: 7,
+			want: farFuture,
 		},
 		{
 			name: "omitted with the minimal preset",
 			yaml: "PRESET_BASE: 'minimal'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 7\n",
-			want: 7,
-		},
-		{
-			name: "omitted with the gloas fork unscheduled",
-			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 18446744073709551615\n",
-			want: params.MainnetConfig().FarFutureEpoch,
+			want: farFuture,
 		},
 		{
 			name: "set",
 			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 7\nATTESTER_SLASHINGS_DISABLED_EPOCH: 3\n",
 			want: 3,
+		},
+		{
+			name: "set after the gloas fork",
+			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 7\nATTESTER_SLASHINGS_DISABLED_EPOCH: 9\n",
+			want: 9,
 		},
 		{
 			name: "omitted on mainnet",

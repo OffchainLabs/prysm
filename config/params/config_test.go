@@ -69,19 +69,17 @@ func TestConfig_MinEpochsForBlockRequestsGloas(t *testing.T) {
 }
 
 func TestConfig_AttesterSlashingsDisabledEpoch(t *testing.T) {
-	mainnet := params.MainnetConfig()
-	require.Equal(t, primitives.Epoch(501248), mainnet.AttesterSlashingsDisabledEpoch)
-	require.Equal(t, true, mainnet.AttesterSlashingsDisabledEpoch < mainnet.GloasForkEpoch)
+	require.Equal(t, primitives.Epoch(501248), params.MainnetConfig().AttesterSlashingsDisabledEpoch)
+	require.Equal(t, primitives.Epoch(373880), params.SepoliaConfig().AttesterSlashingsDisabledEpoch)
+	require.Equal(t, primitives.Epoch(148672), params.HoodiConfig().AttesterSlashingsDisabledEpoch)
 
 	for _, cfg := range []*params.BeaconChainConfig{
-		params.SepoliaConfig(),
-		params.HoodiConfig(),
 		params.HoleskyConfig(),
 		params.MinimalSpecConfig(),
 		params.E2ETestConfig(),
 		params.E2EMainnetTestConfig(),
 	} {
-		require.Equal(t, cfg.GloasForkEpoch, cfg.AttesterSlashingsDisabledEpoch, cfg.ConfigName)
+		require.Equal(t, cfg.FarFutureEpoch, cfg.AttesterSlashingsDisabledEpoch, cfg.ConfigName)
 	}
 }
 
