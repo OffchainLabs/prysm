@@ -1,3 +1,17 @@
+- name: ATTESTING_SET_EPOCHS#izar
+  sources: []
+  spec: |
+    <spec preset_var="ATTESTING_SET_EPOCHS" fork="izar" hash="d51c5381">
+    ATTESTING_SET_EPOCHS: Uint64 = 3
+    </spec>
+
+- name: ATTESTING_SET_LIMIT#izar
+  sources: []
+  spec: |
+    <spec preset_var="ATTESTING_SET_LIMIT" fork="izar" hash="fee6078f">
+    ATTESTING_SET_LIMIT: Uint64 = 16384
+    </spec>
+
 - name: BASE_REWARD_FACTOR#phase0
   sources:
     - file: config/params/config.go
@@ -218,6 +232,20 @@
     MAX_ATTESTATIONS_ELECTRA: Uint64 = 8
     </spec>
 
+- name: MAX_ATTESTATIONS_IZAR#izar
+  sources: []
+  spec: |
+    <spec preset_var="MAX_ATTESTATIONS_IZAR" fork="izar" hash="123281ec">
+    MAX_ATTESTATIONS_IZAR: Uint64 = 16
+    </spec>
+
+- name: MAX_ATTESTATION_SIGNATURES_PER_BLOCK#izar
+  sources: []
+  spec: |
+    <spec preset_var="MAX_ATTESTATION_SIGNATURES_PER_BLOCK" fork="izar" hash="7dcd1cc7">
+    MAX_ATTESTATION_SIGNATURES_PER_BLOCK: Uint64 = 1024
+    </spec>
+
 - name: MAX_ATTESTER_SLASHINGS#phase0
   sources:
     - file: config/params/config.go
@@ -236,6 +264,20 @@
   spec: |
     <spec preset_var="MAX_ATTESTER_SLASHINGS_ELECTRA" fork="electra" hash="a6c8acd1">
     MAX_ATTESTER_SLASHINGS_ELECTRA: Uint64 = 1
+    </spec>
+
+- name: MAX_ATTESTER_SLASHINGS_IZAR#izar
+  sources: []
+  spec: |
+    <spec preset_var="MAX_ATTESTER_SLASHINGS_IZAR" fork="izar" hash="4b46396d">
+    MAX_ATTESTER_SLASHINGS_IZAR: Uint64 = 64
+    </spec>
+
+- name: MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK#izar
+  sources: []
+  spec: |
+    <spec preset_var="MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK" fork="izar" hash="a66bb816">
+    MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK: Uint64 = 128
     </spec>
 
 - name: MAX_BLOB_COMMITMENTS_PER_BLOCK#deneb
@@ -284,13 +326,6 @@
   spec: |
     <spec preset_var="MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD" fork="heze" hash="c1d59c27">
     MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD: Uint64 = 1024
-    </spec>
-
-- name: MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD#izar
-  sources: []
-  spec: |
-    <spec preset_var="MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD" fork="izar" hash="9575042d">
-    MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD: Uint64 = 4
     </spec>
 
 - name: MAX_BYTES_PER_TRANSACTION#bellatrix
@@ -388,6 +423,13 @@
   spec: |
     <spec preset_var="MAX_EXTRA_DATA_BYTES" fork="bellatrix" hash="03a5eec2">
     MAX_EXTRA_DATA_BYTES: Uint64 = 32
+    </spec>
+
+- name: MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK#izar
+  sources: []
+  spec: |
+    <spec preset_var="MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK" fork="izar" hash="5b11a5fc">
+    MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK: Uint64 = 128
     </spec>
 
 - name: MAX_PAYLOAD_ATTESTATIONS#gloas
@@ -489,13 +531,6 @@
   spec: |
     <spec preset_var="MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD" fork="heze" hash="fbabd17c">
     MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD: Uint64 = 1024
-    </spec>
-
-- name: MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD#izar
-  sources: []
-  spec: |
-    <spec preset_var="MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD" fork="izar" hash="ea4fcf2e">
-    MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD: Uint64 = 64
     </spec>
 
 - name: MAX_VOLUNTARY_EXITS#phase0
@@ -673,20 +708,6 @@
   spec: |
     <spec preset_var="PENDING_PARTIAL_WITHDRAWALS_LIMIT" fork="electra" hash="90dada04">
     PENDING_PARTIAL_WITHDRAWALS_LIMIT: Uint64 = 134217728
-    </spec>
-
-- name: PREREGISTRATIONS_LIMIT#izar
-  sources: []
-  spec: |
-    <spec preset_var="PREREGISTRATIONS_LIMIT" fork="izar" hash="67f3c00e">
-    PREREGISTRATIONS_LIMIT: Uint64 = 524288
-    </spec>
-
-- name: PREREGISTRATION_EXPIRY_EPOCHS#izar
-  sources: []
-  spec: |
-    <spec preset_var="PREREGISTRATION_EXPIRY_EPOCHS" fork="izar" hash="5afcfd4f">
-    PREREGISTRATION_EXPIRY_EPOCHS: Epoch = 8192
     </spec>
 
 - name: PROPORTIONAL_SLASHING_MULTIPLIER#phase0

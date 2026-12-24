@@ -1,4 +1,4 @@
-version: v1.7.0
+version: v1.7.2
 style: full
 
 specrefs:
@@ -68,7 +68,7 @@ exceptions:
     - BUILDER_PQ_REGISTRATION_REQUEST_TYPE#heze
     - VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE#heze
     # izar
-    - BUILDER_PREREGISTRATION_REQUEST_TYPE#izar
+    - DOMAIN_ORBIT#izar
     - LEGACY_DEPOSIT_PUBKEY_DOMAIN#izar
     - LEGACY_VRF_ROOT_DOMAIN#izar
     - LEGACY_XMSS_PUBKEY_DOMAIN#izar
@@ -76,7 +76,6 @@ exceptions:
     - SWEEP_THRESHOLD_REQUEST_TYPE#izar
     - TIMELY_HEAD_WEIGHT_IZAR#izar
     - TIMELY_SOURCE_WEIGHT_IZAR#izar
-    - VALIDATOR_PREREGISTRATION_REQUEST_TYPE#izar
     - VOLUNTARY_EXIT_REQUEST_TYPE#izar
     - VRF_LEAF_DOMAIN#izar
     - VRF_SECRET_BATCH_SIZE#izar
@@ -104,8 +103,12 @@ exceptions:
 
     - GAS_LIMIT_SCHEDULE#gloas
     # izar
+    - ATTESTATION_SUBNET_COUNT_IZAR#izar
+    - CORE_SIZE#izar
     - IZAR_FORK_EPOCH#izar
     - IZAR_FORK_VERSION#izar
+    - ORBIT_SIZE#izar
+    - SUBNETS_PER_NODE_IZAR#izar
     - UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY#izar
   ssz_objects:
     # phase0
@@ -288,15 +291,16 @@ exceptions:
     - ValidatorPQRegistrations#heze
     # izar
     - Attestation#izar
+    - Attestations#izar
+    - AttesterSlashings#izar
+    - AttestingSet#izar
+    - AttestingSetIndices#izar
+    - AttestingSets#izar
     - BeaconBlockBody#izar
     - BeaconState#izar
     - Builder#izar
     - BuilderDepositRequest#izar
     - BuilderExitRequest#izar
-    - BuilderPreregistration#izar
-    - BuilderPreregistrationRequest#izar
-    - BuilderPreregistrationRequests#izar
-    - BuilderPreregistrations#izar
     - ConsolidationRequest#izar
     - DepositRequest#izar
     - ExecutionRequests#izar
@@ -314,14 +318,11 @@ exceptions:
     - SweepThresholdRequests#izar
     - VRFProof#izar
     - Validator#izar
-    - ValidatorPreregistration#izar
-    - ValidatorPreregistrationRequest#izar
-    - ValidatorPreregistrationRequests#izar
-    - ValidatorPreregistrations#izar
     - VoluntaryExitRequest#izar
     - VoluntaryExitRequests#izar
     - WithdrawalRequest#izar
     - XMSSSignature#izar
+    - XMSSSignatures#izar
   dataclasses:
     # phase0
     - FastConfirmationStore#phase0
@@ -452,6 +453,7 @@ exceptions:
     - on_tick#phase0
     - on_tick_per_slot#phase0
     - seconds_to_milliseconds#phase0
+    - get_checkpoint_state#phase0
     - store_target_checkpoint_state#phase0
     - update_latest_messages#phase0
     - validate_on_attestation#phase0
@@ -753,6 +755,7 @@ exceptions:
     - is_future_slot#phase0
     - is_past_slot#gloas
     - is_shuffling_stable#phase0
+    - validate_attester_slashing_gossip#gloas
     - validate_beacon_aggregate_and_proof_gossip#gloas
     - validate_beacon_attestation_gossip#gloas
     - validate_beacon_block_gossip#gloas
@@ -780,98 +783,137 @@ exceptions:
     - process_builder_pq_registration_request#heze
     - process_parent_execution_payload#heze
     - process_validator_pq_registration_request#heze
-    - remove_builder_pq_registration#heze
-    - remove_validator_pq_registration#heze
     # izar
     - add_builder_to_registry#izar
     - add_validator_to_registry#izar
+    - apply_consolidation#izar
     - apply_parent_execution_payload#izar
     - apply_pending_deposit#izar
-    - apply_upgrade_consolidation#izar
     - bytes_to_uint16#izar
+    - calculate_committee_fraction#izar
+    - compute_attestation_from_group#izar
+    - compute_attestation_subnet_prefix_bits#izar
     - compute_balance_weighted_selection#izar
+    - compute_block_attestations#izar
     - compute_builder_pending_payments#izar
     - compute_builder_pending_withdrawals#izar
-    - compute_builders#izar
+    - compute_committee_weight_between_slots#izar
+    - compute_core_indices_and_update_churn#izar
     - compute_deposit_pubkey#izar
     - compute_deposit_vrf_root#izar
     - compute_fork_version#izar
+    - compute_honest_ffg_support_for_current_target#izar
     - compute_legacy_vrf_root#izar
     - compute_legacy_xmss_pubkey#izar
     - compute_new_state_root#izar
     - compute_on_chain_aggregate#izar
-    - compute_pending_deposits#izar
+    - compute_orbit_indices#izar
     - compute_pre_fork_execution_requests_root#izar
     - compute_ptc#izar
     - compute_signing_root#izar
-    - compute_validators#izar
+    - compute_subnet_for_attestation#izar
+    - compute_subscribed_subnet#izar
+    - compute_subscribed_subnets#izar
     - compute_vrf_leaf#izar
     - compute_vrf_node#izar
     - compute_vrf_proof#izar
     - compute_vrf_root#izar
     - compute_vrf_secret#izar
+    - compute_weak_subjectivity_period#izar
+    - get_active_validator_indices#izar
+    - get_attestation_score#izar
     - get_attestation_signature#izar
+    - get_attestation_signature_count#izar
+    - get_attester_base_reward#izar
+    - get_attester_slashing_signature_count#izar
+    - get_attesting_candidates#izar
+    - get_attesting_set#izar
+    - get_base_reward_per_increment#izar
+    - get_beacon_proposer_indices#izar
     - get_block_signature#izar
-    - get_builder_pq_registrations#izar
-    - get_builder_preregistration#izar
-    - get_consolidation_targets#izar
+    - get_checkpoint_state#izar
+    - get_core_entry_churn_limit#izar
+    - get_core_rank#izar
+    - get_core_target_balance#izar
+    - get_current_target_score#izar
+    - get_eligible_builder_pq_registrations#izar
+    - get_eligible_validator_indices#izar
+    - get_equivocation_score#izar
     - get_execution_payload_bid_signature#izar
     - get_execution_payload_envelope_signature#izar
     - get_execution_requests#izar
     - get_execution_requests_list#izar
     - get_flag_index_deltas#izar
+    - get_fork_choice_indices#izar
     - get_forkchoice_store#izar
     - get_head_state#izar
     - get_indexed_attestation#izar
     - get_next_xmss_leaf_index#izar
+    - get_node_support_between_slots#izar
+    - get_orbit_attestation_signature_count#izar
     - get_payload_attestation_message_signature#izar
     - get_pending_partial_withdrawals#izar
     - get_signed_proposer_preferences#izar
+    - get_slot_committee#izar
+    - get_total_active_stake#izar
+    - get_total_core_balance#izar
     - get_upgrade_sweep_threshold#izar
     - get_validator_from_deposit#izar
-    - get_validator_pq_registrations#izar
-    - get_validator_preregistration#izar
     - get_validators_sweep_withdrawals#izar
+    - group_single_attestations#izar
+    - has_payload_vote_margin#izar
+    - has_valid_signature_counts#izar
+    - initialize_attesting_sets#izar
     - initiate_builder_exit#izar
+    - initiate_legacy_validator_exits#izar
     - initiate_validator_consolidation#izar
     - initiate_validator_exit#izar
     - is_fully_withdrawable_validator#izar
+    - is_head_weak#izar
     - is_legacy_pubkey#izar
+    - is_legacy_validator#izar
     - is_partially_withdrawable_validator#izar
     - is_pending_validator#izar
+    - is_valid_consolidation#izar
     - is_valid_indexed_attestation#izar
+    - is_valid_single_attestation_for_block#izar
     - is_valid_vrf_proof#izar
+    - on_attester_slashing#izar
     - on_block#izar
     - on_payload_attestation_message#izar
     - process_attestation#izar
+    - process_attesting_set_update#izar
     - process_block#izar
     - process_builder_deposit_request#izar
     - process_builder_exit_request#izar
-    - process_builder_preregistration_request#izar
+    - process_builder_payments#izar
     - process_consolidation_request#izar
+    - process_consolidations#izar
     - process_deposit_request#izar
     - process_effective_balance_updates#izar
     - process_epoch#izar
     - process_execution_payload_bid#izar
+    - process_justification_and_finalization#izar
+    - process_legacy_deposits#izar
+    - process_legacy_partial_withdrawals#izar
     - process_operations#izar
     - process_parent_execution_payload#izar
     - process_pending_deposits#izar
-    - process_preregistration_expiry#izar
     - process_proposer_slashing#izar
     - process_randao#izar
     - process_set_sweep_threshold_request#izar
-    - process_validator_pq_registrations#izar
-    - process_validator_preregistration_request#izar
     - process_voluntary_exit_request#izar
     - process_withdrawal_request#izar
-    - remove_builder_preregistration#izar
-    - remove_unfinalized_pq_registrations#izar
-    - remove_validator_preregistration#izar
     - shake256#izar
+    - should_extend_payload#izar
+    - upgrade_builders_to_izar#izar
     - upgrade_to_izar#izar
+    - upgrade_validators_to_izar#izar
+    - validate_attester_slashing_gossip#izar
     - validate_beacon_attestation_gossip#izar
     - validate_beacon_block_gossip#izar
     - validate_execution_payload_bid_gossip#izar
+    - validate_on_attestation#izar
     - validate_payload_attestation_message_gossip#izar
     - validate_proposer_preferences_gossip#izar
     - validate_proposer_slashing_gossip#izar
@@ -879,6 +921,8 @@ exceptions:
     - verify_block_signature#izar
     - verify_execution_payload_bid_signature#izar
     - verify_execution_payload_envelope_signature#izar
+    - will_current_target_be_justified#izar
+    - will_no_conflicting_checkpoint_be_justified#izar
     - xmss_sign#izar
     - xmss_verify#izar
   presets:
@@ -893,11 +937,14 @@ exceptions:
     - MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
     - MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
     # izar
-    - MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD#izar
+    - ATTESTING_SET_EPOCHS#izar
+    - ATTESTING_SET_LIMIT#izar
+    - MAX_ATTESTATIONS_IZAR#izar
+    - MAX_ATTESTATION_SIGNATURES_PER_BLOCK#izar
+    - MAX_ATTESTER_SLASHINGS_IZAR#izar
+    - MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK#izar
     - MAX_EFFECTIVE_BALANCE_IZAR#izar
+    - MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK#izar
     - MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD#izar
-    - MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD#izar
     - MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD#izar
-    - PREREGISTRATIONS_LIMIT#izar
-    - PREREGISTRATION_EXPIRY_EPOCHS#izar
     - PTC_SIZE_IZAR#izar
