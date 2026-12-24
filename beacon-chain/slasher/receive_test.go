@@ -3,6 +3,7 @@ package slasher
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/async/event"
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
@@ -313,4 +314,52 @@ func TestService_processQueuedBlocks(t *testing.T) {
 	cancel()
 	s.wg.Wait()
 	assert.LogsContain(t, hook, "Processing queued")
+}
+
+func TestService_pruneSlasherDataWithinSlidingWindow_BacklogLargerThanBudget(t *testing.T) {
+	ctx := t.Context()
+	params2.SetupTestConfigCleanup(t)
+	config := params2.BeaconConfig().Copy()
+	config.SlotsPerEpoch = 1
+	params2.OverrideBeaconConfig(config)
+
+	params := DefaultParams()
+	params.historyLength = 4
+	slasherDB := dbtest.SetupSlasherDB(t)
+	s := &Service{serviceCfg: &ServiceConfig{Database: slasherDB}, params: params}
+
+	const vals = 10_000
+	indices := make([]uint64, vals)
+	for i := range indices {
+		indices[i] = uint64(i)
+	}
+	for target := range primitives.Epoch(4) {
+		att := createAttestationWrapperEmptySig(t, version.Electra, 0, target, indices, nil)
+		require.NoError(t, slasherDB.SaveAttestationRecordsForValidators(ctx, []*slashertypes.IndexedAttestationWrapper{att}))
+	}
+	require.NoError(t, slasherDB.SaveBlockProposals(ctx, []*slashertypes.SignedBlockHeaderWrapper{
+		createProposalWrapper(t, 0, 0, bytesutil.PadTo([]byte("0a"), 32)),
+		createProposalWrapper(t, 3, 0, bytesutil.PadTo([]byte("3a"), 32)),
+	}))
+
+	expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer cancel()
+	currentEpoch := primitives.Epoch(6)
+
+	require.NoError(t, s.pruneSlasherDataWithinSlidingWindow(expired, currentEpoch))
+	blk, err := slasherDB.BlockProposalForValidator(ctx, 0, 0)
+	require.NoError(t, err)
+	require.Equal(t, true, blk == nil)
+	blk, err = slasherDB.BlockProposalForValidator(ctx, 0, 3)
+	require.NoError(t, err)
+	require.NotNil(t, blk)
+
+	for range 10 {
+		require.NoError(t, s.pruneSlasherDataWithinSlidingWindow(expired, currentEpoch))
+	}
+	for target := range primitives.Epoch(4) {
+		att, err := slasherDB.AttestationRecordForValidator(ctx, vals-1, target)
+		require.NoError(t, err)
+		require.Equal(t, target == 3, att != nil)
+	}
 }
