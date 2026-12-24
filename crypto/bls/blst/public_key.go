@@ -4,12 +4,17 @@ package blst
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
+	"sync/atomic"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
 	"github.com/pkg/errors"
+	"golang.org/x/sync/errgroup"
 )
+
+const minParallelPubkeys = 32 // Below this number of uncached keys, starting goroutines is not worth it.
 
 var pubkeyCache = &pubkeyCacheMap{
 	items: make(map[[fieldparams.BLSPubkeyLength]byte]common.PublicKey),
@@ -72,20 +77,86 @@ func publicKeyFromBytes(pubKey []byte, cacheCopy bool) (common.PublicKey, error)
 	return pubKeyObj, nil
 }
 
+// publicKeysFromBytes returns the decompressed and validated points of the raw public keys, in the same order.
+// The returned points are shared with the cache and must not be mutated.
+func publicKeysFromBytes(pubs [][]byte) ([]*blstPublicKey, error) {
+	points := make([]*blstPublicKey, len(pubs))
+
+	// Resolve the cached keys first. This is the only step once the cache is warm.
+	var missing []int
+	for i, pub := range pubs {
+		if len(pub) == fieldparams.BLSPubkeyLength {
+			if key, ok := pubkeyCache.pubkey([fieldparams.BLSPubkeyLength]byte(pub)); ok {
+				points[i] = key.(*PublicKey).p
+				continue
+			}
+		}
+
+		missing = append(missing, i)
+	}
+
+	// load decompresses, validates and caches a single key.
+	load := func(i int) error {
+		key, err := publicKeyFromBytes(pubs[i], false)
+		if err != nil {
+			return fmt.Errorf("public key from bytes: %w", err)
+		}
+
+		points[i] = key.(*PublicKey).p
+		return nil
+	}
+
+	if len(missing) < minParallelPubkeys {
+		for _, i := range missing {
+			if err := load(i); err != nil {
+				return nil, fmt.Errorf("load public key at position %d: %w", i, err)
+			}
+		}
+
+		return points, nil
+	}
+
+	var (
+		g      errgroup.Group
+		next   atomic.Int64
+		failed atomic.Bool
+	)
+
+	for range min(runtime.GOMAXPROCS(0), len(missing)) {
+		g.Go(func() error {
+			for !failed.Load() {
+				n := int(next.Add(1)) - 1
+				if n >= len(missing) {
+					return nil
+				}
+
+				if err := load(missing[n]); err != nil {
+					failed.Store(true)
+					return fmt.Errorf("load public key at position %d: %w", missing[n], err)
+				}
+			}
+
+			return nil
+		})
+	}
+
+	if err := g.Wait(); err != nil {
+		return nil, fmt.Errorf("wait for workers: %w", err)
+	}
+
+	return points, nil
+}
+
 // AggregatePublicKeys aggregates the provided raw public keys into a single key.
 func AggregatePublicKeys(pubs [][]byte) (common.PublicKey, error) {
 	if len(pubs) == 0 {
 		return nil, errors.New("nil or empty public keys")
 	}
-	agg := new(blstAggregatePublicKey)
-	mulP1 := make([]*blstPublicKey, 0, len(pubs))
-	for _, pubkey := range pubs {
-		pubKeyObj, err := publicKeyFromBytes(pubkey, false)
-		if err != nil {
-			return nil, err
-		}
-		mulP1 = append(mulP1, pubKeyObj.(*PublicKey).p)
+	mulP1, err := publicKeysFromBytes(pubs)
+	if err != nil {
+		return nil, fmt.Errorf("public keys from bytes: %w", err)
 	}
+	agg := new(blstAggregatePublicKey)
 	// No group check needed here since it is done in PublicKeyFromBytes
 	// Note the checks could be moved from PublicKeyFromBytes into Aggregate
 	// and take advantage of multi-threading.
