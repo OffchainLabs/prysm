@@ -173,7 +173,7 @@ func InitializePTCWindow(ctx context.Context, st state.ReadOnlyBeaconState) ([]*
 	// Previous epoch has no cached data at fork time — fill with empty slots.
 	for range slotsPerEpoch {
 		window = append(window, &ethpb.PTCs{
-			ValidatorIndices: make([]primitives.ValidatorIndex, fieldparams.PTCSize),
+			ValidatorIndices: make([]primitives.ValidatorIndex, PTCSize(st.Version())),
 		})
 	}
 
