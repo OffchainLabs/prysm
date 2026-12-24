@@ -51,7 +51,7 @@ func TestExecutionPayloadEnvelopeFromConsensus_NilRequests(t *testing.T) {
 	env.ExecutionRequests = nil
 	result, err := ExecutionPayloadEnvelopeFromConsensus(env)
 	require.NoError(t, err)
-	require.Equal(t, (*ExecutionRequestsGloas)(nil), result.ExecutionRequests)
+	require.Equal(t, (*ExecutionRequestsHeze)(nil), result.ExecutionRequests)
 }
 
 func TestBlockContentsGloasFromConsensus(t *testing.T) {

@@ -66,7 +66,7 @@ func (s signedExecutionPayloadEnvelope) IsNil() bool {
 	if len(s.s.Message.ParentBeaconBlockRoot) != field_params.RootLength {
 		return true
 	}
-	if s.s.Message.ExecutionRequests == nil {
+	if s.s.Message.ExecutionRequests == nil && s.s.Message.ExecutionRequestsHeze == nil {
 		return true
 	}
 	if s.s.Message.Payload == nil {
@@ -115,7 +115,23 @@ func (p *executionPayloadEnvelope) Execution() (interfaces.ExecutionData, error)
 
 // ExecutionRequests returns the execution requests attached to the envelope.
 func (p *executionPayloadEnvelope) ExecutionRequests() *enginev1.ExecutionRequestsGloas {
-	return ethpb.CopyExecutionRequestsGloas(p.p.ExecutionRequests)
+	return envelopeRequestsGloas(p.p.ExecutionRequests, p.p.ExecutionRequestsHeze)
+}
+
+func (p *executionPayloadEnvelope) ExecutionRequestsHeze() *enginev1.ExecutionRequestsHeze {
+	return envelopeRequestsHeze(p.p.ExecutionRequests, p.p.ExecutionRequestsHeze)
+}
+
+func (p *executionPayloadEnvelope) ExecutionRequestsRoot() ([32]byte, error) {
+	return envelopeRequestsRoot(p.p.ExecutionRequests, p.p.ExecutionRequestsHeze)
+}
+
+func (p *executionPayloadEnvelope) ExecutionRequester() enginev1.ExecutionRequester {
+	return envelopeRequester(p.p.ExecutionRequests, p.p.ExecutionRequestsHeze)
+}
+
+func (p *executionPayloadEnvelope) Version() int {
+	return p.p.Version()
 }
 
 // BuilderIndex returns the proposer/builder index for the envelope.
@@ -177,7 +193,51 @@ func (p *blindedExecutionPayloadEnvelope) IsBlinded() bool {
 }
 
 func (p *blindedExecutionPayloadEnvelope) ExecutionRequests() *enginev1.ExecutionRequestsGloas {
-	return ethpb.CopyExecutionRequestsGloas(p.p.ExecutionRequests)
+	return envelopeRequestsGloas(p.p.ExecutionRequests, p.p.ExecutionRequestsHeze)
+}
+
+func (p *blindedExecutionPayloadEnvelope) ExecutionRequestsHeze() *enginev1.ExecutionRequestsHeze {
+	return envelopeRequestsHeze(p.p.ExecutionRequests, p.p.ExecutionRequestsHeze)
+}
+
+func (p *blindedExecutionPayloadEnvelope) ExecutionRequestsRoot() ([32]byte, error) {
+	return envelopeRequestsRoot(p.p.ExecutionRequests, p.p.ExecutionRequestsHeze)
+}
+
+func (p *blindedExecutionPayloadEnvelope) ExecutionRequester() enginev1.ExecutionRequester {
+	return envelopeRequester(p.p.ExecutionRequests, p.p.ExecutionRequestsHeze)
+}
+
+func (p *blindedExecutionPayloadEnvelope) Version() int {
+	return p.p.Version()
+}
+
+func envelopeRequestsGloas(gloas *enginev1.ExecutionRequestsGloas, heze *enginev1.ExecutionRequestsHeze) *enginev1.ExecutionRequestsGloas {
+	if heze != nil {
+		return ethpb.CopyExecutionRequestsHeze(heze).Gloas()
+	}
+	return ethpb.CopyExecutionRequestsGloas(gloas)
+}
+
+func envelopeRequestsHeze(gloas *enginev1.ExecutionRequestsGloas, heze *enginev1.ExecutionRequestsHeze) *enginev1.ExecutionRequestsHeze {
+	if heze != nil {
+		return ethpb.CopyExecutionRequestsHeze(heze)
+	}
+	return ethpb.CopyExecutionRequestsGloas(gloas).Heze()
+}
+
+func envelopeRequestsRoot(gloas *enginev1.ExecutionRequestsGloas, heze *enginev1.ExecutionRequestsHeze) ([32]byte, error) {
+	if heze != nil {
+		return heze.HashTreeRoot()
+	}
+	return gloas.HashTreeRoot()
+}
+
+func envelopeRequester(gloas *enginev1.ExecutionRequestsGloas, heze *enginev1.ExecutionRequestsHeze) enginev1.ExecutionRequester {
+	if heze != nil {
+		return heze
+	}
+	return gloas
 }
 
 func (p *blindedExecutionPayloadEnvelope) BuilderIndex() primitives.BuilderIndex {

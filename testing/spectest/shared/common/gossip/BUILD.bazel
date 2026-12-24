@@ -33,6 +33,7 @@ go_library(
         "//beacon-chain/sync/initial-sync/testing:go_default_library",
         "//beacon-chain/verification:go_default_library",
         "//build/bazel:go_default_library",
+        "//config/features:go_default_library",
         "//config/params:go_default_library",
         "//consensus-types/interfaces:go_default_library",
         "//consensus-types/primitives:go_default_library",

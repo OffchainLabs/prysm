@@ -79,7 +79,7 @@ func (c *beaconApiValidatorClient) publishExecutionPayloadEnvelope(
 			}
 			return json.Marshal(j)
 		}
-		if err := c.handler.PostSSZWithFallback(ctx, endpoint, envelopeHeaders(false), envelope.MarshalSSZ, jsonFn); err != nil {
+		if err := c.handler.PostSSZWithFallback(ctx, endpoint, envelopeHeaders(envelope.Message.Version(), false), envelope.MarshalSSZ, jsonFn); err != nil {
 			return nil, errors.Wrap(err, "could not publish execution payload envelope")
 		}
 		return &empty.Empty{}, nil
@@ -97,15 +97,15 @@ func (c *beaconApiValidatorClient) publishExecutionPayloadEnvelope(
 		}
 		return json.Marshal(j)
 	}
-	if err := c.handler.PostSSZWithFallback(ctx, endpoint, envelopeHeaders(true), contents.MarshalSSZ, jsonFn); err != nil {
+	if err := c.handler.PostSSZWithFallback(ctx, endpoint, envelopeHeaders(envelope.Message.Version(), true), contents.MarshalSSZ, jsonFn); err != nil {
 		return nil, errors.Wrap(err, "could not publish execution payload envelope contents")
 	}
 	return &empty.Empty{}, nil
 }
 
-func envelopeHeaders(blobDataIncluded bool) map[string]string {
+func envelopeHeaders(v int, blobDataIncluded bool) map[string]string {
 	return map[string]string{
-		api.VersionHeader:          version.String(version.Gloas),
+		api.VersionHeader:          version.String(v),
 		api.BlobDataIncludedHeader: strconv.FormatBool(blobDataIncluded),
 	}
 }

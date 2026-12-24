@@ -139,6 +139,26 @@
         set_or_append_list(state.inactivity_scores, index, Uint64(0))
     </spec>
 
+- name: apply_consolidation#izar
+  sources: []
+  spec: |
+    <spec fn="apply_consolidation" fork="izar" hash="b570b347">
+    def apply_consolidation(
+        pre: heze.BeaconState,
+        post: BeaconState,
+        source_index: ValidatorIndex,
+        target_index: ValidatorIndex,
+    ) -> None:
+        target_validator = post.validators[target_index]
+        target_balance = post.balances[target_index]
+        target_capacity = saturating_sub(target_validator.max_effective_balance, target_balance)
+        locked_balance = heze.get_pending_balance_to_withdraw(pre, source_index)
+        unlocked_balance = saturating_sub(post.balances[source_index], locked_balance)
+        amount = min(target_capacity, unlocked_balance)
+        decrease_balance(post, source_index, amount)
+        increase_balance(post, target_index, amount)
+    </spec>
+
 - name: apply_deposit#phase0
   sources:
     - file: beacon-chain/core/altair/deposit.go
@@ -336,7 +356,7 @@
 - name: apply_parent_execution_payload#izar
   sources: []
   spec: |
-    <spec fn="apply_parent_execution_payload" fork="izar" hash="dc85a0a3">
+    <spec fn="apply_parent_execution_payload" fork="izar" hash="a6890e19">
     def apply_parent_execution_payload(
         state: BeaconState,
         requests: ExecutionRequests,
@@ -379,10 +399,6 @@
         # Removed `process_validator_pq_registration_request`
         # [Modified in Izar:EIP8530]
         # Removed `process_builder_pq_registration_request`
-        # [New in Izar:EIP8205]
-        for_ops(requests.validator_preregistrations, process_validator_preregistration_request)
-        # [New in Izar:EIP8205]
-        for_ops(requests.builder_preregistrations, process_builder_preregistration_request)
         # [New in Izar:EIP8531]
         for_ops(requests.voluntary_exits, process_voluntary_exit_request)
         # [New in Izar:EIP8148]
@@ -482,24 +498,6 @@
             # [Modified in Izar:EIP8530]
             validator_index = ValidatorIndex(validator_pubkeys.index(pubkey))
             increase_balance(state, validator_index, deposit.amount)
-    </spec>
-
-- name: apply_upgrade_consolidation#izar
-  sources: []
-  spec: |
-    <spec fn="apply_upgrade_consolidation" fork="izar" hash="ce28a465">
-    def apply_upgrade_consolidation(
-        pre: heze.BeaconState, source: ValidatorIndex, target: ValidatorIndex, amount: Gwei
-    ) -> None:
-        """
-        Move ``amount`` of ``source``'s balance into ``target``.
-        """
-        heze.increase_balance(pre, target, amount)
-        heze.decrease_balance(pre, source, amount)
-        source_validator = pre.validators[source]
-        balance = pre.balances[source]
-        floored_balance = balance - balance % EFFECTIVE_BALANCE_INCREMENT
-        source_validator.effective_balance = min(source_validator.effective_balance, floored_balance)
     </spec>
 
 - name: apply_withdrawals#capella
@@ -750,6 +748,21 @@
         return (committee_weight * committee_percent) // 100
     </spec>
 
+- name: calculate_committee_fraction#izar
+  sources: []
+  spec: |
+    <spec fn="calculate_committee_fraction" fork="izar" hash="d93695ab">
+    def calculate_committee_fraction(state: BeaconState, committee_percent: Uint64) -> Gwei:
+        unslashed_and_active_indices: set[ValidatorIndex] = set()
+        # [Modified in Izar:EIP8558]
+        for index in get_fork_choice_indices(state):
+            if not state.validators[index].slashed:
+                unslashed_and_active_indices.add(index)
+        total_balance = get_total_balance(state, unslashed_and_active_indices)
+        committee_weight = total_balance // Uint64(SLOTS_PER_EPOCH)
+        return (committee_weight * committee_percent) // 100
+    </spec>
+
 - name: can_builder_cover_bid#gloas
   sources: []
   spec: |
@@ -816,6 +829,41 @@
             return Gwei(0)
     </spec>
 
+- name: compute_attestation_from_group#izar
+  sources: []
+  spec: |
+    <spec fn="compute_attestation_from_group" fork="izar" hash="234f2db1">
+    def compute_attestation_from_group(
+        state: BeaconState,
+        group: Sequence[SingleAttestation],
+    ) -> Attestation:
+        """
+        Return the attestation that ``group``, single attestations with the same
+        data from distinct attesters, makes up.
+        """
+        data = group[0].data
+        committee_indices = sorted({single.committee_index for single in group})
+        attester_indices = [single.attester_index for single in group]
+
+        aggregation_bits = []
+        for committee_index in committee_indices:
+            for validator_index in get_beacon_committee(state, data.slot, committee_index):
+                aggregation_bits.append(validator_index in attester_indices)
+
+        signature = [
+            single.signature for single in sorted(group, key=lambda single: single.attester_index)
+        ]
+
+        return Attestation(
+            aggregation_bits=AggregationBits(data=aggregation_bits),
+            data=data,
+            signature=XMSSSignatures(data=signature),
+            committee_bits=CommitteeBits(
+                data=[index in committee_indices for index in range(MAX_COMMITTEES_PER_SLOT)]
+            ),
+        )
+    </spec>
+
 - name: compute_attestation_subnet_prefix_bits#phase0
   sources: []
   spec: |
@@ -825,6 +873,18 @@
         Return the number of NodeId bits to use when mapping to a subscribed subnet.
         """
         return ceillog2(ATTESTATION_SUBNET_COUNT) + ATTESTATION_SUBNET_EXTRA_BITS
+    </spec>
+
+- name: compute_attestation_subnet_prefix_bits#izar
+  sources: []
+  spec: |
+    <spec fn="compute_attestation_subnet_prefix_bits" fork="izar" hash="9fecb56b">
+    def compute_attestation_subnet_prefix_bits() -> Uint64:
+        """
+        Return the number of NodeId bits to use when mapping to a subscribed subnet.
+        """
+        # [Modified in Izar:EIP8558]
+        return ceillog2(ATTESTATION_SUBNET_COUNT_IZAR) + ATTESTATION_SUBNET_EXTRA_BITS
     </spec>
 
 - name: compute_balance_weighted_selection#gloas
@@ -906,17 +966,43 @@
         return selected
     </spec>
 
+- name: compute_block_attestations#izar
+  sources: []
+  spec: |
+    <spec fn="compute_block_attestations" fork="izar" hash="26c211cd">
+    def compute_block_attestations(
+        state: BeaconState,
+        single_attestations: Sequence[SingleAttestation],
+        attester_slashings: Sequence[AttesterSlashing],
+    ) -> Sequence[Attestation]:
+        """
+        Return the attestations that ``single_attestations`` make up, in order of
+        the first single attestation with each data, within the signatures that
+        ``attester_slashings``, the block's attester slashings, leave.
+        """
+        slashing_signature_count = sum(
+            len(attester_slashing.attestation_1.attesting_indices)
+            + len(attester_slashing.attestation_2.attesting_indices)
+            for attester_slashing in attester_slashings
+        )
+        signature_budget = MAX_ATTESTATION_SIGNATURES_PER_BLOCK - slashing_signature_count
+        attestations = []
+        for group in group_single_attestations(state, single_attestations, signature_budget):
+            attestations.append(compute_attestation_from_group(state, group))
+        return attestations
+    </spec>
+
 - name: compute_builder_pending_payments#izar
   sources: []
   spec: |
-    <spec fn="compute_builder_pending_payments" fork="izar" hash="dd0fa7f5">
+    <spec fn="compute_builder_pending_payments" fork="izar" hash="866bea5e">
     def compute_builder_pending_payments(pre: heze.BeaconState) -> BuilderPendingPayments:
         """
         Return the builder pending payments, with those of unregistered builders
         cleared.
         """
         builder_pubkeys = [
-            registration.builder_pubkey for registration in get_builder_pq_registrations(pre)
+            registration.builder_pubkey for registration in get_eligible_builder_pq_registrations(pre)
         ]
         payments = []
         for payment in pre.builder_pending_payments:
@@ -934,7 +1020,7 @@
 - name: compute_builder_pending_withdrawals#izar
   sources: []
   spec: |
-    <spec fn="compute_builder_pending_withdrawals" fork="izar" hash="ba423cf4">
+    <spec fn="compute_builder_pending_withdrawals" fork="izar" hash="ce28d79f">
     def compute_builder_pending_withdrawals(
         pre: heze.BeaconState,
     ) -> BuilderPendingWithdrawals:
@@ -943,7 +1029,7 @@
         unregistered builders that reached the quorum appended.
         """
         builder_pubkeys = [
-            registration.builder_pubkey for registration in get_builder_pq_registrations(pre)
+            registration.builder_pubkey for registration in get_eligible_builder_pq_registrations(pre)
         ]
         quorum = heze.get_builder_payment_quorum_threshold(pre)
         withdrawals = pre.builder_pending_withdrawals.copy()
@@ -954,41 +1040,6 @@
             if builder.pubkey not in builder_pubkeys and payment.weight >= quorum:
                 withdrawals.append(payment.withdrawal)
         return withdrawals
-    </spec>
-
-- name: compute_builders#izar
-  sources: []
-  spec: |
-    <spec fn="compute_builders" fork="izar" hash="e2ec7702">
-    def compute_builders(pre: heze.BeaconState) -> Builders:
-        """
-        Return the builders with their XMSS public keys. An unregistered builder
-        gets a key derived from its BLS public key and is exited.
-        """
-        epoch = heze.get_current_epoch(pre)
-        registered = {
-            registration.builder_pubkey: registration.pq_data
-            for registration in get_builder_pq_registrations(pre)
-        }
-        builders = Builders()
-        for builder in pre.builders:
-            if builder.pubkey in registered:
-                pubkey = XMSSPubkey(registered[builder.pubkey])
-                withdrawable_epoch = builder.withdrawable_epoch
-            else:
-                pubkey = compute_legacy_xmss_pubkey(builder.pubkey)
-                withdrawable_epoch = min(builder.withdrawable_epoch, epoch)
-            builders.append(
-                Builder(
-                    pubkey=pubkey,
-                    version=builder.version,
-                    execution_address=builder.execution_address,
-                    balance=builder.balance,
-                    deposit_epoch=builder.deposit_epoch,
-                    withdrawable_epoch=withdrawable_epoch,
-                )
-            )
-        return builders
     </spec>
 
 - name: compute_columns_for_custody_group#fulu
@@ -1026,6 +1077,42 @@
         ]
     </spec>
 
+- name: compute_committee_weight_between_slots#izar
+  sources: []
+  spec: |
+    <spec fn="compute_committee_weight_between_slots" fork="izar" hash="b957e565">
+    def compute_committee_weight_between_slots(
+        store: Store,
+        balance_source: BeaconState,
+        start_slot: Slot,
+        end_slot: Slot,
+    ) -> Gwei:
+        """
+        Compute total weight of committees
+        between ``start_slot`` and ``end_slot`` (inclusive of both).
+        """
+
+        # Sanity check
+        if start_slot > end_slot:
+            return Gwei(0)
+
+        # [Modified in Izar:EIP8558]
+        # Removed the shortcut for a range that covers an entire epoch
+
+        # Get indices of validators assigned to committees between the slots
+        participants: set[ValidatorIndex] = set()
+        for slot in range(start_slot, end_slot + 1):
+            participants.update(get_slot_committee(store, Slot(slot)))
+
+        # [Modified in Izar:EIP8558]
+        # Keep the validators whose votes fork choice counts
+        voters = get_fork_choice_indices(balance_source)
+        active_participants = participants.intersection(voters)
+
+        # Return total balance of the participants
+        return get_total_balance(balance_source, active_participants)
+    </spec>
+
 - name: compute_consolidation_epoch_and_update_churn#electra
   sources:
     - file: beacon-chain/core/electra/churn.go
@@ -1059,6 +1146,53 @@
         state.earliest_consolidation_epoch = earliest_consolidation_epoch
 
         return state.earliest_consolidation_epoch
+    </spec>
+
+- name: compute_core_indices_and_update_churn#izar
+  sources: []
+  spec: |
+    <spec fn="compute_core_indices_and_update_churn" fork="izar" hash="b2c18ad9">
+    def compute_core_indices_and_update_churn(
+        state: BeaconState,
+        epoch: Epoch,
+    ) -> Sequence[ValidatorIndex]:
+        """
+        Update ``state.core_entry_balance`` and return the core of ``epoch``.
+        """
+        previous_core = get_attesting_set(state, Epoch(epoch - 1)).core
+        # Core validators stay while active, slashed ones until their exit epoch
+        core = {index for index in previous_core if is_active_validator(state.validators[index], epoch)}
+        # During an inactivity leak no validator enters a non-empty core
+        if is_in_inactivity_leak(state) and len(core) > 0:
+            return [index for index in previous_core if index in core]
+        budget = state.core_entry_balance + get_core_entry_churn_limit(state)
+
+        # The target core is the top of the core and the non-exiting candidates
+        candidates = get_attesting_candidates(state, epoch)
+        eligible = core.union(
+            index for index in candidates if state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
+        )
+        target = sorted(eligible, key=lambda index: get_core_rank(state, epoch, index))[:CORE_SIZE]
+        # Target validators outside the core enter in rank order while the budget lasts
+        entrants = [index for index in target if index not in core]
+        staying = sorted(core, key=lambda index: get_core_rank(state, epoch, index))
+        admitted: list[ValidatorIndex] = []
+        for index in entrants:
+            # Each entrant takes a free seat or displaces the lowest-ranked core
+            # validator, which counts twice
+            cost = state.validators[index].effective_balance
+            displaces = len(staying) + len(admitted) >= CORE_SIZE
+            if displaces:
+                cost += 2 * state.validators[staying[-1]].effective_balance
+            if cost > budget:
+                break
+            if displaces:
+                staying.pop()
+            admitted.append(index)
+            budget -= cost
+        # The leftover budget is kept only while an entrant waits
+        state.core_entry_balance = budget if len(admitted) < len(entrants) else Gwei(0)
+        return sorted(staying + admitted, key=lambda index: get_core_rank(state, epoch, index))
     </spec>
 
 - name: compute_deposit_pubkey#izar
@@ -1668,6 +1802,45 @@
         return min_honest_ffg_support + remaining_honest_ffg_weight
     </spec>
 
+- name: compute_honest_ffg_support_for_current_target#izar
+  sources: []
+  spec: |
+    <spec fn="compute_honest_ffg_support_for_current_target" fork="izar" hash="53e0ee4f">
+    def compute_honest_ffg_support_for_current_target(store: Store) -> Gwei:
+        """
+        Compute honest FFG support of the current epoch target.
+        """
+        current_slot = get_current_slot(store)
+        current_epoch = compute_epoch_at_slot(current_slot)
+        balance_source = get_pulled_up_head_state(store)
+        # [Modified in Izar:EIP8558]
+        total_active_balance = get_total_core_balance(balance_source)
+
+        # Compute FFG support for the target
+        ffg_support_for_checkpoint = get_current_target_score(store)
+
+        # Compute the total FFG weight up to, but excluding, the current slot
+        ffg_weight_till_now = compute_committee_weight_between_slots(
+            store, balance_source, compute_start_slot_at_epoch(current_epoch), current_slot - 1
+        )
+
+        # Compute remaining honest FFG weight
+        remaining_ffg_weight = total_active_balance - ffg_weight_till_now
+        remaining_honest_ffg_weight = (
+            remaining_ffg_weight // 100 * (100 - CONFIRMATION_BYZANTINE_THRESHOLD)
+        )
+
+        # Compute potential adversarial weight
+        adversarial_weight = compute_adversarial_weight(
+            store, balance_source, compute_start_slot_at_epoch(current_epoch), current_slot - 1
+        )
+
+        # Compute min honest FFG support
+        min_honest_ffg_support = saturating_sub(ffg_support_for_checkpoint, adversarial_weight)
+
+        return min_honest_ffg_support + remaining_honest_ffg_weight
+    </spec>
+
 - name: compute_legacy_vrf_root#izar
   sources: []
   spec: |
@@ -1911,8 +2084,8 @@
 - name: compute_on_chain_aggregate#izar
   sources: []
   spec: |
-    <spec fn="compute_on_chain_aggregate" fork="izar" hash="41b6f463">
-    def compute_on_chain_aggregate(network_aggregates: Sequence[Attestation]) -> Attestation:
+    <spec fn="compute_on_chain_aggregate" fork="izar" hash="93a0d217">
+    def compute_on_chain_aggregate(network_aggregates: Sequence[Attestation]) -> Attestation | None:
         aggregates = sorted(
             network_aggregates, key=lambda a: get_committee_indices(a.committee_bits)[0]
         )
@@ -1923,6 +2096,10 @@
             for b in a.aggregation_bits:
                 aggregation_bits.append(b)
 
+        signature = bls_aggregate_signatures([aggregate.signature for aggregate in aggregates])
+        if signature is None:
+            return None
+
         committee_indices = [
             get_committee_indices(aggregate.committee_bits)[0] for aggregate in aggregates
         ]
@@ -1932,10 +2109,31 @@
         return Attestation(
             aggregation_bits=AggregationBits(data=aggregation_bits),
             data=data,
-            # [Modified in Izar:EIP8530]
-            # Removed `signature`
+            signature=signature,
             committee_bits=CommitteeBits(data=committee_bits),
         )
+    </spec>
+
+- name: compute_orbit_indices#izar
+  sources: []
+  spec: |
+    <spec fn="compute_orbit_indices" fork="izar" hash="8678e035">
+    def compute_orbit_indices(
+        state: BeaconState,
+        epoch: Epoch,
+        orbit_candidates: Sequence[ValidatorIndex],
+    ) -> Sequence[ValidatorIndex]:
+        """
+        Return ``ORBIT_SIZE`` validators of ``orbit_candidates``, the candidates
+        outside the core, drawn uniformly without replacement, in the order of
+        their indices.
+        """
+        seed = get_seed(state, epoch, DOMAIN_ORBIT)
+        total = Uint64(len(orbit_candidates))
+        orbit = []
+        for i in range(min(ORBIT_SIZE, total)):
+            orbit.append(orbit_candidates[compute_shuffled_index(Uint64(i), total, seed)])
+        return sorted(orbit)
     </spec>
 
 - name: compute_ordered_trie_root#gloas
@@ -1953,37 +2151,6 @@
         for index, value in enumerate(values):
             trie.set(rlp_encode(index), bytes(value))
         return Bytes32(trie.root_hash)
-    </spec>
-
-- name: compute_pending_deposits#izar
-  sources: []
-  spec: |
-    <spec fn="compute_pending_deposits" fork="izar" hash="9554ec54">
-    def compute_pending_deposits(pre: heze.BeaconState, validators: Validators) -> PendingDeposits:
-        """
-        Return the pending deposits, with those for existing validators updated to
-        their XMSS public keys and the others that name an XMSS public key removed.
-        """
-        validator_pubkeys = [validator.pubkey for validator in pre.validators]
-        pending_deposits = PendingDeposits()
-        for deposit in pre.pending_deposits:
-            if deposit.pubkey in validator_pubkeys:
-                validator = validators[validator_pubkeys.index(deposit.pubkey)]
-                pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + validator.pubkey)
-            elif is_legacy_pubkey(deposit.pubkey):
-                pubkey = deposit.pubkey
-            else:
-                continue
-            pending_deposits.append(
-                PendingDeposit(
-                    pubkey=pubkey,
-                    withdrawal_credentials=deposit.withdrawal_credentials,
-                    amount=deposit.amount,
-                    signature=deposit.signature,
-                    slot=deposit.slot,
-                )
-            )
-        return pending_deposits
     </spec>
 
 - name: compute_pre_fork_execution_requests_root#izar
@@ -2389,18 +2556,40 @@
     - file: beacon-chain/core/helpers/attestation.go
       search: func ComputeSubnetForAttestation(
   spec: |
-    <spec fn="compute_subnet_for_attestation" fork="phase0" hash="f68bbbac">
+    <spec fn="compute_subnet_for_attestation" fork="phase0" hash="c20c1471">
     def compute_subnet_for_attestation(
-        committees_per_slot: Uint64, slot: Slot, committee_index: CommitteeIndex
+        committees_per_slot: Uint64,
+        slot: Slot,
+        committee_index: CommitteeIndex,
     ) -> SubnetID:
         """
-        Compute the correct subnet for an attestation for Phase 0.
-        Note, this mimics expected future behavior where attestations will be mapped to their shard subnet.
+        Compute the correct subnet for an attestation.
         """
         slots_since_epoch_start = Uint64(slot % SLOTS_PER_EPOCH)
         committees_since_epoch_start = committees_per_slot * slots_since_epoch_start
 
         return SubnetID((committees_since_epoch_start + committee_index) % ATTESTATION_SUBNET_COUNT)
+    </spec>
+
+- name: compute_subnet_for_attestation#izar
+  sources: []
+  spec: |
+    <spec fn="compute_subnet_for_attestation" fork="izar" hash="457b3978">
+    def compute_subnet_for_attestation(
+        committees_per_slot: Uint64,
+        slot: Slot,
+        committee_index: CommitteeIndex,
+    ) -> SubnetID:
+        """
+        Compute the correct subnet for an attestation.
+        """
+        slots_since_epoch_start = Uint64(slot % SLOTS_PER_EPOCH)
+        committees_since_epoch_start = committees_per_slot * slots_since_epoch_start
+
+        # [Modified in Izar:EIP8558]
+        return SubnetID(
+            (committees_since_epoch_start + committee_index) % ATTESTATION_SUBNET_COUNT_IZAR
+        )
     </spec>
 
 - name: compute_subnet_for_blob_sidecar#deneb
@@ -2485,6 +2674,26 @@
         return SubnetID((permutated_prefix + index) % ATTESTATION_SUBNET_COUNT)
     </spec>
 
+- name: compute_subscribed_subnet#izar
+  sources: []
+  spec: |
+    <spec fn="compute_subscribed_subnet" fork="izar" hash="0efb5c74">
+    def compute_subscribed_subnet(node_id: NodeID, epoch: Epoch, index: int) -> SubnetID:
+        prefix_bits = int(compute_attestation_subnet_prefix_bits())
+        node_id_prefix = node_id >> int(NODE_ID_BITS - prefix_bits)
+        node_offset = Uint64(node_id % Uint256(EPOCHS_PER_SUBNET_SUBSCRIPTION))
+        permutation_seed = sha256(
+            uint_to_bytes(Uint64((epoch + node_offset) // EPOCHS_PER_SUBNET_SUBSCRIPTION))
+        )
+        permutated_prefix = compute_shuffled_index(
+            Uint64(node_id_prefix),
+            Uint64(1 << prefix_bits),
+            permutation_seed,
+        )
+        # [Modified in Izar:EIP8558]
+        return SubnetID((permutated_prefix + index) % ATTESTATION_SUBNET_COUNT_IZAR)
+    </spec>
+
 - name: compute_subscribed_subnets#phase0
   sources:
     - file: beacon-chain/p2p/subnets.go
@@ -2493,6 +2702,17 @@
     <spec fn="compute_subscribed_subnets" fork="phase0" hash="e8ca2772">
     def compute_subscribed_subnets(node_id: NodeID, epoch: Epoch) -> Sequence[SubnetID]:
         return [compute_subscribed_subnet(node_id, epoch, index) for index in range(SUBNETS_PER_NODE)]
+    </spec>
+
+- name: compute_subscribed_subnets#izar
+  sources: []
+  spec: |
+    <spec fn="compute_subscribed_subnets" fork="izar" hash="9020e7c8">
+    def compute_subscribed_subnets(node_id: NodeID, epoch: Epoch) -> Sequence[SubnetID]:
+        # [Modified in Izar:EIP8558]
+        return [
+            compute_subscribed_subnet(node_id, epoch, index) for index in range(SUBNETS_PER_NODE_IZAR)
+        ]
     </spec>
 
 - name: compute_sync_committee_period#altair
@@ -2537,67 +2757,6 @@
         Return the time in milliseconds at the start of the given slot.
         """
         return Uint64(genesis_time_ms + slot * SLOT_DURATION_MS)
-    </spec>
-
-- name: compute_validators#izar
-  sources: []
-  spec: |
-    <spec fn="compute_validators" fork="izar" hash="d05d6192">
-    def compute_validators(
-        pre: heze.BeaconState, sweep_thresholds: dict[ValidatorIndex, Gwei]
-    ) -> Validators:
-        """
-        Return the validators with their XMSS public keys, VRF roots, execution
-        addresses and maximum effective balances, taking those of registered
-        validators from ``sweep_thresholds``. An unregistered validator gets keys
-        derived from its BLS public key and is exited.
-        """
-        epoch = heze.get_current_epoch(pre)
-        registered = {
-            registration.validator_index: registration
-            for registration in get_validator_pq_registrations(pre)
-        }
-        validators = Validators()
-        for index, validator in enumerate(pre.validators):
-            if ValidatorIndex(index) in registered:
-                registration = registered[ValidatorIndex(index)]
-                pubkey = XMSSPubkey(registration.pq_data[:40])
-                vrf_root = VRFRoot(registration.pq_data[40:])
-                sweep_threshold = sweep_thresholds[ValidatorIndex(index)]
-                exit_epoch = validator.exit_epoch
-                withdrawable_epoch = validator.withdrawable_epoch
-            else:
-                pubkey = compute_legacy_xmss_pubkey(validator.pubkey)
-                vrf_root = compute_legacy_vrf_root(validator.pubkey)
-                sweep_threshold = heze.get_max_effective_balance(validator)
-                exit_epoch = min(validator.exit_epoch, epoch)
-                if validator.slashed:
-                    withdrawable_epoch = validator.withdrawable_epoch
-                else:
-                    withdrawable_epoch = min(
-                        validator.withdrawable_epoch,
-                        Epoch(epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY),
-                    )
-            if heze.has_execution_withdrawal_credential(validator):
-                execution_address = ExecutionAddress(validator.withdrawal_credentials[12:])
-            else:
-                execution_address = ExecutionAddress()
-            validators.append(
-                Validator(
-                    version=Uint8(0),
-                    pubkey=pubkey,
-                    vrf_root=vrf_root,
-                    execution_address=execution_address,
-                    max_effective_balance=sweep_threshold,
-                    effective_balance=validator.effective_balance,
-                    slashed=validator.slashed,
-                    activation_eligibility_epoch=validator.activation_eligibility_epoch,
-                    activation_epoch=validator.activation_epoch,
-                    exit_epoch=exit_epoch,
-                    withdrawable_epoch=withdrawable_epoch,
-                )
-            )
-        return validators
     </spec>
 
 - name: compute_vrf_leaf#izar
@@ -2740,6 +2899,32 @@
             2 * get_exit_churn_limit(state) // 3
             + get_activation_churn_limit(state) // 3
             + get_consolidation_churn_limit(state)
+        )
+        epochs_for_validator_set_churn = Epoch(SAFETY_DECAY * t // (2 * delta * 100))
+        return MIN_VALIDATOR_WITHDRAWABILITY_DELAY + epochs_for_validator_set_churn
+    </spec>
+
+- name: compute_weak_subjectivity_period#izar
+  sources: []
+  spec: |
+    <spec fn="compute_weak_subjectivity_period" fork="izar" hash="8d7db15b">
+    def compute_weak_subjectivity_period(state: BeaconState) -> Epoch:
+        """
+        Returns the weak subjectivity period for the current ``state``.
+        This computation takes into account the effect of:
+            - exit churn (weighted 2/3)
+            - activation churn (weighted 1/3)
+            - consolidation churn (weighted 1)
+            - core entry churn (weighted 1/3)
+        """
+        # [Modified in Izar:EIP8558]
+        t = get_total_core_balance(state)
+        delta = (
+            2 * get_exit_churn_limit(state) // 3
+            + get_activation_churn_limit(state) // 3
+            + get_consolidation_churn_limit(state)
+            # [New in Izar:EIP8558]
+            + get_core_entry_churn_limit(state) // 3
         )
         epochs_for_validator_set_churn = Epoch(SAFETY_DECAY * t // (2 * delta * 100))
         return MIN_VALIDATOR_WITHDRAWABILITY_DELAY + epochs_for_validator_set_churn
@@ -3286,6 +3471,19 @@
         ]
     </spec>
 
+- name: get_active_validator_indices#izar
+  sources: []
+  spec: |
+    <spec fn="get_active_validator_indices" fork="izar" hash="8e976c54">
+    def get_active_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+        """
+        Return the attesting set (core and orbit) of ``epoch``.
+        """
+        # [Modified in Izar:EIP8558]
+        attesting_set = get_attesting_set(state, epoch)
+        return sorted(list(attesting_set.core) + list(attesting_set.orbit))
+    </spec>
+
 - name: get_adversarial_weight#phase0
   sources: []
   spec: |
@@ -3686,6 +3884,32 @@
         )
     </spec>
 
+- name: get_attestation_score#izar
+  sources: []
+  spec: |
+    <spec fn="get_attestation_score" fork="izar" hash="156f4d47">
+    def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState) -> Gwei:
+        unslashed_and_active_indices = [
+            index
+            # [Modified in Izar:EIP8558]
+            for index in get_fork_choice_indices(state)
+            if not state.validators[index].slashed
+        ]
+        return Gwei(
+            sum(
+                state.validators[index].effective_balance
+                for index in unslashed_and_active_indices
+                if (
+                    index in store.latest_messages
+                    and index not in store.equivocating_indices
+                    and is_ancestor(
+                        store, get_supported_node(store, store.latest_messages[index]), node
+                    )
+                )
+            )
+        )
+    </spec>
+
 - name: get_attestation_signature#phase0
   sources:
     - file: beacon-chain/core/blocks/signature.go
@@ -3718,6 +3942,55 @@
         return xmss_sign(privkey, leaf_index, signing_root)
     </spec>
 
+- name: get_attestation_signature_count#izar
+  sources: []
+  spec: |
+    <spec fn="get_attestation_signature_count" fork="izar" hash="1b762314">
+    def get_attestation_signature_count(body: BeaconBlockBody) -> Uint64:
+        """
+        Return the number of attestation signatures that ``body`` carries, in its
+        attestations and its attester slashings.
+        """
+        return Uint64(
+            sum(get_set_bit_count(attestation.aggregation_bits) for attestation in body.attestations)
+            + get_attester_slashing_signature_count(body)
+        )
+    </spec>
+
+- name: get_attester_base_reward#izar
+  sources: []
+  spec: |
+    <spec fn="get_attester_base_reward" fork="izar" hash="cacb0349">
+    def get_attester_base_reward(state: BeaconState, index: ValidatorIndex, epoch: Epoch) -> Gwei:
+        """
+        Return the base reward of the validator at ``index`` for attesting at
+        ``epoch``, multiplied for a validator of the orbit as its flag rewards are.
+        """
+        base_reward = get_base_reward(state, index)
+        attesting_set = get_attesting_set(state, epoch)
+        if index not in attesting_set.orbit:
+            return base_reward
+        return Gwei(base_reward * attesting_set.orbit_candidate_count // len(attesting_set.orbit))
+    </spec>
+
+- name: get_attester_slashing_signature_count#izar
+  sources: []
+  spec: |
+    <spec fn="get_attester_slashing_signature_count" fork="izar" hash="6858bed4">
+    def get_attester_slashing_signature_count(body: BeaconBlockBody) -> Uint64:
+        """
+        Return the number of signatures that the attester slashings of ``body``
+        carry, in both indexed attestations of each.
+        """
+        return Uint64(
+            sum(
+                len(attester_slashing.attestation_1.attesting_indices)
+                + len(attester_slashing.attestation_2.attesting_indices)
+                for attester_slashing in body.attester_slashings
+            )
+        )
+    </spec>
+
 - name: get_attesting_balance#phase0
   sources: []
   spec: |
@@ -3728,6 +4001,21 @@
         Note: ``get_total_balance`` returns ``EFFECTIVE_BALANCE_INCREMENT`` Gwei minimum to avoid divisions by zero.
         """
         return get_total_balance(state, get_unslashed_attesting_indices(state, attestations))
+    </spec>
+
+- name: get_attesting_candidates#izar
+  sources: []
+  spec: |
+    <spec fn="get_attesting_candidates" fork="izar" hash="946a1bcd">
+    def get_attesting_candidates(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+        """
+        Return the validators that can be in the attesting set at ``epoch``.
+        """
+        return [
+            ValidatorIndex(index)
+            for index, validator in enumerate(state.validators)
+            if is_active_validator(validator, epoch) and not validator.slashed
+        ]
     </spec>
 
 - name: get_attesting_indices#phase0
@@ -3773,6 +4061,19 @@
             committee_offset += len(committee)
 
         return output
+    </spec>
+
+- name: get_attesting_set#izar
+  sources: []
+  spec: |
+    <spec fn="get_attesting_set" fork="izar" hash="cee13ca0">
+    def get_attesting_set(state: BeaconState, epoch: Epoch) -> AttestingSet:
+        """
+        Return the attesting set of ``epoch``.
+        """
+        attesting_set = state.attesting_sets[epoch % ATTESTING_SET_EPOCHS]
+        assert attesting_set.epoch == epoch
+        return attesting_set
     </spec>
 
 - name: get_balance_after_withdrawals#capella
@@ -3848,6 +4149,19 @@
             EFFECTIVE_BALANCE_INCREMENT
             * BASE_REWARD_FACTOR
             // integer_squareroot(get_total_active_balance(state))
+        )
+    </spec>
+
+- name: get_base_reward_per_increment#izar
+  sources: []
+  spec: |
+    <spec fn="get_base_reward_per_increment" fork="izar" hash="d3699962">
+    def get_base_reward_per_increment(state: BeaconState) -> Gwei:
+        return Gwei(
+            EFFECTIVE_BALANCE_INCREMENT
+            * BASE_REWARD_FACTOR
+            # [Modified in Izar:EIP8558]
+            // integer_squareroot(get_total_active_stake(state))
         )
     </spec>
 
@@ -3937,6 +4251,20 @@
             for index in get_active_validator_indices(state, epoch)
             if not state.validators[index].slashed
         ]
+        seed = get_seed(state, epoch, DOMAIN_BEACON_PROPOSER)
+        return compute_proposer_indices(state, epoch, seed, indices)
+    </spec>
+
+- name: get_beacon_proposer_indices#izar
+  sources: []
+  spec: |
+    <spec fn="get_beacon_proposer_indices" fork="izar" hash="56439174">
+    def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerIndices:
+        """
+        Return the proposer indices for the given ``epoch``.
+        """
+        # [Modified in Izar:EIP8558]
+        indices = get_attesting_candidates(state, epoch)
         seed = get_seed(state, epoch, DOMAIN_BEACON_PROPOSER)
         return compute_proposer_indices(state, epoch, seed, indices)
     </spec>
@@ -4137,42 +4465,6 @@
         return quorum // BUILDER_PAYMENT_THRESHOLD_DENOMINATOR
     </spec>
 
-- name: get_builder_pq_registrations#izar
-  sources: []
-  spec: |
-    <spec fn="get_builder_pq_registrations" fork="izar" hash="0ed2ae79">
-    def get_builder_pq_registrations(
-        pre: heze.BeaconState,
-    ) -> Sequence[heze.BuilderPQRegistration]:
-        """
-        Return the builder registrations, except those whose XMSS public key is
-        derived from the BLS public key of a builder.
-        """
-        legacy_pubkeys = [compute_legacy_xmss_pubkey(builder.pubkey) for builder in pre.builders]
-        return [
-            registration
-            for registration in pre.builder_pq_registrations
-            if XMSSPubkey(registration.pq_data) not in legacy_pubkeys
-        ]
-    </spec>
-
-- name: get_builder_preregistration#izar
-  sources: []
-  spec: |
-    <spec fn="get_builder_preregistration" fork="izar" hash="6bccb548">
-    def get_builder_preregistration(
-        state: BeaconState,
-        pubkey: XMSSPubkey,
-    ) -> BuilderPreregistration | None:
-        """
-        Return the builder preregistration of ``pubkey``, if any.
-        """
-        for preregistration in state.builder_preregistrations:
-            if preregistration.pubkey == pubkey:
-                return preregistration
-        return None
-    </spec>
-
 - name: get_builder_withdrawals#gloas
   sources: []
   spec: |
@@ -4288,6 +4580,26 @@
         return Checkpoint(epoch=epoch, root=get_checkpoint_block(store, block_root, epoch))
     </spec>
 
+- name: get_checkpoint_state#phase0
+  sources: []
+  spec: |
+    <spec fn="get_checkpoint_state" fork="phase0" hash="42add5e2">
+    def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
+        return store.checkpoint_states[checkpoint]
+    </spec>
+
+- name: get_checkpoint_state#izar
+  sources: []
+  spec: |
+    <spec fn="get_checkpoint_state" fork="izar" hash="5edeed7b">
+    def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
+        # [New in Izar:EIP8558]
+        if checkpoint.epoch < IZAR_FORK_EPOCH:
+            checkpoint = Checkpoint(epoch=IZAR_FORK_EPOCH, root=checkpoint.root)
+            store_target_checkpoint_state(store, checkpoint)
+        return store.checkpoint_states[checkpoint]
+    </spec>
+
 - name: get_committee_assignment#phase0
   sources:
     - file: beacon-chain/core/helpers/beacon_committee.go
@@ -4373,52 +4685,6 @@
         return churn - churn % EFFECTIVE_BALANCE_INCREMENT
     </spec>
 
-- name: get_consolidation_targets#izar
-  sources: []
-  spec: |
-    <spec fn="get_consolidation_targets" fork="izar" hash="a64a8835">
-    def get_consolidation_targets(
-        pre: heze.BeaconState,
-    ) -> Sequence[tuple[ValidatorIndex, ValidatorIndex]]:
-        """
-        Return the source and target of each consolidation into a validator that
-        holds a registration for itself. Consolidations via PQ registration whose
-        source has activated come first, ordered by the slot of their latest write
-        and then by source index. Pending consolidations whose source is not slashed
-        follow, in queue order.
-        """
-        epoch = heze.get_current_epoch(pre)
-        registered = {
-            registration.validator_index for registration in get_validator_pq_registrations(pre)
-        }
-        registrations = sorted(
-            pre.validator_pq_registrations,
-            key=lambda registration: (registration.slot, registration.validator_index),
-        )
-        consolidations: list[tuple[ValidatorIndex, ValidatorIndex]] = []
-        for registration in registrations:
-            if registration.target_index == registration.validator_index:
-                continue
-            if registration.target_index not in registered:
-                continue
-            if pre.validators[registration.validator_index].activation_epoch > epoch:
-                continue
-            consolidations.append((
-                registration.validator_index,
-                registration.target_index,
-            ))
-        for pending_consolidation in pre.pending_consolidations:
-            if pre.validators[pending_consolidation.source_index].slashed:
-                continue
-            if pending_consolidation.target_index not in registered:
-                continue
-            consolidations.append((
-                pending_consolidation.source_index,
-                pending_consolidation.target_index,
-            ))
-        return consolidations
-    </spec>
-
 - name: get_contribution_and_proof#altair
   sources: []
   spec: |
@@ -4476,13 +4742,59 @@
         return get_slot_component_duration_ms(CONTRIBUTION_DUE_BPS_GLOAS)
     </spec>
 
+- name: get_core_entry_churn_limit#izar
+  sources: []
+  spec: |
+    <spec fn="get_core_entry_churn_limit" fork="izar" hash="931d88f7">
+    def get_core_entry_churn_limit(state: BeaconState) -> Gwei:
+        """
+        Return the per-epoch churn limit for core entry.
+        """
+        return get_exit_churn_limit(state)
+    </spec>
+
+- name: get_core_rank#izar
+  sources: []
+  spec: |
+    <spec fn="get_core_rank" fork="izar" hash="a24fb8b7">
+    def get_core_rank(
+        state: BeaconState,
+        epoch: Epoch,
+        index: ValidatorIndex,
+    ) -> tuple[Gwei, Uint64, ValidatorIndex]:
+        """
+        Return the rank of validator ``index`` for the core of ``epoch``, lowest
+        first.
+        """
+        seed = get_seed(state, epoch, DOMAIN_ORBIT)
+        return (
+            Gwei(MAX_EFFECTIVE_BALANCE_IZAR - state.validators[index].effective_balance),
+            bytes_to_uint64(sha256(seed + uint_to_bytes(index))[0:8]),
+            index,
+        )
+    </spec>
+
+- name: get_core_target_balance#izar
+  sources: []
+  spec: |
+    <spec fn="get_core_target_balance" fork="izar" hash="a5e2b58a">
+    def get_core_target_balance(state: BeaconState, epoch: Epoch) -> Gwei:
+        """
+        Return the combined effective balance of the core of ``epoch`` that voted
+        for the target.
+        """
+        participants = get_unslashed_participating_indices(state, TIMELY_TARGET_FLAG_INDEX, epoch)
+        core_participants = participants.intersection(get_attesting_set(state, epoch).core)
+        return get_total_balance(state, core_participants)
+    </spec>
+
 - name: get_current_balance_source#phase0
   sources: []
   spec: |
-    <spec fn="get_current_balance_source" fork="phase0" hash="75c0851b">
+    <spec fn="get_current_balance_source" fork="phase0" hash="7689ad86">
     def get_current_balance_source(fcr_store: FastConfirmationStore) -> BeaconState:
         store = fcr_store.store
-        return store.checkpoint_states[fcr_store.current_epoch_observed_justified_checkpoint]
+        return get_checkpoint_state(store, fcr_store.current_epoch_observed_justified_checkpoint)
     </spec>
 
 - name: get_current_epoch#phase0
@@ -4542,6 +4854,41 @@
         unslashed_and_active_indices = [
             index
             for index in get_active_validator_indices(state, get_current_epoch(state))
+            if not state.validators[index].slashed
+        ]
+        return Gwei(
+            sum(
+                state.validators[index].effective_balance
+                for index in unslashed_and_active_indices
+                if (
+                    index in store.latest_messages
+                    and index not in store.equivocating_indices
+                    and target
+                    == get_checkpoint_for_block(
+                        store,
+                        store.latest_messages[index].root,
+                        get_latest_message_epoch(store.latest_messages[index]),
+                    )
+                )
+            )
+        )
+    </spec>
+
+- name: get_current_target_score#izar
+  sources: []
+  spec: |
+    <spec fn="get_current_target_score" fork="izar" hash="189e9175">
+    def get_current_target_score(store: Store) -> Gwei:
+        """
+        Return the estimate of FFG support of the current epoch target by using
+        LMD-GHOST votes.
+        """
+        target = get_current_target(store)
+        state = get_pulled_up_head_state(store)
+        unslashed_and_active_indices = [
+            index
+            # [Modified in Izar:EIP8558]
+            for index in get_fork_choice_indices(state)
             if not state.validators[index].slashed
         ]
         return Gwei(
@@ -4801,6 +5148,26 @@
         return compute_domain(domain_type, fork_version, state.genesis_validators_root)
     </spec>
 
+- name: get_eligible_builder_pq_registrations#izar
+  sources: []
+  spec: |
+    <spec fn="get_eligible_builder_pq_registrations" fork="izar" hash="fb15c865">
+    def get_eligible_builder_pq_registrations(
+        pre: heze.BeaconState,
+    ) -> Sequence[heze.BuilderPQRegistration]:
+        """
+        Return registrations for builders that have not initiated an exit.
+        """
+        not_exiting_builder_pubkeys = {
+            builder.pubkey for builder in pre.builders if builder.withdrawable_epoch == FAR_FUTURE_EPOCH
+        }
+        return [
+            registration
+            for registration in pre.builder_pq_registrations
+            if registration.builder_pubkey in not_exiting_builder_pubkeys
+        ]
+    </spec>
+
 - name: get_eligible_validator_indices#phase0
   sources: []
   spec: |
@@ -4811,6 +5178,23 @@
             ValidatorIndex(index)
             for index, validator in enumerate(state.validators)
             if is_active_validator(validator, previous_epoch)
+            or (validator.slashed and previous_epoch + 1 < validator.withdrawable_epoch)
+        ]
+    </spec>
+
+- name: get_eligible_validator_indices#izar
+  sources: []
+  spec: |
+    <spec fn="get_eligible_validator_indices" fork="izar" hash="f5bf16ca">
+    def get_eligible_validator_indices(state: BeaconState) -> Sequence[ValidatorIndex]:
+        previous_epoch = get_previous_epoch(state)
+        # [New in Izar:EIP8558]
+        attesting_indices = set(get_active_validator_indices(state, previous_epoch))
+        return [
+            ValidatorIndex(index)
+            for index, validator in enumerate(state.validators)
+            # [Modified in Izar:EIP8558]
+            if index in attesting_indices
             or (validator.slashed and previous_epoch + 1 < validator.withdrawable_epoch)
         ]
     </spec>
@@ -4849,6 +5233,41 @@
             index
             for index in committee_indices.intersection(store.equivocating_indices)
             if is_active_validator(balance_source.validators[index], get_current_epoch(balance_source))
+        ]
+
+        return Gwei(
+            sum(
+                balance_source.validators[index].effective_balance
+                for index in active_equivocating_indices
+            )
+        )
+    </spec>
+
+- name: get_equivocation_score#izar
+  sources: []
+  spec: |
+    <spec fn="get_equivocation_score" fork="izar" hash="a815a4d1">
+    def get_equivocation_score(
+        store: Store,
+        balance_source: BeaconState,
+        start_slot: Slot,
+        end_slot: Slot,
+    ) -> Gwei:
+        """
+        Return total weight of equivocating participants of all committees
+        in the slots between ``start_slot`` and ``end_slot`` (inclusive of both).
+        """
+        committee_indices: set[ValidatorIndex] = set()
+        for slot in range(start_slot, end_slot + 1):
+            committee_indices.update(get_slot_committee(store, Slot(slot)))
+
+        # [Modified in Izar:EIP8558]
+        # Keep equivocating validators whose votes fork choice counts
+        voters = get_fork_choice_indices(balance_source)
+        active_equivocating_indices = [
+            index
+            for index in committee_indices.intersection(store.equivocating_indices)
+            if index in voters
         ]
 
         return Gwei(
@@ -5216,7 +5635,7 @@
 - name: get_execution_requests#izar
   sources: []
   spec: |
-    <spec fn="get_execution_requests" fork="izar" hash="70f788bc">
+    <spec fn="get_execution_requests" fork="izar" hash="1ab11914">
     def get_execution_requests(execution_requests_list: Sequence[bytes]) -> ExecutionRequests:
         deposits = DepositRequests()
         withdrawals = WithdrawalRequests()
@@ -5225,10 +5644,6 @@
         builder_exits = BuilderExitRequests()
         validator_pq_registrations = ValidatorPQRegistrationRequests()
         builder_pq_registrations = BuilderPQRegistrationRequests()
-        # [New in Izar:EIP8205]
-        validator_preregistrations = ValidatorPreregistrationRequests()
-        # [New in Izar:EIP8205]
-        builder_preregistrations = BuilderPreregistrationRequests()
         # [New in Izar:EIP8531]
         voluntary_exits = VoluntaryExitRequests()
         # [New in Izar:EIP8148]
@@ -5242,10 +5657,6 @@
             BUILDER_EXIT_REQUEST_TYPE,
             VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE,
             BUILDER_PQ_REGISTRATION_REQUEST_TYPE,
-            # [New in Izar:EIP8205]
-            VALIDATOR_PREREGISTRATION_REQUEST_TYPE,
-            # [New in Izar:EIP8205]
-            BUILDER_PREREGISTRATION_REQUEST_TYPE,
             # [New in Izar:EIP8531]
             VOLUNTARY_EXIT_REQUEST_TYPE,
             # [New in Izar:EIP8148]
@@ -5281,14 +5692,6 @@
                 )
             elif request_type == BUILDER_PQ_REGISTRATION_REQUEST_TYPE:
                 builder_pq_registrations = ssz_deserialize(BuilderPQRegistrationRequests, request_data)
-            # [New in Izar:EIP8205]
-            elif request_type == VALIDATOR_PREREGISTRATION_REQUEST_TYPE:
-                validator_preregistrations = ssz_deserialize(
-                    ValidatorPreregistrationRequests, request_data
-                )
-            # [New in Izar:EIP8205]
-            elif request_type == BUILDER_PREREGISTRATION_REQUEST_TYPE:
-                builder_preregistrations = ssz_deserialize(BuilderPreregistrationRequests, request_data)
             # [New in Izar:EIP8531]
             elif request_type == VOLUNTARY_EXIT_REQUEST_TYPE:
                 voluntary_exits = ssz_deserialize(VoluntaryExitRequests, request_data)
@@ -5304,10 +5707,6 @@
             builder_exits=builder_exits,
             validator_pq_registrations=validator_pq_registrations,
             builder_pq_registrations=builder_pq_registrations,
-            # [New in Izar:EIP8205]
-            validator_preregistrations=validator_preregistrations,
-            # [New in Izar:EIP8205]
-            builder_preregistrations=builder_preregistrations,
             # [New in Izar:EIP8531]
             voluntary_exits=voluntary_exits,
             # [New in Izar:EIP8148]
@@ -5384,7 +5783,7 @@
 - name: get_execution_requests_list#izar
   sources: []
   spec: |
-    <spec fn="get_execution_requests_list" fork="izar" hash="096330cf">
+    <spec fn="get_execution_requests_list" fork="izar" hash="330b1b8f">
     def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequence[bytes]:
         requests: Sequence[tuple[Bytes1, ProgressiveList]] = [
             (DEPOSIT_REQUEST_TYPE, execution_requests.deposits),
@@ -5394,10 +5793,6 @@
             (BUILDER_EXIT_REQUEST_TYPE, execution_requests.builder_exits),
             (VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.validator_pq_registrations),
             (BUILDER_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.builder_pq_registrations),
-            # [New in Izar:EIP8205]
-            (VALIDATOR_PREREGISTRATION_REQUEST_TYPE, execution_requests.validator_preregistrations),
-            # [New in Izar:EIP8205]
-            (BUILDER_PREREGISTRATION_REQUEST_TYPE, execution_requests.builder_preregistrations),
             # [New in Izar:EIP8531]
             (VOLUNTARY_EXIT_REQUEST_TYPE, execution_requests.voluntary_exits),
             # [New in Izar:EIP8148]
@@ -5619,12 +6014,14 @@
 - name: get_flag_index_deltas#izar
   sources: []
   spec: |
-    <spec fn="get_flag_index_deltas" fork="izar" hash="5a0140eb">
+    <spec fn="get_flag_index_deltas" fork="izar" hash="b175ce24">
     def get_flag_index_deltas(
-        state: BeaconState, flag_index: int
+        state: BeaconState,
+        flag_index: int,
     ) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
         """
-        Return the deltas for a given ``flag_index`` by scanning through the participation flags.
+        Return the deltas for a given ``flag_index`` by scanning through the
+        participation flags.
         """
         rewards = [Gwei(0)] * len(state.validators)
         penalties = [Gwei(0)] * len(state.validators)
@@ -5638,7 +6035,11 @@
         unslashed_participating_increments = (
             unslashed_participating_balance // EFFECTIVE_BALANCE_INCREMENT
         )
-        active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
+        # [Modified in Izar:EIP8558]
+        previous_attesting_balance = get_total_balance(
+            state, set(get_active_validator_indices(state, previous_epoch))
+        )
+        active_increments = previous_attesting_balance // EFFECTIVE_BALANCE_INCREMENT
         for index in get_eligible_validator_indices(state):
             base_reward = get_base_reward(state, index)
             if index in unslashed_participating_indices:
@@ -5647,7 +6048,28 @@
                     rewards[index] += reward_numerator // (active_increments * WEIGHT_DENOMINATOR)
             elif flag_index != TIMELY_HEAD_FLAG_INDEX:
                 penalties[index] += base_reward * weight // WEIGHT_DENOMINATOR
+        # [New in Izar:EIP8558]
+        attesting_set = get_attesting_set(state, previous_epoch)
+        orbit = attesting_set.orbit
+        count = attesting_set.orbit_candidate_count
+        for index in orbit:
+            if state.validators[index].slashed:
+                continue
+            rewards[index] = Gwei(rewards[index] * count // len(orbit))
+            penalties[index] = Gwei(penalties[index] * count // len(orbit))
         return rewards, penalties
+    </spec>
+
+- name: get_fork_choice_indices#izar
+  sources: []
+  spec: |
+    <spec fn="get_fork_choice_indices" fork="izar" hash="9f94b6b2">
+    def get_fork_choice_indices(state: BeaconState) -> set[ValidatorIndex]:
+        """
+        Return the validators whose latest messages fork choice counts: the core of
+        the epoch of ``state``.
+        """
+        return set(get_attesting_set(state, get_current_epoch(state)).core)
     </spec>
 
 - name: get_forkchoice_store#phase0
@@ -5861,7 +6283,7 @@
 - name: get_head_state#izar
   sources: []
   spec: |
-    <spec fn="get_head_state" fork="izar" hash="50369822">
+    <spec fn="get_head_state" fork="izar" hash="e5dc43a1">
     def get_head_state(store: Store) -> BeaconState:
         """
         Return the state of the head, processed to ``IZAR_FORK_EPOCH`` if the head
@@ -5870,9 +6292,9 @@
         head_root = get_head(store).root
         state = store.block_states[head_root]
         if get_current_epoch(state) < IZAR_FORK_EPOCH:
-            checkpoint = Checkpoint(epoch=IZAR_FORK_EPOCH, root=head_root)
-            store_target_checkpoint_state(store, checkpoint)
-            return store.checkpoint_states[checkpoint]
+            return get_checkpoint_state(
+                store, Checkpoint(epoch=get_current_epoch(state), root=head_root)
+            )
         return state
     </spec>
 
@@ -6039,7 +6461,7 @@
 - name: get_indexed_attestation#izar
   sources: []
   spec: |
-    <spec fn="get_indexed_attestation" fork="izar" hash="4ecdef2f">
+    <spec fn="get_indexed_attestation" fork="izar" hash="9948f7e9">
     def get_indexed_attestation(state: BeaconState, attestation: Attestation) -> IndexedAttestation:
         """
         Return the indexed attestation corresponding to ``attestation``.
@@ -6049,8 +6471,7 @@
         return IndexedAttestation(
             attesting_indices=AttestingIndices(data=sorted(attesting_indices)),
             data=attestation.data,
-            # [Modified in Izar:EIP8530]
-            # Removed `signature`
+            signature=attestation.signature,
         )
     </spec>
 
@@ -6571,6 +6992,65 @@
         )
     </spec>
 
+- name: get_node_support_between_slots#izar
+  sources: []
+  spec: |
+    <spec fn="get_node_support_between_slots" fork="izar" hash="8023430c">
+    def get_node_support_between_slots(
+        store: Store,
+        balance_source: BeaconState,
+        nodes: set[ForkChoiceNode],
+        start_slot: Slot,
+        end_slot: Slot,
+    ) -> Gwei:
+        """
+        Return support of any of the ``nodes`` by validators assigned to slots
+        between ``start_slot`` and ``end_slot`` (inclusive of both).
+        """
+        participants: set[ValidatorIndex] = set()
+        for slot in range(start_slot, end_slot + 1):
+            participants.update(get_slot_committee(store, Slot(slot)))
+
+        # [Modified in Izar:EIP8558]
+        # Keep validators whose votes fork choice counts, also filter out slashed validators
+        voters = get_fork_choice_indices(balance_source)
+        unslashed_and_active_indices = [
+            index
+            for index in participants
+            if not balance_source.validators[index].slashed and index in voters
+        ]
+
+        return Gwei(
+            sum(
+                balance_source.validators[index].effective_balance
+                for index in unslashed_and_active_indices
+                # Check that validator has voted in the support of any of the nodes
+                # and has not been slashed
+                if (
+                    index in store.latest_messages
+                    and get_supported_node(store, store.latest_messages[index]) in nodes
+                    and index not in store.equivocating_indices
+                )
+            )
+        )
+    </spec>
+
+- name: get_orbit_attestation_signature_count#izar
+  sources: []
+  spec: |
+    <spec fn="get_orbit_attestation_signature_count" fork="izar" hash="23fb6f06">
+    def get_orbit_attestation_signature_count(state: BeaconState, body: BeaconBlockBody) -> Uint64:
+        """
+        Return the number of signatures of orbit validators that the attestations
+        of ``body`` carry.
+        """
+        count = 0
+        for attestation in body.attestations:
+            orbit = set(get_attesting_set(state, attestation.data.target.epoch).orbit)
+            count += len(get_attesting_indices(state, attestation).intersection(orbit))
+        return Uint64(count)
+    </spec>
+
 - name: get_parent_payload_status#gloas
   sources: []
   spec: |
@@ -6814,10 +7294,10 @@
 - name: get_previous_balance_source#phase0
   sources: []
   spec: |
-    <spec fn="get_previous_balance_source" fork="phase0" hash="18421690">
+    <spec fn="get_previous_balance_source" fork="phase0" hash="aea09505">
     def get_previous_balance_source(fcr_store: FastConfirmationStore) -> BeaconState:
         store = fcr_store.store
-        return store.checkpoint_states[fcr_store.previous_epoch_observed_justified_checkpoint]
+        return get_checkpoint_state(store, fcr_store.previous_epoch_observed_justified_checkpoint)
     </spec>
 
 - name: get_previous_epoch#phase0
@@ -7027,9 +7507,9 @@
 - name: get_proposer_score#phase0
   sources: []
   spec: |
-    <spec fn="get_proposer_score" fork="phase0" hash="2c8d8a27">
+    <spec fn="get_proposer_score" fork="phase0" hash="af6ce7f8">
     def get_proposer_score(store: Store) -> Gwei:
-        justified_checkpoint_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_checkpoint_state = get_checkpoint_state(store, store.justified_checkpoint)
         return compute_proposer_score(justified_checkpoint_state)
     </spec>
 
@@ -7255,6 +7735,28 @@
         head = get_head(store).root
         shuffling_source = store.block_states[head]
         committees_count = get_committee_count_per_slot(shuffling_source, compute_epoch_at_slot(slot))
+        participants: set[ValidatorIndex] = set()
+        for i in range(committees_count):
+            participants.update(get_beacon_committee(shuffling_source, slot, CommitteeIndex(i)))
+        return participants
+    </spec>
+
+- name: get_slot_committee#izar
+  sources: []
+  spec: |
+    <spec fn="get_slot_committee" fork="izar" hash="4d86a029">
+    def get_slot_committee(store: Store, slot: Slot) -> set[ValidatorIndex]:
+        """
+        Return participants of all committees in ``slot``.
+        """
+        # [Modified in Izar:EIP8558]
+        epoch = compute_epoch_at_slot(slot)
+        ancestor = get_ancestor(store, get_head(store), slot)
+        shuffling_source = store.block_states[ancestor.root]
+        if get_current_epoch(shuffling_source) < epoch:
+            shuffling_source = shuffling_source.copy()
+            process_slots(shuffling_source, compute_start_slot_at_epoch(epoch))
+        committees_count = get_committee_count_per_slot(shuffling_source, epoch)
         participants: set[ValidatorIndex] = set()
         for i in range(committees_count):
             participants.update(get_beacon_committee(shuffling_source, slot, CommitteeIndex(i)))
@@ -7500,6 +8002,26 @@
         )
     </spec>
 
+- name: get_total_active_stake#izar
+  sources: []
+  spec: |
+    <spec fn="get_total_active_stake" fork="izar" hash="973a189c">
+    def get_total_active_stake(state: BeaconState) -> Gwei:
+        """
+        Return the combined effective balance of all active validators, including
+        those outside the attesting set.
+        """
+        epoch = get_current_epoch(state)
+        return get_total_balance(
+            state,
+            {
+                ValidatorIndex(index)
+                for index, validator in enumerate(state.validators)
+                if is_active_validator(validator, epoch)
+            },
+        )
+    </spec>
+
 - name: get_total_balance#phase0
   sources:
     - file: beacon-chain/core/helpers/rewards_penalties.go
@@ -7518,6 +8040,17 @@
                 sum([state.validators[index].effective_balance for index in indices]),
             )
         )
+    </spec>
+
+- name: get_total_core_balance#izar
+  sources: []
+  spec: |
+    <spec fn="get_total_core_balance" fork="izar" hash="8ae09c17">
+    def get_total_core_balance(state: BeaconState) -> Gwei:
+        """
+        Return the combined effective balance of the core of the current epoch.
+        """
+        return get_total_balance(state, set(get_attesting_set(state, get_current_epoch(state)).core))
     </spec>
 
 - name: get_unslashed_attesting_indices#phase0
@@ -7582,9 +8115,10 @@
 - name: get_upgrade_sweep_threshold#izar
   sources: []
   spec: |
-    <spec fn="get_upgrade_sweep_threshold" fork="izar" hash="3249f968">
+    <spec fn="get_upgrade_sweep_threshold" fork="izar" hash="80db0098">
     def get_upgrade_sweep_threshold(
-        pre: heze.BeaconState, registration: heze.ValidatorPQRegistration
+        pre: heze.BeaconState,
+        registration: heze.ValidatorPQRegistration,
     ) -> Gwei:
         """
         Return the sweep threshold for the validator of ``registration``: the one
@@ -7724,43 +8258,6 @@
         )
 
         return validator
-    </spec>
-
-- name: get_validator_pq_registrations#izar
-  sources: []
-  spec: |
-    <spec fn="get_validator_pq_registrations" fork="izar" hash="c293100f">
-    def get_validator_pq_registrations(
-        pre: heze.BeaconState,
-    ) -> Sequence[heze.ValidatorPQRegistration]:
-        """
-        Return the registrations of validators for themselves, except those whose
-        XMSS public key is derived from the BLS public key of a validator.
-        """
-        legacy_pubkeys = [compute_legacy_xmss_pubkey(validator.pubkey) for validator in pre.validators]
-        return [
-            registration
-            for registration in pre.validator_pq_registrations
-            if registration.target_index == registration.validator_index
-            and XMSSPubkey(registration.pq_data[:40]) not in legacy_pubkeys
-        ]
-    </spec>
-
-- name: get_validator_preregistration#izar
-  sources: []
-  spec: |
-    <spec fn="get_validator_preregistration" fork="izar" hash="d6ce7c72">
-    def get_validator_preregistration(
-        state: BeaconState,
-        pubkey: XMSSPubkey,
-    ) -> ValidatorPreregistration | None:
-        """
-        Return the validator preregistration of ``pubkey``, if any.
-        """
-        for preregistration in state.validator_preregistrations:
-            if preregistration.pubkey == pubkey:
-                return preregistration
-        return None
     </spec>
 
 - name: get_validators_custody_requirement#fulu
@@ -7969,9 +8466,9 @@
     - file: beacon-chain/forkchoice/doubly-linked-tree/forkchoice.go
       search: func (f *ForkChoice) Weight(
   spec: |
-    <spec fn="get_weight" fork="phase0" hash="fc6b8e1a">
+    <spec fn="get_weight" fork="phase0" hash="493d3b8c">
     def get_weight(store: Store, node: ForkChoiceNode) -> Gwei:
-        state = store.checkpoint_states[store.justified_checkpoint]
+        state = get_checkpoint_state(store, store.justified_checkpoint)
         attestation_score = get_attestation_score(store, node, state)
         if store.proposer_boost_root == Root():
             # Return only attestation score if ``proposer_boost_root`` is not set
@@ -7990,13 +8487,13 @@
 - name: get_weight#gloas
   sources: []
   spec: |
-    <spec fn="get_weight" fork="gloas" hash="ab3e64d6">
+    <spec fn="get_weight" fork="gloas" hash="5f66fd30">
     def get_weight(store: Store, node: ForkChoiceNode) -> Gwei:
         # [New in Gloas:EIP7732]
         if is_previous_slot_payload_decision(store, node):
             return Gwei(0)
 
-        state = store.checkpoint_states[store.justified_checkpoint]
+        state = get_checkpoint_state(store, store.justified_checkpoint)
         attestation_score = get_attestation_score(store, node, state)
         # [Modified in Gloas:EIP7732]
         if not should_apply_proposer_boost(store):
@@ -8014,6 +8511,51 @@
             proposer_score = get_proposer_score(store)
 
         return attestation_score + proposer_score
+    </spec>
+
+- name: group_single_attestations#izar
+  sources: []
+  spec: |
+    <spec fn="group_single_attestations" fork="izar" hash="602229a1">
+    def group_single_attestations(
+        state: BeaconState,
+        single_attestations: Sequence[SingleAttestation],
+        signature_budget: Uint64,
+    ) -> Sequence[Sequence[SingleAttestation]]:
+        """
+        Return the valid ``single_attestations`` grouped by data, in order of the
+        first single attestation with each data, keeping the first single
+        attestation of each attester for each data, within ``signature_budget``
+        signatures, ``MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK`` of them of the
+        orbit, and ``MAX_ATTESTATIONS_IZAR`` attestations.
+        """
+        data_roots: list[Root] = []
+        groups: list[list[SingleAttestation]] = []
+        signature_count = 0
+        orbit_signature_count = 0
+        for single_attestation in single_attestations:
+            if signature_count == signature_budget:
+                break
+            if not is_valid_single_attestation_for_block(state, single_attestation):
+                continue
+            epoch = compute_epoch_at_slot(single_attestation.data.slot)
+            is_orbit = single_attestation.attester_index in get_attesting_set(state, epoch).orbit
+            if is_orbit and orbit_signature_count == MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK:
+                continue
+            data_root = hash_tree_root(single_attestation.data)
+            if data_root not in data_roots:
+                if len(groups) == MAX_ATTESTATIONS_IZAR:
+                    continue
+                data_roots.append(data_root)
+                groups.append([])
+            group = groups[data_roots.index(data_root)]
+            attester_indices = [single.attester_index for single in group]
+            if single_attestation.attester_index not in attester_indices:
+                group.append(single_attestation)
+                signature_count += 1
+                if is_orbit:
+                    orbit_signature_count += 1
+        return groups
     </spec>
 
 - name: has_compounding_withdrawal_credential#electra
@@ -8072,6 +8614,42 @@
         return flags & flag == flag
     </spec>
 
+- name: has_payload_vote_margin#izar
+  sources: []
+  spec: |
+    <spec fn="has_payload_vote_margin" fork="izar" hash="264f09bd">
+    def has_payload_vote_margin(votes: Sequence[Boolean | None]) -> bool:
+        """
+        Return whether the votes in favor exceed those against by more than
+        ``PROPOSER_SCORE_BOOST`` percent of ``votes``.
+        """
+        score = 0
+        for vote in votes:
+            if vote is None:
+                continue
+            if vote:
+                score += 1
+            else:
+                score -= 1
+        return score > len(votes) * PROPOSER_SCORE_BOOST // 100
+    </spec>
+
+- name: has_valid_signature_counts#izar
+  sources: []
+  spec: |
+    <spec fn="has_valid_signature_counts" fork="izar" hash="741f3246">
+    def has_valid_signature_counts(body: BeaconBlockBody) -> bool:
+        """
+        Check that ``body`` carries no more attestation signatures, and no more
+        attester slashing signatures, than a block can.
+        """
+        return (
+            get_attestation_signature_count(body) <= MAX_ATTESTATION_SIGNATURES_PER_BLOCK
+            and get_attester_slashing_signature_count(body)
+            <= MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
+        )
+    </spec>
+
 - name: hash_tree_root#phase0
   sources: []
   spec: |
@@ -8094,6 +8672,50 @@
         Increase the validator balance at index ``index`` by ``delta``.
         """
         state.balances[index] += delta
+    </spec>
+
+- name: initialize_attesting_sets#izar
+  sources: []
+  spec: |
+    <spec fn="initialize_attesting_sets" fork="izar" hash="bd1e3218">
+    def initialize_attesting_sets(state: BeaconState) -> None:
+        """
+        Initialize ``state.attesting_sets`` for a state that has none yet.
+        """
+        epoch = get_current_epoch(state)
+        if epoch > GENESIS_EPOCH:
+            previous_epoch = epoch - 1
+            previous_epoch_index = previous_epoch % ATTESTING_SET_EPOCHS
+            state.attesting_sets[previous_epoch_index] = AttestingSet(
+                epoch=previous_epoch,
+                core=AttestingSetIndices(),
+                orbit=AttestingSetIndices(),
+                orbit_candidate_count=Uint64(0),
+            )
+
+        core_candidates: list[ValidatorIndex] = []
+        for index in get_attesting_candidates(state, epoch):
+            if state.validators[index].exit_epoch == FAR_FUTURE_EPOCH:
+                core_candidates.append(index)
+
+        rank = lambda index: get_core_rank(state, epoch, index)
+        ranked_core_candidates = sorted(core_candidates, key=rank)
+        core_indices = ranked_core_candidates[:CORE_SIZE]
+
+        for next_epoch in (epoch, epoch + 1):
+            orbit_candidates: list[ValidatorIndex] = []
+            for index in get_attesting_candidates(state, next_epoch):
+                if index not in core_indices:
+                    orbit_candidates.append(index)
+
+            orbit_indices = compute_orbit_indices(state, next_epoch, orbit_candidates)
+            next_epoch_index = next_epoch % ATTESTING_SET_EPOCHS
+            state.attesting_sets[next_epoch_index] = AttestingSet(
+                epoch=next_epoch,
+                core=AttestingSetIndices(data=core_indices),
+                orbit=AttestingSetIndices(data=orbit_indices),
+                orbit_candidate_count=Uint64(len(orbit_candidates)),
+            )
     </spec>
 
 - name: initialize_beacon_state_from_eth1#phase0
@@ -8234,7 +8856,7 @@
 - name: initiate_builder_exit#heze
   sources: []
   spec: |
-    <spec fn="initiate_builder_exit" fork="heze" hash="e398760b">
+    <spec fn="initiate_builder_exit" fork="heze" hash="f71d22b9">
     def initiate_builder_exit(state: BeaconState, builder_index: BuilderIndex) -> None:
         """
         Initiate the exit of the builder with index ``index``.
@@ -8242,9 +8864,6 @@
         # Set builder exit epoch
         builder = state.builders[builder_index]
         builder.withdrawable_epoch = get_current_epoch(state) + MIN_BUILDER_WITHDRAWABILITY_DELAY
-
-        # [New in Heze:EIP8483]
-        remove_builder_pq_registration(state, builder.pubkey)
     </spec>
 
 - name: initiate_builder_exit#izar
@@ -8258,6 +8877,33 @@
         # Set builder exit epoch
         builder = state.builders[builder_index]
         builder.withdrawable_epoch = get_current_epoch(state) + MIN_BUILDER_WITHDRAWABILITY_DELAY
+    </spec>
+
+- name: initiate_legacy_validator_exits#izar
+  sources: []
+  spec: |
+    <spec fn="initiate_legacy_validator_exits" fork="izar" hash="e87110c7">
+    def initiate_legacy_validator_exits(pre: heze.BeaconState, post: BeaconState) -> None:
+        current_epoch = get_current_epoch(post)
+        withdrawable_epoch = Epoch(current_epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY)
+        for index, post_validator in enumerate(post.validators):
+            validator_index = ValidatorIndex(index)
+            pre_validator = pre.validators[validator_index]
+            if not is_legacy_validator(pre, post, validator_index):
+                continue
+            if pre_validator.slashed:
+                continue
+            if pre_validator.withdrawable_epoch < current_epoch:
+                continue
+
+            if pre_validator.exit_epoch == FAR_FUTURE_EPOCH:
+                post_validator.exit_epoch = current_epoch
+                post_validator.withdrawable_epoch = withdrawable_epoch
+            else:
+                if pre_validator.exit_epoch > current_epoch:
+                    post_validator.exit_epoch = current_epoch
+                if pre_validator.withdrawable_epoch < withdrawable_epoch:
+                    post_validator.withdrawable_epoch = withdrawable_epoch
     </spec>
 
 - name: initiate_validator_consolidation#electra
@@ -8288,7 +8934,7 @@
 - name: initiate_validator_consolidation#heze
   sources: []
   spec: |
-    <spec fn="initiate_validator_consolidation" fork="heze" hash="fecfd256">
+    <spec fn="initiate_validator_consolidation" fork="heze" hash="d27e800c">
     def initiate_validator_consolidation(
         state: BeaconState, source_index: ValidatorIndex, target_index: ValidatorIndex
     ) -> None:
@@ -8306,9 +8952,6 @@
         state.pending_consolidations.append(
             PendingConsolidation(source_index=source_index, target_index=target_index)
         )
-
-        # [New in Heze:EIP8483]
-        remove_validator_pq_registration(state, source_index)
     </spec>
 
 - name: initiate_validator_consolidation#izar
@@ -8393,7 +9036,7 @@
 - name: initiate_validator_exit#heze
   sources: []
   spec: |
-    <spec fn="initiate_validator_exit" fork="heze" hash="2dccf5b9">
+    <spec fn="initiate_validator_exit" fork="heze" hash="e85c0ddd">
     def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
         """
         Initiate the exit of the validator with index ``index``.
@@ -8403,21 +9046,18 @@
         if validator.exit_epoch != FAR_FUTURE_EPOCH:
             return
 
-        # Compute exit queue epoch
+        # Compute exit queue epoch [Modified in Electra:EIP7251]
         exit_queue_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
 
         # Set validator exit epoch and withdrawable epoch
         validator.exit_epoch = exit_queue_epoch
         validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-
-        # [New in Heze:EIP8483]
-        remove_validator_pq_registration(state, index)
     </spec>
 
 - name: initiate_validator_exit#izar
   sources: []
   spec: |
-    <spec fn="initiate_validator_exit" fork="izar" hash="bcbbd765">
+    <spec fn="initiate_validator_exit" fork="izar" hash="e85c0ddd">
     def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
         """
         Initiate the exit of the validator with index ``index``.
@@ -8427,7 +9067,7 @@
         if validator.exit_epoch != FAR_FUTURE_EPOCH:
             return
 
-        # Compute exit queue epoch
+        # Compute exit queue epoch [Modified in Electra:EIP7251]
         exit_queue_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
 
         # Set validator exit epoch and withdrawable epoch
@@ -9088,10 +9728,10 @@
 - name: is_head_weak#phase0
   sources: []
   spec: |
-    <spec fn="is_head_weak" fork="phase0" hash="99cf8799">
+    <spec fn="is_head_weak" fork="phase0" hash="ef8b24f9">
     def is_head_weak(store: Store, head_root: Root) -> bool:
         # Calculate weight threshold for weak head
-        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
         reorg_threshold = calculate_committee_fraction(justified_state, REORG_HEAD_WEIGHT_THRESHOLD)
 
         # Compute head weight including equivocations
@@ -9116,10 +9756,10 @@
 - name: is_head_weak#gloas
   sources: []
   spec: |
-    <spec fn="is_head_weak" fork="gloas" hash="a98e1174">
+    <spec fn="is_head_weak" fork="gloas" hash="a70f6ddf">
     def is_head_weak(store: Store, head_root: Root) -> bool:
         # Calculate weight threshold for weak head
-        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
         reorg_threshold = calculate_committee_fraction(justified_state, REORG_HEAD_WEIGHT_THRESHOLD)
 
         # Compute head weight including equivocations
@@ -9136,6 +9776,37 @@
                     justified_state.validators[index].effective_balance
                     for index in committee
                     if index in store.equivocating_indices
+                )
+            )
+
+        return head_weight < reorg_threshold
+    </spec>
+
+- name: is_head_weak#izar
+  sources: []
+  spec: |
+    <spec fn="is_head_weak" fork="izar" hash="e9f1ff8d">
+    def is_head_weak(store: Store, head_root: Root) -> bool:
+        # Calculate weight threshold for weak head
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
+        reorg_threshold = calculate_committee_fraction(justified_state, REORG_HEAD_WEIGHT_THRESHOLD)
+
+        # Compute head weight including equivocations
+        head_state = store.block_states[head_root]
+        head_block = store.blocks[head_root]
+        epoch = compute_epoch_at_slot(head_block.slot)
+        head_node = ForkChoiceNode(root=head_root, payload_status=PAYLOAD_STATUS_PENDING)
+        head_weight = get_attestation_score(store, head_node, justified_state)
+        # [New in Izar:EIP8558]
+        voters = get_fork_choice_indices(justified_state)
+        for index in range(get_committee_count_per_slot(head_state, epoch)):
+            committee = get_beacon_committee(head_state, head_block.slot, CommitteeIndex(index))
+            head_weight += Gwei(
+                sum(
+                    justified_state.validators[index].effective_balance
+                    for index in committee
+                    # [Modified in Izar:EIP8558]
+                    if index in store.equivocating_indices and index in voters
                 )
             )
 
@@ -9161,6 +9832,19 @@
         Check if ``pubkey`` is a BLS public key rather than an XMSS public key.
         """
         return pubkey[:8] != XMSS_DEPOSIT_PREFIX
+    </spec>
+
+- name: is_legacy_validator#izar
+  sources: []
+  spec: |
+    <spec fn="is_legacy_validator" fork="izar" hash="bf045cfa">
+    def is_legacy_validator(
+        pre: heze.BeaconState,
+        post: BeaconState,
+        validator_index: ValidatorIndex,
+    ) -> bool:
+        legacy_pubkey = compute_legacy_xmss_pubkey(pre.validators[validator_index].pubkey)
+        return post.validators[validator_index].pubkey == legacy_pubkey
     </spec>
 
 - name: is_merge_transition_block#bellatrix
@@ -9298,9 +9982,9 @@
 - name: is_parent_strong#phase0
   sources: []
   spec: |
-    <spec fn="is_parent_strong" fork="phase0" hash="f7f4e624">
+    <spec fn="is_parent_strong" fork="phase0" hash="cbc2c521">
     def is_parent_strong(store: Store, root: Root) -> bool:
-        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
         parent_threshold = calculate_committee_fraction(justified_state, REORG_PARENT_WEIGHT_THRESHOLD)
         parent_root = store.blocks[root].parent_root
         parent_node = ForkChoiceNode(root=parent_root)
@@ -9311,9 +9995,9 @@
 - name: is_parent_strong#gloas
   sources: []
   spec: |
-    <spec fn="is_parent_strong" fork="gloas" hash="3177c56c">
+    <spec fn="is_parent_strong" fork="gloas" hash="937088b8">
     def is_parent_strong(store: Store, root: Root) -> bool:
-        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
         parent_threshold = calculate_committee_fraction(justified_state, REORG_PARENT_WEIGHT_THRESHOLD)
         parent_root = store.blocks[root].parent_root
         # [Modified in Gloas:EIP7732]
@@ -9442,21 +10126,20 @@
 - name: is_pending_validator#izar
   sources: []
   spec: |
-    <spec fn="is_pending_validator" fork="izar" hash="64b14965">
-    def is_pending_validator(
-        pending_deposits: Sequence[PendingDeposit],
-        # [Modified in Izar:EIP8530]
-        pubkey: XMSSPubkey,
-    ) -> bool:
+    <spec fn="is_pending_validator" fork="izar" hash="4cec3c3c">
+    def is_pending_validator(pending_deposits: Sequence[PendingDeposit], pubkey: BLSPubkey) -> bool:
         """
-        Check if a pending deposit is in the queue for the given pubkey.
+        Check if a pending deposit with a valid signature is in the queue for the given pubkey.
         """
         for pending_deposit in pending_deposits:
-            # [Modified in Izar:EIP8530]
-            deposit_pubkey = compute_deposit_pubkey(
-                pending_deposit.pubkey, pending_deposit.withdrawal_credentials
-            )
-            if deposit_pubkey == pubkey:
+            if pending_deposit.pubkey != pubkey:
+                continue
+            if is_valid_deposit_signature(
+                pending_deposit.pubkey,
+                pending_deposit.withdrawal_credentials,
+                pending_deposit.amount,
+                pending_deposit.signature,
+            ):
                 return True
         return False
     </spec>
@@ -9598,6 +10281,31 @@
         return bls.Verify(request.pubkey, signing_root, request.signature)
     </spec>
 
+- name: is_valid_consolidation#izar
+  sources: []
+  spec: |
+    <spec fn="is_valid_consolidation" fork="izar" hash="18a58fcb">
+    def is_valid_consolidation(
+        pre: heze.BeaconState,
+        post: BeaconState,
+        source_index: ValidatorIndex,
+        target_index: ValidatorIndex,
+    ) -> bool:
+        source_validator = post.validators[source_index]
+        target_validator = post.validators[target_index]
+
+        if source_validator.activation_epoch > get_current_epoch(post):
+            return False
+        if source_validator.slashed:
+            return False
+        if target_validator.exit_epoch != FAR_FUTURE_EPOCH:
+            return False
+        if is_legacy_validator(pre, post, target_index):
+            return False
+
+        return True
+    </spec>
+
 - name: is_valid_dependent_root#gloas
   sources: []
   spec: |
@@ -9700,21 +10408,29 @@
 - name: is_valid_indexed_attestation#izar
   sources: []
   spec: |
-    <spec fn="is_valid_indexed_attestation" fork="izar" hash="0a0a68dd">
+    <spec fn="is_valid_indexed_attestation" fork="izar" hash="33441dec">
     def is_valid_indexed_attestation(
-        state: BeaconState, indexed_attestation: IndexedAttestation
+        state: BeaconState,
+        indexed_attestation: IndexedAttestation,
     ) -> bool:
         """
-        Check if ``indexed_attestation`` is not empty and has sorted and unique
-        indices of validators in ``state``.
+        Check if ``indexed_attestation`` is not empty, has sorted and unique indices
+        and has a valid signature for each index.
         """
         # Verify indices are sorted and unique
         indices = indexed_attestation.attesting_indices
         if len(indices) == 0 or list(indices) != sorted(set(indices)):
             return False
-        # [Modified in Izar:EIP8530]
-        # TODO: Verify the signatures of the attesters
-        return all(index < len(state.validators) for index in indices)
+        # [Modified in Izar:EIP8530:EIP8558]
+        # Verify one signature for each index
+        if len(indexed_attestation.signature) != len(indices):
+            return False
+        domain = get_domain(state, DOMAIN_BEACON_ATTESTER, indexed_attestation.data.target.epoch)
+        signing_root = compute_signing_root(indexed_attestation.data, domain)
+        for index, signature in zip(indices, indexed_attestation.signature, strict=True):
+            if not xmss_verify(state.validators[index].pubkey, signing_root, signature):
+                return False
+        return True
     </spec>
 
 - name: is_valid_indexed_payload_attestation#gloas
@@ -9866,6 +10582,34 @@
             if branch[i] != Bytes32():
                 return False
         return is_valid_merkle_branch(leaf, branch[num_extra:], depth, index, root)
+    </spec>
+
+- name: is_valid_single_attestation_for_block#izar
+  sources: []
+  spec: |
+    <spec fn="is_valid_single_attestation_for_block" fork="izar" hash="b9ca46af">
+    def is_valid_single_attestation_for_block(
+        state: BeaconState,
+        single_attestation: SingleAttestation,
+    ) -> bool:
+        """
+        Check that the attester of ``single_attestation`` is in its committee in
+        ``state``, and that its signature verifies against its public key in
+        ``state``.
+        """
+        data = single_attestation.data
+        committee_index = single_attestation.committee_index
+        attester_index = single_attestation.attester_index
+        if committee_index >= get_committee_count_per_slot(state, compute_epoch_at_slot(data.slot)):
+            return False
+        if attester_index not in get_beacon_committee(state, data.slot, committee_index):
+            return False
+        domain = get_domain(state, DOMAIN_BEACON_ATTESTER, data.target.epoch)
+        return xmss_verify(
+            state.validators[attester_index].pubkey,
+            compute_signing_root(data, domain),
+            single_attestation.signature,
+        )
     </spec>
 
 - name: is_valid_switch_to_compounding_request#electra
@@ -10244,6 +10988,28 @@
             store.equivocating_indices.add(index)
     </spec>
 
+- name: on_attester_slashing#izar
+  sources: []
+  spec: |
+    <spec fn="on_attester_slashing" fork="izar" hash="90df5521">
+    def on_attester_slashing(store: Store, attester_slashing: AttesterSlashing) -> None:
+        """
+        Run ``on_attester_slashing`` immediately upon receiving a new attester slashing
+        from either within a block or directly on the wire.
+        """
+        attestation_1 = attester_slashing.attestation_1
+        attestation_2 = attester_slashing.attestation_2
+        assert is_slashable_attestation_data(attestation_1.data, attestation_2.data)
+        # [Modified in Izar:EIP8558]
+        state = get_checkpoint_state(store, store.justified_checkpoint)
+        assert is_valid_indexed_attestation(state, attestation_1)
+        assert is_valid_indexed_attestation(state, attestation_2)
+
+        indices = set(attestation_1.attesting_indices).intersection(attestation_2.attesting_indices)
+        for index in indices:
+            store.equivocating_indices.add(index)
+    </spec>
+
 - name: on_block#phase0
   sources:
     - file: beacon-chain/blockchain/receive_block.go
@@ -10541,7 +11307,7 @@
 - name: on_block#gloas
   sources: []
   spec: |
-    <spec fn="on_block" fork="gloas" hash="3b25dfb4">
+    <spec fn="on_block" fork="gloas" hash="f421166e">
     def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
         """
         Run ``on_block`` upon receiving a new block.
@@ -10575,6 +11341,10 @@
             store.finalized_checkpoint.epoch,
         )
         assert store.finalized_checkpoint.root == finalized_checkpoint_block
+
+        # [New in Gloas:EIP8560]
+        # Attester slashings are disabled
+        assert len(block.body.attester_slashings) == 0
 
         # Make a copy of the state to avoid mutability issues
         state = store.block_states[block.parent_root].copy()
@@ -11409,7 +12179,7 @@
 - name: process_attestation#izar
   sources: []
   spec: |
-    <spec fn="process_attestation" fork="izar" hash="f282d54b">
+    <spec fn="process_attestation" fork="izar" hash="1b50cbe6">
     def process_attestation(
         state: BeaconState,
         attestation: Attestation,
@@ -11465,7 +12235,10 @@
                     epoch_participation[index], flag_index
                 ):
                     epoch_participation[index] = add_flag(epoch_participation[index], flag_index)
-                    proposer_reward_numerator += get_base_reward(state, index) * weight
+                    # [Modified in Izar:EIP8558]
+                    proposer_reward_numerator += (
+                        get_attester_base_reward(state, index, data.target.epoch) * weight
+                    )
                     will_set_new_flag = True
 
             if (
@@ -11510,6 +12283,28 @@
                 slash_validator(state, index)
                 slashed_any = True
         assert slashed_any
+    </spec>
+
+- name: process_attesting_set_update#izar
+  sources: []
+  spec: |
+    <spec fn="process_attesting_set_update" fork="izar" hash="8f738b54">
+    def process_attesting_set_update(state: BeaconState) -> None:
+        """
+        Fix the attesting set of the epoch after next.
+        """
+        epoch = Epoch(get_current_epoch(state) + MIN_SEED_LOOKAHEAD + 1)
+        core = compute_core_indices_and_update_churn(state, epoch)
+        core_indices = set(core)
+        orbit_candidates = [
+            index for index in get_attesting_candidates(state, epoch) if index not in core_indices
+        ]
+        state.attesting_sets[epoch % ATTESTING_SET_EPOCHS] = AttestingSet(
+            epoch=epoch,
+            core=AttestingSetIndices(data=core),
+            orbit=AttestingSetIndices(data=compute_orbit_indices(state, epoch, orbit_candidates)),
+            orbit_candidate_count=Uint64(len(orbit_candidates)),
+        )
     </spec>
 
 - name: process_block#phase0
@@ -11658,7 +12453,7 @@
 - name: process_block#izar
   sources: []
   spec: |
-    <spec fn="process_block" fork="izar" hash="1937da1a">
+    <spec fn="process_block" fork="izar" hash="b84d54ca">
     def process_block(state: BeaconState, block: BeaconBlock) -> None:
         parent_slot = state.latest_block_header.slot
 
@@ -11668,6 +12463,8 @@
         process_execution_payload_bid(state, block.body.signed_execution_payload_bid)
         process_randao(state, block.body)
         process_operations(state, block.body, parent_slot)
+        # [Modified in Izar:EIP8390]
+        # Removed `process_sync_aggregate`
     </spec>
 
 - name: process_block_header#phase0
@@ -11765,7 +12562,7 @@
 - name: process_builder_deposit_request#izar
   sources: []
   spec: |
-    <spec fn="process_builder_deposit_request" fork="izar" hash="6fd1d13f">
+    <spec fn="process_builder_deposit_request" fork="izar" hash="f4f0aeef">
     def process_builder_deposit_request(state: BeaconState, request: BuilderDepositRequest) -> None:
         # Ignore deposits with unexpected withdrawal credential prefixes
         if not is_builder_withdrawal_credential(request.withdrawal_credentials):
@@ -11773,13 +12570,6 @@
 
         # [New in Izar:EIP8530]
         pubkey = compute_deposit_pubkey(request.pubkey, request.withdrawal_credentials)
-        # [New in Izar:EIP8205]
-        preregistration = get_builder_preregistration(state, pubkey)
-        if preregistration is not None:
-            if request.withdrawal_credentials != preregistration.withdrawal_credentials:
-                return
-            remove_builder_preregistration(state, pubkey)
-
         builder_pubkeys = [builder.pubkey for builder in state.builders]
         # [Modified in Izar:EIP8530]
         if pubkey not in builder_pubkeys:
@@ -11869,6 +12659,15 @@
         initiate_builder_exit(state, builder_index)
     </spec>
 
+- name: process_builder_payments#izar
+  sources: []
+  spec: |
+    <spec fn="process_builder_payments" fork="izar" hash="50648dd7">
+    def process_builder_payments(pre: heze.BeaconState, post: BeaconState) -> None:
+        post.builder_pending_payments = compute_builder_pending_payments(pre)
+        post.builder_pending_withdrawals = compute_builder_pending_withdrawals(pre)
+    </spec>
+
 - name: process_builder_pending_payments#gloas
   sources: []
   spec: |
@@ -11926,34 +12725,6 @@
                 builder_pubkey=request.builder_pubkey,
                 pq_data=request.pq_data,
                 slot=state.slot,
-            )
-        )
-    </spec>
-
-- name: process_builder_preregistration_request#izar
-  sources: []
-  spec: |
-    <spec fn="process_builder_preregistration_request" fork="izar" hash="6cf9fdfe">
-    def process_builder_preregistration_request(
-        state: BeaconState,
-        request: BuilderPreregistrationRequest,
-    ) -> None:
-        """
-        Preregister ``request.pubkey`` with its withdrawal credentials, unless the
-        preregistrations are full or the key is already preregistered or a builder.
-        """
-        if len(state.builder_preregistrations) >= PREREGISTRATIONS_LIMIT:
-            return
-        if get_builder_preregistration(state, request.pubkey) is not None:
-            return
-        if request.pubkey in [builder.pubkey for builder in state.builders]:
-            return
-
-        state.builder_preregistrations.append(
-            BuilderPreregistration(
-                pubkey=request.pubkey,
-                withdrawal_credentials=request.withdrawal_credentials,
-                expiry_epoch=get_current_epoch(state) + PREREGISTRATION_EXPIRY_EPOCHS,
             )
         )
     </spec>
@@ -12099,6 +12870,30 @@
         initiate_validator_consolidation(state, source_index, target_index)
     </spec>
 
+- name: process_consolidations#izar
+  sources: []
+  spec: |
+    <spec fn="process_consolidations" fork="izar" hash="1b086e48">
+    def process_consolidations(pre: heze.BeaconState, post: BeaconState) -> None:
+        consolidations: list[tuple[ValidatorIndex, ValidatorIndex]] = []
+        for consolidation in pre.pending_consolidations:
+            consolidations.append((consolidation.source_index, consolidation.target_index))
+
+        finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
+        for registration in pre.validator_pq_registrations:
+            if registration.slot > finalized_slot:
+                continue
+            if registration.validator_index == registration.target_index:
+                continue
+            if pre.validators[registration.validator_index].exit_epoch != FAR_FUTURE_EPOCH:
+                continue
+            consolidations.append((registration.validator_index, registration.target_index))
+
+        for source_index, target_index in consolidations:
+            if is_valid_consolidation(pre, post, source_index, target_index):
+                apply_consolidation(pre, post, source_index, target_index)
+    </spec>
+
 - name: process_deposit#phase0
   sources:
     - file: beacon-chain/core/altair/deposit.go
@@ -12215,21 +13010,11 @@
 - name: process_deposit_request#izar
   sources: []
   spec: |
-    <spec fn="process_deposit_request" fork="izar" hash="a6c4d70c">
+    <spec fn="process_deposit_request" fork="izar" hash="faae11b0">
     def process_deposit_request(state: BeaconState, deposit_request: DepositRequest) -> None:
         # [New in Izar:EIP8530]
         if is_legacy_pubkey(deposit_request.pubkey):
             return
-        # [New in Izar:EIP8530]
-        pubkey = compute_deposit_pubkey(deposit_request.pubkey, deposit_request.withdrawal_credentials)
-        # [New in Izar:EIP8205]
-        preregistration = get_validator_preregistration(state, pubkey)
-        if preregistration is not None:
-            if deposit_request.withdrawal_credentials != preregistration.withdrawal_credentials:
-                return
-            if VRFRoot(deposit_request.signature[:40]) != preregistration.vrf_root:
-                return
-            remove_validator_preregistration(state, pubkey)
 
         state.pending_deposits.append(
             PendingDeposit(
@@ -12498,7 +13283,7 @@
 - name: process_epoch#izar
   sources: []
   spec: |
-    <spec fn="process_epoch" fork="izar" hash="6bea8d0d">
+    <spec fn="process_epoch" fork="izar" hash="73a4e16b">
     def process_epoch(state: BeaconState) -> None:
         process_justification_and_finalization(state)
         process_inactivity_updates(state)
@@ -12516,9 +13301,9 @@
         # [Modified in Izar:EIP8390]
         # Removed `process_sync_committee_updates`
         process_proposer_lookahead(state)
+        # [New in Izar:EIP8558]
+        process_attesting_set_update(state)
         process_ptc_window(state)
-        # [New in Izar:EIP8205]
-        process_preregistration_expiry(state)
     </spec>
 
 - name: process_eth1_data#phase0
@@ -13100,6 +13885,64 @@
         )
     </spec>
 
+- name: process_justification_and_finalization#izar
+  sources: []
+  spec: |
+    <spec fn="process_justification_and_finalization" fork="izar" hash="ca64b1d4">
+    def process_justification_and_finalization(state: BeaconState) -> None:
+        if get_current_epoch(state) <= GENESIS_EPOCH + 1:
+            return
+        # [Modified in Izar:EIP8558]
+        weigh_justification_and_finalization(
+            state,
+            get_total_core_balance(state),
+            get_core_target_balance(state, get_previous_epoch(state)),
+            get_core_target_balance(state, get_current_epoch(state)),
+        )
+    </spec>
+
+- name: process_legacy_deposits#izar
+  sources: []
+  spec: |
+    <spec fn="process_legacy_deposits" fork="izar" hash="f2d7ed03">
+    def process_legacy_deposits(pre: heze.BeaconState, post: BeaconState) -> None:
+        pending_deposits = PendingDeposits()
+        validator_bls_pubkeys = [validator.pubkey for validator in pre.validators]
+        for deposit in pre.pending_deposits:
+            if deposit.pubkey in validator_bls_pubkeys:
+                validator_index = ValidatorIndex(validator_bls_pubkeys.index(deposit.pubkey))
+                pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + post.validators[validator_index].pubkey)
+            elif is_legacy_pubkey(deposit.pubkey):
+                pubkey = deposit.pubkey
+            else:
+                continue
+
+            pending_deposits.append(
+                PendingDeposit(
+                    pubkey=pubkey,
+                    withdrawal_credentials=deposit.withdrawal_credentials,
+                    amount=deposit.amount,
+                    signature=deposit.signature,
+                    slot=deposit.slot,
+                )
+            )
+
+        post.pending_deposits = pending_deposits
+    </spec>
+
+- name: process_legacy_partial_withdrawals#izar
+  sources: []
+  spec: |
+    <spec fn="process_legacy_partial_withdrawals" fork="izar" hash="ac58d61a">
+    def process_legacy_partial_withdrawals(pre: heze.BeaconState, post: BeaconState) -> None:
+        pending_partial_withdrawals = PendingPartialWithdrawals()
+        for withdrawal in pre.pending_partial_withdrawals:
+            if not is_legacy_validator(pre, post, withdrawal.validator_index):
+                pending_partial_withdrawals.append(withdrawal)
+
+        post.pending_partial_withdrawals = pending_partial_withdrawals
+    </spec>
+
 - name: process_light_client_finality_update#altair
   sources:
     - file: beacon-chain/light-client/lightclient.go
@@ -13398,15 +14241,27 @@
 - name: process_operations#izar
   sources: []
   spec: |
-    <spec fn="process_operations" fork="izar" hash="184ef87b">
+    <spec fn="process_operations" fork="izar" hash="2c8e3fa0">
     def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: Slot) -> None:
         def for_ops(operations: Sequence[Any], fn: Callable[..., None], *args: Any) -> None:
             for operation in operations:
                 fn(state, operation, *args)
 
+        # [New in Izar:EIP8558]
+        assert has_valid_signature_counts(body)
+
         for_ops(body.proposer_slashings, process_proposer_slashing)
         for_ops(body.attester_slashings, process_attester_slashing)
         for_ops(body.attestations, process_attestation, parent_slot)
+        # [New in Izar:EIP8558]
+        orbit_signature_count = get_orbit_attestation_signature_count(state, body)
+        assert orbit_signature_count <= MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK
+        # [Modified in Izar:EIP8531]
+        # Removed `process_voluntary_exit`
+        # [Modified in Izar:EIP8530]
+        # Removed `process_bls_to_execution_change`
+        # [Modified in Izar:EIP8530]
+        # Removed `process_payload_attestation`
     </spec>
 
 - name: process_parent_execution_payload#gloas
@@ -13470,7 +14325,7 @@
 - name: process_parent_execution_payload#izar
   sources: []
   spec: |
-    <spec fn="process_parent_execution_payload" fork="izar" hash="181d3655">
+    <spec fn="process_parent_execution_payload" fork="izar" hash="adad9200">
     def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> None:
         bid = block.body.signed_execution_payload_bid.message
         parent_bid = state.latest_execution_payload_bid
@@ -13484,9 +14339,6 @@
         # [Modified in Izar:EIP8530]
         if compute_epoch_at_slot(parent_bid.slot) < IZAR_FORK_EPOCH:
             # Parent was FULL before the fork -- its bid commits to the Heze type
-            # [New in Izar:EIP8205]
-            assert len(requests.validator_preregistrations) == 0
-            assert len(requests.builder_preregistrations) == 0
             # [New in Izar:EIP8531]
             assert len(requests.voluntary_exits) == 0
             # [New in Izar:EIP8148]
@@ -13830,31 +14682,6 @@
             state.deposit_balance_to_consume = available_for_processing - processed_amount
         else:
             state.deposit_balance_to_consume = Gwei(0)
-    </spec>
-
-- name: process_preregistration_expiry#izar
-  sources: []
-  spec: |
-    <spec fn="process_preregistration_expiry" fork="izar" hash="5c830410">
-    def process_preregistration_expiry(state: BeaconState) -> None:
-        """
-        Remove the validator and builder preregistrations that have expired.
-        """
-        latest_payload_epoch = compute_epoch_at_slot(state.latest_execution_payload_bid.slot)
-        state.validator_preregistrations = ValidatorPreregistrations(
-            data=[
-                preregistration
-                for preregistration in state.validator_preregistrations
-                if latest_payload_epoch < preregistration.expiry_epoch
-            ]
-        )
-        state.builder_preregistrations = BuilderPreregistrations(
-            data=[
-                preregistration
-                for preregistration in state.builder_preregistrations
-                if latest_payload_epoch < preregistration.expiry_epoch
-            ]
-        )
     </spec>
 
 - name: process_proposer_lookahead#fulu
@@ -14489,7 +15316,7 @@
 - name: process_validator_pq_registration_request#heze
   sources: []
   spec: |
-    <spec fn="process_validator_pq_registration_request" fork="heze" hash="bf1a1832">
+    <spec fn="process_validator_pq_registration_request" fork="heze" hash="08c89ba4">
     def process_validator_pq_registration_request(
         state: BeaconState, request: ValidatorPQRegistrationRequest
     ) -> None:
@@ -14538,9 +15365,11 @@
             if request.sweep_threshold != 0:
                 return
 
-            # Verify the target is active
+            # Verify the target is active and has not initiated an exit
             target_validator = state.validators[target_index]
             if not is_active_validator(target_validator, get_current_epoch(state)):
+                return
+            if target_validator.exit_epoch != FAR_FUTURE_EPOCH:
                 return
 
             # Verify the target has registered for itself
@@ -14568,83 +15397,6 @@
                 target_index=target_index,
                 sweep_threshold=request.sweep_threshold,
                 slot=state.slot,
-            )
-        )
-    </spec>
-
-- name: process_validator_pq_registrations#izar
-  sources: []
-  spec: |
-    <spec fn="process_validator_pq_registrations" fork="izar" hash="3c82b09a">
-    def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorIndex, Gwei]:
-        """
-        Fix the sweep threshold of each validator that holds a registration for
-        itself, then apply consolidations via PQ registration and pending
-        consolidations into those validators, each up to the threshold of its
-        target. Return the thresholds.
-        """
-        sweep_thresholds = {
-            registration.validator_index: get_upgrade_sweep_threshold(pre, registration)
-            for registration in get_validator_pq_registrations(pre)
-        }
-
-        sources: set[ValidatorIndex] = set()
-        targets: set[ValidatorIndex] = set()
-        for source, target in get_consolidation_targets(pre):
-            sources.add(source)
-            if pre.balances[target] >= sweep_thresholds[target]:
-                continue
-            amount = min(pre.balances[source], sweep_thresholds[target] - pre.balances[target])
-            apply_upgrade_consolidation(pre, source, target, amount)
-            targets.add(target)
-
-        # A pending consolidation considered above leaves the queue
-        pre.pending_consolidations = heze.PendingConsolidations(
-            data=[
-                pending_consolidation
-                for pending_consolidation in pre.pending_consolidations
-                if pending_consolidation.source_index not in sources
-            ]
-        )
-
-        # A target counts its consolidated balance at once
-        for target in sorted(targets):
-            validator = pre.validators[target]
-            balance = pre.balances[target]
-            floored_balance = balance - balance % EFFECTIVE_BALANCE_INCREMENT
-            validator.effective_balance = floored_balance
-
-        return sweep_thresholds
-    </spec>
-
-- name: process_validator_preregistration_request#izar
-  sources: []
-  spec: |
-    <spec fn="process_validator_preregistration_request" fork="izar" hash="67a30c3e">
-    def process_validator_preregistration_request(
-        state: BeaconState,
-        request: ValidatorPreregistrationRequest,
-    ) -> None:
-        """
-        Preregister ``request.pubkey`` with its withdrawal credentials and VRF
-        root, unless the preregistrations are full or the key is already
-        preregistered, a validator, or in a pending deposit.
-        """
-        if len(state.validator_preregistrations) >= PREREGISTRATIONS_LIMIT:
-            return
-        if get_validator_preregistration(state, request.pubkey) is not None:
-            return
-        if request.pubkey in [validator.pubkey for validator in state.validators]:
-            return
-        if is_pending_validator(state.pending_deposits, request.pubkey):
-            return
-
-        state.validator_preregistrations.append(
-            ValidatorPreregistration(
-                pubkey=request.pubkey,
-                withdrawal_credentials=request.withdrawal_credentials,
-                vrf_root=request.vrf_root,
-                expiry_epoch=get_current_epoch(state) + PREREGISTRATION_EXPIRY_EPOCHS,
             )
         )
     </spec>
@@ -15094,92 +15846,6 @@
         return matrix
     </spec>
 
-- name: remove_builder_pq_registration#heze
-  sources: []
-  spec: |
-    <spec fn="remove_builder_pq_registration" fork="heze" hash="66942246">
-    def remove_builder_pq_registration(state: BeaconState, builder_pubkey: BLSPubkey) -> None:
-        registrations = state.builder_pq_registrations
-        for i, registration in enumerate(registrations):
-            if registration.builder_pubkey == builder_pubkey:
-                registrations[i] = registrations[len(registrations) - 1]
-                registrations.pop()
-                return
-    </spec>
-
-- name: remove_builder_preregistration#izar
-  sources: []
-  spec: |
-    <spec fn="remove_builder_preregistration" fork="izar" hash="7c74a971">
-    def remove_builder_preregistration(state: BeaconState, pubkey: XMSSPubkey) -> None:
-        """
-        Remove the builder preregistration of ``pubkey``.
-        """
-        state.builder_preregistrations = BuilderPreregistrations(
-            data=[
-                preregistration
-                for preregistration in state.builder_preregistrations
-                if preregistration.pubkey != pubkey
-            ]
-        )
-    </spec>
-
-- name: remove_unfinalized_pq_registrations#izar
-  sources: []
-  spec: |
-    <spec fn="remove_unfinalized_pq_registrations" fork="izar" hash="d526e25d">
-    def remove_unfinalized_pq_registrations(pre: heze.BeaconState) -> None:
-        """
-        Remove every validator and builder registration last written after the
-        finalized slot of ``pre``.
-        """
-        finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
-        pre.validator_pq_registrations = heze.ValidatorPQRegistrations(
-            data=[
-                registration
-                for registration in pre.validator_pq_registrations
-                if registration.slot <= finalized_slot
-            ]
-        )
-        pre.builder_pq_registrations = heze.BuilderPQRegistrations(
-            data=[
-                registration
-                for registration in pre.builder_pq_registrations
-                if registration.slot <= finalized_slot
-            ]
-        )
-    </spec>
-
-- name: remove_validator_pq_registration#heze
-  sources: []
-  spec: |
-    <spec fn="remove_validator_pq_registration" fork="heze" hash="769aeb15">
-    def remove_validator_pq_registration(state: BeaconState, validator_index: ValidatorIndex) -> None:
-        registrations = state.validator_pq_registrations
-        for i, registration in enumerate(registrations):
-            if registration.validator_index == validator_index:
-                registrations[i] = registrations[len(registrations) - 1]
-                registrations.pop()
-                return
-    </spec>
-
-- name: remove_validator_preregistration#izar
-  sources: []
-  spec: |
-    <spec fn="remove_validator_preregistration" fork="izar" hash="780e234d">
-    def remove_validator_preregistration(state: BeaconState, pubkey: XMSSPubkey) -> None:
-        """
-        Remove the validator preregistration of ``pubkey``.
-        """
-        state.validator_preregistrations = ValidatorPreregistrations(
-            data=[
-                preregistration
-                for preregistration in state.validator_preregistrations
-                if preregistration.pubkey != pubkey
-            ]
-        )
-    </spec>
-
 - name: saturating_sub#phase0
   sources: []
   spec: |
@@ -15338,6 +16004,33 @@
         proposer_root = store.proposer_boost_root
         payload_is_timely = payload_timeliness(store, root, timely=True)
         payload_data_is_available = payload_data_availability(store, root, available=True)
+        return (
+            (payload_is_timely and payload_data_is_available)
+            or proposer_root == Root()
+            or store.blocks[proposer_root].parent_root != root
+            or is_parent_node_full(store, store.blocks[proposer_root])
+        )
+    </spec>
+
+- name: should_extend_payload#izar
+  sources: []
+  spec: |
+    <spec fn="should_extend_payload" fork="izar" hash="28a64ce3">
+    def should_extend_payload(store: Store, root: Root) -> bool:
+        assert store.blocks[root].slot + 1 == get_current_slot(store)
+        if not is_payload_verified(store, root):
+            return False
+        proposer_root = store.proposer_boost_root
+        payload_is_timely = (
+            payload_timeliness(store, root, timely=True)
+            # [New in Izar:EIP8558]
+            and has_payload_vote_margin(store.payload_timeliness_vote[root])
+        )
+        payload_data_is_available = (
+            payload_data_availability(store, root, available=True)
+            # [New in Izar:EIP8558]
+            and has_payload_vote_margin(store.payload_data_availability_vote[root])
+        )
         return (
             (payload_is_timely and payload_data_is_available)
             or proposer_root == Root()
@@ -15873,6 +16566,41 @@
             attestation_1=upgrade_indexed_attestation_to_gloas(pre.attestation_1),
             attestation_2=upgrade_indexed_attestation_to_gloas(pre.attestation_2),
         )
+    </spec>
+
+- name: upgrade_builders_to_izar#izar
+  sources: []
+  spec: |
+    <spec fn="upgrade_builders_to_izar" fork="izar" hash="9386c2fa">
+    def upgrade_builders_to_izar(pre: heze.BeaconState) -> Builders:
+        """
+        Return the builders with their XMSS public keys. An unregistered builder
+        gets a key derived from its BLS public key and is exited.
+        """
+        epoch = heze.get_current_epoch(pre)
+        registered = {
+            registration.builder_pubkey: registration.pq_data
+            for registration in get_eligible_builder_pq_registrations(pre)
+        }
+        builders = Builders()
+        for builder in pre.builders:
+            if builder.pubkey in registered:
+                pubkey = XMSSPubkey(registered[builder.pubkey])
+                withdrawable_epoch = builder.withdrawable_epoch
+            else:
+                pubkey = compute_legacy_xmss_pubkey(builder.pubkey)
+                withdrawable_epoch = min(builder.withdrawable_epoch, epoch)
+            builders.append(
+                Builder(
+                    pubkey=pubkey,
+                    version=builder.version,
+                    execution_address=builder.execution_address,
+                    balance=builder.balance,
+                    deposit_epoch=builder.deposit_epoch,
+                    withdrawable_epoch=withdrawable_epoch,
+                )
+            )
+        return builders
     </spec>
 
 - name: upgrade_indexed_attestation_to_gloas#gloas
@@ -16934,15 +17662,11 @@
 - name: upgrade_to_izar#izar
   sources: []
   spec: |
-    <spec fn="upgrade_to_izar" fork="izar" hash="7c25cc3d">
+    <spec fn="upgrade_to_izar" fork="izar" hash="f7b78c54">
     def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
         epoch = heze.get_current_epoch(pre)
-        # [New in Izar:EIP8530]
-        remove_unfinalized_pq_registrations(pre)
-        # [New in Izar:EIP8148:EIP8530:EIP8561]
-        sweep_thresholds = process_validator_pq_registrations(pre)
-        # [New in Izar:EIP8148:EIP8530]
-        validators = compute_validators(pre, sweep_thresholds)
+        validators = upgrade_validators_to_izar(pre)
+        builders = upgrade_builders_to_izar(pre)
 
         post = BeaconState(
             genesis_time=pre.genesis_time,
@@ -16984,47 +17708,105 @@
             consolidation_balance_to_consume=pre.consolidation_balance_to_consume,
             earliest_consolidation_epoch=pre.earliest_consolidation_epoch,
             # [Modified in Izar:EIP8530]
-            pending_deposits=compute_pending_deposits(pre, validators),
-            pending_partial_withdrawals=pre.pending_partial_withdrawals,
-            pending_consolidations=pre.pending_consolidations,
+            pending_deposits=PendingDeposits(),
+            pending_partial_withdrawals=PendingPartialWithdrawals(),
+            pending_consolidations=PendingConsolidations(),
             # [Modified in Izar:EIP8530]
             proposer_lookahead=ProposerLookahead(),
             # [Modified in Izar:EIP8530]
-            builders=compute_builders(pre),
+            builders=builders,
             next_withdrawal_builder_index=pre.next_withdrawal_builder_index,
             execution_payload_availability=pre.execution_payload_availability,
             # [Modified in Izar:EIP8530]
-            builder_pending_payments=compute_builder_pending_payments(pre),
+            builder_pending_payments=BuilderPendingPayments(),
             # [Modified in Izar:EIP8530]
-            builder_pending_withdrawals=compute_builder_pending_withdrawals(pre),
+            builder_pending_withdrawals=BuilderPendingWithdrawals(),
             latest_execution_payload_bid=pre.latest_execution_payload_bid,
             payload_expected_withdrawals=pre.payload_expected_withdrawals,
             # [Modified in Izar]
-            ptc_window=PayloadTimelinessCommitteeWindow(
-                data=[PayloadTimelinessCommittee(data=ptc[:PTC_SIZE_IZAR]) for ptc in pre.ptc_window]
-            ),
+            ptc_window=PayloadTimelinessCommitteeWindow(),
             # [Modified in Izar:EIP8530]
             # Removed `validator_pq_registrations`
             # [Modified in Izar:EIP8530]
             # Removed `builder_pq_registrations`
-            # [New in Izar:EIP8205]
-            validator_preregistrations=ValidatorPreregistrations(),
-            # [New in Izar:EIP8205]
-            builder_preregistrations=BuilderPreregistrations(),
+            # [New in Izar:EIP8558]
+            attesting_sets=AttestingSets(),
+            # [New in Izar:EIP8558]
+            core_entry_balance=Gwei(0),
         )
 
-        # [New in Izar:EIP8530]
-        lookahead: list[ValidatorIndex] = []
-        for i in range(MIN_SEED_LOOKAHEAD + 1):
-            lookahead.extend(get_beacon_proposer_indices(post, Epoch(epoch + i)))
-        post.proposer_lookahead = ProposerLookahead(data=lookahead)
+        process_consolidations(pre, post)
+        process_legacy_deposits(pre, post)
+        process_legacy_partial_withdrawals(pre, post)
+        initiate_legacy_validator_exits(pre, post)
+        process_effective_balance_updates(post)
+        process_builder_payments(pre, post)
+        initialize_attesting_sets(post)
 
-        # [New in Izar:EIP8530]
+        # Recompute the proposer lookahead
+        proposer_lookahead: list[ValidatorIndex] = []
+        for i in range(MIN_SEED_LOOKAHEAD + 1):
+            proposer_lookahead.extend(get_beacon_proposer_indices(post, epoch + i))
+        post.proposer_lookahead = ProposerLookahead(data=proposer_lookahead)
+
+        # Truncate the PTCs of the previous epoch
+        for offset in range(SLOTS_PER_EPOCH):
+            truncated_ptc = pre.ptc_window[offset][:PTC_SIZE_IZAR]
+            post.ptc_window[offset] = PayloadTimelinessCommittee(data=truncated_ptc)
+
+        # Recompute the PTCs of the current and lookahead epochs
         for offset in range(SLOTS_PER_EPOCH, len(post.ptc_window)):
-            slot = Slot(compute_start_slot_at_epoch(epoch) + offset - SLOTS_PER_EPOCH)
+            slot = compute_start_slot_at_epoch(epoch) + offset - SLOTS_PER_EPOCH
             post.ptc_window[offset] = compute_ptc(post, slot)
 
         return post
+    </spec>
+
+- name: upgrade_validators_to_izar#izar
+  sources: []
+  spec: |
+    <spec fn="upgrade_validators_to_izar" fork="izar" hash="64aa4b3d">
+    def upgrade_validators_to_izar(pre: heze.BeaconState) -> Validators:
+        """
+        Return the validators with their XMSS public keys and VRF roots. An
+        unregistered validator gets keys derived from its BLS public key.
+        """
+        validators = Validators()
+        for validator in pre.validators:
+            if heze.has_execution_withdrawal_credential(validator):
+                execution_address = ExecutionAddress(validator.withdrawal_credentials[12:])
+            else:
+                execution_address = ExecutionAddress()
+
+            validators.append(
+                Validator(
+                    version=Uint8(0),
+                    pubkey=compute_legacy_xmss_pubkey(validator.pubkey),
+                    vrf_root=compute_legacy_vrf_root(validator.pubkey),
+                    execution_address=execution_address,
+                    max_effective_balance=heze.get_max_effective_balance(validator),
+                    effective_balance=validator.effective_balance,
+                    slashed=validator.slashed,
+                    activation_eligibility_epoch=validator.activation_eligibility_epoch,
+                    activation_epoch=validator.activation_epoch,
+                    exit_epoch=validator.exit_epoch,
+                    withdrawable_epoch=validator.withdrawable_epoch,
+                )
+            )
+
+        finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
+        for registration in pre.validator_pq_registrations:
+            if registration.slot > finalized_slot:
+                continue
+            if registration.validator_index != registration.target_index:
+                continue
+
+            validator = validators[registration.validator_index]
+            validator.pubkey = XMSSPubkey(registration.pq_data[:40])
+            validator.vrf_root = VRFRoot(registration.pq_data[40:])
+            validator.max_effective_balance = get_upgrade_sweep_threshold(pre, registration)
+
+        return validators
     </spec>
 
 - name: validate_attester_slashing_gossip#phase0
@@ -17083,6 +17865,167 @@
                 break
         if not slashable_any:
             raise GossipReject("no slashable validators in intersection")
+
+        # Mark these indices as seen
+        seen.attester_slashing_indices.update(slashable_indices)
+    </spec>
+
+- name: validate_attester_slashing_gossip#gloas
+  sources: []
+  spec: |
+    <spec fn="validate_attester_slashing_gossip" fork="gloas" hash="94ab29a4">
+    def validate_attester_slashing_gossip(
+        seen: Seen,
+        store: Store,
+        attester_slashing: AttesterSlashing,
+        # [New in Gloas:EIP8560]
+        current_time_ms: Uint64,
+    ) -> None:
+        """
+        Validate an AttesterSlashing for gossip propagation.
+        Raises GossipIgnore or GossipReject on validation failure.
+        """
+        # [New in Gloas:EIP8560]
+        # [IGNORE] The current epoch is before the Gloas fork epoch
+        if not is_future_epoch(store, GLOAS_FORK_EPOCH, current_time_ms):
+            raise GossipIgnore("attester slashings are disabled")
+
+        attestation_1 = attester_slashing.attestation_1
+        attestation_2 = attester_slashing.attestation_2
+
+        attesting_indices_1 = set(attestation_1.attesting_indices)
+        attesting_indices_2 = set(attestation_2.attesting_indices)
+        slashable_indices = attesting_indices_1.intersection(attesting_indices_2)
+
+        # [IGNORE] At least one index in the intersection has not yet been seen
+        new_indices = slashable_indices.difference(seen.attester_slashing_indices)
+        if len(new_indices) == 0:
+            raise GossipIgnore("all attester slashing indices already seen")
+
+        # [REJECT] The attestation data is slashable (double vote or surround vote)
+        if not is_slashable_attestation_data(attestation_1.data, attestation_2.data):
+            raise GossipReject("attestation data is not slashable")
+
+        state = store.block_states[get_head(store).root]
+
+        # [REJECT] All validator indices in the first indexed attestation are valid
+        if any(index >= len(state.validators) for index in attestation_1.attesting_indices):
+            raise GossipReject("validator index out of range in indexed attestation 1")
+
+        # [REJECT] The first indexed attestation has valid properties
+        if not is_valid_indexed_attestation(state, attestation_1):
+            raise GossipReject("invalid indexed attestation 1")
+
+        # [REJECT] All validator indices in the second indexed attestation are valid
+        if any(index >= len(state.validators) for index in attestation_2.attesting_indices):
+            raise GossipReject("validator index out of range in indexed attestation 2")
+
+        # [REJECT] The second indexed attestation has valid properties
+        if not is_valid_indexed_attestation(state, attestation_2):
+            raise GossipReject("invalid indexed attestation 2")
+
+        # [REJECT] At least one validator in the intersection is slashable
+        slashable_any = False
+        current_epoch = get_current_epoch(state)
+        for index in slashable_indices:
+            if is_slashable_validator(state.validators[index], current_epoch):
+                slashable_any = True
+                break
+        if not slashable_any:
+            raise GossipReject("no slashable validators in intersection")
+
+        # Mark these indices as seen
+        seen.attester_slashing_indices.update(slashable_indices)
+    </spec>
+
+- name: validate_attester_slashing_gossip#izar
+  sources: []
+  spec: |
+    <spec fn="validate_attester_slashing_gossip" fork="izar" hash="3ddd9653">
+    def validate_attester_slashing_gossip(
+        seen: Seen,
+        store: Store,
+        attester_slashing: AttesterSlashing,
+        current_time_ms: Uint64,
+    ) -> None:
+        """
+        Validate an AttesterSlashing for gossip propagation.
+        Raises GossipIgnore or GossipReject on validation failure.
+        """
+        # [Modified in Izar:EIP8560]
+        # [IGNORE] The current epoch is at or after the Izar fork epoch
+        if is_future_epoch(store, IZAR_FORK_EPOCH, current_time_ms):
+            raise GossipIgnore("attester slashings are disabled")
+
+        attestation_1 = attester_slashing.attestation_1
+        attestation_2 = attester_slashing.attestation_2
+
+        attesting_indices_1 = set(attestation_1.attesting_indices)
+        attesting_indices_2 = set(attestation_2.attesting_indices)
+        slashable_indices = attesting_indices_1.intersection(attesting_indices_2)
+
+        # [New in Izar:EIP8558]
+        # [REJECT] The attester slashing carries no more signatures than a block can
+        if (
+            len(attestation_1.attesting_indices) + len(attestation_2.attesting_indices)
+            > MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
+        ):
+            raise GossipReject("too many attester slashing signatures")
+
+        # [IGNORE] At least one index in the intersection has not yet been seen
+        new_indices = slashable_indices.difference(seen.attester_slashing_indices)
+        if len(new_indices) == 0:
+            raise GossipIgnore("all attester slashing indices already seen")
+
+        # [REJECT] The attestation data is slashable (double vote or surround vote)
+        if not is_slashable_attestation_data(attestation_1.data, attestation_2.data):
+            raise GossipReject("attestation data is not slashable")
+
+        # [Modified in Izar:EIP8530]
+        state = get_head_state(store)
+
+        # [REJECT] All validator indices in the first indexed attestation are valid
+        if any(index >= len(state.validators) for index in attestation_1.attesting_indices):
+            raise GossipReject("validator index out of range in indexed attestation 1")
+
+        # [REJECT] All validator indices in the second indexed attestation are valid
+        if any(index >= len(state.validators) for index in attestation_2.attesting_indices):
+            raise GossipReject("validator index out of range in indexed attestation 2")
+
+        for number, indexed_attestation in enumerate((attestation_1, attestation_2), start=1):
+            indices = indexed_attestation.attesting_indices
+
+            # [New in Izar:EIP8558]
+            # [REJECT] The indexed attestation has at least one index
+            if len(indices) == 0:
+                raise GossipReject(f"indexed attestation {number} has no indices")
+
+            # [New in Izar:EIP8558]
+            # [REJECT] The indexed attestation indices are sorted and unique
+            if list(indices) != sorted(set(indices)):
+                raise GossipReject(f"indexed attestation {number} indices are not sorted and unique")
+
+            # [New in Izar:EIP8558]
+            # [REJECT] The indexed attestation has one signature for each index
+            if len(indexed_attestation.signature) != len(indices):
+                raise GossipReject(f"indexed attestation {number} has the wrong number of signatures")
+
+        # [REJECT] At least one validator in the intersection is slashable
+        slashable_any = False
+        current_epoch = get_current_epoch(state)
+        for index in slashable_indices:
+            if is_slashable_validator(state.validators[index], current_epoch):
+                slashable_any = True
+                break
+        if not slashable_any:
+            raise GossipReject("no slashable validators in intersection")
+
+        # [Modified in Izar:EIP8558]
+        # [REJECT] Both indexed attestations have valid signatures
+        if not is_valid_indexed_attestation(state, attestation_1):
+            raise GossipReject("invalid indexed attestation 1")
+        if not is_valid_indexed_attestation(state, attestation_2):
+            raise GossipReject("invalid indexed attestation 2")
 
         # Mark these indices as seen
         seen.attester_slashing_indices.update(slashable_indices)
@@ -17978,7 +18921,7 @@
 - name: validate_beacon_attestation_gossip#izar
   sources: []
   spec: |
-    <spec fn="validate_beacon_attestation_gossip" fork="izar" hash="5142dd0b">
+    <spec fn="validate_beacon_attestation_gossip" fork="izar" hash="1f071ec1">
     def validate_beacon_attestation_gossip(
         seen: Seen,
         store: Store,
@@ -18015,26 +18958,8 @@
         if block_root not in store.block_states:
             raise GossipReject("block being voted for failed validation")
 
-        # [New in Izar:EIP8530]
-        # [IGNORE] The attestation is for the upgrade epoch or later
-        if target_epoch < IZAR_FORK_EPOCH:
-            raise GossipIgnore("attestation epoch is before the izar upgrade")
-
-        # [Modified in Izar:EIP8530]
-        state = get_head_state(store)
-
-        # [REJECT] The committee index is within the expected range
-        committees_per_slot = get_committee_count_per_slot(state, target_epoch)
-        if committee_index >= committees_per_slot:
-            raise GossipReject("committee index out of range")
-
-        # [REJECT] The attestation is for the correct subnet
-        expected_subnet = compute_subnet_for_attestation(
-            committees_per_slot, data.slot, committee_index
-        )
-        if expected_subnet != subnet_id:
-            raise GossipReject("attestation is for wrong subnet")
-
+        # [Modified in Izar:EIP8558]
+        # The epoch checks come before any committee is read
         # [IGNORE] The attestation's slot is not from a future slot
         # (MAY be queued for processing at the appropriate slot)
         if is_future_slot(store, data.slot, current_time_ms):
@@ -18048,6 +18973,34 @@
         # [REJECT] The attestation's epoch matches its target
         if target_epoch != compute_epoch_at_slot(data.slot):
             raise GossipReject("attestation epoch does not match target epoch")
+
+        # [New in Izar:EIP8530]
+        # [IGNORE] The attestation is for the upgrade epoch or later
+        if target_epoch < IZAR_FORK_EPOCH:
+            raise GossipIgnore("attestation epoch is before the izar upgrade")
+
+        # [Modified in Izar:EIP8530:EIP8558]
+        # The committees of the target epoch, from the head state processed to it
+        state = store.block_states[get_head(store).root]
+        # [IGNORE] The head state holds the attesting set of the target epoch: the
+        # clock disparity admits a target two epochs before the head state's
+        if target_epoch + 1 < get_current_epoch(state):
+            raise GossipIgnore("attestation epoch is older than the head state's previous epoch")
+        if get_current_epoch(state) < target_epoch:
+            state = state.copy()
+            process_slots(state, compute_start_slot_at_epoch(target_epoch))
+
+        # [REJECT] The committee index is within the expected range
+        committees_per_slot = get_committee_count_per_slot(state, target_epoch)
+        if committee_index >= committees_per_slot:
+            raise GossipReject("committee index out of range")
+
+        # [REJECT] The attestation is for the correct subnet
+        expected_subnet = compute_subnet_for_attestation(
+            committees_per_slot, data.slot, committee_index
+        )
+        if expected_subnet != subnet_id:
+            raise GossipReject("attestation is for wrong subnet")
 
         # [REJECT] The attester is a member of the committee
         committee = get_beacon_committee(state, data.slot, committee_index)
@@ -18663,7 +19616,7 @@
 - name: validate_beacon_block_gossip#gloas
   sources: []
   spec: |
-    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="423dcaae">
+    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="ca9e479f">
     def validate_beacon_block_gossip(
         seen: Seen,
         store: Store,
@@ -18683,6 +19636,11 @@
         proposer_slot_key = (block.slot, block.proposer_index)
         if proposer_slot_key in seen.proposer_slots:
             raise GossipIgnore("block is not the first valid block for this slot and proposer")
+
+        # [New in Gloas:EIP8560]
+        # [REJECT] The block contains no attester slashings
+        if len(block.body.attester_slashings) > 0:
+            raise GossipReject("block contains attester slashings")
 
         # [IGNORE] The block is not from a future slot
         # (MAY be queued for processing at the appropriate slot)
@@ -18766,7 +19724,7 @@
 - name: validate_beacon_block_gossip#izar
   sources: []
   spec: |
-    <spec fn="validate_beacon_block_gossip" fork="izar" hash="c041f31b">
+    <spec fn="validate_beacon_block_gossip" fork="izar" hash="6daf71d0">
     def validate_beacon_block_gossip(
         seen: Seen,
         store: Store,
@@ -18796,6 +19754,11 @@
         finalized_slot = compute_start_slot_at_epoch(store.finalized_checkpoint.epoch)
         if block.slot <= finalized_slot:
             raise GossipIgnore("block is not from a slot greater than the latest finalized slot")
+
+        # [New in Izar:EIP8558]
+        # [REJECT] The block's signature counts are within the limits
+        if not has_valid_signature_counts(block.body):
+            raise GossipReject("too many signatures")
 
         # [IGNORE] The block's parent has been seen (via gossip or non-gossip sources)
         # (MAY be queued until parent is retrieved)
@@ -19892,7 +20855,7 @@
     - file: beacon-chain/blockchain/pow_block.go
       search: func (s *Service) validateMergeBlock(
   spec: |
-    <spec fn="validate_merge_block" fork="bellatrix" hash="6553dd1d">
+    <spec fn="validate_merge_block" fork="bellatrix" hash="359f0a5f">
     def validate_merge_block(block: BeaconBlock) -> None:
         """
         Check the parent PoW block of execution payload is a valid terminal PoW block.
@@ -19910,6 +20873,10 @@
         pow_block = get_pow_block(block.body.execution_payload.parent_hash)
         # Check if `pow_block` is available
         assert pow_block is not None
+        # Genesis block has no parent
+        if pow_block.parent_hash == Hash32():
+            assert pow_block.total_difficulty >= TERMINAL_TOTAL_DIFFICULTY
+            return
         pow_parent = get_pow_block(pow_block.parent_hash)
         # Check if `pow_parent` is available
         assert pow_parent is not None
@@ -19981,6 +20948,54 @@
         if block_slot == attestation.data.slot:
             assert attestation.data.index == 0
         # [New in Gloas:EIP7732]
+        # If attesting for a full node, the payload must be known
+        if attestation.data.index == 1:
+            assert is_payload_verified(store, attestation.data.beacon_block_root)
+
+        # LMD vote must be consistent with FFG vote target
+        assert target.root == get_checkpoint_block(
+            store, attestation.data.beacon_block_root, target.epoch
+        )
+
+        # Attestations can only affect the fork-choice of subsequent slots.
+        # Delay consideration in the fork-choice until their slot is in the past.
+        assert get_current_slot(store) >= attestation.data.slot + 1
+    </spec>
+
+- name: validate_on_attestation#izar
+  sources: []
+  spec: |
+    <spec fn="validate_on_attestation" fork="izar" hash="4b9153a6">
+    def validate_on_attestation(store: Store, attestation: Attestation, is_from_block: bool) -> None:
+        target = attestation.data.target
+
+        # [New in Izar:EIP8558]
+        # Attestations with a target before the upgrade are not considered
+        assert target.epoch >= IZAR_FORK_EPOCH
+
+        # If the given attestation is not from a beacon block message,
+        # we have to check the target epoch scope.
+        if not is_from_block:
+            validate_target_epoch_against_current_time(store, attestation)
+
+        # Check that the epoch number and slot number are matching.
+        assert target.epoch == compute_epoch_at_slot(attestation.data.slot)
+
+        # Attestation target must be for a known block. If target block
+        # is unknown, delay consideration until block is found.
+        assert target.root in store.blocks
+
+        # Attestations must be for a known block. If block
+        # is unknown, delay consideration until the block is found.
+        assert attestation.data.beacon_block_root in store.blocks
+        # Attestations must not be for blocks in the future.
+        # If not, the attestation should not be considered.
+        block_slot = store.blocks[attestation.data.beacon_block_root].slot
+        assert block_slot <= attestation.data.slot
+
+        assert attestation.data.index in [0, 1]
+        if block_slot == attestation.data.slot:
+            assert attestation.data.index == 0
         # If attesting for a full node, the payload must be known
         if attestation.data.index == 1:
             assert is_payload_verified(store, attestation.data.beacon_block_root)
@@ -21500,6 +22515,22 @@
         return 3 * honest_ffg_support >= 2 * total_active_balance
     </spec>
 
+- name: will_current_target_be_justified#izar
+  sources: []
+  spec: |
+    <spec fn="will_current_target_be_justified" fork="izar" hash="7d5630f9">
+    def will_current_target_be_justified(store: Store) -> bool:
+        """
+        Return ``True`` if and only if the current target will eventually be
+        justified.
+        """
+        state = get_pulled_up_head_state(store)
+        # [Modified in Izar:EIP8558]
+        total_core_balance = get_total_core_balance(state)
+        honest_ffg_support = compute_honest_ffg_support_for_current_target(store)
+        return 3 * honest_ffg_support >= 2 * total_core_balance
+    </spec>
+
 - name: will_no_conflicting_checkpoint_be_justified#phase0
   sources: []
   spec: |
@@ -21517,6 +22548,27 @@
         total_active_balance = get_total_active_balance(state)
         honest_ffg_support = compute_honest_ffg_support_for_current_target(store)
         return 3 * honest_ffg_support > 1 * total_active_balance
+    </spec>
+
+- name: will_no_conflicting_checkpoint_be_justified#izar
+  sources: []
+  spec: |
+    <spec fn="will_no_conflicting_checkpoint_be_justified" fork="izar" hash="4f186b32">
+    def will_no_conflicting_checkpoint_be_justified(store: Store) -> bool:
+        """
+        Return ``True`` if and only if no checkpoint conflicting with the current
+        target can ever be justified.
+        """
+
+        # If the target is unrealized justified then no conflicting checkpoint can be justified
+        if get_current_target(store) == store.unrealized_justified_checkpoint:
+            return True
+
+        state = get_pulled_up_head_state(store)
+        # [Modified in Izar:EIP8558]
+        total_core_balance = get_total_core_balance(state)
+        honest_ffg_support = compute_honest_ffg_support_for_current_target(store)
+        return 3 * honest_ffg_support > 1 * total_core_balance
     </spec>
 
 - name: xmss_sign#izar

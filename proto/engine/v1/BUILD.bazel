@@ -63,6 +63,7 @@ go_library(
         "execution_engine.go",
         "fulu.go",
         "gloas.go",
+        "heze.go",
         "json_marshal_unmarshal.go",
         "transaction_list.go",
         ":methodical_engine",  # keep
@@ -102,6 +103,7 @@ ssz_proto_files(
         "execution_engine.proto",
         "fulu.proto",
 	"gloas.proto",
+        "heze.proto",
     ],
     config = select({
         "//conditions:default": "mainnet",
@@ -116,6 +118,7 @@ go_test(
         "electra_test.go",
         "execution_engine_fuzz_test.go",
         "export_test.go",
+        "heze_test.go",
         "json_marshal_unmarshal_test.go",
         "transaction_list_test.go",
     ],
