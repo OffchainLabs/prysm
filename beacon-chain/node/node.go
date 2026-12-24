@@ -23,6 +23,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api/server/middleware"
 	"github.com/OffchainLabs/prysm/v7/async/event"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/kzg"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/builder"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache/depositsnapshot"
@@ -161,6 +162,16 @@ func New(cliCtx *cli.Context, cancel context.CancelFunc, optFuncs []func(*cli.Co
 		}
 	}
 	ctx := cliCtx.Context
+
+	// Load the KZG trusted setup in the background, because it takes several seconds.
+	// Whatever needs it before the end of the loading waits.
+	if params.DenebEnabled() {
+		go func() {
+			if err := kzg.Start(); err != nil {
+				log.WithError(err).Fatal("Could not load the KZG trusted setup")
+			}
+		}()
+	}
 
 	beacon := &BeaconNode{
 		startTime:                 startTime,

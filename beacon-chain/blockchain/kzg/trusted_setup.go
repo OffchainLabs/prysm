@@ -3,19 +3,21 @@ package kzg
 import (
 	_ "embed"
 	"encoding/json"
+	"fmt"
+	"sync"
 
 	GoKZG "github.com/crate-crypto/go-kzg-4844"
 	CKZG "github.com/ethereum/c-kzg-4844/v2/bindings/go"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/pkg/errors"
 )
 
 var (
 	// https://github.com/ethereum/consensus-specs/blob/master/presets/mainnet/trusted_setups/trusted_setup_4096.json
 	//go:embed trusted_setup_4096.json
 	embeddedTrustedSetup []byte // 1.2Mb
-	kzgContext           *GoKZG.Context
-	kzgLoaded            bool
+
+	kzgContext *GoKZG.Context                     // Set by loadTrustedSetup. Must only be read after Start.
+	startOnce  = sync.OnceValue(loadTrustedSetup) // Loads the trusted setup once per process, and remembers the error.
 )
 
 type TrustedSetup struct {
@@ -24,11 +26,21 @@ type TrustedSetup struct {
 	G2Monomial [65]GoKZG.G2CompressedHexStr                   `json:"g2_monomial"`
 }
 
+// Start loads the KZG trusted setup, and blocks until it is loaded.
+// Only the first call does the work: concurrent and later calls wait for it, and return the same error.
 func Start() error {
+	return startOnce()
+}
+
+// loadTrustedSetup loads the embedded trusted setup into both the go-kzg and the c-kzg libraries.
+// It must run only once per process, because c-kzg panics if a setup is loaded twice.
+func loadTrustedSetup() error {
+	const precompute uint = 8
+
 	trustedSetup := &TrustedSetup{}
 	err := json.Unmarshal(embeddedTrustedSetup, trustedSetup)
 	if err != nil {
-		return errors.Wrap(err, "could not parse trusted setup JSON")
+		return fmt.Errorf("unmarshal trusted setup: %w", err)
 	}
 
 	kzgContext, err = GoKZG.NewContext4096(&GoKZG.JSONTrustedSetup{
@@ -36,7 +48,7 @@ func Start() error {
 		SetupG1Lagrange: trustedSetup.G1Lagrange,
 	})
 	if err != nil {
-		return errors.Wrap(err, "could not initialize go-kzg context")
+		return fmt.Errorf("new go-kzg context: %w", err)
 	}
 
 	// Length of a G1 point, converted from hex to binary.
@@ -57,16 +69,8 @@ func Start() error {
 		copy(g2MonomialBytes[i*(len(g2)-2)/2:], hexutil.MustDecode(g2))
 	}
 
-	if !kzgLoaded {
-		const precompute uint = 8
-
-		kzgLoaded = true
-
-		// Free the current trusted setup before running this method.
-		// CKZG panics if the same setup is run multiple times.
-		if err = CKZG.LoadTrustedSetup(g1MonomialBytes, g1LagrangeBytes, g2MonomialBytes, precompute); err != nil {
-			return errors.Wrap(err, "load trust setup")
-		}
+	if err := CKZG.LoadTrustedSetup(g1MonomialBytes, g1LagrangeBytes, g2MonomialBytes, precompute); err != nil {
+		return fmt.Errorf("load trusted setup: %w", err)
 	}
 
 	return nil
