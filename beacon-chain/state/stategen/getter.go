@@ -99,15 +99,38 @@ func (s *State) StateByRootNoCopy(ctx context.Context, blockRoot [32]byte) (stat
 }
 
 // ActiveNonSlashedBalancesByRoot retrieves the effective balances of all active and non-slashed validators at the
-// state with a given root
+// state with a given root.
+// If the state is not cached, it is loaded, then kept in the epoch boundary state cache. This cache is small:
+// blockRoot should be the root of a checkpoint.
 func (s *State) ActiveNonSlashedBalancesByRoot(ctx context.Context, blockRoot [32]byte) ([]uint64, error) {
-	st, err := s.StateByRootNoCopy(ctx, blockRoot)
-	if err != nil {
-		return nil, err
+	// The zero hash stands for the genesis block root.
+	if blockRoot == params.BeaconConfig().ZeroHash {
+		root, err := s.beaconDB.GenesisBlockRoot(ctx)
+		if err != nil {
+			return nil, stderrors.Join(ErrNoGenesisBlock, err)
+		}
+
+		blockRoot = root
 	}
+
+	st := s.StateByRootIfCachedNoCopy(blockRoot)
 	if st == nil || st.IsNil() {
-		return nil, errNilState
+		var err error
+		st, err = s.loadStateByRootFromDBOrReplay(ctx, blockRoot)
+		if err != nil {
+			return nil, fmt.Errorf("load state by root from db or replay: %w", err)
+		}
+
+		if st == nil || st.IsNil() {
+			return nil, errNilState
+		}
+
+		// Keep the state, because loading it again is slow.
+		if err := s.epochBoundaryStateCache.put(blockRoot, st); err != nil {
+			return nil, fmt.Errorf("put in epoch boundary state cache: %w", err)
+		}
 	}
+
 	epoch := coretime.CurrentEpoch(st)
 
 	balances := make([]uint64, st.NumValidators())
