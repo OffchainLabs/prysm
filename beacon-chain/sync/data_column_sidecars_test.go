@@ -348,29 +348,50 @@ func TestUpdateResults(t *testing.T) {
 		{Slot: 2, Index: 14, Column: [][]byte{{1}, {2}, {3}}},
 	})
 
-	missingIndicesByRoot := map[[fieldparams.RootLength]byte]map[uint64]bool{
-		verifiedSidecars[0].BlockRoot(): {12: true, 13: true},
-		verifiedSidecars[2].BlockRoot(): {13: true, 14: true, 15: true},
-	}
+	root1, root2 := verifiedSidecars[0].BlockRoot(), verifiedSidecars[2].BlockRoot()
 
-	expectedMissingIndicesByRoot := map[[fieldparams.RootLength]byte]map[uint64]bool{
-		verifiedSidecars[2].BlockRoot(): {15: true},
-	}
-
-	expectedVerifiedSidecarsByRoot := map[[fieldparams.RootLength]byte][]blocks.VerifiedRODataColumn{
-		verifiedSidecars[0].BlockRoot(): {verifiedSidecars[0], verifiedSidecars[1]},
-		verifiedSidecars[2].BlockRoot(): {verifiedSidecars[2], verifiedSidecars[3]},
-	}
-
-	actualVerifiedSidecarsByRoot := updateResults(verifiedSidecars, missingIndicesByRoot)
-	require.DeepEqual(t, expectedMissingIndicesByRoot, missingIndicesByRoot)
-	require.Equal(t, len(expectedVerifiedSidecarsByRoot), len(actualVerifiedSidecarsByRoot))
-	for root := range expectedVerifiedSidecarsByRoot {
-		require.Equal(t, len(expectedVerifiedSidecarsByRoot[root]), len(actualVerifiedSidecarsByRoot[root]))
-		for i := range expectedVerifiedSidecarsByRoot[root] {
-			require.DeepSSZEqual(t, expectedVerifiedSidecarsByRoot[root][i].DataColumnSidecar(), actualVerifiedSidecarsByRoot[root][i].DataColumnSidecar())
+	t.Run("keeps missing sidecars", func(t *testing.T) {
+		missingIndicesByRoot := map[[fieldparams.RootLength]byte]map[uint64]bool{
+			root1: {12: true, 13: true},
+			root2: {13: true, 14: true, 15: true},
 		}
-	}
+
+		expectedMissingIndicesByRoot := map[[fieldparams.RootLength]byte]map[uint64]bool{
+			root2: {15: true},
+		}
+
+		expectedVerifiedSidecarsByRoot := map[[fieldparams.RootLength]byte][]blocks.VerifiedRODataColumn{
+			root1: {verifiedSidecars[0], verifiedSidecars[1]},
+			root2: {verifiedSidecars[2], verifiedSidecars[3]},
+		}
+
+		actualVerifiedSidecarsByRoot := updateResults(verifiedSidecars, missingIndicesByRoot)
+		require.DeepEqual(t, expectedMissingIndicesByRoot, missingIndicesByRoot)
+		require.Equal(t, len(expectedVerifiedSidecarsByRoot), len(actualVerifiedSidecarsByRoot))
+		for root := range expectedVerifiedSidecarsByRoot {
+			require.Equal(t, len(expectedVerifiedSidecarsByRoot[root]), len(actualVerifiedSidecarsByRoot[root]))
+			for i := range expectedVerifiedSidecarsByRoot[root] {
+				require.DeepSSZEqual(t, expectedVerifiedSidecarsByRoot[root][i].DataColumnSidecar(), actualVerifiedSidecarsByRoot[root][i].DataColumnSidecar())
+			}
+		}
+	})
+
+	t.Run("drops repeated and not missing sidecars", func(t *testing.T) {
+		missingIndicesByRoot := map[[fieldparams.RootLength]byte]map[uint64]bool{
+			root1: {12: true, 99: true},
+		}
+		input := []blocks.VerifiedRODataColumn{
+			verifiedSidecars[0], verifiedSidecars[0], verifiedSidecars[0], // index 12 three times
+			verifiedSidecars[1], // index 13, not missing
+			verifiedSidecars[2], // root2, not missing
+		}
+
+		actual := updateResults(input, missingIndicesByRoot)
+		require.Equal(t, 1, len(actual))
+		require.Equal(t, 1, len(actual[root1]))
+		require.Equal(t, uint64(12), actual[root1][0].Index())
+		require.DeepEqual(t, map[[fieldparams.RootLength]byte]map[uint64]bool{root1: {99: true}}, missingIndicesByRoot)
+	})
 }
 
 func TestFetchDataColumnSidecarsFromPeers(t *testing.T) {
