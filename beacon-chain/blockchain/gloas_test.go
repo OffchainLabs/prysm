@@ -255,6 +255,38 @@ func TestGetPayloadEnvelopePrestate_OK(t *testing.T) {
 	st, err := s.getPayloadEnvelopePrestate(ctx, envelope)
 	require.NoError(t, err)
 	require.Equal(t, primitives.Slot(1), st.Slot())
+	// The pre-state is the cached instance rather than a copy of it.
+	cached := s.cfg.StateGen.StateByRootIfCachedNoCopy(blockRoot)
+	require.NotNil(t, cached)
+	require.Equal(t, true, st == cached, "pre-state should be the cached state, not a copy")
+}
+
+func TestComputePayloadWithdrawals_FullHeadDoesNotMutateState(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	require.NoError(t, params.SetActive(cfg))
+
+	s, _ := setupGloasService(t, &mockExecution.EngineClient{})
+	ctx := t.Context()
+
+	parentRoot := bytesutil.ToBytes32([]byte("parent"))
+	blockHash := bytesutil.ToBytes32([]byte("hash1"))
+	base, _ := testGloasState(t, 1, params.BeaconConfig().ZeroHash, blockHash)
+	st, err := state_native.NewUnsafe(base)
+	require.NoError(t, err)
+	require.NoError(t, s.cfg.BeaconDB.SaveExecutionPayloadEnvelope(ctx, gloasEnvelope(parentRoot, blockHash[:])))
+	s.head = &head{slot: 1}
+
+	before, err := st.Copy().HashTreeRoot(ctx)
+	require.NoError(t, err)
+
+	_, err = s.computePayloadWithdrawals(ctx, st, parentRoot, true)
+	require.NoError(t, err)
+
+	after, err := st.Copy().HashTreeRoot(ctx)
+	require.NoError(t, err)
+	require.Equal(t, before, after, "the input state is shared with the caches and must not be mutated")
 }
 
 func TestNotifyNewEnvelope_Valid(t *testing.T) {
