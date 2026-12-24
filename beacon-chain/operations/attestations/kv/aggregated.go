@@ -47,6 +47,7 @@ func (c *AttCaches) aggregateUnaggregatedAtts(ctx context.Context, unaggregatedA
 	leftOverUnaggregatedAtt = c.aggregateParallel(attsByVerAndDataRoot, leftOverUnaggregatedAtt)
 
 	// Remove the unaggregated attestations from the pool that were successfully aggregated.
+	aggregatedIds := make([]attestation.Id, 0, len(unaggregatedAtts))
 	for _, att := range unaggregatedAtts {
 		id, err := attestation.NewId(att, attestation.Full)
 		if err != nil {
@@ -55,9 +56,13 @@ func (c *AttCaches) aggregateUnaggregatedAtts(ctx context.Context, unaggregatedA
 		if leftOverUnaggregatedAtt[id] {
 			continue
 		}
-		if err := c.DeleteUnaggregatedAttestation(att); err != nil {
-			return err
-		}
+		aggregatedIds = append(aggregatedIds, id)
+	}
+
+	c.unAggregateAttLock.Lock()
+	defer c.unAggregateAttLock.Unlock()
+	for _, id := range aggregatedIds {
+		delete(c.unAggregatedAtt, id)
 	}
 	return nil
 }
@@ -87,6 +92,11 @@ func (c *AttCaches) aggregateParallel(atts map[attestation.Id][]ethpb.Att, leftO
 					if err := c.SaveAggregatedAttestations([]ethpb.Att{aggregated}); err != nil {
 						log.WithError(err).Error("Could not save aggregated attestation")
 						continue
+					}
+
+					// Insert the merged bits once.
+					if err := c.insertSeenBit(aggregated); err != nil {
+						log.WithError(err).Debug("Could not insert seen bits of aggregated attestation")
 					}
 				} else {
 					id, err := attestation.NewId(aggregated, attestation.Full)

@@ -35,6 +35,7 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
+        "aggregated_bench_test.go",
         "aggregated_test.go",
         "block_test.go",
         "forkchoice_test.go",
