@@ -68,6 +68,7 @@ go_test(
         "payload_test.go",
         "pending_payment_test.go",
         "proposer_lookahead_test.go",
+        "upgrade_pq_test.go",
         "upgrade_test.go",
         "withdrawals_test.go",
     ],
