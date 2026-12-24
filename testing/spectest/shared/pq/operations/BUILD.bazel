@@ -16,7 +16,6 @@ go_library(
         "parent_execution_payload.go",
         "proposer_slashing.go",
         "randao.go",
-        "voluntary_exit_request.go",
         "withdrawal_request.go",
         "withdrawals.go",
     ],

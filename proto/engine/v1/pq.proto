@@ -14,16 +14,6 @@ option java_outer_classname = "PQProto";
 option java_package = "org.ethereum.engine.v1";
 option php_namespace = "Ethereum\\Engine\\v1";
 
-message VoluntaryExitRequest {
-  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
-}
-
-message SetSweepThresholdRequest {
-  bytes source_address = 1 [ (ethereum.eth.ext.ssz_size) = "20" ];
-  bytes validator_pubkey = 2 [ (ethereum.eth.ext.ssz_size) = "40" ];
-  uint64 threshold = 3;
-}
-
 message ExecutionRequestsPQ {
   repeated DepositRequest deposits = 1 [ (ethereum.eth.ext.ssz_max) = "0" ];
   repeated WithdrawalRequest withdrawals = 2
@@ -42,8 +32,4 @@ message ExecutionRequestsPQ {
       [ (ethereum.eth.ext.ssz_max) = "1024" ];
   repeated BuilderPQRegistrationRequest builder_pq_registrations = 7
       [ (ethereum.eth.ext.ssz_max) = "1024" ];
-  repeated VoluntaryExitRequest voluntary_exits = 8
-      [ (ethereum.eth.ext.ssz_max) = "16" ];
-  repeated SetSweepThresholdRequest sweep_thresholds = 9
-      [ (ethereum.eth.ext.ssz_max) = "16" ];
 }

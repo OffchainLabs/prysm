@@ -143,25 +143,6 @@ func TestExecutionRequestsPQ_ToConsensus(t *testing.T) {
 		require.NoError(t, err)
 		requireSameRoot(t, expected, actual)
 	})
-
-	t.Run("too many voluntary exits", func(t *testing.T) {
-		requests := ExecutionRequestsPQFromConsensus(testExecutionRequestsPQProto())
-		exit := requests.VoluntaryExits[0]
-		requests.VoluntaryExits = make([]*VoluntaryExitRequest, params.BeaconConfig().MaxVoluntaryExitRequestsPerPayload+1)
-		for i := range requests.VoluntaryExits {
-			requests.VoluntaryExits[i] = exit
-		}
-
-		_, err := requests.ToConsensus()
-		require.ErrorContains(t, "VoluntaryExits", err)
-	})
-
-	t.Run("BLS public key", func(t *testing.T) {
-		requests := ExecutionRequestsPQFromConsensus(testExecutionRequestsPQProto())
-		requests.VoluntaryExits[0].Pubkey = hexutil.Encode(fillByteSlice(fieldparams.BLSPubkeyLength, 0x01))
-		_, err := requests.ToConsensus()
-		require.ErrorContains(t, "VoluntaryExits[0]", err)
-	})
 }
 
 func TestSingleAttestation_ToConsensusPQ(t *testing.T) {
@@ -297,8 +278,10 @@ func testSignedHeaderPQProto(value byte) *eth.SignedBeaconBlockHeaderPQ {
 
 func testExecutionRequestsPQProto() *enginev1.ExecutionRequestsPQ {
 	return &enginev1.ExecutionRequestsPQ{
-		VoluntaryExits: []*enginev1.VoluntaryExitRequest{{
-			Pubkey: fillByteSlice(fieldparams.XMSSPubkeyLength, 0x56),
+		BuilderPqRegistrations: []*enginev1.BuilderPQRegistrationRequest{{
+			SourceAddress: fillByteSlice(fieldparams.FeeRecipientLength, 0x56),
+			BuilderPubkey: fillByteSlice(fieldparams.BLSPubkeyLength, 0x57),
+			PqData:        fillByteSlice(fieldparams.BuilderPQDataLength, 0x58),
 		}},
 	}
 }
