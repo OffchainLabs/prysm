@@ -108,17 +108,7 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 
 	// Verify the block is the first block received for the proposer for the slot.
 	if s.hasSeenBlockIndexSlot(blk.Block().Slot(), blk.Block().ProposerIndex()) {
-		// Attempt to detect and broadcast equivocation before ignoring
-		err = s.detectAndBroadcastEquivocation(ctx, blk, receivedTime)
-		if err != nil {
-			// If signature verification fails, reject the block
-			if errors.Is(err, ErrSlashingSignatureFailure) {
-				return pubsub.ValidationReject, err
-			}
-			// In case there is some other error log but don't reject
-			log.WithError(err).Debug("Could not detect/broadcast equivocation")
-		}
-		return pubsub.ValidationIgnore, nil
+		return s.ignoreSeenBlock(ctx, blk, receivedTime)
 	}
 
 	genesisTime := s.cfg.clock.GenesisTime()
@@ -275,6 +265,11 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 		return pubsub.ValidationIgnore, err
 	}
 	msg.ValidatorData = blkPb // Used in downstream subscriber
+
+	// Set under validateBlockLock so a waiting conflicting block sees it.
+	if s.checkAndSetSeenBlockIndexSlot(blk.Block().Slot(), blk.Block().ProposerIndex()) {
+		return s.ignoreSeenBlock(ctx, blk, receivedTime)
+	}
 
 	// Log the arrival time of the accepted block
 	graffiti := blk.Block().Body().Graffiti()
@@ -580,12 +575,28 @@ func (s *Service) verifyPendingBlockSignature(ctx context.Context, pid peer.ID, 
 	return pubsub.ValidationAccept, nil
 }
 
+// ignoreSeenBlock ignores a block of an already seen proposer and slot, after trying to detect an equivocation.
+func (s *Service) ignoreSeenBlock(ctx context.Context, blk interfaces.ReadOnlySignedBeaconBlock, receivedTime time.Time) (pubsub.ValidationResult, error) {
+	if err := s.detectAndBroadcastEquivocation(ctx, blk, receivedTime); err != nil {
+		// If signature verification fails, reject the block
+		if errors.Is(err, ErrSlashingSignatureFailure) {
+			return pubsub.ValidationReject, err
+		}
+		// In case there is some other error log but don't reject
+		log.WithError(err).Debug("Could not detect/broadcast equivocation")
+	}
+	return pubsub.ValidationIgnore, nil
+}
+
+func seenBlockKey(slot primitives.Slot, proposerIdx primitives.ValidatorIndex) string {
+	return string(append(bytesutil.Bytes32(uint64(slot)), bytesutil.Bytes32(uint64(proposerIdx))...))
+}
+
 // Returns true if the block is not the first block proposed for the proposer for the slot.
 func (s *Service) hasSeenBlockIndexSlot(slot primitives.Slot, proposerIdx primitives.ValidatorIndex) bool {
 	s.seenBlockLock.RLock()
 	defer s.seenBlockLock.RUnlock()
-	b := append(bytesutil.Bytes32(uint64(slot)), bytesutil.Bytes32(uint64(proposerIdx))...)
-	_, seen := s.seenBlockCache.Get(string(b))
+	_, seen := s.seenBlockCache.Get(seenBlockKey(slot, proposerIdx))
 	return seen
 }
 
@@ -593,8 +604,17 @@ func (s *Service) hasSeenBlockIndexSlot(slot primitives.Slot, proposerIdx primit
 func (s *Service) setSeenBlockIndexSlot(slot primitives.Slot, proposerIdx primitives.ValidatorIndex) {
 	s.seenBlockLock.Lock()
 	defer s.seenBlockLock.Unlock()
-	b := append(bytesutil.Bytes32(uint64(slot)), bytesutil.Bytes32(uint64(proposerIdx))...)
-	s.seenBlockCache.Add(string(b), true)
+	s.seenBlockCache.Add(seenBlockKey(slot, proposerIdx), true)
+}
+
+// Sets the block proposer index and slot as seen, and returns true if it was already seen.
+func (s *Service) checkAndSetSeenBlockIndexSlot(slot primitives.Slot, proposerIdx primitives.ValidatorIndex) bool {
+	s.seenBlockLock.Lock()
+	defer s.seenBlockLock.Unlock()
+	key := seenBlockKey(slot, proposerIdx)
+	_, seen := s.seenBlockCache.Get(key)
+	s.seenBlockCache.Add(key, true)
+	return seen
 }
 
 // Returns true if the block is marked as a bad block.
