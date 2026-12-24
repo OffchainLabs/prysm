@@ -155,7 +155,7 @@ func (s *Service) logAggregatedPerformance() {
 			continue
 		}
 		percentAtt := float64(p.totalAttestedCount) / float64(p.totalRequestedCount)
-		percentBal := float64(l.balance-p.startBalance) / float64(p.startBalance)
+		percentBal := (float64(l.balance) - float64(p.startBalance)) / float64(p.startBalance)
 		percentDistance := float64(p.totalDistance) / float64(p.totalAttestedCount)
 		percentCorrectSource := float64(p.totalCorrectSource) / float64(p.totalAttestedCount)
 		percentCorrectHead := float64(p.totalCorrectHead) / float64(p.totalAttestedCount)
