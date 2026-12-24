@@ -3,6 +3,7 @@ package blockchain
 import (
 	"testing"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	mockExecution "github.com/OffchainLabs/prysm/v7/beacon-chain/execution/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -113,6 +114,42 @@ func TestReceivePayloadAttestationMessage_OK(t *testing.T) {
 		},
 	}
 	require.NoError(t, s.ReceivePayloadAttestationMessage(ctx, msg))
+}
+
+func TestPtcLookupState_UsesBlockStateAtEpochBoundary(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig()
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	s, _ := setupGloasService(t, &mockExecution.EngineClient{})
+	transition.ClearNextSlotCache()
+	blockSlot := params.BeaconConfig().SlotsPerEpoch
+	headRoot, blockRoot := [32]byte{'h'}, [32]byte{'b'}
+
+	base, blk := testGloasState(t, blockSlot-1, params.BeaconConfig().ZeroHash, [32]byte{'1'})
+	insertGloasBlock(t, s, base, blk, headRoot)
+	wsb, err := blocks.NewSignedBeaconBlock(blk)
+	require.NoError(t, err)
+	headState := gloasStateWithValidators(t, blockSlot-1, 2048)
+	require.NoError(t, headState.SetInactivityScores(make([]uint64, 2048)))
+	require.NoError(t, headState.SetPreviousParticipationBits(make([]byte, 2048)))
+	require.NoError(t, headState.SetCurrentParticipationBits(make([]byte, 2048)))
+	s.head = &head{root: headRoot, block: wsb, state: headState, slot: blockSlot - 1}
+
+	base, blk = testGloasState(t, blockSlot, headRoot, [32]byte{'2'})
+	insertGloasBlock(t, s, base, blk, blockRoot)
+
+	blockState := s.cfg.StateGen.StateByRootIfCachedNoCopy(blockRoot)
+	require.NotNil(t, blockState)
+	st, err := s.PtcLookupState(t.Context(), blockRoot, blockSlot)
+	require.NoError(t, err)
+	require.Equal(t, true, st == blockState, "Did not return the cached block state")
+
+	require.NoError(t, s.cfg.StateGen.DeleteStateFromCaches(t.Context(), blockRoot))
+	st, err = s.PtcLookupState(t.Context(), blockRoot, blockSlot)
+	require.NoError(t, err)
+	require.Equal(t, true, st == nil, "Did not return nil for an uncached block state")
 }
 
 // gloasStateWithValidators returns a Gloas beacon state with active validators

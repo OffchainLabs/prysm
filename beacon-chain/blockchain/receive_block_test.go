@@ -1,6 +1,7 @@
 package blockchain
 
 import (
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -188,6 +189,10 @@ func TestService_ReceiveBlock_RejectAttesterSlashings(t *testing.T) {
 	defer resetCfg()
 
 	t.Run("gloas", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.AttesterSlashingsDisabledEpoch = 0
+		params.OverrideBeaconConfig(cfg)
 		s, tr := minimalTestService(t)
 		ctx, beaconDB := tr.ctx, tr.db
 		genesis, keys := util.DeterministicGenesisStateGloas(t, 64)
@@ -209,6 +214,38 @@ func TestService_ReceiveBlock_RejectAttesterSlashings(t *testing.T) {
 		require.Equal(t, root, InvalidBlockRoot(err))
 		require.Equal(t, false, s.InForkchoice(root))
 		require.Equal(t, false, beaconDB.HasBlock(ctx, root))
+	})
+
+	t.Run("pre-gloas from the disabled epoch", func(t *testing.T) {
+		disabledEpoch := params.BeaconConfig().AttesterSlashingsDisabledEpoch
+		require.Equal(t, true, disabledEpoch < params.BeaconConfig().GloasForkEpoch)
+		start, err := slots.EpochStart(disabledEpoch)
+		require.NoError(t, err)
+		for _, tt := range []struct {
+			name     string
+			slot     primitives.Slot
+			rejected bool
+		}{
+			{name: "at the epoch", slot: start, rejected: true},
+			{name: "before the epoch", slot: start - 1},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				s, tr := minimalTestService(t)
+				att := util.HydrateIndexedAttestationElectra(&ethpb.IndexedAttestationElectra{AttestingIndices: []uint64{5}})
+				b := util.NewBeaconBlockFulu()
+				b.Block.Slot = tt.slot
+				b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashingElectra{{Attestation_1: att, Attestation_2: att}}
+				root, err := b.Block.HashTreeRoot()
+				require.NoError(t, err)
+				wsb, err := blocks.NewSignedBeaconBlock(b)
+				require.NoError(t, err)
+
+				err = s.ReceiveBlock(tr.ctx, wsb, root, nil)
+				require.NotNil(t, err)
+				require.Equal(t, tt.rejected, errors.Is(err, errAttesterSlashingsRejected))
+				require.Equal(t, false, s.InForkchoice(root))
+			})
+		}
 	})
 
 	t.Run("pre-gloas", func(t *testing.T) {

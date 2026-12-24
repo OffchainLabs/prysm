@@ -24,6 +24,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	pubsubpb "github.com/libp2p/go-libp2p-pubsub/pb"
 )
@@ -329,15 +330,22 @@ func TestValidateAttesterSlashing_CanFilter(t *testing.T) {
 }
 
 func TestValidateAttesterSlashing_RejectAttesterSlashings(t *testing.T) {
+	disabledEpoch := params.BeaconConfig().AttesterSlashingsDisabledEpoch
+	require.Equal(t, true, disabledEpoch < params.BeaconConfig().GloasForkEpoch)
+
 	tests := []struct {
 		name     string
+		epoch    primitives.Epoch
+		want     pubsub.ValidationResult
 		gloas    bool
 		disabled bool
-		want     pubsub.ValidationResult
 	}{
 		{name: "gloas", gloas: true, want: pubsub.ValidationIgnore},
 		{name: "gloas with the feature disabled", gloas: true, disabled: true, want: pubsub.ValidationAccept},
 		{name: "pre-gloas", want: pubsub.ValidationAccept},
+		{name: "pre-gloas before the disabled epoch", epoch: disabledEpoch - 1, want: pubsub.ValidationAccept},
+		{name: "pre-gloas at the disabled epoch", epoch: disabledEpoch, want: pubsub.ValidationIgnore},
+		{name: "pre-gloas at the disabled epoch with the feature disabled", epoch: disabledEpoch, disabled: true, want: pubsub.ValidationAccept},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -349,6 +357,7 @@ func TestValidateAttesterSlashing_RejectAttesterSlashings(t *testing.T) {
 			genesis := util.DeterministicGenesisStateFulu
 			if tt.gloas {
 				cfg.GloasForkEpoch = 0
+				cfg.AttesterSlashingsDisabledEpoch = 0
 				genesis = util.DeterministicGenesisStateGloas
 			}
 			params.OverrideBeaconConfig(cfg)
@@ -358,7 +367,8 @@ func TestValidateAttesterSlashing_RejectAttesterSlashings(t *testing.T) {
 			require.NoError(t, err)
 
 			p := p2ptest.NewTestP2P(t)
-			chain := &mock.ChainService{State: st, Genesis: time.Now()}
+			sinceGenesis := time.Duration(slots.UnsafeEpochStart(tt.epoch)) * time.Duration(cfg.SecondsPerSlot) * time.Second
+			chain := &mock.ChainService{State: st, Genesis: time.Now().Add(-sinceGenesis)}
 			r := &Service{
 				cfg: &config{
 					p2p:               p,
@@ -370,6 +380,7 @@ func TestValidateAttesterSlashing_RejectAttesterSlashings(t *testing.T) {
 				seenAttesterSlashingCache: make(map[uint64]bool),
 				subHandler:                newSubTopicHandler(),
 			}
+			require.Equal(t, tt.epoch, r.cfg.clock.CurrentEpoch())
 
 			buf := new(bytes.Buffer)
 			_, err = p.Encoding().EncodeGossip(buf, slashing.(*ethpb.AttesterSlashingElectra))

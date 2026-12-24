@@ -68,6 +68,21 @@ func TestConfig_MinEpochsForBlockRequestsGloas(t *testing.T) {
 	require.Equal(t, primitives.Epoch(cfg.MinEpochsForBlockRequests), cfg.MinEpochsForBlockRequestsGloas())
 }
 
+func TestConfig_AttesterSlashingsDisabledEpoch(t *testing.T) {
+	require.Equal(t, primitives.Epoch(501248), params.MainnetConfig().AttesterSlashingsDisabledEpoch)
+	require.Equal(t, primitives.Epoch(373880), params.SepoliaConfig().AttesterSlashingsDisabledEpoch)
+	require.Equal(t, primitives.Epoch(148672), params.HoodiConfig().AttesterSlashingsDisabledEpoch)
+
+	for _, cfg := range []*params.BeaconChainConfig{
+		params.HoleskyConfig(),
+		params.MinimalSpecConfig(),
+		params.E2ETestConfig(),
+		params.E2EMainnetTestConfig(),
+	} {
+		require.Equal(t, cfg.FarFutureEpoch, cfg.AttesterSlashingsDisabledEpoch, cfg.ConfigName)
+	}
+}
+
 func TestConfig_WithinDAPeriod(t *testing.T) {
 	cases := []struct {
 		name    string

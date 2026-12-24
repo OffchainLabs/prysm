@@ -57,6 +57,7 @@ func E2EMainnetTestConfig() *BeaconChainConfig {
 	e2eConfig.DenebForkEpoch = E2ETestConfig().DenebForkEpoch
 	e2eConfig.ElectraForkEpoch = E2ETestConfig().ElectraForkEpoch
 	e2eConfig.FuluForkEpoch = E2ETestConfig().FuluForkEpoch
+	e2eConfig.AttesterSlashingsDisabledEpoch = e2eConfig.FarFutureEpoch
 
 	// Terminal Total Difficulty.
 	e2eConfig.TerminalTotalDifficulty = "480"

@@ -36,6 +36,8 @@ const (
 	mainnetGloasForkEpoch = 505600 // January 26, 2027, 02:40:23pm UTC
 	// Heze Fork Epoch for mainnet config
 	mainnetHezeForkEpoch = math.MaxUint64
+	// Attester Slashings Disabled Epoch for mainnet config
+	mainnetAttesterSlashingsDisabledEpoch = 501248 // January 7, 2027, 06:27:35am UTC
 )
 
 var mainnetNetworkConfig = &NetworkConfig{
@@ -258,6 +260,8 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	GloasForkEpoch:       mainnetGloasForkEpoch,
 	HezeForkVersion:      []byte{8, 0, 0, 0},
 	HezeForkEpoch:        mainnetHezeForkEpoch,
+
+	AttesterSlashingsDisabledEpoch: mainnetAttesterSlashingsDisabledEpoch,
 
 	// New values introduced in Altair hard fork 1.
 	// Participation flag indices.

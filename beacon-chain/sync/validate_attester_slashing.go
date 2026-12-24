@@ -8,7 +8,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/config/features"
-	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
@@ -51,7 +50,7 @@ func (s *Service) validateAttesterSlashing(ctx context.Context, pid peer.ID, msg
 	if slashedVals == nil {
 		return pubsub.ValidationReject, errNilMessage
 	}
-	if features.Get().RejectAttesterSlashings && s.cfg.clock.CurrentEpoch() >= params.BeaconConfig().GloasForkEpoch {
+	if features.RejectAttesterSlashings(s.cfg.clock.CurrentEpoch()) {
 		return pubsub.ValidationIgnore, nil
 	}
 	if s.hasSeenAttesterSlashingIndices(slashedVals) {
