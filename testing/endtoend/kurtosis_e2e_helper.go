@@ -3,6 +3,8 @@ package endtoend
 import (
 	"context"
 	"fmt"
+	"maps"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -38,9 +40,12 @@ const (
 
 // KurtosisTestSuites defines a suite of end-to-end tests to run against a Kurtosis enclave.
 type KurtosisTestSuites struct {
-	enclaveName string
-	configPath  string
-	epochsToRun uint64
+	enclaveName     string
+	configPath      string
+	epochsToRun     uint64
+	playbooks       []string // Embedded playbook paths to schedule. Empty means every playbook under kurtosis/playbooks.
+	assertoorConfig map[string]any
+	builtinRuns     int
 }
 
 func (k *KurtosisTestSuites) Run(t *testing.T) {
@@ -52,11 +57,21 @@ func (k *KurtosisTestSuites) Run(t *testing.T) {
 	kw, err := kurtosis.NewKurtosisWrapper(t, ctx, k.enclaveName)
 	require.NoError(t, err, "Failed to create Kurtosis wrapper")
 
+	// Resolve the latest commit SHA of the ethereum-package main branch.
+	out, err := exec.CommandContext(ctx, "git", "ls-remote", "https://"+ETHEREUM_PACKAGE, "refs/heads/main").Output()
+	require.NoError(t, err, "Failed to resolve ethereum-package main")
+	sha, _, _ := strings.Cut(string(out), "\t")
+	require.NotEmpty(t, sha, "Failed to resolve ethereum-package main")
+	t.Logf("ethereum-package: %s", sha)
+
 	require.NoError(t, kw.CreateEnclave(), "Failed to create Kurtosis enclave")
 	t.Cleanup(func() {
 		if t.Failed() {
-			// Dump logs so that we can see what went wrong before the enclave is destroyed.
 			kw.DumpFailedAssertoorLogs()
+			// The CI workflow dumps the enclave after the test.
+			if os.Getenv("CI") != "" {
+				return
+			}
 		}
 		if err := kw.DestroyEnclave(); err != nil {
 			t.Logf("Failed to cleanup enclave: %v", err)
@@ -64,7 +79,7 @@ func (k *KurtosisTestSuites) Run(t *testing.T) {
 	})
 
 	require.NoError(t, kw.RunPackageWithNetworkConfig(
-		ETHEREUM_PACKAGE,
+		ETHEREUM_PACKAGE+"@"+sha,
 		k.configPath,
 	), "Failed to run ethereum package")
 
@@ -87,14 +102,17 @@ func (k *KurtosisTestSuites) Run(t *testing.T) {
 
 	// Set deadline for assertoor.
 	genesisTime := fetchGenesisTime(t, ctx, client)
-	deadline := genesisTime.Add(params.EpochsDuration(primitives.Epoch(k.epochsToRun), params.BeaconConfig()) + ASSERTOOR_GRACE_PERIOD)
+	deadline := genesisTime.Add(params.EpochsDuration(primitives.Epoch(k.epochsToRun+1), params.BeaconConfig()) + ASSERTOOR_GRACE_PERIOD)
 	t.Logf("Assertoor registration at genesis+%s, deadline at genesis+%s", time.Since(genesisTime), deadline.Sub(genesisTime))
 
+	config := map[string]any{"epochsToRun": k.epochsToRun}
+	maps.Copy(config, k.assertoorConfig)
+
 	// Register Assertoor playbooks and wait for them to complete.
-	require.NoError(t, kw.RegisterPlaybooks(ctx, map[string]any{
-		"epochsToRun": k.epochsToRun,
-	}), "Failed to register Assertoor playbooks")
+	scheduled, err := kw.RegisterPlaybooks(ctx, k.playbooks, config)
+	require.NoError(t, err, "Failed to register Assertoor playbooks")
 	require.NoError(t, kw.WaitForAssertoor(ctx, deadline), "Assertoor checks failed")
+	require.NoError(t, kw.CheckAssertoorRuns(ctx, scheduled+k.builtinRuns), "Assertoor checks failed")
 }
 
 // waitForNodeReady blocks until the beacon node reports healthy (200 from

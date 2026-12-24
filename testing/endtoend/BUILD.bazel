@@ -2,6 +2,7 @@ load("@prysm//tools/go:def.bzl", "go_test")
 
 # gazelle:exclude geth_deps.go
 # gazelle:exclude mainnet_e2e_test.go
+# gazelle:exclude mainnet_kurtosis_e2e_test.go
 # gazelle:exclude mainnet_scenario_e2e_test.go
 # gazelle:exclude minimal_scenario_e2e_test.go
 # gazelle:exclude minimal_builder_e2e_test.go
@@ -217,7 +218,6 @@ go_test(
     ],
     eth_network = "mainnet",
     flaky = True,
-    shard_count = 2,
     tags = [
         "e2e",
         "exclusive",
