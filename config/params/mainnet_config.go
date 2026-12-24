@@ -388,6 +388,8 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	MinAttestationInclusionDelayPQ:            1,
 	MaxStarkProofSize:                         1 << 20,
 	MaxAttestationsPQ:                         16,
+	MaxVoluntaryExitRequestsPerPayload:        16,
+	MaxSetSweepThresholdRequestsPerPayload:    16,
 	UnregisteredValidatorWithdrawabilityDelay: 1 << 14,
 	AttestationSubnetCountPQ:                  1,
 	MaxAttestationSignaturesPerBlock:          1024,

@@ -4379,7 +4379,7 @@ func (c *ExecutionRequestsHeze) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err
 }
 
 func (c *ExecutionRequestsPQ) SizeSSZ() int {
-	size := 28
+	size := 36
 	size += len(c.Deposits) * 192
 	size += len(c.Withdrawals) * 76
 	size += len(c.Consolidations) * 116
@@ -4387,6 +4387,8 @@ func (c *ExecutionRequestsPQ) SizeSSZ() int {
 	size += len(c.BuilderExits) * 68
 	size += len(c.ValidatorPqRegistrations) * 150
 	size += len(c.BuilderPqRegistrations) * 108
+	size += len(c.VoluntaryExits) * 40
+	size += len(c.SweepThresholds) * 68
 	return size
 }
 
@@ -4397,7 +4399,7 @@ func (c *ExecutionRequestsPQ) MarshalSSZ() ([]byte, error) {
 
 func (c *ExecutionRequestsPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 28
+	offset := 36
 
 	// Field 0: Deposits
 	dst = ssz.WriteOffset(dst, offset)
@@ -4426,6 +4428,14 @@ func (c *ExecutionRequestsPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 	// Field 6: BuilderPqRegistrations
 	dst = ssz.WriteOffset(dst, offset)
 	offset += len(c.BuilderPqRegistrations) * 108
+
+	// Field 7: VoluntaryExits
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.VoluntaryExits) * 40
+
+	// Field 8: SweepThresholds
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.SweepThresholds) * 68
 
 	// Field 0: Deposits
 	for _, o := range c.Deposits {
@@ -4475,18 +4485,32 @@ func (c *ExecutionRequestsPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 			return nil, fmt.Errorf("BuilderPqRegistrations: %w", err)
 		}
 	}
+
+	// Field 7: VoluntaryExits
+	for _, o := range c.VoluntaryExits {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("VoluntaryExits: %w", err)
+		}
+	}
+
+	// Field 8: SweepThresholds
+	for _, o := range c.SweepThresholds {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("SweepThresholds: %w", err)
+		}
+	}
 	return dst, err
 }
 
 func (c *ExecutionRequestsPQ) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 28 {
+	if size < 36 {
 		return ssz.ErrSize
 	}
 
 	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.Deposits
-	if sszVarOffset0 != 28 {
+	if sszVarOffset0 != 36 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset0 > size {
@@ -4516,13 +4540,23 @@ func (c *ExecutionRequestsPQ) UnmarshalSSZ(buf []byte) error {
 	if sszVarOffset6 > size || sszVarOffset6 < sszVarOffset5 {
 		return ssz.ErrOffset
 	}
+	sszVarOffset7 := ssz.ReadOffset(buf[28:32]) // c.VoluntaryExits
+	if sszVarOffset7 > size || sszVarOffset7 < sszVarOffset6 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset8 := ssz.ReadOffset(buf[32:36]) // c.SweepThresholds
+	if sszVarOffset8 > size || sszVarOffset8 < sszVarOffset7 {
+		return ssz.ErrOffset
+	}
 	sszSlice0 := buf[sszVarOffset0:sszVarOffset1] // c.Deposits
 	sszSlice1 := buf[sszVarOffset1:sszVarOffset2] // c.Withdrawals
 	sszSlice2 := buf[sszVarOffset2:sszVarOffset3] // c.Consolidations
 	sszSlice3 := buf[sszVarOffset3:sszVarOffset4] // c.BuilderDeposits
 	sszSlice4 := buf[sszVarOffset4:sszVarOffset5] // c.BuilderExits
 	sszSlice5 := buf[sszVarOffset5:sszVarOffset6] // c.ValidatorPqRegistrations
-	sszSlice6 := buf[sszVarOffset6:]              // c.BuilderPqRegistrations
+	sszSlice6 := buf[sszVarOffset6:sszVarOffset7] // c.BuilderPqRegistrations
+	sszSlice7 := buf[sszVarOffset7:sszVarOffset8] // c.VoluntaryExits
+	sszSlice8 := buf[sszVarOffset8:]              // c.SweepThresholds
 
 	// Field 0: Deposits
 	{
@@ -4667,6 +4701,48 @@ func (c *ExecutionRequestsPQ) UnmarshalSSZ(buf []byte) error {
 			c.BuilderPqRegistrations[i] = tmp
 		}
 	}
+
+	// Field 7: VoluntaryExits
+	{
+		if len(sszSlice7)%40 != 0 {
+			return fmt.Errorf("misaligned bytes: c.VoluntaryExits length is %d, which is not a multiple of 40: %w", len(sszSlice7), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice7) / 40
+		if numElem > 16 {
+			return fmt.Errorf("ssz-max exceeded: c.VoluntaryExits has %d elements, ssz-max is 16: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.VoluntaryExits = make([]*VoluntaryExitRequest, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *VoluntaryExitRequest
+			tmp = new(VoluntaryExitRequest)
+			tmpSlice := sszSlice7[i*40 : (1+i)*40]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("VoluntaryExits: %w", err)
+			}
+			c.VoluntaryExits[i] = tmp
+		}
+	}
+
+	// Field 8: SweepThresholds
+	{
+		if len(sszSlice8)%68 != 0 {
+			return fmt.Errorf("misaligned bytes: c.SweepThresholds length is %d, which is not a multiple of 68: %w", len(sszSlice8), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice8) / 68
+		if numElem > 16 {
+			return fmt.Errorf("ssz-max exceeded: c.SweepThresholds has %d elements, ssz-max is 16: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.SweepThresholds = make([]*SetSweepThresholdRequest, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *SetSweepThresholdRequest
+			tmp = new(SetSweepThresholdRequest)
+			tmpSlice := sszSlice8[i*68 : (1+i)*68]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("SweepThresholds: %w", err)
+			}
+			c.SweepThresholds[i] = tmp
+		}
+	}
 	return err
 }
 
@@ -4678,7 +4754,7 @@ func (c *ExecutionRequestsPQ) HashTreeRootWith(hh *ssz.Hasher) error {
 	return c.ProgressiveHashTreeRootWith(hh)
 }
 
-var activeFieldsExecutionRequestsPQ = []byte{0b01111111}
+var activeFieldsExecutionRequestsPQ = []byte{0b11111111, 0b00000001}
 
 func (c *ExecutionRequestsPQ) ProgressiveHashTreeRoot() ([32]byte, error) {
 	hh := ssz.DefaultHasherPool.Get()
@@ -4762,6 +4838,26 @@ func (c *ExecutionRequestsPQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err e
 			}
 		}
 		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BuilderPqRegistrations)))
+	}
+	// Position 7: VoluntaryExits
+	{
+		subIndx := hh.Index()
+		for _, o := range c.VoluntaryExits {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("VoluntaryExits: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.VoluntaryExits)))
+	}
+	// Position 8: SweepThresholds
+	{
+		subIndx := hh.Index()
+		for _, o := range c.SweepThresholds {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("SweepThresholds: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.SweepThresholds)))
 	}
 	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsExecutionRequestsPQ)
 	return nil
@@ -4871,6 +4967,151 @@ func (c *ValidatorPQRegistrationRequest) HashTreeRootWith(hh *ssz.Hasher) (err e
 		return ssz.ErrBytesLength
 	}
 	hh.PutBytes(c.SweepThreshold)
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *VoluntaryExitRequest) SizeSSZ() int {
+	size := 40
+
+	return size
+}
+
+func (c *VoluntaryExitRequest) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *VoluntaryExitRequest) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: Pubkey
+	if len(c.Pubkey) != 40 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.Pubkey...)
+
+	return dst, err
+}
+
+func (c *VoluntaryExitRequest) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 40 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:40] // c.Pubkey
+
+	// Field 0: Pubkey
+	c.Pubkey = make([]byte, 0, 40)
+	c.Pubkey = append(c.Pubkey, sszSlice0...)
+	return err
+}
+
+func (c *VoluntaryExitRequest) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *VoluntaryExitRequest) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: Pubkey
+	if len(c.Pubkey) != 40 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.Pubkey)
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *SetSweepThresholdRequest) SizeSSZ() int {
+	size := 68
+
+	return size
+}
+
+func (c *SetSweepThresholdRequest) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *SetSweepThresholdRequest) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: SourceAddress
+	if len(c.SourceAddress) != 20 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.SourceAddress...)
+
+	// Field 1: ValidatorPubkey
+	if len(c.ValidatorPubkey) != 40 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.ValidatorPubkey...)
+
+	// Field 2: Threshold
+	dst = binary.LittleEndian.AppendUint64(dst, c.Threshold)
+
+	return dst, err
+}
+
+func (c *SetSweepThresholdRequest) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 68 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:20]  // c.SourceAddress
+	sszSlice1 := buf[20:60] // c.ValidatorPubkey
+	sszSlice2 := buf[60:68] // c.Threshold
+
+	// Field 0: SourceAddress
+	c.SourceAddress = make([]byte, 0, 20)
+	c.SourceAddress = append(c.SourceAddress, sszSlice0...)
+
+	// Field 1: ValidatorPubkey
+	c.ValidatorPubkey = make([]byte, 0, 40)
+	c.ValidatorPubkey = append(c.ValidatorPubkey, sszSlice1...)
+
+	// Field 2: Threshold
+	c.Threshold = binary.LittleEndian.Uint64(sszSlice2)
+	return err
+}
+
+func (c *SetSweepThresholdRequest) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *SetSweepThresholdRequest) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: SourceAddress
+	if len(c.SourceAddress) != 20 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.SourceAddress)
+	// Field 1: ValidatorPubkey
+	if len(c.ValidatorPubkey) != 40 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.ValidatorPubkey)
+	// Field 2: Threshold
+	hh.PutUint64(c.Threshold)
 	hh.Merkleize(indx)
 	return nil
 }

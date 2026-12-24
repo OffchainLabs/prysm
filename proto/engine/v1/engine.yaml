@@ -58,6 +58,10 @@ types:
       BuilderExits: {type: "ProgressiveList"}
       ValidatorPqRegistrations: {type: "ProgressiveList"}
       BuilderPqRegistrations: {type: "ProgressiveList"}
+      VoluntaryExits: {type: "ProgressiveList"}
+      SweepThresholds: {type: "ProgressiveList"}
   - name: "ValidatorPQRegistrationRequest"
+  - name: "VoluntaryExitRequest"
+  - name: "SetSweepThresholdRequest"
   - name: "Withdrawal"
   - name: "WithdrawalRequest"

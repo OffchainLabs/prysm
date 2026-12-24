@@ -34,6 +34,7 @@ go_test(
         "pq__operations__parent_execution_payload_test.go",
         "pq__operations__proposer_slashing_test.go",
         "pq__operations__randao_test.go",
+        "pq__operations__voluntary_exit_request_test.go",
         "pq__operations__withdrawal_request_test.go",
         "pq__operations__withdrawals_test.go",
         "pq__random_test.go",

@@ -8,9 +8,16 @@ import (
 )
 
 const (
+	VoluntaryExitRequestType  = 7
+	SweepThresholdRequestType = 8
+)
+
+const (
 	maxPQRegistrationRequestsPerPayload = 1024
 	validatorPQRegistrationRequestSize  = 150
 	builderPQRegistrationRequestSize    = 108
+	voluntaryExitRequestSize            = 40
+	setSweepThresholdRequestSize        = 68
 )
 
 func (e *ExecutionRequestsPQ) FlattenRequests() ([]hexutil.Bytes, error) {
@@ -28,6 +35,7 @@ func (e *ExecutionRequestsPQ) Gloas() *ExecutionRequestsGloas {
 	}
 }
 
+// Spec: compute_pre_fork_execution_requests_root hashes this type
 func (e *ExecutionRequestsPQ) Heze() *ExecutionRequestsHeze {
 	return &ExecutionRequestsHeze{
 		Deposits:                 e.Deposits,
@@ -65,7 +73,15 @@ func EncodeExecutionRequestsPQ(requests *ExecutionRequestsPQ) ([]hexutil.Bytes, 
 	if err != nil {
 		return nil, err
 	}
-	return appendRequests(out, BuilderPQRegistrationRequestType, requests.BuilderPqRegistrations)
+	out, err = appendRequests(out, BuilderPQRegistrationRequestType, requests.BuilderPqRegistrations)
+	if err != nil {
+		return nil, err
+	}
+	out, err = appendRequests(out, VoluntaryExitRequestType, requests.VoluntaryExits)
+	if err != nil {
+		return nil, err
+	}
+	return appendRequests(out, SweepThresholdRequestType, requests.SweepThresholds)
 }
 
 func appendRequests[T sszMarshaler](out []hexutil.Bytes, requestType byte, items []T) ([]hexutil.Bytes, error) {
@@ -114,6 +130,10 @@ func DecodeExecutionRequestsPQ(raw [][]byte, limits ExecutionRequestLimits) (*Ex
 			requests.ValidatorPqRegistrations, err = unmarshalRequests(data, validatorPQRegistrationRequestSize, maxPQRegistrationRequestsPerPayload, func() *ValidatorPQRegistrationRequest { return &ValidatorPQRegistrationRequest{} })
 		case BuilderPQRegistrationRequestType:
 			requests.BuilderPqRegistrations, err = unmarshalRequests(data, builderPQRegistrationRequestSize, maxPQRegistrationRequestsPerPayload, func() *BuilderPQRegistrationRequest { return &BuilderPQRegistrationRequest{} })
+		case VoluntaryExitRequestType:
+			requests.VoluntaryExits, err = unmarshalRequests(data, voluntaryExitRequestSize, limits.VoluntaryExits, func() *VoluntaryExitRequest { return &VoluntaryExitRequest{} })
+		case SweepThresholdRequestType:
+			requests.SweepThresholds, err = unmarshalRequests(data, setSweepThresholdRequestSize, limits.SweepThresholds, func() *SetSweepThresholdRequest { return &SetSweepThresholdRequest{} })
 		default:
 			return nil, fmt.Errorf("unsupported execution request type %d", requestType)
 		}

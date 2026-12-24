@@ -522,6 +522,20 @@ func (b *SignedExecutionPayloadBid) ToConsensusPQ() (*eth.SignedExecutionPayload
 // ----------------------------------------------------------------------------
 
 func ExecutionRequestsPQFromConsensus(r *enginev1.ExecutionRequestsPQ) *ExecutionRequestsPQ {
+	voluntaryExits := make([]*VoluntaryExitRequest, len(r.VoluntaryExits))
+	for i, request := range r.VoluntaryExits {
+		voluntaryExits[i] = &VoluntaryExitRequest{Pubkey: hexutil.Encode(request.Pubkey)}
+	}
+
+	sweepThresholds := make([]*SetSweepThresholdRequest, len(r.SweepThresholds))
+	for i, request := range r.SweepThresholds {
+		sweepThresholds[i] = &SetSweepThresholdRequest{
+			SourceAddress:   hexutil.Encode(request.SourceAddress),
+			ValidatorPubkey: hexutil.Encode(request.ValidatorPubkey),
+			Threshold:       strconv.FormatUint(request.Threshold, 10),
+		}
+	}
+
 	validatorPQRegistrations := make([]*ValidatorPQRegistrationRequest, len(r.ValidatorPqRegistrations))
 	for i, request := range r.ValidatorPqRegistrations {
 		validatorPQRegistrations[i] = &ValidatorPQRegistrationRequest{
@@ -549,7 +563,47 @@ func ExecutionRequestsPQFromConsensus(r *enginev1.ExecutionRequestsPQ) *Executio
 		BuilderExits:             BuilderExitRequestsFromConsensus(r.BuilderExits),
 		ValidatorPQRegistrations: validatorPQRegistrations,
 		BuilderPQRegistrations:   builderPQRegistrations,
+		VoluntaryExits:           voluntaryExits,
+		SweepThresholds:          sweepThresholds,
 	}
+}
+
+func (r *SetSweepThresholdRequest) ToConsensus() (*enginev1.SetSweepThresholdRequest, error) {
+	if r == nil {
+		return nil, errNilValue
+	}
+
+	sourceAddress, err := bytesutil.DecodeHexWithLength(r.SourceAddress, fieldparams.FeeRecipientLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "SourceAddress")
+	}
+	validatorPubkey, err := bytesutil.DecodeHexWithLength(r.ValidatorPubkey, fieldparams.XMSSPubkeyLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "ValidatorPubkey")
+	}
+	threshold, err := strconv.ParseUint(r.Threshold, 10, 64)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "Threshold")
+	}
+
+	return &enginev1.SetSweepThresholdRequest{
+		SourceAddress:   sourceAddress,
+		ValidatorPubkey: validatorPubkey,
+		Threshold:       threshold,
+	}, nil
+}
+
+func (r *VoluntaryExitRequest) ToConsensus() (*enginev1.VoluntaryExitRequest, error) {
+	if r == nil {
+		return nil, errNilValue
+	}
+
+	pubkey, err := bytesutil.DecodeHexWithLength(r.Pubkey, fieldparams.XMSSPubkeyLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "Pubkey")
+	}
+
+	return &enginev1.VoluntaryExitRequest{Pubkey: pubkey}, nil
 }
 
 const maxPQRegistrationRequestsPerPayload = 1024
@@ -631,6 +685,30 @@ func (r *ExecutionRequestsPQ) ToConsensus() (*enginev1.ExecutionRequestsPQ, erro
 		return nil, err
 	}
 
+	config := params.BeaconConfig()
+
+	if err := slice.VerifyMaxLength(r.VoluntaryExits, config.MaxVoluntaryExitRequestsPerPayload); err != nil {
+		return nil, server.NewDecodeError(err, "VoluntaryExits")
+	}
+
+	voluntaryExits := make([]*enginev1.VoluntaryExitRequest, len(r.VoluntaryExits))
+	for i, request := range r.VoluntaryExits {
+		if voluntaryExits[i], err = request.ToConsensus(); err != nil {
+			return nil, server.NewDecodeError(err, fmt.Sprintf("VoluntaryExits[%d]", i))
+		}
+	}
+
+	if err := slice.VerifyMaxLength(r.SweepThresholds, config.MaxSetSweepThresholdRequestsPerPayload); err != nil {
+		return nil, server.NewDecodeError(err, "SweepThresholds")
+	}
+
+	sweepThresholds := make([]*enginev1.SetSweepThresholdRequest, len(r.SweepThresholds))
+	for i, request := range r.SweepThresholds {
+		if sweepThresholds[i], err = request.ToConsensus(); err != nil {
+			return nil, server.NewDecodeError(err, fmt.Sprintf("SweepThresholds[%d]", i))
+		}
+	}
+
 	if err := slice.VerifyMaxLength(r.ValidatorPQRegistrations, maxPQRegistrationRequestsPerPayload); err != nil {
 		return nil, server.NewDecodeError(err, "ValidatorPQRegistrations")
 	}
@@ -661,6 +739,8 @@ func (r *ExecutionRequestsPQ) ToConsensus() (*enginev1.ExecutionRequestsPQ, erro
 		BuilderExits:             gloas.BuilderExits,
 		ValidatorPqRegistrations: validatorPQRegistrations,
 		BuilderPqRegistrations:   builderPQRegistrations,
+		VoluntaryExits:           voluntaryExits,
+		SweepThresholds:          sweepThresholds,
 	}, nil
 }
 
