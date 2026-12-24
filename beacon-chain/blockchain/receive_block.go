@@ -5,7 +5,6 @@ import (
 	"context"
 	"time"
 
-	coreblocks "github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/electra"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	statefeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/state"
@@ -109,9 +108,6 @@ func (s *Service) ReceiveBlock(ctx context.Context, block interfaces.ReadOnlySig
 		return errors.Wrap(err, "new ro block with root")
 	}
 	imported = cltel.Import(ctx, cltel.Block(roblock.Block().Slot(), roblock.Block().ProposerIndex(), blockRoot))
-	if coreblocks.AttesterSlashingsDisabled(roblock.Version()) && len(roblock.Block().Body().AttesterSlashings()) > 0 {
-		return invalidBlock{error: errAttesterSlashingsDisabled, root: blockRoot}
-	}
 
 	verifyCtx, verification := orbitVerification(ctx, roblock, false)
 	preState, err := s.GetBlockPreState(ctx, roblock)

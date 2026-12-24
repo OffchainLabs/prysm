@@ -133,10 +133,6 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 		return pubsub.ValidationIgnore, nil
 	}
 
-	if blocks.AttesterSlashingsDisabled(blk.Version()) && len(blk.Block().Body().AttesterSlashings()) > 0 {
-		return pubsub.ValidationReject, errors.New("block contains attester slashings while they are disabled")
-	}
-
 	genesisTime := s.cfg.clock.GenesisTime()
 	if err := slots.VerifyTime(genesisTime, blk.Block().Slot(), earlyBlockProcessingTolerance); err != nil {
 		log.WithError(err).WithFields(getBlockFields(blk)).Debug("Ignored block: could not verify slot time")

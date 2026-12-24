@@ -16,7 +16,7 @@ func (vs *Server) getSlashings(ctx context.Context, head state.BeaconState) ([]*
 	var err error
 	proposerSlashings := vs.SlashingsPool.PendingProposerSlashings(ctx, head, false /*noLimit*/)
 	var attSlashings []ethpb.AttSlashing
-	if !blocks.AttesterSlashingsDisabled(head.Version()) && !features.RejectAttesterSlashings(slots.ToEpoch(head.Slot())) {
+	if !features.RejectAttesterSlashings(slots.ToEpoch(head.Slot())) {
 		attSlashings = vs.SlashingsPool.PendingAttesterSlashings(ctx, head, false /*noLimit*/)
 	}
 	validProposerSlashings := make([]*ethpb.ProposerSlashing, 0, len(proposerSlashings))

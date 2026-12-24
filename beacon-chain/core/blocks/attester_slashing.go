@@ -14,7 +14,6 @@ import (
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/attestation"
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/slashings"
-	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -198,9 +197,4 @@ func SlashableAttesterIndices(slashing ethpb.AttSlashing) []uint64 {
 	indices1 := slashing.FirstAttestation().GetAttestingIndices()
 	indices2 := slashing.SecondAttestation().GetAttestingIndices()
 	return slice.IntersectionUint64(indices1, indices2)
-}
-
-// Spec: EIP8560, attester slashings are off from Gloas until Izar brings post quantum signatures.
-func AttesterSlashingsDisabled(v int) bool {
-	return v >= version.Gloas && v < version.PQ
 }
