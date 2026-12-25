@@ -130,7 +130,7 @@ func newPhase0(st *ethpb.BeaconState) (state.BeaconState, error) {
 		dirtyIndices:     make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves: make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
 		rebuildTrie:      make(map[types.FieldIndex]bool, fieldCount),
-		valMapHandler:    stateutil.NewValMapHandler(st.Validators),
+		valMapHandler:    stateutil.NewValMapHandler(),
 	}
 
 	b.blockRootsMultiValue = NewMultiValueBlockRoots(st.BlockRoots)
@@ -207,7 +207,7 @@ func newAltair(st *ethpb.BeaconStateAltair) (state.BeaconState, error) {
 		dirtyIndices:     make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves: make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
 		rebuildTrie:      make(map[types.FieldIndex]bool, fieldCount),
-		valMapHandler:    stateutil.NewValMapHandler(st.Validators),
+		valMapHandler:    stateutil.NewValMapHandler(),
 	}
 
 	b.blockRootsMultiValue = NewMultiValueBlockRoots(st.BlockRoots)
@@ -286,7 +286,7 @@ func newBellatrix(st *ethpb.BeaconStateBellatrix) (state.BeaconState, error) {
 		dirtyIndices:     make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves: make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
 		rebuildTrie:      make(map[types.FieldIndex]bool, fieldCount),
-		valMapHandler:    stateutil.NewValMapHandler(st.Validators),
+		valMapHandler:    stateutil.NewValMapHandler(),
 	}
 
 	b.blockRootsMultiValue = NewMultiValueBlockRoots(st.BlockRoots)
@@ -369,7 +369,7 @@ func newCapella(st *ethpb.BeaconStateCapella) (state.BeaconState, error) {
 		dirtyIndices:     make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves: make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
 		rebuildTrie:      make(map[types.FieldIndex]bool, fieldCount),
-		valMapHandler:    stateutil.NewValMapHandler(st.Validators),
+		valMapHandler:    stateutil.NewValMapHandler(),
 	}
 
 	b.blockRootsMultiValue = NewMultiValueBlockRoots(st.BlockRoots)
@@ -451,7 +451,7 @@ func newDeneb(st *ethpb.BeaconStateDeneb) (state.BeaconState, error) {
 		dirtyIndices:     make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves: make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
 		rebuildTrie:      make(map[types.FieldIndex]bool, fieldCount),
-		valMapHandler:    stateutil.NewValMapHandler(st.Validators),
+		valMapHandler:    stateutil.NewValMapHandler(),
 	}
 
 	b.blockRootsMultiValue = NewMultiValueBlockRoots(st.BlockRoots)
@@ -542,7 +542,7 @@ func newElectra(st *ethpb.BeaconStateElectra) (state.BeaconState, error) {
 		dirtyIndices:     make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves: make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
 		rebuildTrie:      make(map[types.FieldIndex]bool, fieldCount),
-		valMapHandler:    stateutil.NewValMapHandler(st.Validators),
+		valMapHandler:    stateutil.NewValMapHandler(),
 	}
 
 	b.blockRootsMultiValue = NewMultiValueBlockRoots(st.BlockRoots)
@@ -646,7 +646,7 @@ func newFulu(st *ethpb.BeaconStateFulu) (state.BeaconState, error) {
 		dirtyIndices:     make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves: make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
 		rebuildTrie:      make(map[types.FieldIndex]bool, fieldCount),
-		valMapHandler:    stateutil.NewValMapHandler(st.Validators),
+		valMapHandler:    stateutil.NewValMapHandler(),
 	}
 
 	b.blockRootsMultiValue = NewMultiValueBlockRoots(st.BlockRoots)
@@ -754,7 +754,7 @@ func newGloas(st *ethpb.BeaconStateGloas) (state.BeaconState, error) {
 		dirtyIndices:                  make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves:              make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
 		rebuildTrie:                   make(map[types.FieldIndex]bool, fieldCount),
-		valMapHandler:                 stateutil.NewValMapHandler(st.Validators),
+		valMapHandler:                 stateutil.NewValMapHandler(),
 		builderIdxMap:                 newBuilderIdxMap(st.Builders),
 	}
 
@@ -862,7 +862,7 @@ func newHeze(st *ethpb.BeaconStateHeze) (state.BeaconState, error) {
 		dirtyIndices:                  make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves:              make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
 		rebuildTrie:                   make(map[types.FieldIndex]bool, fieldCount),
-		valMapHandler:                 stateutil.NewValMapHandler(st.Validators),
+		valMapHandler:                 stateutil.NewValMapHandler(),
 		builderIdxMap:                 newBuilderIdxMap(st.Builders),
 	}
 

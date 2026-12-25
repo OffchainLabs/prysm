@@ -142,7 +142,7 @@ func (b *BeaconState) validatorAtIndexReadOnly(idx primitives.ValidatorIndex) (s
 
 // ValidatorIndexByPubkey returns a given validator by its 48-byte public key.
 func (b *BeaconState) ValidatorIndexByPubkey(key [fieldparams.BLSPubkeyLength]byte) (primitives.ValidatorIndex, bool) {
-	if b == nil || b.valMapHandler == nil || b.valMapHandler.IsNil() {
+	if b == nil || b.valMapHandler == nil {
 		return 0, false
 	}
 	b.lock.RLock()
@@ -155,7 +155,14 @@ func (b *BeaconState) ValidatorIndexByPubkey(key [fieldparams.BLSPubkeyLength]by
 func (b *BeaconState) validatorIndexByPubkey(key [fieldparams.BLSPubkeyLength]byte) (primitives.ValidatorIndex, bool) {
 	numOfVals := b.validatorsMultiValue.Len(b)
 
-	idx, ok := b.valMapHandler.Get(key)
+	idx, ok, err := b.valMapHandler.Get(key, numOfVals, func(index uint64) ([fieldparams.BLSPubkeyLength]byte, error) {
+		validator, err := b.validatorsMultiValue.At(b, index)
+		return validator.PublicKey, err
+	})
+	if err != nil {
+		log.WithError(err).Error("Failed to look up the validator index by public key")
+		return 0, false
+	}
 	if ok && primitives.ValidatorIndex(numOfVals) <= idx {
 		return primitives.ValidatorIndex(0), false
 	}

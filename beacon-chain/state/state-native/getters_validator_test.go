@@ -71,6 +71,65 @@ func TestValidatorIndexes(t *testing.T) {
 	})
 }
 
+func TestValidatorIndexByPubkey_SharedByCopies(t *testing.T) {
+	const count = 10
+
+	// requireIndex checks that the public key is found at the wanted index.
+	requireIndex := func(t *testing.T, st state.BeaconState, pubkey [48]byte, want primitives.ValidatorIndex) {
+		t.Helper()
+		got, ok := st.ValidatorIndexByPubkey(pubkey)
+		require.Equal(t, true, ok)
+		require.Equal(t, want, got)
+	}
+
+	appended := [48]byte{0xaa}
+	for _, tt := range []struct {
+		name        string
+		buildBefore bool // look a public key up before appending
+		buildFrom   func(ancestor, child state.BeaconState) state.BeaconState
+	}{
+		{name: "built before the append", buildBefore: true},
+		{name: "built after the append by the ancestor", buildFrom: func(ancestor, _ state.BeaconState) state.BeaconState { return ancestor }},
+		{name: "built after the append by the child", buildFrom: func(_, child state.BeaconState) state.BeaconState { return child }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ancestor, _ := util.DeterministicGenesisState(t, count)
+			container, err := statenative.ContainerFrom[*ethpb.BeaconState](ancestor.ToContainer())
+			require.NoError(t, err)
+			ancestor, err = statenative.New(container) // The map of a new state is not built.
+			require.NoError(t, err)
+
+			child := ancestor.Copy()
+			if tt.buildBefore {
+				requireIndex(t, ancestor, ancestor.PubkeyAtIndex(0), 0)
+			}
+			require.NoError(t, child.AppendValidator(&ethpb.Validator{PublicKey: appended[:], WithdrawalCredentials: make([]byte, 32)}))
+			if tt.buildFrom != nil {
+				builder := tt.buildFrom(ancestor, child)
+				requireIndex(t, builder, builder.PubkeyAtIndex(0), 0)
+			}
+
+			for i := range primitives.ValidatorIndex(count) {
+				requireIndex(t, ancestor, ancestor.PubkeyAtIndex(i), i)
+				requireIndex(t, child, child.PubkeyAtIndex(i), i)
+			}
+			requireIndex(t, child, appended, count)
+			_, ok := ancestor.ValidatorIndexByPubkey(appended)
+			require.Equal(t, false, ok)
+		})
+	}
+
+	t.Run("replaced registry", func(t *testing.T) {
+		st, _ := util.DeterministicGenesisState(t, count)
+		old := st.PubkeyAtIndex(0)
+		requireIndex(t, st, old, 0)
+		require.NoError(t, st.SetValidators([]*ethpb.Validator{{PublicKey: appended[:], WithdrawalCredentials: make([]byte, 32)}}))
+		requireIndex(t, st, appended, 0)
+		_, ok := st.ValidatorIndexByPubkey(old)
+		require.Equal(t, false, ok)
+	})
+}
+
 func TestEffectiveBalanceAtIndex(t *testing.T) {
 	dState, _ := util.DeterministicGenesisState(t, 10)
 	for i := range uint64(10) {
