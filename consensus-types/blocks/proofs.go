@@ -99,10 +99,13 @@ func ComputeBlockBodyFieldRoots(ctx context.Context, blockBody *BeaconBlockBody)
 	// Attester slashings
 	as := blockBody.AttesterSlashings()
 	bodyVersion := blockBody.Version()
-	if bodyVersion < version.Electra {
+	switch {
+	case bodyVersion < version.Electra:
 		root, err = blockBodyListRoot(bodyVersion, as, params.BeaconConfig().MaxAttesterSlashings)
-	} else {
+	case bodyVersion < version.PQ:
 		root, err = blockBodyListRoot(bodyVersion, as, params.BeaconConfig().MaxAttesterSlashingsElectra)
+	default:
+		root, err = blockBodyListRoot(bodyVersion, as, params.BeaconConfig().MaxAttesterSlashingsPQ)
 	}
 	if err != nil {
 		return nil, err

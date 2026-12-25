@@ -254,10 +254,13 @@ func topLevelRoots(body interfaces.ReadOnlyBeaconBlockBody) ([][]byte, error) {
 	// Attester slashings
 	as := body.AttesterSlashings()
 	bodyVersion := body.Version()
-	if bodyVersion < version.Electra {
+	switch {
+	case bodyVersion < version.Electra:
 		root, err = blockBodyListRoot(bodyVersion, as, params.BeaconConfig().MaxAttesterSlashings)
-	} else {
+	case bodyVersion < version.PQ:
 		root, err = blockBodyListRoot(bodyVersion, as, params.BeaconConfig().MaxAttesterSlashingsElectra)
+	default:
+		root, err = blockBodyListRoot(bodyVersion, as, params.BeaconConfig().MaxAttesterSlashingsPQ)
 	}
 	if err != nil {
 		return nil, err
