@@ -19,6 +19,8 @@ const (
 
 	// SchemaVersionV3 specifies the next schema version for our rpc protocol ID.
 	SchemaVersionV3 = "/3"
+
+	SchemaVersionV4 = "/4"
 )
 
 const (
@@ -132,6 +134,8 @@ const (
 	// V3 RPC Topics
 	// RPCMetaDataTopicV3 defines the v3 topic for the metadata rpc method.
 	RPCMetaDataTopicV3 = protocolPrefix + MetadataMessageName + SchemaVersionV3
+
+	RPCMetaDataTopicV4 = protocolPrefix + MetadataMessageName + SchemaVersionV4
 )
 
 // RPC errors for topic parsing.
@@ -164,6 +168,7 @@ var (
 		RPCMetaDataTopicV1: new(any),
 		RPCMetaDataTopicV2: new(any),
 		RPCMetaDataTopicV3: new(any),
+		RPCMetaDataTopicV4: new(any),
 
 		// BlobSidecarsByRange v1 Message
 		RPCBlobSidecarsByRangeTopicV1: new(pb.BlobSidecarsByRangeRequest),
@@ -228,10 +233,15 @@ var (
 		MetadataMessageName: SchemaVersionV3,
 	}
 
+	pqMapping = map[string]string{
+		MetadataMessageName: SchemaVersionV4,
+	}
+
 	versionMapping = map[string]bool{
 		SchemaVersionV1: true,
 		SchemaVersionV2: true,
 		SchemaVersionV3: true,
+		SchemaVersionV4: true,
 	}
 
 	// OmitContextBytesV1 keeps track of which RPC methods do not write context bytes in their v1 incarnations.
@@ -366,6 +376,12 @@ func TopicFromMessage(msg string, epoch primitives.Epoch) (string, error) {
 	}
 
 	cfg := params.BeaconConfig()
+
+	if epoch >= cfg.PQForkEpoch {
+		if version, ok := pqMapping[msg]; ok {
+			return protocolPrefix + msg + version, nil
+		}
+	}
 
 	// Check if the message is to be updated in fulu.
 	if epoch >= cfg.FuluForkEpoch {
