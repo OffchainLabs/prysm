@@ -286,6 +286,7 @@ func CopyExecutionRequestsPQ(e *enginev1.ExecutionRequestsPQ) *enginev1.Executio
 			SourceAddress:   bytesutil.SafeCopyBytes(r.SourceAddress),
 			ValidatorPubkey: bytesutil.SafeCopyBytes(r.ValidatorPubkey),
 			PqData:          bytesutil.SafeCopyBytes(r.PqData),
+			SweepThreshold:  bytesutil.SafeCopyBytes(r.SweepThreshold),
 		}
 	}
 	for i, r := range e.BuilderPqRegistrations {
