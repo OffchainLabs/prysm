@@ -198,7 +198,7 @@ func (s *Service) Start() {
 		return
 	}
 	s.chainStarted.Store(true)
-	log.Info("Starting initial chain sync...")
+	log.Info("Starting initial chain sync")
 
 	// Initial sync completion must be slot-precise. Being in the same epoch can still
 	// leave the node several slots behind the current head.
