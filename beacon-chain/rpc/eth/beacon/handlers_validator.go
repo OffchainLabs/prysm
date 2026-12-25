@@ -9,18 +9,22 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/shared"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/validator"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/pkg/errors"
@@ -36,7 +40,7 @@ func (s *Server) GetValidators(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, "state_id is required in URL params", http.StatusBadRequest)
 		return
 	}
-	st, err := s.Stater.State(ctx, []byte(stateId))
+	st, err := s.validatorState(ctx, stateId)
 	if err != nil {
 		shared.WriteStateFetchError(w, err)
 		return
@@ -118,7 +122,9 @@ func (s *Server) GetValidators(w http.ResponseWriter, r *http.Request) {
 				httputil.HandleError(w, "Could not get validator status: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
-			containers = append(containers, valContainerFromReadOnlyVal(val, id, balance, valStatus))
+			c := valContainerFromReadOnlyVal(val, id, balance, valStatus)
+			setValidatorPQFields(st, c, id)
+			containers = append(containers, c)
 		}
 		resp := &structs.GetValidatorsResponse{
 			Data:                containers,
@@ -156,7 +162,9 @@ func (s *Server) GetValidators(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if filteredStatuses[valStatus] || filteredStatuses[valSubStatus] {
-			valContainers = append(valContainers, valContainerFromReadOnlyVal(val, id, balance, valSubStatus))
+			c := valContainerFromReadOnlyVal(val, id, balance, valSubStatus)
+			setValidatorPQFields(st, c, id)
+			valContainers = append(valContainers, c)
 		}
 	}
 
@@ -184,7 +192,7 @@ func (s *Server) GetValidator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	st, err := s.Stater.State(ctx, []byte(stateId))
+	st, err := s.validatorState(ctx, stateId)
 	if err != nil {
 		shared.WriteStateFetchError(w, err)
 		return
@@ -214,6 +222,7 @@ func (s *Server) GetValidator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	container := valContainerFromReadOnlyVal(roVal, valIdx, bal, valSubStatus)
+	setValidatorPQFields(st, container, valIdx)
 
 	isOptimistic, err := helpers.IsOptimistic(ctx, []byte(stateId), s.OptimisticModeFetcher, s.Stater, s.ChainInfoFetcher, s.BeaconDB)
 	if err != nil {
@@ -245,7 +254,7 @@ func (s *Server) GetValidatorBalances(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, "state_id is required in URL params", http.StatusBadRequest)
 		return
 	}
-	st, err := s.Stater.State(ctx, []byte(stateId))
+	st, err := s.validatorState(ctx, stateId)
 	if err != nil {
 		shared.WriteStateFetchError(w, err)
 		return
@@ -378,7 +387,7 @@ func (s *Server) GetValidatorIdentities(w http.ResponseWriter, r *http.Request) 
 		httputil.HandleError(w, "state_id is required in URL params", http.StatusBadRequest)
 		return
 	}
-	st, err := s.Stater.State(ctx, []byte(stateId))
+	st, err := s.validatorState(ctx, stateId)
 	if err != nil {
 		shared.WriteStateFetchError(w, err)
 		return
@@ -518,6 +527,21 @@ func (s *Server) getValidatorIdentitiesJSON(
 	httputil.WriteJson(w, resp)
 }
 
+// The head state stays Heze until the first PQ block, while validator clients already look up XMSS keys.
+func (s *Server) validatorState(ctx context.Context, stateId string) (state.BeaconState, error) {
+	st, err := s.Stater.State(ctx, []byte(stateId))
+	if err != nil {
+		return nil, err
+	}
+	cfg := params.BeaconConfig()
+	// A validator client whose clock runs slightly ahead asks at the first PQ slot before this node gets there.
+	currentEpoch := slots.ToEpoch(slots.At(s.TimeFetcher.GenesisTime(), time.Now().Add(cfg.MaximumGossipClockDisparityDuration())))
+	if stateId != "head" || st.Version() >= version.PQ || currentEpoch < cfg.PQForkEpoch {
+		return st, nil
+	}
+	return s.Stater.StateByEpoch(ctx, currentEpoch)
+}
+
 // decodeIds takes in a list of validator ID strings (as either a pubkey or a validator index)
 // and returns the corresponding validator indices. It can be configured to ignore well-formed but unknown indices.
 func decodeIds(w http.ResponseWriter, st state.BeaconState, rawIds []string, ignoreUnknown bool) ([]primitives.ValidatorIndex, bool) {
@@ -526,6 +550,9 @@ func decodeIds(w http.ResponseWriter, st state.BeaconState, rawIds []string, ign
 	for _, rawId := range rawIds {
 		pubkey, err := hexutil.Decode(rawId)
 		if err == nil {
+			if st.Version() >= version.PQ && len(pubkey) == fieldparams.XMSSPubkeyLength {
+				pubkey = append(make([]byte, stateutil.XMSSPubkeyPrefixLength), pubkey...)
+			}
 			if len(pubkey) != fieldparams.BLSPubkeyLength {
 				httputil.HandleError(w, fmt.Sprintf("Pubkey length is %d instead of %d", len(pubkey), fieldparams.BLSPubkeyLength), http.StatusBadRequest)
 				return nil, false

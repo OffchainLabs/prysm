@@ -51,7 +51,7 @@ func BeaconBlockHezeFromConsensus(b *eth.BeaconBlockHeze) (*BeaconBlockHeze, err
 			BLSToExecutionChanges:     SignedBLSChangesFromConsensus(b.Body.BlsToExecutionChanges),
 			SignedExecutionPayloadBid: SignedExecutionPayloadBidFromConsensus(b.Body.SignedExecutionPayloadBid),
 			PayloadAttestations:       payloadAttestations,
-			ParentExecutionRequests:   ExecutionRequestsGloasFromConsensus(b.Body.ParentExecutionRequests),
+			ParentExecutionRequests:   ExecutionRequestsHezeFromConsensus(b.Body.ParentExecutionRequests),
 		},
 	}, nil
 }
@@ -186,7 +186,7 @@ func (b *BeaconBlockBodyHeze) ToConsensus() (*eth.BeaconBlockBodyHeze, error) {
 	if err != nil {
 		return nil, server.NewDecodeError(err, "PayloadAttestations")
 	}
-	var parentExecutionRequests *enginev1.ExecutionRequestsGloas
+	var parentExecutionRequests *enginev1.ExecutionRequestsHeze
 	if b.ParentExecutionRequests != nil {
 		parentExecutionRequests, err = b.ParentExecutionRequests.ToConsensus()
 		if err != nil {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -492,8 +493,12 @@ func (s *Service) saveSequenceNumberIfNeeded() error {
 }
 
 func initializePersistentSubnets(id enode.ID, epoch primitives.Epoch) error {
-	_, ok, expTime := cache.SubnetIDs.GetPersistentSubnets()
-	if ok && expTime.After(time.Now()) {
+	cached, ok, expTime := cache.SubnetIDs.GetPersistentSubnets()
+	// The subnet count shrinks at PQ, so a set drawn before the fork is redrawn once it no longer fits.
+	fits := !slices.ContainsFunc(cached, func(subnet uint64) bool {
+		return subnet >= params.BeaconConfig().AttestationSubnetCountAtEpoch(epoch)
+	})
+	if ok && fits && expTime.After(time.Now()) {
 		return nil
 	}
 	subs, err := computeSubscribedSubnets(id, epoch)
@@ -514,8 +519,9 @@ func computeSubscribedSubnets(nodeID enode.ID, epoch primitives.Epoch) ([]uint64
 	cfg := params.BeaconConfig()
 
 	if flags.Get().SubscribeToAllSubnets {
-		subnets := make([]uint64, 0, cfg.AttestationSubnetCount)
-		for i := range cfg.AttestationSubnetCount {
+		count := cfg.AttestationSubnetCountAtEpoch(epoch)
+		subnets := make([]uint64, 0, count)
+		for i := range count {
 			subnets = append(subnets, i)
 		}
 		return subnets, nil
@@ -547,27 +553,29 @@ func computeSubscribedSubnets(nodeID enode.ID, epoch primitives.Epoch) ([]uint64
 //	)
 //	return SubnetID((permutated_prefix + index) % ATTESTATION_SUBNET_COUNT)
 func computeSubscribedSubnet(nodeID enode.ID, epoch primitives.Epoch, index uint64) (uint64, error) {
-	nodeOffset, nodeIdPrefix := computeOffsetAndPrefix(nodeID)
+	cfg := params.BeaconConfig()
+	prefixBits := cfg.AttestationSubnetPrefixBitsAtEpoch(epoch)
+	nodeOffset, nodeIdPrefix := computeOffsetAndPrefix(nodeID, prefixBits)
 	seedInput := (nodeOffset + uint64(epoch)) / params.BeaconConfig().EpochsPerSubnetSubscription
 	permSeed := hash.Hash(bytesutil.Bytes8(seedInput))
-	permutatedPrefix, err := helpers.ComputeShuffledIndex(primitives.ValidatorIndex(nodeIdPrefix), 1<<params.BeaconConfig().AttestationSubnetPrefixBits, permSeed, true)
+	permutatedPrefix, err := helpers.ComputeShuffledIndex(primitives.ValidatorIndex(nodeIdPrefix), 1<<prefixBits, permSeed, true)
 	if err != nil {
 		return 0, err
 	}
-	subnet := (uint64(permutatedPrefix) + index) % params.BeaconConfig().AttestationSubnetCount
+	subnet := (uint64(permutatedPrefix) + index) % cfg.AttestationSubnetCountAtEpoch(epoch)
 	return subnet, nil
 }
 
 func computeSubscriptionExpirationTime(nodeID enode.ID, epoch primitives.Epoch) time.Duration {
-	nodeOffset, _ := computeOffsetAndPrefix(nodeID)
+	nodeOffset, _ := computeOffsetAndPrefix(nodeID, params.BeaconConfig().AttestationSubnetPrefixBitsAtEpoch(epoch))
 	pastEpochs := (nodeOffset + uint64(epoch)) % params.BeaconConfig().EpochsPerSubnetSubscription
 	remEpochs := params.BeaconConfig().EpochsPerSubnetSubscription - pastEpochs
 	return params.EpochsDuration(primitives.Epoch(remEpochs), params.BeaconConfig())
 }
 
-func computeOffsetAndPrefix(nodeID enode.ID) (uint64, uint64) {
+func computeOffsetAndPrefix(nodeID enode.ID, prefixBits uint64) (uint64, uint64) {
 	num := uint256.NewInt(0).SetBytes(nodeID.Bytes())
-	remBits := params.BeaconConfig().NodeIdBits - params.BeaconConfig().AttestationSubnetPrefixBits
+	remBits := params.BeaconConfig().NodeIdBits - prefixBits
 	// Number of bits left will be representable by a uint64 value.
 	nodeIdPrefix := num.Rsh(num, uint(remBits)).Uint64()
 	// Reinitialize big int.

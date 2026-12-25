@@ -2,7 +2,10 @@ load("@prysm//tools/go:def.bzl", "go_library")
 
 go_library(
     name = "go_default_library",
-    srcs = ["metadata.go"],
+    srcs = [
+        "metadata.go",
+        "metadata_pq.go",
+    ],
     importpath = "github.com/OffchainLabs/prysm/v7/consensus-types/wrapper",
     visibility = ["//visibility:public"],
     deps = [

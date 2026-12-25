@@ -374,7 +374,10 @@
     </spec>
 
 - name: MAX_EFFECTIVE_BALANCE_IZAR#izar
-  sources: []
+  sources:
+    - file: config/params/config.go
+      search: MaxEffectiveBalanceIzar\s+.*yaml:"MAX_EFFECTIVE_BALANCE_IZAR"
+      regex: true
   spec: |
     <spec preset_var="MAX_EFFECTIVE_BALANCE_IZAR" fork="izar" hash="f68ac22f">
     MAX_EFFECTIVE_BALANCE_IZAR: Gwei = 8192000000000

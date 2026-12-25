@@ -15,6 +15,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/features"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	blocktypes "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	payloadattribute "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attribute"
@@ -327,7 +328,9 @@ func (s *Service) getPayloadAttribute(ctx context.Context, st state.BeaconState,
 	var pref *cache.ProposerPreference
 	e := slots.ToEpoch(slot)
 	stateEpoch := slots.ToEpoch(st.Slot())
-	fuluAndNextEpoch := st.Version() >= version.Fulu && e == stateEpoch+1
+	// The PQ upgrade redraws the proposer lookahead, so a state from before it cannot name a proposer after it.
+	crossesPQ := st.Version() < version.PQ && e >= params.BeaconConfig().PQForkEpoch
+	fuluAndNextEpoch := st.Version() >= version.Fulu && e == stateEpoch+1 && !crossesPQ
 	if e == stateEpoch || fuluAndNextEpoch {
 		var err error
 		pref, err = s.trackedProposer(st, slot)

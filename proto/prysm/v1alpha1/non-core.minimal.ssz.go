@@ -916,6 +916,84 @@ func (c *MetaDataV2) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	return nil
 }
 
+func (c *MetaDataV3) SizeSSZ() int {
+	size := 24
+
+	return size
+}
+
+func (c *MetaDataV3) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *MetaDataV3) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: SeqNumber
+	dst = binary.LittleEndian.AppendUint64(dst, c.SeqNumber)
+
+	// Field 1: Attnets
+	if len([]byte(c.Attnets)) != 8 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, []byte(c.Attnets)...)
+
+	// Field 2: CustodyGroupCount
+	dst = binary.LittleEndian.AppendUint64(dst, c.CustodyGroupCount)
+
+	return dst, err
+}
+
+func (c *MetaDataV3) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 24 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:8]   // c.SeqNumber
+	sszSlice1 := buf[8:16]  // c.Attnets
+	sszSlice2 := buf[16:24] // c.CustodyGroupCount
+
+	// Field 0: SeqNumber
+	c.SeqNumber = binary.LittleEndian.Uint64(sszSlice0)
+
+	// Field 1: Attnets
+	c.Attnets = make([]byte, 0, 8)
+	c.Attnets = append(c.Attnets, go_bitfield.Bitvector64(sszSlice1)...)
+
+	// Field 2: CustodyGroupCount
+	c.CustodyGroupCount = binary.LittleEndian.Uint64(sszSlice2)
+	return err
+}
+
+func (c *MetaDataV3) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *MetaDataV3) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: SeqNumber
+	hh.PutUint64(c.SeqNumber)
+	// Field 1: Attnets
+	if len([]byte(c.Attnets)) != 8 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes([]byte(c.Attnets))
+	// Field 2: CustodyGroupCount
+	hh.PutUint64(c.CustodyGroupCount)
+	hh.Merkleize(indx)
+	return nil
+}
+
 func (c *SignedBuilderBid) SizeSSZ() int {
 	size := 100
 	if c.Message == nil {

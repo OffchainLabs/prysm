@@ -12,6 +12,7 @@ import (
 	forkchoice2 "github.com/OffchainLabs/prysm/v7/consensus-types/forkchoice"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -262,7 +263,7 @@ func (s *Store) shouldExtendPayload(fn *PayloadNode) bool {
 		return false
 	}
 	n := fn.node
-	if ptcVotedEarlyAndAvailable(n) {
+	if ptcVotedEarlyAndAvailable(n) && (slots.ToEpoch(n.slot) < params.BeaconConfig().PQForkEpoch || hasPayloadVoteMargin(n)) {
 		return true
 	}
 	if s.proposerBoostRoot == [32]byte{} {
@@ -278,10 +279,29 @@ func (s *Store) shouldExtendPayload(fn *PayloadNode) bool {
 	return pn.node.parent.full
 }
 
+func ptcSize(n *Node) uint64 {
+	if slots.ToForkVersion(n.slot) >= version.PQ {
+		return fieldparams.PTCSizePQ
+	}
+	return fieldparams.PTCSize
+}
+
 func ptcVotedEarlyAndAvailable(n *Node) bool {
 	return n != nil &&
-		n.payloadAvailabilityVote.Count() > fieldparams.PTCSize/2 &&
-		n.payloadDataAvailabilityVote.Count() > fieldparams.PTCSize/2
+		n.payloadAvailabilityVote.Count() > ptcSize(n)/2 &&
+		n.payloadDataAvailabilityVote.Count() > ptcSize(n)/2
+}
+
+// Spec: has_payload_vote_margin, for both the timeliness and the data availability votes.
+func hasPayloadVoteMargin(n *Node) bool {
+	attesters := n.payloadAttesters.Count()
+	margin := ptcSize(n) * params.BeaconConfig().ProposerScoreBoost / 100
+	for _, yes := range []uint64{n.payloadAvailabilityVote.Count(), n.payloadDataAvailabilityVote.Count()} {
+		if 2*min(attesters, yes) <= attesters+margin {
+			return false
+		}
+	}
+	return true
 }
 
 func ptcVotedLate(n *Node) bool {
@@ -291,7 +311,7 @@ func ptcVotedLate(n *Node) bool {
 	attesters := n.payloadAttesters.Count()
 	present := min(attesters, n.payloadAvailabilityVote.Count())
 	dataAvailable := min(attesters, n.payloadDataAvailabilityVote.Count())
-	return attesters-present > fieldparams.PTCSize/2 || attesters-dataAvailable > fieldparams.PTCSize/2
+	return attesters-present > ptcSize(n)/2 || attesters-dataAvailable > ptcSize(n)/2
 }
 
 // choosePayloadContent chooses between empty or full for the passed consensus node.

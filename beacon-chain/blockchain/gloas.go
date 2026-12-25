@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	coregloas "github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -141,12 +142,22 @@ func (s *Service) computePayloadWithdrawals(ctx context.Context, st state.Beacon
 		return st.PayloadExpectedWithdrawals()
 	}
 	// TODO: replace DB lookup with a single-entry cache (blockroot → envelope).
-	envelope, err := s.cfg.BeaconDB.ExecutionPayloadEnvelope(ctx, parentRoot)
-	if err != nil {
-		return nil, errors.Wrap(err, "could not get parent execution payload envelope")
-	}
-	if err := coregloas.ApplyParentExecutionPayload(ctx, st, envelope.Message.ExecutionRequests); err != nil {
-		return nil, errors.Wrap(err, "could not apply parent execution payload")
+	if st.Version() >= version.PQ {
+		requests, err := s.parentExecutionRequestsPQ(ctx, parentRoot)
+		if err != nil {
+			return nil, errors.Wrap(err, "could not get parent execution payload envelope")
+		}
+		if err := coregloas.ApplyParentExecutionPayloadPQ(ctx, st, requests); err != nil {
+			return nil, errors.Wrap(err, "could not apply parent execution payload")
+		}
+	} else {
+		envelope, err := s.cfg.BeaconDB.ExecutionPayloadEnvelope(ctx, parentRoot)
+		if err != nil {
+			return nil, errors.Wrap(err, "could not get parent execution payload envelope")
+		}
+		if err := heze.ApplyParentEnvelope(ctx, st, envelope.Message); err != nil {
+			return nil, errors.Wrap(err, "could not apply parent execution payload")
+		}
 	}
 	result, err := st.ExpectedWithdrawalsGloas()
 	if err != nil {
@@ -159,6 +170,15 @@ func (s *Service) computePayloadWithdrawals(ctx context.Context, st state.Beacon
 // It is guaranteed to be called for the current slot + 1 and the head state to have been advanced to at least the current epoch.
 func (s *Service) getLatePayloadAttribute(ctx context.Context, st state.ReadOnlyBeaconState, slot primitives.Slot, headRoot []byte) payloadattribute.Attributer {
 	emptyAttri := payloadattribute.EmptyWithVersion(st.Version())
+	// The PQ upgrade redraws the proposer lookahead, so the state crosses it before the proposer is read.
+	if st.Version() < version.PQ && slots.ToEpoch(slot) >= params.BeaconConfig().PQForkEpoch {
+		advanced, err := transition.ProcessSlotsIfNeeded(ctx, st, headRoot, slot)
+		if err != nil {
+			log.WithError(err).Error("Could not process slots to get payload attribute")
+			return emptyAttri
+		}
+		st = advanced
+	}
 	val, err := s.checkIfProposing(st, slot)
 	if err != nil {
 		log.WithError(err).Error("Could not resolve tracked proposer")

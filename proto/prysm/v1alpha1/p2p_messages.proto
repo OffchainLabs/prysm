@@ -129,6 +129,25 @@ message MetaDataV2 {
 
 /*
  Spec Definition:
+ MetaData
+ (
+ seq_number: uint64
+ attnets: Bitvector[ATTESTATION_SUBNET_COUNT]
+ custody_group_count: uint64
+ )
+*/
+message MetaDataV3 {
+  uint64 seq_number = 1;
+  bytes attnets = 2 [
+    (ethereum.eth.ext.ssz_size) = "8",
+    (ethereum.eth.ext.cast_type) =
+        "github.com/OffchainLabs/go-bitfield.Bitvector64"
+  ];
+  uint64 custody_group_count = 3;
+}
+
+/*
+ Spec Definition:
  (
   start_slot: Slot
   count: uint64

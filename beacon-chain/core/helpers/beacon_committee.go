@@ -54,10 +54,14 @@ type beaconCommitteeFunc = func(
 //	     uint64(len(get_active_validator_indices(state, epoch))) // SLOTS_PER_EPOCH // TARGET_COMMITTEE_SIZE,
 //	 ))
 func SlotCommitteeCount(activeValidatorCount uint64) uint64 {
+	return slotCommitteeCount(activeValidatorCount, params.BeaconConfig().MaxCommitteesPerSlot)
+}
+
+func slotCommitteeCount(activeValidatorCount, maxCommitteesPerSlot uint64) uint64 {
 	var committeesPerSlot = activeValidatorCount / uint64(params.BeaconConfig().SlotsPerEpoch) / params.BeaconConfig().TargetCommitteeSize
 
-	if committeesPerSlot > params.BeaconConfig().MaxCommitteesPerSlot {
-		return params.BeaconConfig().MaxCommitteesPerSlot
+	if committeesPerSlot > maxCommitteesPerSlot {
+		return maxCommitteesPerSlot
 	}
 	if committeesPerSlot == 0 {
 		return 1
@@ -96,6 +100,10 @@ func AttestationCommitteeAggregatesFromCache(ctx context.Context, st state.ReadO
 	if err != nil {
 		return nil, fmt.Errorf("get seed: %w", err)
 	}
+	cacheKey, err := committeeCacheKey(st, slots.ToEpoch(slot), seed)
+	if err != nil {
+		return nil, fmt.Errorf("get committee cache key: %w", err)
+	}
 
 	committeeIndices := []primitives.CommitteeIndex{att.GetData().CommitteeIndex}
 	if att.Version() >= version.Electra {
@@ -105,7 +113,7 @@ func AttestationCommitteeAggregatesFromCache(ctx context.Context, st state.ReadO
 	cc := committeeCacheFrom(ctx)
 	keys := make([]bls.PublicKey, len(committeeIndices))
 	for i, ci := range committeeIndices {
-		key, err := cc.CommitteeAggregatePubkey(slot, seed, ci)
+		key, err := cc.CommitteeAggregatePubkey(slot, cacheKey, ci)
 		if err != nil {
 			return nil, fmt.Errorf("committee aggregate pubkey for committee %d: %w", ci, err)
 		}
@@ -160,13 +168,17 @@ func BeaconCommittees(ctx context.Context, state state.ReadOnlyBeaconState, slot
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get seed")
 	}
+	cacheKey, err := committeeCacheKey(state, epoch, seed)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get committee cache key")
+	}
 
 	cc := committeeCacheFrom(ctx)
 	committees := make([][]primitives.ValidatorIndex, committeesPerSlot)
 	var activeIndices []primitives.ValidatorIndex
 
 	for idx := primitives.CommitteeIndex(0); idx < primitives.CommitteeIndex(len(committees)); idx++ {
-		committee, err := cc.Committee(ctx, slot, seed, idx)
+		committee, err := cc.Committee(ctx, slot, cacheKey, idx)
 		if err != nil {
 			return nil, errors.Wrap(err, "could not interface with committee cache")
 		}
@@ -214,8 +226,12 @@ func BeaconCommitteeFromState(ctx context.Context, state state.ReadOnlyBeaconSta
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get seed")
 	}
+	cacheKey, err := committeeCacheKey(state, epoch, seed)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get committee cache key")
+	}
 
-	committee, err := committeeCacheFrom(ctx).Committee(ctx, slot, seed, committeeIndex)
+	committee, err := committeeCacheFrom(ctx).Committee(ctx, slot, cacheKey, committeeIndex)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not interface with committee cache")
 	}
@@ -244,8 +260,12 @@ func BeaconCommitteeFromCache(
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get seed")
 	}
+	cacheKey, err := committeeCacheKey(state, epoch, seed)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get committee cache key")
+	}
 
-	committee, err := committeeCacheFrom(ctx).Committee(ctx, slot, seed, committeeIndex)
+	committee, err := committeeCacheFrom(ctx).Committee(ctx, slot, cacheKey, committeeIndex)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not interface with committee cache")
 	}
@@ -438,11 +458,9 @@ func ShuffledIndices(ctx context.Context, s state.ReadOnlyBeaconState, epoch pri
 		return nil, errors.Wrapf(err, "could not get seed for epoch %d", epoch)
 	}
 
-	indices := make([]primitives.ValidatorIndex, 0, s.NumValidators())
-	for idx, val := range s.ValidatorsReadOnlySeq() {
-		if IsActiveValidatorUsingTrie(val, epoch) {
-			indices = append(indices, idx)
-		}
+	indices, err := activeIndices(s, epoch)
+	if err != nil {
+		return nil, err
 	}
 
 	// UnshuffleList is used as an optimized implementation for raw speed.
@@ -475,9 +493,13 @@ func UpdateCommitteeCache(ctx context.Context, state state.ReadOnlyBeaconState, 
 	if err != nil {
 		return err
 	}
+	cacheKey, err := committeeCacheKey(state, e, seed)
+	if err != nil {
+		return err
+	}
 	cc := committeeCacheFrom(ctx)
 	// The entry can already exist without aggregates: the active indices scan also fills the cache.
-	if committees := cc.Entry(string(seed[:])); committees != nil {
+	if committees := cc.Entry(string(cacheKey[:])); committees != nil {
 		fillCommitteeAggregatesAsync(cc, committees, state)
 		return nil
 	}
@@ -495,7 +517,7 @@ func UpdateCommitteeCache(ctx context.Context, state state.ReadOnlyBeaconState, 
 	committees := &cache.Committees{
 		ShuffledIndices: shuffledIndices,
 		CommitteeCount:  committeeCount,
-		Seed:            seed,
+		Seed:            cacheKey,
 		SortedIndices:   sorted,
 	}
 	if err := cc.AddCommitteeShuffledList(ctx, committees); err != nil {
@@ -570,8 +592,12 @@ func ComputeCommittee(
 // InitializeProposerLookahead computes the list of the proposer indices for the next MIN_SEED_LOOKAHEAD + 1 epochs.
 func InitializeProposerLookahead(ctx context.Context, state state.ReadOnlyBeaconState, epoch primitives.Epoch) ([]primitives.ValidatorIndex, error) {
 	lookAhead := make([]primitives.ValidatorIndex, 0, uint64(params.BeaconConfig().MinSeedLookahead+1)*uint64(params.BeaconConfig().SlotsPerEpoch))
+	activeIndices := ActiveValidatorIndices
+	if state.Version() == version.PQ {
+		activeIndices = ActiveNonSlashedValidatorIndices
+	}
 	for i := range params.BeaconConfig().MinSeedLookahead + 1 {
-		indices, err := ActiveValidatorIndices(ctx, state, epoch+i)
+		indices, err := activeIndices(ctx, state, epoch+i)
 		if err != nil {
 			return nil, errors.Wrap(err, "could not get active indices")
 		}
@@ -611,16 +637,34 @@ func PrecomputeProposerIndices(state state.ReadOnlyBeaconState, activeIndices []
 	return proposerIndices, nil
 }
 
-func scanActiveValidatorIndices(cc *cache.CommitteeCache, s state.ReadOnlyBeaconState, epoch primitives.Epoch, seed [32]byte) ([]primitives.ValidatorIndex, error) {
-	v, err, shared := cc.Sf.Do(string(seed[:]), func() (any, error) {
-		var indices []primitives.ValidatorIndex
-		for idx, val := range s.ValidatorsReadOnlySeq() {
-			if IsActiveValidatorUsingTrie(val, epoch) {
-				indices = append(indices, idx)
-			}
+// Spec: get_active_validator_indices, which at PQ is the attesting set.
+func activeIndices(s state.ReadOnlyBeaconState, epoch primitives.Epoch) ([]primitives.ValidatorIndex, error) {
+	if s.Version() == version.PQ {
+		set, err := s.AttestingSet(epoch)
+		if err != nil {
+			return nil, err
+		}
+		indices := append(set.Core, set.Orbit...)
+		slices.Sort(indices)
+		return indices, nil
+	}
+	indices := make([]primitives.ValidatorIndex, 0, s.NumValidators())
+	for idx, val := range s.ValidatorsReadOnlySeq() {
+		if IsActiveValidatorUsingTrie(val, epoch) {
+			indices = append(indices, idx)
+		}
+	}
+	return indices, nil
+}
+
+func scanActiveValidatorIndices(cc *cache.CommitteeCache, s state.ReadOnlyBeaconState, epoch primitives.Epoch, seed, cacheKey [32]byte) ([]primitives.ValidatorIndex, error) {
+	v, err, shared := cc.Sf.Do(string(cacheKey[:]), func() (any, error) {
+		indices, err := activeIndices(s, epoch)
+		if err != nil {
+			return nil, err
 		}
 
-		fillCommitteeCacheAsync(cc, seed, indices)
+		fillCommitteeCacheAsync(cc, seed, cacheKey, indices, epoch)
 		return indices, nil
 	})
 	if err != nil {
@@ -633,12 +677,12 @@ func scanActiveValidatorIndices(cc *cache.CommitteeCache, s state.ReadOnlyBeacon
 	return v.([]primitives.ValidatorIndex), nil
 }
 
-func fillCommitteeCacheAsync(cc *cache.CommitteeCache, seed [32]byte, indices []primitives.ValidatorIndex) {
+func fillCommitteeCacheAsync(cc *cache.CommitteeCache, seed, cacheKey [32]byte, indices []primitives.ValidatorIndex, epoch primitives.Epoch) {
 	if len(indices) == 0 {
 		return
 	}
 
-	seedKey := string(seed[:])
+	seedKey := string(cacheKey[:])
 
 	// This check is not stricly needed since it is also checked in the goroutine,
 	// but it is a quick check to avoid spawning unnecessary goroutines.
@@ -671,7 +715,7 @@ func fillCommitteeCacheAsync(cc *cache.CommitteeCache, seed [32]byte, indices []
 		defer cancel()
 
 		if err := cc.AddCommitteeShuffledList(ctx, &cache.Committees{
-			Seed:            seed,
+			Seed:            cacheKey,
 			ShuffledIndices: shuffled,
 			SortedIndices:   sorted,
 			CommitteeCount:  committeeCount,
@@ -684,6 +728,10 @@ func fillCommitteeCacheAsync(cc *cache.CommitteeCache, seed [32]byte, indices []
 // fillCommitteeAggregatesAsync computes the aggregate public key of every committee in the background.
 // It returns early when another call already computed or is computing them.
 func fillCommitteeAggregatesAsync(cc *cache.CommitteeCache, c *cache.Committees, s state.ReadOnlyBeaconState) {
+	// XMSS keys do not aggregate.
+	if s.Version() == version.PQ {
+		return
+	}
 	if !c.TryStartAggregating() {
 		return
 	}

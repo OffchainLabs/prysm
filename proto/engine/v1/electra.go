@@ -38,15 +38,19 @@ const (
 	ConsolidationRequestType
 	BuilderDepositRequestType
 	BuilderExitRequestType
+	ValidatorPQRegistrationRequestType
+	BuilderPQRegistrationRequestType
 )
 
 // ExecutionRequestConfig ensures that we don't mix up the execution request params
 type ExecutionRequestLimits struct {
-	Deposits        uint64
-	Withdrawals     uint64
-	Consolidations  uint64
-	BuilderDeposits uint64
-	BuilderExits    uint64
+	Deposits                 uint64
+	Withdrawals              uint64
+	Consolidations           uint64
+	BuilderDeposits          uint64
+	BuilderExits             uint64
+	ValidatorPQRegistrations uint64
+	BuilderPQRegistrations   uint64
 }
 
 func (ebe *ExecutionBundleElectra) GetDecodedExecutionRequests(limits ExecutionRequestLimits) (*ExecutionRequests, error) {

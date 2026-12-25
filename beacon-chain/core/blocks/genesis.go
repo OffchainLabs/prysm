@@ -198,6 +198,8 @@ func NewGenesisBlockForState(ctx context.Context, st state.BeaconState) (interfa
 			Block:     gloasGenesisBlock(root, gs.LatestExecutionPayloadBid),
 			Signature: params.BeaconConfig().EmptySignature[:],
 		})
+	case *ethpb.BeaconStatePQ:
+		return blocks.NewSignedBeaconBlock(pqGenesisBlock(root, ps.(*ethpb.BeaconStatePQ).LatestExecutionPayloadBid))
 	case *ethpb.BeaconStateHeze:
 		return blocks.NewSignedBeaconBlock(&ethpb.SignedBeaconBlockHeze{
 			Block:     hezeGenesisBlock(root, ps.(*ethpb.BeaconStateHeze).LatestExecutionPayloadBid),
@@ -266,7 +268,7 @@ func hezeGenesisBlock(root [fieldparams.RootLength]byte, latestBid *ethpb.Execut
 			SyncAggregate:             g.Body.SyncAggregate,
 			SignedExecutionPayloadBid: g.Body.SignedExecutionPayloadBid,
 			PayloadAttestations:       g.Body.PayloadAttestations,
-			ParentExecutionRequests:   g.Body.ParentExecutionRequests,
+			ParentExecutionRequests:   &enginev1.ExecutionRequestsHeze{},
 		},
 	}
 }

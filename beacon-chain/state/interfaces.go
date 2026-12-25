@@ -66,6 +66,8 @@ type ReadOnlyBeaconState interface {
 	ReadOnlyConsolidations
 	ReadOnlyProposerLookahead
 	readOnlyGloasFields
+	readOnlyHezeFields
+	readOnlyPQFields
 	ToContainerUnsafe() any
 	ToContainer() any
 	Copy() BeaconState
@@ -104,6 +106,8 @@ type WriteOnlyBeaconState interface {
 	WriteOnlyDeposits
 	WriteOnlyProposerLookahead
 	writeOnlyGloasFields
+	writeOnlyHezeFields
+	writeOnlyPQFields
 	SetGenesisTime(val time.Time) error
 	SetGenesisValidatorsRoot(val []byte) error
 	SetSlot(val primitives.Slot) error
@@ -120,6 +124,7 @@ type WriteOnlyBeaconState interface {
 // ReadOnlyValidator defines a struct which only has read access to validator methods.
 type ReadOnlyValidator interface {
 	EffectiveBalance() uint64
+	MaxEffectiveBalance() uint64
 	ActivationEligibilityEpoch() primitives.Epoch
 	ActivationEpoch() primitives.Epoch
 	WithdrawableEpoch() primitives.Epoch

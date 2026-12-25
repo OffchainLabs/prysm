@@ -362,6 +362,20 @@ var (
 			"WARNING: This flag should be used only if you have a clear understanding that community has decided to override the terminal block hash activation epoch. " +
 			"Incorrect usage will result in your node experience consensus failure.",
 	}
+	TelemetryEvents = &cli.StringFlag{
+		Name: "telemetry-events",
+		Usage: "Comma-separated measurement event profiles to export as OpenTelemetry log records, without spaces. cl, orbit, cl-ptc and cl-attestation are defined. " +
+			"The exporter is configured with the standard OTEL_EXPORTER_OTLP_LOGS_* variables, over grpc by default or http/protobuf, " +
+			"and OTEL_RESOURCE_ATTRIBUTES must set eth.node.id.",
+	}
+	TelemetryPTCSlots = &cli.StringFlag{
+		Name:  "telemetry-ptc-slots",
+		Usage: "Comma-separated zero-based slot positions in the epoch whose PTC votes the cl-ptc telemetry profile measures, for example 6,10,18,26. Every slot is measured when the flag is not set. Needs cl-ptc in --telemetry-events.",
+	}
+	TelemetryAttestationSlots = &cli.StringFlag{
+		Name:  "telemetry-attestation-slots",
+		Usage: "Comma-separated zero-based slot positions in the epoch whose individual attestations the cl-attestation telemetry profile measures, for example 4,8,16,24. Every slot is measured when the flag is not set. Needs cl-attestation in --telemetry-events.",
+	}
 	// SlasherDirFlag defines a path on disk where the slasher database is stored.
 	SlasherDirFlag = &cli.StringFlag{
 		Name:  "slasher-datadir",

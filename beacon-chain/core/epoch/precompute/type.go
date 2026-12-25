@@ -6,6 +6,7 @@ import "github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 // consist of attestation votes, block inclusion record. Pre computing and storing such record
 // is essential for process epoch optimizations.
 type Validator struct {
+	IsPrevEpochOrbit bool
 	// IsSlashed is true if the validator has been slashed.
 	IsSlashed bool
 	// IsWithdrawableCurrentEpoch is true if the validator can withdraw current epoch.
@@ -64,4 +65,8 @@ type Balance struct {
 	// PrevEpochHeadAttested is the total effective balance of all validators who attested
 	// correctly for head block during prev epoch.
 	PrevEpochHeadAttested uint64
+	// PQ: ActiveCurrentEpoch and ActivePrevEpoch count the attesting set, this counts every active validator.
+	TotalActiveStake    uint64
+	OrbitCandidateCount uint64
+	OrbitSize           uint64
 }

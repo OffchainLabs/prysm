@@ -761,7 +761,7 @@ func hydrateBeaconBlockBodyHeze() *eth.BeaconBlockBodyHeze {
 		Graffiti:                  g.Graffiti,
 		SyncAggregate:             g.SyncAggregate,
 		SignedExecutionPayloadBid: g.SignedExecutionPayloadBid,
-		ParentExecutionRequests:   g.ParentExecutionRequests,
+		ParentExecutionRequests:   g.ParentExecutionRequests.Heze(),
 		PayloadAttestations:       g.PayloadAttestations,
 	}
 }
