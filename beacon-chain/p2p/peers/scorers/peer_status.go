@@ -125,6 +125,7 @@ func (s *PeerStatusScorer) SetPeerStatus(pid peer.ID, chainState *pb.StatusV2, v
 
 	peerData.ChainState = chainState
 	peerData.ChainStateLastUpdated = time.Now()
+	s.store.NotifyUpdated()
 
 	// Update maximum known head slot (scores will be calculated with respect to that maximum value).
 	if chainState != nil && chainState.HeadSlot > s.highestPeerHeadSlot {

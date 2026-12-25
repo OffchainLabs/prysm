@@ -6,6 +6,8 @@ package stategen
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
+	"runtime"
 	"sync"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/sync/backfill/coverage"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
@@ -21,14 +24,17 @@ import (
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
+	"golang.org/x/sync/errgroup"
 )
 
-var defaultHotStateDBInterval primitives.Slot = 128
+const pubkeyCacheBatchSize = 1024 // Number of public keys a prefill worker validates at a time.
 
-// archiveResumeSnapshotInterval is how often an archive node persists a full state by root during regeneration.
-var archiveResumeSnapshotInterval primitives.Slot = 2048
-
-var populatePubkeyCacheOnce sync.Once
+var (
+	defaultHotStateDBInterval     primitives.Slot = 128  // Slots between two hot states saved to the DB without finality.
+	archiveResumeSnapshotInterval primitives.Slot = 2048 // Slots between two full states saved by root during archive regeneration.
+	populatePubkeyCacheOnce       sync.Once              // Ensures the public key cache is filled at most once per process.
+)
 
 // NilCheckableReadOnlyBalances adds the IsNil method to ReadOnlyBalances
 // to allow checking if the underlying state value is nil.
@@ -171,37 +177,93 @@ func (s *State) Resume(ctx context.Context, fState state.BeaconState) (state.Bea
 	s.migratedSlot = st.Slot()
 	migrateToColdMigratedSlot.Set(float64(s.migratedSlot))
 	s.finalizedInfo = &finalizedInfo{root: fRoot, state: st.Copy()}
-	populatePubkeyCache(ctx, st)
+
+	// Fill the cache in the background. A failure is not fatal, because missing keys are validated on demand.
+	go func() {
+		if err := populatePubkeyCache(ctx, st); err != nil {
+			log.WithError(err).Error("Could not populate pubkey cache")
+		}
+	}()
+
 	return st, nil
 }
 
-func populatePubkeyCache(ctx context.Context, st state.ReadOnlyBeaconState) {
-	epoch := slots.ToEpoch(st.Slot())
+// populatePubkeyCache fills the BLS public key cache with the active validators of the state.
+// It blocks until the cache is filled. Only the first call of the process does the work, the next ones return nil.
+func populatePubkeyCache(ctx context.Context, st state.ReadOnlyBeaconState) error {
+	var err error
+	populatePubkeyCacheOnce.Do(func() {
+		workers := runtime.GOMAXPROCS(0)
+		log.WithField("workers", workers).Debug("Populating pubkey cache")
 
-	go populatePubkeyCacheOnce.Do(func() {
-		log.Debug("Populating pubkey cache")
 		start := time.Now()
-
-		for _, val := range st.ValidatorsReadOnlySeq() {
-			if err := ctx.Err(); err != nil {
-				log.WithError(err).Error("Failed to populate pubkey cache")
-				break
-			}
-
-			// Do not cache for non-active validators.
-			if !helpers.IsActiveValidatorUsingTrie(val, epoch) {
-				continue
-			}
-
-			pub := val.PublicKey()
-			if _, err := bls.PublicKeyFromBytes(pub[:]); err != nil {
-				log.WithError(err).Error("Failed to populate pubkey cache")
-				break
-			}
+		if err = fillPubkeyCache(ctx, st, slots.ToEpoch(st.Slot()), workers); err != nil {
+			err = fmt.Errorf("fill pubkey cache: %w", err)
+			return
 		}
 
-		log.WithField("duration", time.Since(start)).Debug("Done populating pubkey cache")
+		log.WithFields(logrus.Fields{
+			"duration": time.Since(start),
+			"workers":  workers,
+		}).Debug("Done populating pubkey cache")
 	})
+
+	return err
+}
+
+// fillPubkeyCache decompresses, validates and caches the public keys of all validators active at the epoch.
+// It stops at the first invalid key, or when the context is done.
+func fillPubkeyCache(ctx context.Context, st state.ReadOnlyBeaconState, epoch primitives.Epoch, workers int) error {
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(workers)
+
+	// submit blocks while all workers are busy, which bounds the number of batches in memory.
+	submit := func(batch [][fieldparams.BLSPubkeyLength]byte) {
+		g.Go(func() error {
+			for i := range batch {
+				if err := gctx.Err(); err != nil {
+					return fmt.Errorf("context done: %w", err)
+				}
+
+				if _, err := bls.PublicKeyFromBytes(batch[i][:]); err != nil {
+					return fmt.Errorf("public key from bytes %#x: %w", batch[i], err)
+				}
+			}
+
+			return nil
+		})
+	}
+
+	batch := make([][fieldparams.BLSPubkeyLength]byte, 0, pubkeyCacheBatchSize)
+	for _, val := range st.ValidatorsReadOnlySeq() {
+		if gctx.Err() != nil {
+			break
+		}
+
+		// Do not cache for non-active validators.
+		if !helpers.IsActiveValidatorUsingTrie(val, epoch) {
+			continue
+		}
+
+		batch = append(batch, val.PublicKey())
+		if len(batch) == pubkeyCacheBatchSize {
+			submit(batch)
+			batch = make([][fieldparams.BLSPubkeyLength]byte, 0, pubkeyCacheBatchSize)
+		}
+	}
+
+	submit(batch)
+
+	if err := g.Wait(); err != nil {
+		return fmt.Errorf("validate public keys: %w", err)
+	}
+
+	// The loop can stop early without any worker noticing the cancellation.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("context done: %w", err)
+	}
+
+	return nil
 }
 
 // SaveFinalizedState caches a finalized block root and its matching state.

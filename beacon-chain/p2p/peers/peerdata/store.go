@@ -42,6 +42,7 @@ type Store struct {
 	config       *StoreConfig
 	peers        map[peer.ID]*PeerData
 	trustedPeers map[peer.ID]bool
+	updated      chan bool // Closed at the next peer update. Nil if nobody waits for it.
 }
 
 // PeerData aggregates protocol and application level info about a single peer.
@@ -75,6 +76,31 @@ func NewStore(ctx context.Context, config *StoreConfig) *Store {
 		peers:        make(map[peer.ID]*PeerData),
 		trustedPeers: make(map[peer.ID]bool),
 	}
+}
+
+// Updated returns a channel which is closed the next time the connection state or the chain state of a peer is set.
+// To not miss an update, get the channel first, then read the peers, then wait on the channel.
+// Important: unlike most of the other methods, this one locks the store mutex by itself.
+func (s *Store) Updated() <-chan bool {
+	s.Lock()
+	defer s.Unlock()
+
+	if s.updated == nil {
+		s.updated = make(chan bool)
+	}
+
+	return s.updated
+}
+
+// NotifyUpdated wakes up everyone waiting on the channel returned by Updated.
+// Important: it is assumed that store mutex is locked when calling this method.
+func (s *Store) NotifyUpdated() {
+	if s.updated == nil {
+		return
+	}
+
+	close(s.updated)
+	s.updated = nil
 }
 
 // PeerData returns data associated with a given peer, if any.

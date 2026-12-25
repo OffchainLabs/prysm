@@ -300,6 +300,12 @@ func (kv *Store) startStateDiff(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+
+		log.WithFields(logrus.Fields{
+			"offset":    offset,
+			"exponents": storedExponents,
+		}).Info("Initializing state-diff cache from existing database")
+
 		populateStart := time.Now()
 		cache, err := populateStateDiffCacheFromDB(kv, offset)
 		if err != nil {

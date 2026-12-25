@@ -5,6 +5,7 @@ package blst_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math/rand"
 	"sync"
 	"testing"
@@ -216,6 +217,75 @@ func TestPublicKey_Aggregation_NoCorruption(t *testing.T) {
 		cachedPubkey, err := blst.PublicKeyFromBytes(pkey.Marshal())
 		require.NoError(t, err)
 		assert.Equal(t, true, cachedPubkey.Equals(pkey))
+	}
+}
+
+func TestAggregatePublicKeys(t *testing.T) {
+	// newKeys returns fresh keys, which are not in the cache, with their compressed form.
+	newKeys := func(t *testing.T, n int) ([]common.PublicKey, [][]byte) {
+		keys, raw := make([]common.PublicKey, n), make([][]byte, n)
+		for i := range n {
+			priv, err := blst.RandKey()
+			require.NoError(t, err)
+			keys[i] = priv.PublicKey()
+			raw[i] = keys[i].Marshal()
+		}
+		return keys, raw
+	}
+
+	// 1 and 31 uncached keys use the serial path. 32 and 500 use the parallel path.
+	for _, n := range []int{1, 31, 32, 500} {
+		t.Run(fmt.Sprintf("%d uncached keys", n), func(t *testing.T) {
+			keys, raw := newKeys(t, n)
+			want := blst.AggregateMultiplePubkeys(keys)
+
+			cold, err := blst.AggregatePublicKeys(raw)
+			require.NoError(t, err)
+			require.Equal(t, true, cold.Equals(want))
+
+			warm, err := blst.AggregatePublicKeys(raw)
+			require.NoError(t, err)
+			require.Equal(t, true, warm.Equals(want))
+		})
+	}
+
+	t.Run("partially cached keys", func(t *testing.T) {
+		keys, raw := newKeys(t, 200)
+		for i := 0; i < len(raw); i += 3 {
+			_, err := blst.PublicKeyFromBytes(raw[i])
+			require.NoError(t, err)
+		}
+		got, err := blst.AggregatePublicKeys(raw)
+		require.NoError(t, err)
+		require.Equal(t, true, got.Equals(blst.AggregateMultiplePubkeys(keys)))
+	})
+
+	t.Run("duplicate uncached keys", func(t *testing.T) {
+		keys, raw := newKeys(t, 50)
+		got, err := blst.AggregatePublicKeys(append(raw, raw...))
+		require.NoError(t, err)
+		require.Equal(t, true, got.Equals(blst.AggregateMultiplePubkeys(append(keys, keys...))))
+	})
+
+	infinite := make([]byte, 48)
+	infinite[0] = 0xc0
+	for _, tc := range []struct {
+		name string
+		bad  []byte
+		err  string
+	}{
+		{name: "wrong length", bad: []byte{1}, err: "public key must be 48 bytes"},
+		{name: "malformed", bad: make([]byte, 48), err: "could not unmarshal bytes into public key"},
+		{name: "infinite", bad: infinite, err: common.ErrInfinitePubKey.Error()},
+	} {
+		for _, n := range []int{2, 200} {
+			t.Run(fmt.Sprintf("%s key among %d", tc.name, n), func(t *testing.T) {
+				_, raw := newKeys(t, n)
+				raw[n/2] = tc.bad
+				_, err := blst.AggregatePublicKeys(raw)
+				require.ErrorContains(t, tc.err, err)
+			})
+		}
 	}
 }
 

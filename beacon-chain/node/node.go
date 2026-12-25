@@ -17,11 +17,13 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/api/server/httprest"
 	"github.com/OffchainLabs/prysm/v7/api/server/middleware"
 	"github.com/OffchainLabs/prysm/v7/async/event"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/kzg"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/builder"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache/depositsnapshot"
@@ -87,6 +89,7 @@ type serviceFlagOpts struct {
 // full PoS node. It handles the lifecycle of the entire system and registers
 // services to a service registry.
 type BeaconNode struct {
+	startTime                 time.Time
 	cliCtx                    *cli.Context
 	ctx                       context.Context
 	cancel                    context.CancelFunc
@@ -144,6 +147,8 @@ type BeaconNode struct {
 // New creates a new node instance, sets up configuration options, and registers
 // every required service to the node.
 func New(cliCtx *cli.Context, cancel context.CancelFunc, optFuncs []func(*cli.Context) ([]Option, error), opts ...Option) (*BeaconNode, error) {
+	startTime := time.Now()
+
 	if err := configureBeacon(cliCtx); err != nil {
 		return nil, errors.Wrap(err, "could not set beacon configuration options")
 	}
@@ -158,7 +163,18 @@ func New(cliCtx *cli.Context, cancel context.CancelFunc, optFuncs []func(*cli.Co
 	}
 	ctx := cliCtx.Context
 
+	// Load the KZG trusted setup in the background, because it takes several seconds.
+	// Whatever needs it before the end of the loading waits.
+	if params.DenebEnabled() {
+		go func() {
+			if err := kzg.Start(); err != nil {
+				log.WithError(err).Fatal("Could not load the KZG trusted setup")
+			}
+		}()
+	}
+
 	beacon := &BeaconNode{
+		startTime:                 startTime,
 		cliCtx:                    cliCtx,
 		ctx:                       ctx,
 		cancel:                    cancel,
@@ -954,6 +970,7 @@ func (b *BeaconNode) registerInitialSyncService(complete chan struct{}) error {
 		InitialSyncComplete: complete,
 		BlobStorage:         b.BlobStorage,
 		DataColumnStorage:   b.DataColumnStorage,
+		NodeStartTime:       b.startTime,
 	}, opts...)
 	return b.services.RegisterService(is)
 }

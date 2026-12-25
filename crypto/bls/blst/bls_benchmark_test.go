@@ -59,3 +59,23 @@ func BenchmarkSecretKey_Marshal(b *testing.B) {
 		_ = err
 	}
 }
+
+// BenchmarkAggregatePublicKeys_Uncached measures the aggregation of one committee of keys missing from the cache.
+func BenchmarkAggregatePublicKeys_Uncached(b *testing.B) {
+	const keyCount = 512
+
+	raw := make([][]byte, keyCount)
+	for b.Loop() {
+		// Fresh keys are needed at each iteration, because the aggregation caches them.
+		b.StopTimer()
+		for i := range raw {
+			sk, err := blst.RandKey()
+			require.NoError(b, err)
+			raw[i] = sk.PublicKey().Marshal()
+		}
+		b.StartTimer()
+
+		_, err := blst.AggregatePublicKeys(raw)
+		require.NoError(b, err)
+	}
+}

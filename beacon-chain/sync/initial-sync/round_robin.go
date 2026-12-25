@@ -133,10 +133,7 @@ func (s *Service) syncToNonFinalizedEpoch(ctx context.Context) error {
 		count, err := s.processFetchedDataRegSync(ctx, data)
 		s.updatePeerScorerStats(data, count, err)
 	}
-	log.WithFields(logrus.Fields{
-		"syncedSlot":  s.cfg.Chain.HeadSlot(),
-		"currentSlot": slots.CurrentSlot(s.genesisTime),
-	}).Info("Synced to head of chain")
+
 	if err := queue.stop(); err != nil {
 		log.WithError(err).Debug("Error stopping queue")
 	}

@@ -212,6 +212,12 @@ func (p *Status) ENR(pid peer.ID) (*enr.Record, error) {
 	return nil, peerdata.ErrPeerUnknown
 }
 
+// Updated returns a channel which is closed the next time the connection state or the chain state of a peer is set.
+// To not miss an update, get the channel first, then read the peers, then wait on the channel.
+func (p *Status) Updated() <-chan bool {
+	return p.store.Updated()
+}
+
 // SetChainState sets the chain state of the given remote peer.
 func (p *Status) SetChainState(pid peer.ID, chainState *pb.StatusV2) {
 	p.scorers.PeerStatusScorer().SetPeerStatus(pid, chainState, nil)
@@ -343,6 +349,7 @@ func (p *Status) SetConnectionState(pid peer.ID, state peerdata.ConnectionState)
 
 	peerData := p.store.PeerDataGetOrCreate(pid)
 	peerData.ConnState = state
+	p.store.NotifyUpdated()
 }
 
 // ConnectionState gets the connection state of the given remote peer.

@@ -1,11 +1,14 @@
 package stategen
 
 import (
+	"context"
 	"testing"
 
 	testDB "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -33,4 +36,50 @@ func TestResume(t *testing.T) {
 	assert.Equal(t, service.finalizedInfo.root, root, "Did not get wanted root")
 	assert.Equal(t, beaconState.Slot(), service.migratedSlot)
 	require.Equal(t, float64(beaconState.Slot()), readStateGenMetric(t, migrateToColdMigratedSlot).Gauge.GetValue())
+}
+
+func TestFillPubkeyCache(t *testing.T) {
+	const workers = 4
+
+	// The registry spans several batches, and the last one is partial.
+	newState := func(t *testing.T) state.BeaconState {
+		st, _ := util.DeterministicGenesisState(t, 2*pubkeyCacheBatchSize+10)
+		return st
+	}
+	// corrupt replaces the public key of a validator with one that is not a valid point.
+	corrupt := func(t *testing.T, st state.BeaconState, idx primitives.ValidatorIndex, activation primitives.Epoch) {
+		val, err := st.ValidatorAtIndex(idx)
+		require.NoError(t, err)
+		val.PublicKey = make([]byte, 48)
+		val.ActivationEpoch = activation
+		require.NoError(t, st.UpdateValidatorAtIndex(idx, val))
+	}
+
+	t.Run("all active", func(t *testing.T) {
+		require.NoError(t, fillPubkeyCache(t.Context(), newState(t), 0, workers))
+	})
+
+	t.Run("invalid active key in a full batch", func(t *testing.T) {
+		st := newState(t)
+		corrupt(t, st, 3, 0)
+		require.ErrorContains(t, "could not unmarshal bytes into public key", fillPubkeyCache(t.Context(), st, 0, workers))
+	})
+
+	t.Run("invalid active key in the last partial batch", func(t *testing.T) {
+		st := newState(t)
+		corrupt(t, st, 2*pubkeyCacheBatchSize+9, 0)
+		require.ErrorContains(t, "could not unmarshal bytes into public key", fillPubkeyCache(t.Context(), st, 0, workers))
+	})
+
+	t.Run("inactive validators are skipped", func(t *testing.T) {
+		st := newState(t)
+		corrupt(t, st, 3, 5)
+		require.NoError(t, fillPubkeyCache(t.Context(), st, 0, workers))
+	})
+
+	t.Run("canceled context", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		require.ErrorIs(t, fillPubkeyCache(ctx, newState(t), 0, workers), context.Canceled)
+	})
 }

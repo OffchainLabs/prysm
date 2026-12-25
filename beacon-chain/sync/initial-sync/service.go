@@ -59,6 +59,7 @@ type Config struct {
 	InitialSyncComplete chan struct{}
 	BlobStorage         *filesystem.BlobStorage
 	DataColumnStorage   *filesystem.DataColumnStorage
+	NodeStartTime       time.Time // Used to log how long the node takes to be synced after its start.
 }
 
 // Service service.
@@ -197,7 +198,7 @@ func (s *Service) Start() {
 		return
 	}
 	s.chainStarted.Store(true)
-	log.Info("Starting initial chain sync...")
+	log.Info("Starting initial chain sync")
 
 	// Initial sync completion must be slot-precise. Being in the same epoch can still
 	// leave the node several slots behind the current head.
@@ -223,7 +224,13 @@ func (s *Service) Start() {
 		}
 		panic(err) // lint:nopanic -- Unexpected error. This should probably be surfaced with a returned error.
 	}
-	log.WithField("slot", s.cfg.Chain.HeadSlot()).Info("Synced up to")
+
+	log.WithFields(logrus.Fields{
+		"syncedSlot":     s.cfg.Chain.HeadSlot(),
+		"currentSlot":    slots.CurrentSlot(s.genesisTime),
+		"sinceNodeStart": time.Since(s.cfg.NodeStartTime).Round(time.Second),
+	}).Info("======== Synced to head of chain ========")
+
 	s.markSynced()
 }
 
@@ -334,27 +341,13 @@ func (s *Service) Resync() error {
 	return nil
 }
 
+// waitForMinimumPeers waits until enough peers are available to start syncing.
 func (s *Service) waitForMinimumPeers() ([]peer.ID, error) {
-	required := min(flags.Get().MinimumSyncPeers, params.BeaconConfig().MaxPeersToSync)
-	for {
-		if s.ctx.Err() != nil {
-			return nil, s.ctx.Err()
-		}
+	return waitForSuitablePeers(s.ctx, s.cfg.P2P.Peers(), func() []peer.ID {
 		cp := s.cfg.Chain.FinalizedCheckpt()
 		_, peers := s.cfg.P2P.Peers().BestNonFinalized(flags.Get().MinimumSyncPeers, cp.Epoch)
-		if len(peers) >= required {
-			return peers, nil
-		}
-		log.WithFields(logrus.Fields{
-			"suitable": len(peers),
-			"required": required,
-		}).Info("Waiting for enough suitable peers before syncing")
-		select {
-		case <-s.ctx.Done():
-			return nil, s.ctx.Err()
-		case <-time.After(handshakePollingInterval):
-		}
-	}
+		return peers
+	})
 }
 
 // markSynced marks node as synced and notifies feed listeners.

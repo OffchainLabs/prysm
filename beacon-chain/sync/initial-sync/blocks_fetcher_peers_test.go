@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers/scorers"
 	"github.com/OffchainLabs/prysm/v7/cmd/beacon-chain/flags"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -18,10 +19,10 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	prysmTime "github.com/OffchainLabs/prysm/v7/time"
 	"github.com/libp2p/go-libp2p/core/peer"
+	logTest "github.com/sirupsen/logrus/hooks/test"
 )
 
 func TestBlocksFetcher_WaitForMinimumPeersCancellation(t *testing.T) {
-	mc, p2p, _ := initializeTestServices(t, nil, nil)
 	resetFlags := *flags.Get()
 	withPeers := resetFlags
 	withPeers.MinimumSyncPeers = 1
@@ -39,6 +40,8 @@ func TestBlocksFetcher_WaitForMinimumPeersCancellation(t *testing.T) {
 		{name: "nonconstrained/deadline", mode: modeNonConstrained, deadline: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			// Channels can not be shared between synctest bubbles. Each case needs its own peers.
+			mc, p2p, _ := initializeTestServices(t, nil, nil)
 			synctest.Test(t, func(t *testing.T) {
 				fetcher := &blocksFetcher{ctx: t.Context(), chain: mc, p2p: p2p, mode: tt.mode}
 				ctx, cancel := context.WithCancel(t.Context())
@@ -425,4 +428,93 @@ func TestBlocksFetcher_removeStalePeerLocks(t *testing.T) {
 			assert.DeepEqual(t, peersOut1, peersOut2, "Unexpected peers map")
 		})
 	}
+}
+
+func TestWaitForSuitablePeers(t *testing.T) {
+	const required = 2
+
+	resetFlags := *flags.Get()
+	withPeers := resetFlags
+	withPeers.MinimumSyncPeers = required
+	flags.Init(&withPeers)
+	t.Cleanup(func() { flags.Init(&resetFlags) })
+
+	chainState := &ethpb.StatusV2{HeadSlot: 1000}
+	newStatus := func(t *testing.T) *peers.Status {
+		return peers.NewStatus(t.Context(), &peers.StatusConfig{PeerLimit: 30, ScorerParams: &scorers.Config{}})
+	}
+
+	// Each case makes the second and last required peer suitable. The first one is always suitable.
+	for _, tt := range []struct {
+		name   string
+		before func(status *peers.Status, pid peer.ID)
+		update func(status *peers.Status, pid peer.ID)
+	}{
+		{
+			name:   "peer connects",
+			before: func(status *peers.Status, pid peer.ID) { status.SetChainState(pid, chainState) },
+			update: func(status *peers.Status, pid peer.ID) { status.SetConnectionState(pid, peers.Connected) },
+		},
+		{
+			name:   "peer sends its status",
+			before: func(status *peers.Status, pid peer.ID) { status.SetConnectionState(pid, peers.Connected) },
+			update: func(status *peers.Status, pid peer.ID) { status.SetChainState(pid, chainState) },
+		},
+		{
+			name:   "peer answers our status request",
+			before: func(status *peers.Status, pid peer.ID) { status.SetConnectionState(pid, peers.Connected) },
+			update: func(status *peers.Status, pid peer.ID) {
+				status.Scorers().PeerStatusScorer().SetPeerStatus(pid, chainState, nil)
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const updateAfter = waitingForPeersLogInterval + time.Second
+
+				hook := logTest.NewGlobal()
+				status := newStatus(t)
+				status.SetConnectionState("a", peers.Connected)
+				status.SetChainState("a", chainState)
+				tt.before(status, "b")
+
+				start := time.Now()
+				time.AfterFunc(updateAfter, func() { tt.update(status, "b") })
+
+				got, err := waitForSuitablePeers(t.Context(), status, func() []peer.ID {
+					_, suitable := status.BestNonFinalized(required, 0)
+					return suitable
+				})
+				require.NoError(t, err)
+				require.Equal(t, required, len(got))
+
+				// The time is simulated: there is no delay at all after the update.
+				require.Equal(t, updateAfter, time.Since(start))
+
+				// One log at the beginning, one after waitingForPeersLogInterval, and one when the peers are found.
+				var messages []string
+				for _, entry := range hook.AllEntries() {
+					messages = append(messages, entry.Message)
+				}
+				require.DeepEqual(t, []string{
+					"Waiting for enough suitable peers before syncing",
+					"Waiting for enough suitable peers before syncing",
+					"Found enough suitable peers, syncing",
+				}, messages)
+				require.Equal(t, required, hook.LastEntry().Data["suitable"])
+			})
+		})
+	}
+
+	t.Run("enough peers from the beginning", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			hook := logTest.NewGlobal()
+			start := time.Now()
+			got, err := waitForSuitablePeers(t.Context(), newStatus(t), func() []peer.ID { return make([]peer.ID, required) })
+			require.NoError(t, err)
+			require.Equal(t, required, len(got))
+			require.Equal(t, time.Duration(0), time.Since(start))
+			require.Equal(t, 0, len(hook.AllEntries()))
+		})
+	})
 }
