@@ -39,6 +39,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/paulbellamy/ratecounter"
+	"github.com/sirupsen/logrus"
 	logTest "github.com/sirupsen/logrus/hooks/test"
 )
 
@@ -262,6 +263,75 @@ func newClockAtSlot(slot primitives.Slot) (*startup.Clock, time.Time) {
 	genesisTime := time.Unix(1_700_000_000, 0)
 	var validatorsRoot [32]byte
 	return startup.NewClock(genesisTime, validatorsRoot, startup.WithSlotAsNow(slot)), genesisTime
+}
+
+// TestService_Start verifies that the end of the first sync is logged once, with the time elapsed since the node start.
+func TestService_Start(t *testing.T) {
+	const currentSlot = primitives.Slot(160)
+
+	hook := logTest.NewGlobal()
+	defer hook.Reset()
+
+	// The sync is skipped if no peer is required.
+	resetFlags := *flags.Get()
+	withPeers := resetFlags
+	withPeers.MinimumSyncPeers = 1
+	flags.Init(&withPeers)
+	defer flags.Init(&resetFlags)
+
+	blockSlots := makeSequence(1, currentSlot)
+	p := p2ptest.NewTestP2P(t)
+	connectPeers(t, p, []*peerData{{blocks: blockSlots, finalizedEpoch: 5, headSlot: currentSlot}}, p.Peers())
+	cache.initializeRootCache(blockSlots, t)
+	beaconDB := dbtest.SetupDB(t)
+	util.SaveBlock(t, t.Context(), beaconDB, util.NewBeaconBlock())
+	cache.RLock()
+	genesisRoot := cache.rootCache[0]
+	cache.RUnlock()
+
+	st, err := util.NewBeaconState()
+	require.NoError(t, err)
+	genesis := makeGenesisTime(currentSlot)
+	require.NoError(t, st.SetGenesisTime(genesis))
+
+	chain := &mock.ChainService{
+		State:               st,
+		Root:                genesisRoot[:],
+		DB:                  beaconDB,
+		FinalizedCheckPoint: &eth.Checkpoint{},
+		Genesis:             genesis,
+	}
+	gs := startup.NewClockSynchronizer()
+	require.NoError(t, gs.SetClock(startup.NewClock(genesis, [32]byte{})))
+
+	s := NewService(t.Context(), &Config{
+		DB:                  beaconDB,
+		P2P:                 p,
+		Chain:               chain,
+		ClockWaiter:         gs,
+		StateNotifier:       chain.StateNotifier(),
+		InitialSyncComplete: make(chan struct{}),
+		BlobStorage:         filesystem.NewEphemeralBlobStorage(t),
+		NodeStartTime:       time.Now().Add(-time.Hour),
+	})
+	s.verifierWaiter = verification.NewInitializerWaiter(gs, nil, nil, nil)
+	s.blobRetentionChecker = func(primitives.Slot) bool { return true }
+
+	s.Start()
+	require.Equal(t, true, s.Synced())
+
+	var entries []*logrus.Entry
+	for _, entry := range hook.AllEntries() {
+		if entry.Message == "======== Synced to head of chain ========" {
+			entries = append(entries, entry)
+		}
+	}
+	require.Equal(t, 1, len(entries))
+	require.Equal(t, currentSlot, entries[0].Data["syncedSlot"])
+
+	elapsed, ok := entries[0].Data["sinceNodeStart"].(time.Duration)
+	require.Equal(t, true, ok)
+	require.Equal(t, true, elapsed >= time.Hour && elapsed < time.Hour+time.Minute)
 }
 
 // TestService_Start_DoesNotMarkSyncedWhenStillBehindInSameEpoch verifies startup does not skip sync when head and current slot share an epoch but differ by slots.

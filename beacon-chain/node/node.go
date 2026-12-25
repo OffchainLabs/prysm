@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/OffchainLabs/prysm/v7/api/server/httprest"
 	"github.com/OffchainLabs/prysm/v7/api/server/middleware"
@@ -87,6 +88,7 @@ type serviceFlagOpts struct {
 // full PoS node. It handles the lifecycle of the entire system and registers
 // services to a service registry.
 type BeaconNode struct {
+	startTime                 time.Time
 	cliCtx                    *cli.Context
 	ctx                       context.Context
 	cancel                    context.CancelFunc
@@ -144,6 +146,8 @@ type BeaconNode struct {
 // New creates a new node instance, sets up configuration options, and registers
 // every required service to the node.
 func New(cliCtx *cli.Context, cancel context.CancelFunc, optFuncs []func(*cli.Context) ([]Option, error), opts ...Option) (*BeaconNode, error) {
+	startTime := time.Now()
+
 	if err := configureBeacon(cliCtx); err != nil {
 		return nil, errors.Wrap(err, "could not set beacon configuration options")
 	}
@@ -159,6 +163,7 @@ func New(cliCtx *cli.Context, cancel context.CancelFunc, optFuncs []func(*cli.Co
 	ctx := cliCtx.Context
 
 	beacon := &BeaconNode{
+		startTime:                 startTime,
 		cliCtx:                    cliCtx,
 		ctx:                       ctx,
 		cancel:                    cancel,
@@ -954,6 +959,7 @@ func (b *BeaconNode) registerInitialSyncService(complete chan struct{}) error {
 		InitialSyncComplete: complete,
 		BlobStorage:         b.BlobStorage,
 		DataColumnStorage:   b.DataColumnStorage,
+		NodeStartTime:       b.startTime,
 	}, opts...)
 	return b.services.RegisterService(is)
 }

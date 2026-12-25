@@ -59,6 +59,7 @@ type Config struct {
 	InitialSyncComplete chan struct{}
 	BlobStorage         *filesystem.BlobStorage
 	DataColumnStorage   *filesystem.DataColumnStorage
+	NodeStartTime       time.Time // Used to log how long the node takes to be synced after its start.
 }
 
 // Service service.
@@ -223,7 +224,13 @@ func (s *Service) Start() {
 		}
 		panic(err) // lint:nopanic -- Unexpected error. This should probably be surfaced with a returned error.
 	}
-	log.WithField("slot", s.cfg.Chain.HeadSlot()).Info("Synced up to")
+
+	log.WithFields(logrus.Fields{
+		"syncedSlot":     s.cfg.Chain.HeadSlot(),
+		"currentSlot":    slots.CurrentSlot(s.genesisTime),
+		"sinceNodeStart": time.Since(s.cfg.NodeStartTime).Round(time.Second),
+	}).Info("======== Synced to head of chain ========")
+
 	s.markSynced()
 }
 
