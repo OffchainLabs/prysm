@@ -43,6 +43,9 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
+// gogcEnv is the environment variable the Go runtime reads its garbage collection target percentage from.
+const gogcEnv = "GOGC"
+
 var appFlags = []cli.Flag{
 	flags.DepositContractFlag,
 	flags.ExecutionEngineEndpoint,
@@ -281,9 +284,7 @@ func before(ctx *cli.Context) error {
 		return errors.Wrap(err, "failed to expand single endpoint")
 	}
 
-	if ctx.IsSet(flags.SetGCPercent.Name) {
-		runtimeDebug.SetGCPercent(ctx.Int(flags.SetGCPercent.Name))
-	}
+	applyGCPercent(ctx)
 
 	if err := debug.Setup(ctx); err != nil {
 		return errors.Wrap(err, "failed to setup debug")
@@ -403,4 +404,14 @@ func startNode(ctx *cli.Context, cancel context.CancelFunc) error {
 	}
 	beacon.Start()
 	return nil
+}
+
+// applyGCPercent sets the garbage collection target percentage to the value of the flag.
+// The GOGC environment variable wins over the default value of the flag, but not over an explicit one.
+func applyGCPercent(ctx *cli.Context) {
+	if !ctx.IsSet(flags.SetGCPercent.Name) && os.Getenv(gogcEnv) != "" {
+		return
+	}
+
+	runtimeDebug.SetGCPercent(ctx.Int(flags.SetGCPercent.Name))
 }

@@ -230,8 +230,8 @@ var (
 	// SetGCPercent is the percentage of current live allocations at which the garbage collector is to run.
 	SetGCPercent = &cli.IntFlag{
 		Name:  "gc-percent",
-		Usage: "The percentage of freshly allocated data to live data on which the gc will be run again.",
-		Value: 100,
+		Usage: "The percentage of freshly allocated data to live data on which the gc will be run again. A lower value reduces the memory usage at the cost of more CPU. When the flag is not set, the GOGC environment variable takes precedence over the default value.",
+		Value: 50,
 	}
 	// SlotsPerArchivedPoint specifies the number of slots between the archived points, to save beacon state in the cold
 	// section of beaconDB.
