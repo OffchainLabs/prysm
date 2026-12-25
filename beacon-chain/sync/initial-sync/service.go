@@ -341,27 +341,13 @@ func (s *Service) Resync() error {
 	return nil
 }
 
+// waitForMinimumPeers waits until enough peers are available to start syncing.
 func (s *Service) waitForMinimumPeers() ([]peer.ID, error) {
-	required := min(flags.Get().MinimumSyncPeers, params.BeaconConfig().MaxPeersToSync)
-	for {
-		if s.ctx.Err() != nil {
-			return nil, s.ctx.Err()
-		}
+	return waitForSuitablePeers(s.ctx, s.cfg.P2P.Peers(), func() []peer.ID {
 		cp := s.cfg.Chain.FinalizedCheckpt()
 		_, peers := s.cfg.P2P.Peers().BestNonFinalized(flags.Get().MinimumSyncPeers, cp.Epoch)
-		if len(peers) >= required {
-			return peers, nil
-		}
-		log.WithFields(logrus.Fields{
-			"suitable": len(peers),
-			"required": required,
-		}).Info("Waiting for enough suitable peers before syncing")
-		select {
-		case <-s.ctx.Done():
-			return nil, s.ctx.Err()
-		case <-time.After(handshakePollingInterval):
-		}
-	}
+		return peers
+	})
 }
 
 // markSynced marks node as synced and notifies feed listeners.
