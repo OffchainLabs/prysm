@@ -283,22 +283,23 @@ func TestStateDiffMetricAnchorMemo(t *testing.T) {
 	st, _ := createState(t, 0, version.Phase0)
 	require.NoError(t, db.saveFullSnapshot(st))
 	cache := db.stateDiffCache
-	require.Equal(t, float64(0), gaugeValue(t, stateDiffAnchorMemoEntries))
+	// Saving the snapshot memoizes it.
+	require.Equal(t, float64(1), gaugeValue(t, stateDiffAnchorMemoEntries))
 
-	missBefore := counterValue(t, stateDiffAnchorMemo.WithLabelValues("miss"))
+	hitBefore := counterValue(t, stateDiffAnchorMemo.WithLabelValues("hit"))
 	decodeBefore := histogramCount(t, stateDiffAnchorDecodeTime)
+	require.NotNil(t, cache.getAnchor(0))
+	require.Equal(t, hitBefore+1, counterValue(t, stateDiffAnchorMemo.WithLabelValues("hit")))
+	require.Equal(t, decodeBefore, histogramCount(t, stateDiffAnchorDecodeTime))
+
+	clearMemo(cache)
+	require.Equal(t, float64(0), gaugeValue(t, stateDiffAnchorMemoEntries))
+	missBefore := counterValue(t, stateDiffAnchorMemo.WithLabelValues("miss"))
 	require.NotNil(t, cache.getAnchor(0))
 	require.Equal(t, missBefore+1, counterValue(t, stateDiffAnchorMemo.WithLabelValues("miss")))
 	require.Equal(t, decodeBefore+1, histogramCount(t, stateDiffAnchorDecodeTime))
 	require.Equal(t, float64(1), gaugeValue(t, stateDiffAnchorMemoEntries))
-	hitBefore := counterValue(t, stateDiffAnchorMemo.WithLabelValues("hit"))
-	require.NotNil(t, cache.getAnchor(0))
-	require.Equal(t, hitBefore+1, counterValue(t, stateDiffAnchorMemo.WithLabelValues("hit")))
-	cache.Lock()
-	cache.memoDrop(0)
-	cache.Unlock()
-	require.Equal(t, float64(0), gaugeValue(t, stateDiffAnchorMemoEntries))
-	require.NotNil(t, cache.getAnchor(0))
+
 	cache.clearAnchors()
 	require.Equal(t, float64(0), gaugeValue(t, stateDiffAnchorMemoEntries))
 }

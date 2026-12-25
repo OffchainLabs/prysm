@@ -1389,6 +1389,43 @@ func Test_applySlashingsDiff(t *testing.T) {
 }
 
 // Test readPendingAttestation utility
+func Test_applyPendingPartialWithdrawalsDiff(t *testing.T) {
+	withdrawal := &ethpb.PendingPartialWithdrawal{Index: 1, Amount: 2, WithdrawableEpoch: 3}
+
+	for _, tt := range []struct {
+		name   string
+		source []*ethpb.PendingPartialWithdrawal
+		diff   *stateDiff
+		want   []*ethpb.PendingPartialWithdrawal
+	}{
+		{name: "nil source and no change", diff: &stateDiff{}, want: []*ethpb.PendingPartialWithdrawal{}},
+		{
+			name: "nil source and append",
+			diff: &stateDiff{pendingPartialWithdrawalsDiff: []*ethpb.PendingPartialWithdrawal{withdrawal}},
+			want: []*ethpb.PendingPartialWithdrawal{withdrawal},
+		},
+		{
+			name:   "everything consumed",
+			source: []*ethpb.PendingPartialWithdrawal{withdrawal},
+			diff:   &stateDiff{pendingPartialWithdrawalsIndex: 1},
+			want:   []*ethpb.PendingPartialWithdrawal{},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			source, err := util.NewBeaconStateElectra(func(st *ethpb.BeaconStateElectra) error {
+				st.PendingPartialWithdrawals = tt.source
+				return nil
+			})
+			require.NoError(t, err)
+
+			require.NoError(t, applyPendingPartialWithdrawalsDiff(source, tt.diff))
+			got, err := source.PendingPartialWithdrawals()
+			require.NoError(t, err)
+			require.DeepEqual(t, tt.want, got)
+		})
+	}
+}
+
 func Test_readPendingAttestation(t *testing.T) {
 	// Test insufficient data
 	data := []byte{0x01, 0x02}

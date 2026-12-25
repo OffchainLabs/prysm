@@ -766,6 +766,7 @@ func TestStateDiff_GetFullSnapshot(t *testing.T) {
 			name: "corrupt cached snapshot",
 			prepare: func(_ *testing.T, db *Store) {
 				db.stateDiffCache.anchors[0] = anchor{slot: snapshotSlot, data: []byte{0xff}}
+				clearMemo(db.stateDiffCache)
 			},
 			wantDBRead: true,
 		},
@@ -773,6 +774,7 @@ func TestStateDiff_GetFullSnapshot(t *testing.T) {
 			name: "invalid cached SSZ",
 			prepare: func(_ *testing.T, db *Store) {
 				db.stateDiffCache.anchors[0] = anchor{slot: snapshotSlot, data: snappy.Encode(nil, phase0Key)}
+				clearMemo(db.stateDiffCache)
 			},
 			wantDBRead: true,
 		},
@@ -846,6 +848,7 @@ func TestStateDiff_GetAnchorState_ExactSlot(t *testing.T) {
 			name: "corrupt matching anchor",
 			prepare: func(_ *testing.T, cache *stateDiffCache) {
 				cache.anchors[1] = anchor{slot: anchorSlot, data: []byte{0xff}}
+				clearMemo(cache)
 			},
 			wantDBRead: true,
 		},

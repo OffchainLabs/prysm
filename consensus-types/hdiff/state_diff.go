@@ -2249,6 +2249,10 @@ func applyPendingPartialWithdrawalsDiff(source state.BeaconState, diff *stateDif
 			WithdrawableEpoch: t.WithdrawableEpoch,
 		})
 	}
+	if sPendingPartialWithdrawals == nil {
+		// Nil and empty are the same SSZ list, but the setter rejects nil.
+		sPendingPartialWithdrawals = []*ethpb.PendingPartialWithdrawal{}
+	}
 	return source.SetPendingPartialWithdrawals(sPendingPartialWithdrawals)
 }
 

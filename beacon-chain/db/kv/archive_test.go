@@ -280,7 +280,15 @@ func TestLatestLevelZeroSlot(t *testing.T) {
 	require.Equal(t, uint64(1), latestLevelZeroSlot(db, 1))
 }
 
-// memoized returns the deserialized anchor held in the memo for the level, without promoting it.
+// clearMemo empties the memo and keeps the compressed anchors.
+func clearMemo(c *stateDiffCache) {
+	c.Lock()
+	defer c.Unlock()
+	c.memo = [anchorMemoSize]anchorMemoEntry{}
+	c.reportMemoEntries()
+}
+
+// memoized returns the anchor held in the memo for the level, without promoting it.
 func memoized(c *stateDiffCache, level int) state.BeaconState {
 	c.Lock()
 	defer c.Unlock()
@@ -292,37 +300,88 @@ func memoized(c *stateDiffCache, level int) state.BeaconState {
 	return nil
 }
 
-// The memo must serve repeated reads of the same anchor and be dropped when the anchor is replaced.
+// The memo must serve repeated reads of the same anchor and follow the anchor when it is replaced.
 func TestStateDiff_AnchorMemo(t *testing.T) {
 	setDefaultStateDiffExponents()
 	resetCfg := features.InitWithReset(&features.Flags{EnableStateDiff: true})
 	defer resetCfg()
 
-	db := setupDB(t)
-	ctx := t.Context()
-	require.NoError(t, setOffsetInDB(db, 0))
-	st, _ := createState(t, 0, version.Phase0)
-	require.NoError(t, db.saveStateByDiff(ctx, st))
+	replacementSlot := primitives.Slot(math.PowerOf2(18))
 
-	require.NotNil(t, db.stateDiffCache.getAnchor(0))
-	first := memoized(db.stateDiffCache, 0)
-	require.NotNil(t, first)
-	second := db.stateDiffCache.getAnchor(0)
-	require.NotNil(t, second)
-	// Callers get a copy, but the second read was served from the memo without deserializing again.
-	require.Equal(t, false, first == second)
-	require.Equal(t, true, first == memoized(db.stateDiffCache, 0))
+	t.Run("saving a state memoizes a copy", func(t *testing.T) {
+		db := setupDB(t)
+		require.NoError(t, setOffsetInDB(db, 0))
+		st, _ := createState(t, 0, version.Phase0)
+		require.NoError(t, db.saveStateByDiff(t.Context(), st))
 
-	replacement, _ := createState(t, primitives.Slot(math.PowerOf2(18)), version.Phase0)
-	require.NoError(t, db.stateDiffCache.setAnchor(0, replacement))
-	require.IsNil(t, memoized(db.stateDiffCache, 0))
-	third := db.stateDiffCache.getAnchor(0)
-	require.NotNil(t, third)
-	require.Equal(t, primitives.Slot(math.PowerOf2(18)), third.Slot())
-	require.Equal(t, false, first == memoized(db.stateDiffCache, 0))
+		first := memoized(db.stateDiffCache, 0)
+		require.NotNil(t, first)
+		require.Equal(t, false, first == state.BeaconState(st))
 
-	db.stateDiffCache.clearAnchors()
-	require.IsNil(t, db.stateDiffCache.getAnchor(0))
+		// Mutating the saved state, or a state returned to a caller, does not change the anchor.
+		require.NoError(t, st.SetSlot(1))
+		got := db.stateDiffCache.getAnchor(0)
+		require.NotNil(t, got)
+		require.NoError(t, got.SetSlot(2))
+		got = db.stateDiffCache.getAnchor(0)
+		require.NotNil(t, got)
+		require.Equal(t, primitives.Slot(0), got.Slot())
+		require.Equal(t, true, first == memoized(db.stateDiffCache, 0))
+	})
+
+	t.Run("a deserialized anchor is memoized and equal to the copy", func(t *testing.T) {
+		for _, v := range version.AllIncludingUnreleased() {
+			t.Run(version.String(v), func(t *testing.T) {
+				cache := &stateDiffCache{anchors: make([]anchor, 1)}
+				st, _ := createState(t, 96, v)
+				require.NoError(t, cache.setAnchor(0, st))
+				copied := cache.getAnchor(0)
+				require.NotNil(t, copied)
+
+				clearMemo(cache)
+				decoded := cache.getAnchor(0)
+				require.NotNil(t, decoded)
+				first := memoized(cache, 0)
+				require.NotNil(t, first)
+				require.NotNil(t, cache.getAnchor(0))
+				require.Equal(t, true, first == memoized(cache, 0))
+
+				require.DeepSSZEqual(t, decoded.ToContainer(), copied.ToContainer())
+				wantRoot, err := decoded.HashTreeRoot(t.Context())
+				require.NoError(t, err)
+				gotRoot, err := copied.HashTreeRoot(t.Context())
+				require.NoError(t, err)
+				require.Equal(t, wantRoot, gotRoot)
+			})
+		}
+	})
+
+	t.Run("replacing an anchor replaces its memo entry only", func(t *testing.T) {
+		cache := &stateDiffCache{anchors: make([]anchor, 2)}
+		other, _ := createState(t, 32, version.Phase0)
+		old, _ := createState(t, 0, version.Phase0)
+		replacement, _ := createState(t, replacementSlot, version.Phase0)
+		require.NoError(t, cache.setAnchor(1, other))
+		require.NoError(t, cache.setAnchor(0, old))
+		require.NoError(t, cache.setAnchor(0, replacement))
+
+		got := memoized(cache, 0)
+		require.NotNil(t, got)
+		require.Equal(t, replacementSlot, got.Slot())
+		// The other level did not have to be evicted.
+		got = memoized(cache, 1)
+		require.NotNil(t, got)
+		require.Equal(t, primitives.Slot(32), got.Slot())
+	})
+
+	t.Run("clearing the anchors clears the memo", func(t *testing.T) {
+		cache := &stateDiffCache{anchors: make([]anchor, 1)}
+		st, _ := createState(t, 0, version.Phase0)
+		require.NoError(t, cache.setAnchor(0, st))
+		cache.clearAnchors()
+		require.IsNil(t, memoized(cache, 0))
+		require.IsNil(t, cache.getAnchor(0))
+	})
 }
 
 // A reader that decodes the old anchor while setAnchor replaces it must not memoize the old state.
@@ -351,6 +410,7 @@ func TestStateDiff_AnchorMemoRace(t *testing.T) {
 	for i := range 20 {
 		cache.clearAnchors()
 		require.NoError(t, cache.setAnchor(level, oldAnchor))
+		clearMemo(cache) // The reader has to decode the anchor.
 		var wg sync.WaitGroup
 		wg.Go(func() { cache.getAnchor(level) })
 		wg.Go(func() { assert.NoError(t, cache.setAnchor(level, newAnchor)) })
@@ -379,15 +439,14 @@ func TestStateDiff_AnchorMemoIsBounded(t *testing.T) {
 		require.NoError(t, cache.setAnchor(lvl, st))
 	}
 
-	// Touch every level once; each is a miss, so the oldest is evicted as we go.
-	for lvl := range anchorMemoSize + 1 {
-		require.NotNil(t, cache.getAnchor(lvl))
-	}
-
 	// The most recent anchorMemoSize levels are still memoized.
 	for lvl := 1; lvl < anchorMemoSize+1; lvl++ {
 		require.NotNil(t, memoized(cache, lvl), "level %d should be memoized", lvl)
 	}
-	// Level 0 fell out and is deserialized afresh.
+	// Level 0 fell out.
 	require.IsNil(t, memoized(cache, 0))
+	// Reading it deserializes it afresh, and evicts the least recently used level.
+	require.NotNil(t, cache.getAnchor(0))
+	require.NotNil(t, memoized(cache, 0))
+	require.IsNil(t, memoized(cache, 1))
 }

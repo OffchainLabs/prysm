@@ -22,10 +22,10 @@ type anchor struct {
 	data []byte
 }
 
-// anchorMemoSize is how many deserialized anchors are kept alongside the compressed ones.
+// anchorMemoSize is how many ready-to-use anchors are kept alongside the compressed ones.
 const anchorMemoSize = 2
 
-// anchorMemoEntry is a deserialized anchor. A nil state marks an unused slot.
+// anchorMemoEntry is a ready-to-use anchor. A nil state marks an unused entry.
 type anchorMemoEntry struct {
 	level int
 	state state.BeaconState
@@ -37,7 +37,7 @@ type stateDiffCache struct {
 	levelsWithData   []bool
 	offset           uint64
 	anchorGeneration uint64
-	// memo is an LRU of already deserialized anchors.
+	// memo is an LRU of ready-to-use anchors. The unused entries are always last.
 	memo [anchorMemoSize]anchorMemoEntry
 }
 
@@ -57,22 +57,26 @@ func (c *stateDiffCache) memoGet(level int) state.BeaconState {
 	return nil
 }
 
-// memoPut inserts an anchor as most recently used, evicting the least recently used entry. Callers must hold
-// the write lock.
+// memoPut inserts an anchor as most recently used. It replaces the entry of the same level if there is one,
+// and otherwise evicts the least recently used entry when the memo is full. Callers must hold the write lock.
 func (c *stateDiffCache) memoPut(level int, st state.BeaconState) {
+	c.memoRemove(level)
 	copy(c.memo[1:], c.memo[:len(c.memo)-1])
 	c.memo[0] = anchorMemoEntry{level: level, state: st}
 	c.reportMemoEntries()
 }
 
-// memoDrop invalidates the memoized anchor for the level. Callers must hold the write lock.
-func (c *stateDiffCache) memoDrop(level int) {
+// memoRemove removes the memoized anchor for the level, and moves the older entries up to leave no gap.
+// Callers must hold the write lock.
+func (c *stateDiffCache) memoRemove(level int) {
 	for i, e := range c.memo {
-		if e.state != nil && e.level == level {
-			c.memo[i] = anchorMemoEntry{}
+		if e.state == nil || e.level != level {
+			continue
 		}
+		copy(c.memo[i:], c.memo[i+1:])
+		c.memo[len(c.memo)-1] = anchorMemoEntry{}
+		return
 	}
-	c.reportMemoEntries()
 }
 
 // reportMemoEntries reports the number of live memo entries while holding the cache lock.
@@ -336,6 +340,10 @@ func (c *stateDiffCache) getAnchor(level int, opts ...optFunc) state.BeaconState
 	return st.Copy()
 }
 
+// setAnchor replaces the anchor for the given level, both compressed and memoized.
+//
+// The memo gets a copy of the state rather than a state deserialized later. A copy shares its validator
+// registry with the states of the same lineage, while a deserialized state holds a whole registry of its own.
 func (c *stateDiffCache) setAnchor(level int, anchorState state.ReadOnlyBeaconState) error {
 	c.RLock()
 	if level < 0 || level >= len(c.anchors) {
@@ -355,6 +363,7 @@ func (c *stateDiffCache) setAnchor(level int, anchorState state.ReadOnlyBeaconSt
 	}
 	compressed := make([]byte, len(encoded))
 	copy(compressed, encoded)
+	memoized := anchorState.Copy()
 
 	c.Lock()
 	defer c.Unlock()
@@ -363,7 +372,7 @@ func (c *stateDiffCache) setAnchor(level int, anchorState state.ReadOnlyBeaconSt
 		return nil
 	}
 	c.anchors[level] = anchor{slot: anchorState.Slot(), data: compressed}
-	c.memoDrop(level)
+	c.memoPut(level, memoized)
 	// Stop a reader that is still decoding the replaced anchor from memoizing it.
 	c.anchorGeneration++
 	stateDiffAnchorCacheBytes.WithLabelValues(strconv.Itoa(level)).Set(float64(len(compressed)))
