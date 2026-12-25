@@ -163,6 +163,7 @@ func setupPayloadAttTestConfig(t *testing.T) {
 	cfg := params.BeaconConfig().Copy()
 	cfg.SlotsPerEpoch = 1
 	cfg.MaxEffectiveBalanceElectra = cfg.MaxEffectiveBalance
+	cfg.GloasForkEpoch = 0
 	params.OverrideBeaconConfig(cfg)
 }
 

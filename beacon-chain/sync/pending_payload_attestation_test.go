@@ -135,6 +135,7 @@ func TestQueuePendingPayloadAttestation_DropsWhenNoState(t *testing.T) {
 }
 
 func TestQueuePendingPayloadAttestation_DrainsWhenBlockInForkchoice(t *testing.T) {
+	setGloasAtGenesis(t)
 	st, _ := util.DeterministicGenesisStateGloas(t, 64)
 	ptc, err := st.PayloadCommitteeReadOnly(0)
 	require.NoError(t, err)
@@ -191,6 +192,7 @@ func TestPrunePendingPayloadAttestations(t *testing.T) {
 }
 
 func TestProcessPendingPayloadAttestation_DrainsAndProcesses(t *testing.T) {
+	setGloasAtGenesis(t)
 	st, _ := util.DeterministicGenesisStateGloas(t, 64)
 	ptc, err := st.PayloadCommitteeReadOnly(0)
 	require.NoError(t, err)
