@@ -193,7 +193,7 @@ func BeaconCommittees(ctx context.Context, state state.ReadOnlyBeaconState, slot
 				return nil, errors.Wrap(err, "could not get active indices")
 			}
 		}
-		committee, err = BeaconCommittee(ctx, activeIndices, seed, slot, idx)
+		committee, err = computeBeaconCommittee(activeIndices, seed, slot, idx)
 		if err != nil {
 			return nil, errors.Wrap(err, "could not compute beacon committee")
 		}
@@ -244,7 +244,7 @@ func BeaconCommitteeFromState(ctx context.Context, state state.ReadOnlyBeaconSta
 		return nil, errors.Wrap(err, "could not get active indices")
 	}
 
-	return BeaconCommittee(ctx, activeIndices, seed, slot, committeeIndex)
+	return computeBeaconCommittee(activeIndices, seed, slot, committeeIndex)
 }
 
 // BeaconCommitteeFromCache has the same functionality as BeaconCommitteeFromState, but only returns a value
@@ -308,6 +308,11 @@ func BeaconCommittee(
 		return committee, nil
 	}
 
+	return computeBeaconCommittee(validatorIndices, seed, slot, committeeIndex)
+}
+
+// Callers that already missed the cache under the fork aware key must not look it up again by the plain seed.
+func computeBeaconCommittee(validatorIndices []primitives.ValidatorIndex, seed [32]byte, slot primitives.Slot, committeeIndex primitives.CommitteeIndex) ([]primitives.ValidatorIndex, error) {
 	committeesPerSlot := SlotCommitteeCount(uint64(len(validatorIndices)))
 
 	indexOffset, err := math.Add64(uint64(committeeIndex), uint64(slot.ModSlot(params.BeaconConfig().SlotsPerEpoch).Mul(committeesPerSlot)))
