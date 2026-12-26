@@ -1392,6 +1392,114 @@ func TestSavePendingAtts_BeyondLimit(t *testing.T) {
 	assert.Equal(t, 0, len(s.blkRootToPendingAtts[r2]), "Saved pending atts")
 }
 
+func TestVerifyAggregates(t *testing.T) {
+	const validatorCount = 256
+
+	beaconState, privKeys := util.DeterministicGenesisState(t, validatorCount)
+	root := bytesutil.PadTo([]byte("block"), 32)
+	data := &ethpb.AttestationData{
+		BeaconBlockRoot: root,
+		Source:          &ethpb.Checkpoint{Root: make([]byte, 32)},
+		Target:          &ethpb.Checkpoint{Root: root},
+	}
+
+	committeeBits := primitives.NewAttestationCommitteeBits()
+	committeeBits.SetBitAt(0, true)
+	committee, err := helpers.BeaconCommitteeFromState(t.Context(), beaconState, data.Slot, 0)
+	require.NoError(t, err)
+
+	domain, err := signing.Domain(beaconState.Fork(), 0, params.BeaconConfig().DomainBeaconAttester, beaconState.GenesisValidatorsRoot())
+	require.NoError(t, err)
+	signingRoot, err := signing.ComputeSigningRoot(data, domain)
+	require.NoError(t, err)
+
+	// newAggregate returns a valid aggregate of the given committee members, made by the given committee member.
+	newAggregate := func(t *testing.T, aggregator int, members ...uint64) *ethpb.SignedAggregateAttestationAndProofElectra {
+		bits := bitfield.NewBitlist(uint64(len(committee)))
+		sigs := make([]bls.Signature, 0, len(members))
+		for _, member := range members {
+			bits.SetBitAt(member, true)
+			sigs = append(sigs, privKeys[committee[member]].Sign(signingRoot[:]))
+		}
+
+		key := privKeys[committee[aggregator]]
+		slot := primitives.SSZUint64(data.Slot)
+		proof, err := signing.ComputeDomainAndSign(beaconState, 0, &slot, params.BeaconConfig().DomainSelectionProof, key)
+		require.NoError(t, err)
+
+		message := &ethpb.AggregateAttestationAndProofElectra{
+			AggregatorIndex: committee[aggregator],
+			SelectionProof:  proof,
+			Aggregate: &ethpb.AttestationElectra{
+				Data:            data,
+				CommitteeBits:   committeeBits,
+				AggregationBits: bits,
+				Signature:       bls.AggregateSignatures(sigs).Marshal(),
+			},
+		}
+		signature, err := signing.ComputeDomainAndSign(beaconState, 0, message, params.BeaconConfig().DomainAggregateAndProof, key)
+		require.NoError(t, err)
+
+		return &ethpb.SignedAggregateAttestationAndProofElectra{Message: message, Signature: signature}
+	}
+
+	// withWrongSignature returns an aggregate with a well-formed signature that does not match its message.
+	withWrongSignature := func(aggregate *ethpb.SignedAggregateAttestationAndProofElectra) *ethpb.SignedAggregateAttestationAndProofElectra {
+		aggregate.Signature = aggregate.Message.SelectionProof
+		return aggregate
+	}
+
+	// The signature channel is nil: using the shared batch verifier would block forever.
+	service := &Service{cfg: &config{chain: &mock.ChainService{State: beaconState}}}
+
+	t.Run("no aggregates", func(t *testing.T) {
+		require.Equal(t, 0, len(service.verifyAggregates(t.Context(), nil)))
+	})
+
+	t.Run("all valid", func(t *testing.T) {
+		first, second, third := newAggregate(t, 0, 0, 1), newAggregate(t, 1, 1, 2), newAggregate(t, 2, 2, 3)
+
+		got := service.verifyAggregates(t.Context(), []ethpb.SignedAggregateAttAndProof{first, second, third})
+		require.DeepEqual(t, []ethpb.SignedAggregateAttAndProof{first, second, third}, got)
+	})
+
+	t.Run("duplicates of a valid aggregate are dropped", func(t *testing.T) {
+		first, duplicate, second := newAggregate(t, 0, 0, 1), newAggregate(t, 1, 0, 1), newAggregate(t, 2, 2, 3)
+
+		got := service.verifyAggregates(t.Context(), []ethpb.SignedAggregateAttAndProof{first, duplicate, second})
+		require.DeepEqual(t, []ethpb.SignedAggregateAttAndProof{first, second}, got)
+	})
+
+	t.Run("duplicate replaces an aggregate with an invalid signature", func(t *testing.T) {
+		invalid, stillInvalid := withWrongSignature(newAggregate(t, 0, 0, 1)), withWrongSignature(newAggregate(t, 1, 0, 1))
+		valid, unneeded := newAggregate(t, 2, 0, 1), newAggregate(t, 3, 0, 1)
+
+		got := service.verifyAggregates(t.Context(), []ethpb.SignedAggregateAttAndProof{invalid, stillInvalid, valid, unneeded})
+		require.DeepEqual(t, []ethpb.SignedAggregateAttAndProof{valid}, got)
+	})
+
+	t.Run("invalid signatures do not discard the valid aggregates", func(t *testing.T) {
+		malformed := newAggregate(t, 3, 3, 4)
+		malformed.Signature = bytesutil.PadTo([]byte("malformed"), fieldparams.BLSSignatureLength)
+		wrongAttestation := newAggregate(t, 4, 4, 5)
+		wrongAttestation.Message.Aggregate.Signature = wrongAttestation.Message.SelectionProof
+
+		first, second, third := newAggregate(t, 0, 0, 1), newAggregate(t, 1, 1, 2), newAggregate(t, 2, 2, 3)
+		aggregates := []ethpb.SignedAggregateAttAndProof{first, malformed, second, wrongAttestation, third, withWrongSignature(newAggregate(t, 5, 5, 6))}
+
+		got := service.verifyAggregates(t.Context(), aggregates)
+		require.DeepEqual(t, []ethpb.SignedAggregateAttAndProof{first, second, third}, got)
+	})
+
+	t.Run("aggregate failing another check is dropped", func(t *testing.T) {
+		valid, wrongLength := newAggregate(t, 0, 0, 1), newAggregate(t, 1, 1, 2)
+		wrongLength.Message.Aggregate.AggregationBits = bitfield.NewBitlist(uint64(len(committee)) + 1)
+
+		got := service.verifyAggregates(t.Context(), []ethpb.SignedAggregateAttAndProof{wrongLength, valid})
+		require.DeepEqual(t, []ethpb.SignedAggregateAttAndProof{valid}, got)
+	})
+}
+
 // BenchmarkProcessAttestations_Aggregates measures the processing of the aggregates queued for a block.
 func BenchmarkProcessAttestations_Aggregates(b *testing.B) {
 	const (
