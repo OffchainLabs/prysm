@@ -250,6 +250,7 @@ var appHelpFlagGroups = []flagGroup{
 			debug.PProfAddrFlag,
 			debug.PProfFlag,
 			debug.PProfPortFlag,
+			flags.DisableSlotGC,
 			flags.SetGCPercent,
 		},
 	},

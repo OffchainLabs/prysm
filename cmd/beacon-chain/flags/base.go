@@ -233,6 +233,11 @@ var (
 		Usage: "The percentage of freshly allocated data to live data on which the gc will be run again. A lower value reduces the memory usage at the cost of more CPU. When the flag is not set, the GOGC environment variable takes precedence over the default value.",
 		Value: 50,
 	}
+	// DisableSlotGC disables the garbage collection run late in the slot.
+	DisableSlotGC = &cli.BoolFlag{
+		Name:  "disable-slot-gc",
+		Usage: "Disables the garbage collection run at a quiet time of the slot, 80% into it, when the heap grew by at least 20% since the last collection. Only the automatic collections, controlled by --gc-percent, then remain.",
+	}
 	// SlotsPerArchivedPoint specifies the number of slots between the archived points, to save beacon state in the cold
 	// section of beaconDB.
 	SlotsPerArchivedPoint = &cli.IntFlag{

@@ -49,6 +49,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/slasher"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/slotgc"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
@@ -491,6 +492,13 @@ func registerServices(cliCtx *cli.Context, beacon *BeaconNode, synchronizer *sta
 		log.Debugln("Registering Prometheus Service")
 		if err := beacon.registerPrometheusService(cliCtx); err != nil {
 			return errors.Wrap(err, "could not register prometheus service")
+		}
+	}
+
+	if !cliCtx.Bool(flags.DisableSlotGC.Name) {
+		log.Debugln("Registering Slot GC Service")
+		if err := beacon.registerSlotGCService(); err != nil {
+			return errors.Wrap(err, "could not register slot GC service")
 		}
 	}
 
@@ -1211,6 +1219,27 @@ func (b *BeaconNode) registerBuilderService() error {
 		return err
 	}
 	return b.services.RegisterService(svc)
+}
+
+// registerSlotGCService registers the service running the garbage collector at a quiet time of the slot.
+func (b *BeaconNode) registerSlotGCService() error {
+	var chainService *blockchain.Service
+	if err := b.services.FetchService(&chainService); err != nil {
+		return fmt.Errorf("fetch blockchain service: %w", err)
+	}
+
+	svc := slotgc.New(b.ctx, &slotgc.Config{
+		ClockWaiter:        b.ClockWaiter,
+		SyncChecker:        b.syncChecker,
+		HeadFetcher:        chainService,
+		AttachedValidators: b.subscribedValidatorsCache,
+	})
+
+	if err := b.services.RegisterService(svc); err != nil {
+		return fmt.Errorf("register service: %w", err)
+	}
+
+	return nil
 }
 
 func (b *BeaconNode) registerPrunerService(cliCtx *cli.Context) error {
