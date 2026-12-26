@@ -33,13 +33,13 @@ import (
 // waiting in the pending queue for their block. Further ones are dropped.
 const pendingAttsLimit = 32768
 
-// aggregatorIndexFilter defines how aggregator index should be handled in equality checks.
+// aggregatorIndexFilter defines whether the aggregator index is compared.
 type aggregatorIndexFilter int
 
 const (
-	// ignoreAggregatorIndex means aggregates differing only by aggregator index are considered equal.
+	// ignoreAggregatorIndex means the aggregator index is not compared.
 	ignoreAggregatorIndex aggregatorIndexFilter = iota
-	// includeAggregatorIndex means aggregator index must also match for aggregates to be considered equal.
+	// includeAggregatorIndex means the aggregator index is also compared.
 	includeAggregatorIndex
 )
 
@@ -58,7 +58,7 @@ func (s *Service) processPendingAttsForBlock(ctx context.Context, bRoot [32]byte
 	// Before a node processes pending attestations queue, it verifies
 	// the attestations in the queue are still valid. Attestations will
 	// be deleted from the queue if invalid (i.e. getting stalled from falling too many slots behind).
-	s.validatePendingAtts(ctx, s.cfg.clock.CurrentSlot())
+	s.pruneOldPendingAtts(ctx, s.cfg.clock.CurrentSlot())
 
 	s.pendingAttsLock.RLock()
 	attestations := s.blkRootToPendingAtts[bRoot]
@@ -128,13 +128,14 @@ func (s *Service) shouldVerifyForUnknownBlock(root [32]byte, target *ethpb.Check
 	s.pendingAttsLock.RLock()
 	verified := s.pendingAttVerifiedRoots[root]
 	s.pendingAttsLock.RUnlock()
-	if verified || s.pendingAttBlockIncoming(root) {
+	if verified || s.isBlockKnownOrIncoming(root) {
 		return false
 	}
 	return s.cfg.chain.InForkchoice(bytesutil.ToBytes32(target.Root))
 }
 
-func (s *Service) pendingAttBlockIncoming(root [32]byte) bool {
+// isBlockKnownOrIncoming returns true if the block is in fork choice, in the pending blocks queue, or being synced.
+func (s *Service) isBlockKnownOrIncoming(root [32]byte) bool {
 	return s.isBlockInQueue(root) || s.cfg.chain.InForkchoice(root) || s.cfg.chain.BlockBeingSynced(root)
 }
 
@@ -152,7 +153,7 @@ func (s *Service) requestBlockForPendingAtt(pid peer.ID, root [32]byte, verified
 	if !s.pendingAttVerifiedRoots[root] || s.pendingAttRequestedRoots[root] || s.pendingAttRequestPeers[pid] || !s.pendingAttSenders[root][pid] {
 		return
 	}
-	if s.pendingAttBlockIncoming(root) {
+	if s.isBlockKnownOrIncoming(root) {
 		return
 	}
 	s.pendingAttRequestedRoots[root] = true
@@ -215,7 +216,7 @@ func (s *Service) processAttestations(ctx context.Context, attestations []any) {
 			aggregateAttAndProofCount++
 			// Avoid processing multiple aggregates only differing by aggregator index.
 			if slices.ContainsFunc(validAggregates, func(other ethpb.SignedAggregateAttAndProof) bool {
-				return pendingAggregatesAreEqual(v, other, ignoreAggregatorIndex)
+				return aggregatesHaveSameAttesters(v, other, ignoreAggregatorIndex)
 			}) {
 				continue
 			}
@@ -487,7 +488,7 @@ func (s *Service) savePendingAggregate(pid peer.ID, agg ethpb.SignedAggregateAtt
 
 	s.savePending(root, pid, agg, func(other any) bool {
 		a, ok := other.(ethpb.SignedAggregateAttAndProof)
-		return ok && pendingAggregatesAreEqual(agg, a, includeAggregatorIndex)
+		return ok && aggregatesHaveSameAttesters(agg, a, includeAggregatorIndex)
 	})
 }
 
@@ -505,7 +506,7 @@ func (s *Service) savePendingAtt(pid peer.ID, att ethpb.Att) {
 
 	s.savePending(root, pid, att, func(other any) bool {
 		a, ok := other.(ethpb.Att)
-		return ok && pendingAttsAreEqual(att, a)
+		return ok && attsHaveSameAttesters(att, a)
 	})
 }
 
@@ -543,9 +544,10 @@ func (s *Service) savePending(root [32]byte, pid peer.ID, pending any, isEqual f
 	}
 }
 
-// pendingAggregatesAreEqual checks if two pending aggregate attestations are equal.
-// The filter parameter controls whether aggregator index is considered in the equality check.
-func pendingAggregatesAreEqual(a, b ethpb.SignedAggregateAttAndProof, filter aggregatorIndexFilter) bool {
+// aggregatesHaveSameAttesters returns true if two aggregates have the same version, slot, committee index and aggregation
+// bits. The filter parameter controls whether the aggregator index is also compared.
+// The rest of the attestation data is not compared: aggregates with the same attesters can vote for different blocks.
+func aggregatesHaveSameAttesters(a, b ethpb.SignedAggregateAttAndProof, filter aggregatorIndexFilter) bool {
 	if a.Version() != b.Version() {
 		return false
 	}
@@ -567,7 +569,9 @@ func pendingAggregatesAreEqual(a, b ethpb.SignedAggregateAttAndProof, filter agg
 	return bytes.Equal(aAtt.GetAggregationBits(), bAtt.GetAggregationBits())
 }
 
-func pendingAttsAreEqual(a, b ethpb.Att) bool {
+// attsHaveSameAttesters returns true if two unaggregated attestations have the same version, slot and attester.
+// The rest of the attestation data is not compared: attestations with the same attester can vote for different blocks.
+func attsHaveSameAttesters(a, b ethpb.Att) bool {
 	if a.Version() != b.Version() {
 		return false
 	}
@@ -583,12 +587,10 @@ func pendingAttsAreEqual(a, b ethpb.Att) bool {
 	return bytes.Equal(a.GetAggregationBits(), b.GetAggregationBits())
 }
 
-// This validates the pending attestations in the queue are still valid.
-// If not valid, a node will remove it from the queue in place. The validity
-// check specifies the pending attestation cannot fall one epoch behind
-// the current slot.
-func (s *Service) validatePendingAtts(ctx context.Context, slot primitives.Slot) {
-	_, span := trace.StartSpan(ctx, "validatePendingAtts")
+// pruneOldPendingAtts removes from the queue the pending attestations and aggregates that are at least one epoch older than
+// the given slot.
+func (s *Service) pruneOldPendingAtts(ctx context.Context, slot primitives.Slot) {
+	_, span := trace.StartSpan(ctx, "pruneOldPendingAtts")
 	defer span.End()
 
 	s.pendingAttsLock.Lock()

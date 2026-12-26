@@ -185,7 +185,7 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 
 	// Handle block when the parent is unknown.
 	if !s.cfg.chain.HasBlock(ctx, parentRoot) {
-		if res, err := s.verifyPendingBlockSignature(ctx, pid, blk, blockRoot); err != nil {
+		if res, err := s.verifyBlockSignatureWithHeadState(ctx, pid, blk, blockRoot); err != nil {
 			log.WithError(err).WithFields(getBlockFields(blk)).Debug("Could not verify block signature")
 			return res, err
 		}
@@ -228,7 +228,7 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 		return pubsub.ValidationIgnore, err
 	}
 	if res, err := s.validateExecutionPayloadBidParentSeen(ctx, blk.Block()); res == pubsub.ValidationIgnore {
-		if sigRes, sigErr := s.verifyPendingBlockSignature(ctx, pid, blk, blockRoot); sigErr != nil {
+		if sigRes, sigErr := s.verifyBlockSignatureWithHeadState(ctx, pid, blk, blockRoot); sigErr != nil {
 			log.WithError(sigErr).WithFields(getBlockFields(blk)).Debug("Could not verify block signature")
 			return sigRes, sigErr
 		}
@@ -560,8 +560,9 @@ func (s *Service) isExpectedProposer(ctx context.Context, blk interfaces.ReadOnl
 	return err == nil && proposer == blk.Block().ProposerIndex()
 }
 
-// Verifies the signature of the pending block with respect to the current head state.
-func (s *Service) verifyPendingBlockSignature(ctx context.Context, pid peer.ID, blk interfaces.ReadOnlySignedBeaconBlock, blkRoot [32]byte) (pubsub.ValidationResult, error) {
+// verifyBlockSignatureWithHeadState verifies the signature of the block with the proposer public key found in the head state.
+// It downscores the peer if the signature is invalid.
+func (s *Service) verifyBlockSignatureWithHeadState(ctx context.Context, pid peer.ID, blk interfaces.ReadOnlySignedBeaconBlock, blkRoot [32]byte) (pubsub.ValidationResult, error) {
 	roState, err := s.cfg.chain.HeadStateReadOnly(ctx)
 	if err != nil {
 		return pubsub.ValidationIgnore, err

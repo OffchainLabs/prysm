@@ -1313,7 +1313,7 @@ func TestProcessPendingAtts_BlockNotInForkChoice(t *testing.T) {
 	require.LogsDoNotContain(t, hook, "Verified and saved pending attestations to pool")
 }
 
-func TestValidatePendingAtts_CanPruneOldAtts(t *testing.T) {
+func TestPruneOldPendingAtts(t *testing.T) {
 	s := &Service{
 		blkRootToPendingAtts: make(map[[32]byte][]any),
 		pendingAttSenders:    make(map[[32]byte]map[peer.ID]bool),
@@ -1335,13 +1335,13 @@ func TestValidatePendingAtts_CanPruneOldAtts(t *testing.T) {
 	assert.Equal(t, 100, len(s.blkRootToPendingAtts[r3]), "Did not save pending atts")
 
 	// Set current slot to 50, it should prune 19 attestations. (50 - 31)
-	s.validatePendingAtts(t.Context(), 50)
+	s.pruneOldPendingAtts(t.Context(), 50)
 	assert.Equal(t, 81, len(s.blkRootToPendingAtts[r1]), "Did not delete pending atts")
 	assert.Equal(t, 81, len(s.blkRootToPendingAtts[r2]), "Did not delete pending atts")
 	assert.Equal(t, 81, len(s.blkRootToPendingAtts[r3]), "Did not delete pending atts")
 
 	// Set current slot to 100 + slot_duration, it should prune all the attestations.
-	s.validatePendingAtts(t.Context(), 100+params.BeaconConfig().SlotsPerEpoch)
+	s.pruneOldPendingAtts(t.Context(), 100+params.BeaconConfig().SlotsPerEpoch)
 	assert.Equal(t, 0, len(s.blkRootToPendingAtts[r1]), "Did not delete pending atts")
 	assert.Equal(t, 0, len(s.blkRootToPendingAtts[r2]), "Did not delete pending atts")
 	assert.Equal(t, 0, len(s.blkRootToPendingAtts[r3]), "Did not delete pending atts")
@@ -1350,7 +1350,7 @@ func TestValidatePendingAtts_CanPruneOldAtts(t *testing.T) {
 	assert.Equal(t, 0, len(s.blkRootToPendingAtts), "Did not delete block keys")
 }
 
-func TestValidatePendingAtts_NoDuplicatingAtts(t *testing.T) {
+func TestSavePendingAtts_NoDuplicatingAtts(t *testing.T) {
 	s := &Service{
 		blkRootToPendingAtts: make(map[[32]byte][]any),
 		pendingAttSenders:    make(map[[32]byte]map[peer.ID]bool),
@@ -1544,7 +1544,7 @@ func BenchmarkProcessAttestations_Aggregates(b *testing.B) {
 	}
 }
 
-func Test_pendingAggregatesAreEqual(t *testing.T) {
+func Test_aggregatesHaveSameAttesters(t *testing.T) {
 	t.Run("equal", func(t *testing.T) {
 		a := &ethpb.SignedAggregateAttestationAndProof{
 			Message: &ethpb.AggregateAttestationAndProof{
@@ -1564,17 +1564,17 @@ func Test_pendingAggregatesAreEqual(t *testing.T) {
 					},
 					AggregationBits: bitfield.Bitlist{0b1111},
 				}}}
-		assert.Equal(t, true, pendingAggregatesAreEqual(a, b, includeAggregatorIndex))
+		assert.Equal(t, true, aggregatesHaveSameAttesters(a, b, includeAggregatorIndex))
 	})
 	t.Run("different version", func(t *testing.T) {
 		a := &ethpb.SignedAggregateAttestationAndProof{Message: &ethpb.AggregateAttestationAndProof{AggregatorIndex: 1}}
 		b := &ethpb.SignedAggregateAttestationAndProofElectra{Message: &ethpb.AggregateAttestationAndProofElectra{AggregatorIndex: 1}}
-		assert.Equal(t, false, pendingAggregatesAreEqual(a, b, includeAggregatorIndex))
+		assert.Equal(t, false, aggregatesHaveSameAttesters(a, b, includeAggregatorIndex))
 	})
 	t.Run("different aggregator index", func(t *testing.T) {
 		a := &ethpb.SignedAggregateAttestationAndProof{Message: &ethpb.AggregateAttestationAndProof{AggregatorIndex: 1}}
 		b := &ethpb.SignedAggregateAttestationAndProof{Message: &ethpb.AggregateAttestationAndProof{AggregatorIndex: 2}}
-		assert.Equal(t, false, pendingAggregatesAreEqual(a, b, includeAggregatorIndex))
+		assert.Equal(t, false, aggregatesHaveSameAttesters(a, b, includeAggregatorIndex))
 	})
 	t.Run("different slot", func(t *testing.T) {
 		a := &ethpb.SignedAggregateAttestationAndProof{
@@ -1595,7 +1595,7 @@ func Test_pendingAggregatesAreEqual(t *testing.T) {
 					},
 					AggregationBits: bitfield.Bitlist{0b1111},
 				}}}
-		assert.Equal(t, false, pendingAggregatesAreEqual(a, b, includeAggregatorIndex))
+		assert.Equal(t, false, aggregatesHaveSameAttesters(a, b, includeAggregatorIndex))
 	})
 	t.Run("different committee index", func(t *testing.T) {
 		a := &ethpb.SignedAggregateAttestationAndProof{
@@ -1616,7 +1616,7 @@ func Test_pendingAggregatesAreEqual(t *testing.T) {
 					},
 					AggregationBits: bitfield.Bitlist{0b1111},
 				}}}
-		assert.Equal(t, false, pendingAggregatesAreEqual(a, b, includeAggregatorIndex))
+		assert.Equal(t, false, aggregatesHaveSameAttesters(a, b, includeAggregatorIndex))
 	})
 	t.Run("different aggregation bits", func(t *testing.T) {
 		a := &ethpb.SignedAggregateAttestationAndProof{
@@ -1637,7 +1637,7 @@ func Test_pendingAggregatesAreEqual(t *testing.T) {
 					},
 					AggregationBits: bitfield.Bitlist{0b1000},
 				}}}
-		assert.Equal(t, false, pendingAggregatesAreEqual(a, b, includeAggregatorIndex))
+		assert.Equal(t, false, aggregatesHaveSameAttesters(a, b, includeAggregatorIndex))
 	})
 	t.Run("different aggregator index should be equal while ignoring aggregator index", func(t *testing.T) {
 		a := &ethpb.SignedAggregateAttestationAndProof{
@@ -1660,45 +1660,45 @@ func Test_pendingAggregatesAreEqual(t *testing.T) {
 					},
 					AggregationBits: bitfield.Bitlist{0b1111},
 				}}}
-		assert.Equal(t, true, pendingAggregatesAreEqual(a, b, ignoreAggregatorIndex))
+		assert.Equal(t, true, aggregatesHaveSameAttesters(a, b, ignoreAggregatorIndex))
 	})
 }
 
-func Test_pendingAttsAreEqual(t *testing.T) {
+func Test_attsHaveSameAttesters(t *testing.T) {
 	t.Run("equal Phase0", func(t *testing.T) {
 		a := &ethpb.Attestation{Data: &ethpb.AttestationData{Slot: 1, CommitteeIndex: 1}, AggregationBits: bitfield.Bitlist{0b1111}}
 		b := &ethpb.Attestation{Data: &ethpb.AttestationData{Slot: 1, CommitteeIndex: 1}, AggregationBits: bitfield.Bitlist{0b1111}}
-		assert.Equal(t, true, pendingAttsAreEqual(a, b))
+		assert.Equal(t, true, attsHaveSameAttesters(a, b))
 	})
 	t.Run("equal Electra", func(t *testing.T) {
 		a := &ethpb.SingleAttestation{Data: &ethpb.AttestationData{Slot: 1}, AttesterIndex: 1}
 		b := &ethpb.SingleAttestation{Data: &ethpb.AttestationData{Slot: 1}, AttesterIndex: 1}
-		assert.Equal(t, true, pendingAttsAreEqual(a, b))
+		assert.Equal(t, true, attsHaveSameAttesters(a, b))
 	})
 	t.Run("different version", func(t *testing.T) {
 		a := &ethpb.Attestation{Data: &ethpb.AttestationData{Slot: 1, CommitteeIndex: 1}, AggregationBits: bitfield.Bitlist{0b1111}}
 		b := &ethpb.SingleAttestation{Data: &ethpb.AttestationData{Slot: 1}, AttesterIndex: 1}
-		assert.Equal(t, false, pendingAttsAreEqual(a, b))
+		assert.Equal(t, false, attsHaveSameAttesters(a, b))
 	})
 	t.Run("different slot", func(t *testing.T) {
 		a := &ethpb.Attestation{Data: &ethpb.AttestationData{Slot: 1, CommitteeIndex: 1}, AggregationBits: bitfield.Bitlist{0b1111}}
 		b := &ethpb.Attestation{Data: &ethpb.AttestationData{Slot: 2, CommitteeIndex: 1}, AggregationBits: bitfield.Bitlist{0b1111}}
-		assert.Equal(t, false, pendingAttsAreEqual(a, b))
+		assert.Equal(t, false, attsHaveSameAttesters(a, b))
 	})
 	t.Run("different committee index", func(t *testing.T) {
 		a := &ethpb.Attestation{Data: &ethpb.AttestationData{Slot: 1, CommitteeIndex: 1}, AggregationBits: bitfield.Bitlist{0b1111}}
 		b := &ethpb.Attestation{Data: &ethpb.AttestationData{Slot: 1, CommitteeIndex: 2}, AggregationBits: bitfield.Bitlist{0b1111}}
-		assert.Equal(t, false, pendingAttsAreEqual(a, b))
+		assert.Equal(t, false, attsHaveSameAttesters(a, b))
 	})
 	t.Run("different aggregation bits", func(t *testing.T) {
 		a := &ethpb.Attestation{Data: &ethpb.AttestationData{Slot: 1, CommitteeIndex: 1}, AggregationBits: bitfield.Bitlist{0b1111}}
 		b := &ethpb.Attestation{Data: &ethpb.AttestationData{Slot: 1, CommitteeIndex: 1}, AggregationBits: bitfield.Bitlist{0b1000}}
-		assert.Equal(t, false, pendingAttsAreEqual(a, b))
+		assert.Equal(t, false, attsHaveSameAttesters(a, b))
 	})
 	t.Run("different attester index", func(t *testing.T) {
 		a := &ethpb.SingleAttestation{Data: &ethpb.AttestationData{Slot: 1}, AttesterIndex: 1}
 		b := &ethpb.SingleAttestation{Data: &ethpb.AttestationData{Slot: 1}, AttesterIndex: 2}
-		assert.Equal(t, false, pendingAttsAreEqual(a, b))
+		assert.Equal(t, false, attsHaveSameAttesters(a, b))
 	})
 }
 
@@ -1719,6 +1719,6 @@ func TestSavePendingAtts_RecordsSenders(t *testing.T) {
 	require.DeepEqual(t, want, s.pendingAttSenders[root])
 
 	// Pruning the attestations drops the senders with them.
-	s.validatePendingAtts(t.Context(), 200+params.BeaconConfig().SlotsPerEpoch)
+	s.pruneOldPendingAtts(t.Context(), 200+params.BeaconConfig().SlotsPerEpoch)
 	require.Equal(t, 0, len(s.pendingAttSenders))
 }

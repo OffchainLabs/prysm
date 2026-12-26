@@ -89,7 +89,7 @@ func (s *Service) sendBeaconBlocksRequest(
 		}
 
 		// Verify the signature before queueing, matching the gossip path, since a matched root does not cover it.
-		if _, err := s.verifyPendingBlockSignature(ctx, id, blk, blkRoot); err != nil {
+		if _, err := s.verifyBlockSignatureWithHeadState(ctx, id, blk, blkRoot); err != nil {
 			return errors.Wrapf(err, "verify block signature for block with root %x", blkRoot)
 		}
 
@@ -274,7 +274,7 @@ func (s *Service) requestAndSaveMissingBlobSidecars(block interfaces.ReadOnlySig
 		return errors.Wrap(err, "hash tree root")
 	}
 
-	request, err := s.pendingBlobsRequestForBlock(blockRoot, block)
+	request, err := s.missingBlobsRequestForBlock(blockRoot, block)
 	if err != nil {
 		return errors.Wrap(err, "pending blobs request for block")
 	}
@@ -398,7 +398,8 @@ func (s *Service) sendAndSaveBlobSidecars(ctx context.Context, request types.Blo
 	return nil
 }
 
-func (s *Service) pendingBlobsRequestForBlock(root [32]byte, b interfaces.ReadOnlySignedBeaconBlock) (types.BlobSidecarsByRootReq, error) {
+// missingBlobsRequestForBlock returns a request for the blob sidecars of the block that are not in storage.
+func (s *Service) missingBlobsRequestForBlock(root [32]byte, b interfaces.ReadOnlySignedBeaconBlock) (types.BlobSidecarsByRootReq, error) {
 	if b.Version() < version.Deneb {
 		return nil, nil // Block before deneb has no blob.
 	}
@@ -409,11 +410,12 @@ func (s *Service) pendingBlobsRequestForBlock(root [32]byte, b interfaces.ReadOn
 	if len(cc) == 0 {
 		return nil, nil
 	}
-	return s.constructPendingBlobsRequest(root, len(cc))
+	return s.constructMissingBlobsRequest(root, len(cc))
 }
 
-// constructPendingBlobsRequest creates a request for BlobSidecars by root, considering blobs already in DB.
-func (s *Service) constructPendingBlobsRequest(root [32]byte, commitments int) (types.BlobSidecarsByRootReq, error) {
+// constructMissingBlobsRequest returns a request for the blob sidecars of the block root that are not in storage,
+// given its number of commitments.
+func (s *Service) constructMissingBlobsRequest(root [32]byte, commitments int) (types.BlobSidecarsByRootReq, error) {
 	if commitments == 0 {
 		return nil, nil
 	}

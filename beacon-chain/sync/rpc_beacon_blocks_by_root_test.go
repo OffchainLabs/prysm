@@ -508,14 +508,14 @@ func TestRequestPendingBlobs(t *testing.T) {
 	t.Run("old block should not fail", func(t *testing.T) {
 		b, err := blocks.NewSignedBeaconBlock(util.NewBeaconBlock())
 		require.NoError(t, err)
-		request, err := s.pendingBlobsRequestForBlock([32]byte{}, b)
+		request, err := s.missingBlobsRequestForBlock([32]byte{}, b)
 		require.NoError(t, err)
 		require.NoError(t, s.sendAndSaveBlobSidecars(t.Context(), request, "test", b))
 	})
 	t.Run("empty commitment block should not fail", func(t *testing.T) {
 		b, err := blocks.NewSignedBeaconBlock(util.NewBeaconBlock())
 		require.NoError(t, err)
-		request, err := s.pendingBlobsRequestForBlock([32]byte{}, b)
+		request, err := s.missingBlobsRequestForBlock([32]byte{}, b)
 		require.NoError(t, err)
 		require.NoError(t, s.sendAndSaveBlobSidecars(t.Context(), request, "test", b))
 	})
@@ -548,13 +548,13 @@ func TestRequestPendingBlobs(t *testing.T) {
 		b.Block.Body.BlobKzgCommitments = make([][]byte, 1)
 		b1, err := blocks.NewSignedBeaconBlock(b)
 		require.NoError(t, err)
-		request, err := s.pendingBlobsRequestForBlock([32]byte{}, b1)
+		request, err := s.missingBlobsRequestForBlock([32]byte{}, b1)
 		require.NoError(t, err)
 		require.ErrorContains(t, "protocols not supported", s.sendAndSaveBlobSidecars(t.Context(), request, p2.PeerID(), b1))
 	})
 }
 
-func TestConstructPendingBlobsRequest(t *testing.T) {
+func TestConstructMissingBlobsRequest(t *testing.T) {
 	ds := util.SlotAtEpoch(t, params.BeaconConfig().DenebForkEpoch)
 	d := db.SetupDB(t)
 	bs := filesystem.NewEphemeralBlobStorage(t)
@@ -563,7 +563,7 @@ func TestConstructPendingBlobsRequest(t *testing.T) {
 	// No unknown indices.
 	root := [32]byte{1}
 	count := 3
-	actual, err := s.constructPendingBlobsRequest(root, count)
+	actual, err := s.constructMissingBlobsRequest(root, count)
 	require.NoError(t, err)
 	require.Equal(t, 3, len(actual))
 	for i, id := range actual {
@@ -593,7 +593,7 @@ func TestConstructPendingBlobsRequest(t *testing.T) {
 	expected := []*ethpb.BlobIdentifier{
 		{Index: 1, BlockRoot: root[:]},
 	}
-	actual, err = s.constructPendingBlobsRequest(root, count)
+	actual, err = s.constructMissingBlobsRequest(root, count)
 	require.NoError(t, err)
 	require.Equal(t, expected[0].Index, actual[0].Index)
 	require.DeepEqual(t, expected[0].BlockRoot, actual[0].BlockRoot)
