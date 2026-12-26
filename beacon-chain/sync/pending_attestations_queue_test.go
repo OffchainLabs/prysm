@@ -31,6 +31,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/attestation"
+	"github.com/OffchainLabs/prysm/v7/runtime/interop"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
@@ -1389,6 +1390,158 @@ func TestSavePendingAtts_BeyondLimit(t *testing.T) {
 
 	assert.Equal(t, 0, len(s.blkRootToPendingAtts[r1]), "Saved pending atts")
 	assert.Equal(t, 0, len(s.blkRootToPendingAtts[r2]), "Saved pending atts")
+}
+
+// BenchmarkProcessAttestations_Aggregates measures the processing of the aggregates queued for a block.
+func BenchmarkProcessAttestations_Aggregates(b *testing.B) {
+	const (
+		committeeCount = 64
+		committeeSize  = 32
+		maxAggregates  = 4000
+	)
+
+	params.SetupTestConfigCleanup(b)
+	beaconConfig := params.BeaconConfig().Copy()
+	beaconConfig.TargetCommitteeSize = committeeSize
+	params.OverrideBeaconConfig(beaconConfig)
+
+	helpers.ClearCache()
+	b.Cleanup(helpers.ClearCache)
+
+	validatorCount := uint64(committeeCount*committeeSize) * uint64(beaconConfig.SlotsPerEpoch)
+	privKeys, pubKeys, err := interop.DeterministicallyGenerateKeys(0, validatorCount)
+	require.NoError(b, err)
+
+	validators, balances := make([]*ethpb.Validator, 0, validatorCount), make([]uint64, 0, validatorCount)
+	for _, pubKey := range pubKeys {
+		validators = append(validators, &ethpb.Validator{
+			PublicKey:             pubKey.Marshal(),
+			WithdrawalCredentials: make([]byte, 32),
+			EffectiveBalance:      beaconConfig.MaxEffectiveBalance,
+			ExitEpoch:             beaconConfig.FarFutureEpoch,
+			WithdrawableEpoch:     beaconConfig.FarFutureEpoch,
+		})
+		balances = append(balances, beaconConfig.MaxEffectiveBalance)
+	}
+
+	beaconState, err := util.NewBeaconState()
+	require.NoError(b, err)
+	require.NoError(b, beaconState.SetValidators(validators))
+	require.NoError(b, beaconState.SetBalances(balances))
+
+	// The active validator count is not cached for a state at the genesis slot.
+	require.NoError(b, beaconState.SetSlot(1))
+	require.NoError(b, helpers.UpdateCommitteeCache(b.Context(), beaconState, 0))
+
+	root := bytesutil.PadTo([]byte("block"), 32)
+	data := &ethpb.AttestationData{
+		Slot:            beaconState.Slot(),
+		BeaconBlockRoot: root,
+		Source:          &ethpb.Checkpoint{Root: make([]byte, 32)},
+		Target:          &ethpb.Checkpoint{Root: root},
+	}
+	slot := primitives.SSZUint64(data.Slot)
+
+	type committeeData struct {
+		signatures     []bls.Signature // attestation signature of each member
+		aggregator     primitives.ValidatorIndex
+		selectionProof []byte
+	}
+
+	committees := make([]committeeData, 0, committeeCount)
+	for i := range primitives.CommitteeIndex(committeeCount) {
+		members, err := helpers.BeaconCommitteeFromState(b.Context(), beaconState, data.Slot, i)
+		require.NoError(b, err)
+		require.Equal(b, committeeSize, len(members))
+
+		committee := committeeData{signatures: make([]bls.Signature, 0, committeeSize)}
+		for _, member := range members {
+			signature, err := signing.ComputeDomainAndSign(beaconState, 0, data, beaconConfig.DomainBeaconAttester, privKeys[member])
+			require.NoError(b, err)
+			sig, err := bls.SignatureFromBytes(signature)
+			require.NoError(b, err)
+			committee.signatures = append(committee.signatures, sig)
+
+			// Only some members of the committee are aggregators.
+			proof, err := signing.ComputeDomainAndSign(beaconState, 0, &slot, beaconConfig.DomainSelectionProof, privKeys[member])
+			require.NoError(b, err)
+			isAggregator, err := helpers.IsAggregator(committeeSize, proof)
+			require.NoError(b, err)
+			if isAggregator {
+				committee.aggregator, committee.selectionProof = member, proof
+			}
+		}
+
+		require.NotNil(b, committee.selectionProof)
+		committees = append(committees, committee)
+	}
+
+	// Each aggregate misses a different pair of members of its committee.
+	aggregates := make([]*ethpb.SignedAggregateAttestationAndProofElectra, 0, maxAggregates)
+	for i := range maxAggregates {
+		committeeIndex, pair := i%committeeCount, i/committeeCount
+		firstMissing := pair % committeeSize
+		secondMissing := (firstMissing + 1 + pair/committeeSize) % committeeSize
+		committee := committees[committeeIndex]
+
+		committeeBits := primitives.NewAttestationCommitteeBits()
+		committeeBits.SetBitAt(uint64(committeeIndex), true)
+
+		bits, sigs := bitfield.NewBitlist(committeeSize), make([]bls.Signature, 0, committeeSize)
+		for member, sig := range committee.signatures {
+			if member == firstMissing || member == secondMissing {
+				continue
+			}
+
+			bits.SetBitAt(uint64(member), true)
+			sigs = append(sigs, sig)
+		}
+
+		message := &ethpb.AggregateAttestationAndProofElectra{
+			AggregatorIndex: committee.aggregator,
+			SelectionProof:  committee.selectionProof,
+			Aggregate: &ethpb.AttestationElectra{
+				Data:            data,
+				CommitteeBits:   committeeBits,
+				AggregationBits: bits,
+				Signature:       bls.AggregateSignatures(sigs).Marshal(),
+			},
+		}
+
+		signature, err := signing.ComputeDomainAndSign(beaconState, 0, message, beaconConfig.DomainAggregateAndProof, privKeys[committee.aggregator])
+		require.NoError(b, err)
+
+		aggregates = append(aggregates, &ethpb.SignedAggregateAttestationAndProofElectra{Message: message, Signature: signature})
+	}
+
+	for _, tc := range []struct{ count, invalid int }{
+		{count: 1000}, {count: 2000}, {count: maxAggregates}, {count: 2000, invalid: 20},
+	} {
+		b.Run(fmt.Sprintf("aggregates=%d/invalid=%d", tc.count, tc.invalid), func(b *testing.B) {
+			attestationsToProcess := make([]any, 0, tc.count)
+			for i, aggregate := range aggregates[:tc.count] {
+				// Spread the invalid aggregates evenly.
+				if tc.invalid > 0 && i%(tc.count/tc.invalid) == 0 {
+					aggregate = &ethpb.SignedAggregateAttestationAndProofElectra{Message: aggregate.Message, Signature: aggregate.Message.SelectionProof}
+				}
+				attestationsToProcess = append(attestationsToProcess, aggregate)
+			}
+
+			service := &Service{
+				ctx:                            b.Context(),
+				cfg:                            &config{chain: &mock.ChainService{State: beaconState}, p2p: p2ptest.NewFuzzTestP2P(), batchVerifierLimit: verifierLimit},
+				signatureChan:                  make(chan *signatureVerifier, verifierLimit),
+				seenAggregatedAttestationCache: lruwrpr.New(tc.count),
+			}
+			go service.verifierRoutine()
+
+			for b.Loop() {
+				service.cfg.attPool = attestations.NewPool()
+				service.processAttestations(b.Context(), attestationsToProcess)
+				require.Equal(b, tc.count-tc.invalid, len(service.cfg.attPool.AggregatedAttestations()))
+			}
+		})
+	}
 }
 
 func Test_pendingAggregatesAreEqual(t *testing.T) {
