@@ -1,7 +1,6 @@
 package structs
 
 import (
-	"encoding/binary"
 	"fmt"
 	"strconv"
 
@@ -56,7 +55,7 @@ func ExecutionRequestsHezeFromConsensus(er *enginev1.ExecutionRequestsHeze) *Exe
 			SourceAddress:   hexutil.Encode(r.SourceAddress),
 			ValidatorPubkey: hexutil.Encode(r.ValidatorPubkey),
 			PQData:          hexutil.Encode(r.PqData),
-			SweepThreshold:  sweepThresholdToString(r.SweepThreshold),
+			SweepThreshold:  fmt.Sprintf("%d", bytesutil.FromBytes2(r.SweepThreshold)),
 		}
 	}
 	br := make([]*BuilderPQRegistrationRequest, len(er.BuilderPqRegistrations))
@@ -103,9 +102,11 @@ func (e *ExecutionRequestsHeze) ToConsensus() (*enginev1.ExecutionRequestsHeze, 
 		if vr[i].PqData, err = bytesutil.DecodeHexWithLength(r.PQData, fieldparams.ValidatorPQDataLength); err != nil {
 			return nil, server.NewDecodeError(err, fmt.Sprintf("ExecutionRequests.ValidatorPQRegistrations[%d].PQData", i))
 		}
-		if vr[i].SweepThreshold, err = sweepThresholdFromString(r.SweepThreshold); err != nil {
+		threshold, err := strconv.ParseUint(r.SweepThreshold, 10, 16)
+		if err != nil {
 			return nil, server.NewDecodeError(err, fmt.Sprintf("ExecutionRequests.ValidatorPQRegistrations[%d].SweepThreshold", i))
 		}
+		vr[i].SweepThreshold = bytesutil.Bytes2(threshold)
 	}
 	br := make([]*enginev1.BuilderPQRegistrationRequest, len(e.BuilderPQRegistrations))
 	for i, r := range e.BuilderPQRegistrations {
@@ -136,7 +137,7 @@ func ValidatorPQRegistrationsFromConsensus(regs []*eth.ValidatorPQRegistration) 
 			ValidatorIndex: fmt.Sprintf("%d", r.ValidatorIndex),
 			PQData:         hexutil.Encode(r.PqData),
 			TargetIndex:    fmt.Sprintf("%d", r.TargetIndex),
-			SweepThreshold: sweepThresholdToString(r.SweepThreshold),
+			SweepThreshold: fmt.Sprintf("%d", bytesutil.FromBytes2(r.SweepThreshold)),
 			Slot:           fmt.Sprintf("%d", r.Slot),
 		}
 	}
@@ -149,23 +150,4 @@ func BuilderPQRegistrationsFromConsensus(regs []*eth.BuilderPQRegistration) []*B
 		out[i] = &BuilderPQRegistration{BuilderPubkey: hexutil.Encode(r.BuilderPubkey), PQData: hexutil.Encode(r.PqData), Slot: fmt.Sprintf("%d", r.Slot)}
 	}
 	return out
-}
-
-// sweepThresholdToString renders a 2-byte little-endian SSZ Uint16 sweep threshold as a decimal string.
-func sweepThresholdToString(b []byte) string {
-	if len(b) != fieldparams.SweepThresholdLength {
-		return "0"
-	}
-
-	return strconv.FormatUint(uint64(binary.LittleEndian.Uint16(b)), 10)
-}
-
-// sweepThresholdFromString parses a decimal Uint16 sweep threshold into its 2-byte little-endian SSZ form.
-func sweepThresholdFromString(s string) ([]byte, error) {
-	v, err := strconv.ParseUint(s, 10, 16)
-	if err != nil {
-		return nil, fmt.Errorf("parse sweep threshold: %w", err)
-	}
-
-	return binary.LittleEndian.AppendUint16(nil, uint16(v)), nil
 }

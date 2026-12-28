@@ -1,8 +1,10 @@
 package state_native_test
 
 import (
+	"math/rand"
 	"testing"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -11,273 +13,168 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 )
 
-// validatorPQData returns validator PQ data whose first and last bytes are b.
-func validatorPQData(b byte) []byte {
-	d := make([]byte, fieldparams.ValidatorPQDataLength)
-	d[0], d[len(d)-1] = b, b
-	return d
-}
-
-// selfRegistration returns a registration of idx for itself with the PQ data validatorPQData(b).
-func selfRegistration(idx primitives.ValidatorIndex, b byte) *ethpb.ValidatorPQRegistration {
+func validatorPQRegistration(idx primitives.ValidatorIndex, seed uint64) *ethpb.ValidatorPQRegistration {
+	data := make([]byte, fieldparams.ValidatorPQDataLength)
+	data[0], data[1], data[len(data)-1] = byte(seed), byte(seed>>8), byte(seed)
 	return &ethpb.ValidatorPQRegistration{
 		ValidatorIndex: idx,
-		PqData:         validatorPQData(b),
+		PqData:         data,
 		TargetIndex:    idx,
-		SweepThreshold: []byte{b, 0},
-		Slot:           primitives.Slot(b),
+		SweepThreshold: []byte{byte(seed), 0},
+		Slot:           primitives.Slot(seed),
 	}
 }
 
-// consolidation returns a registration of idx that consolidates into target.
-func consolidation(idx, target primitives.ValidatorIndex) *ethpb.ValidatorPQRegistration {
-	return &ethpb.ValidatorPQRegistration{
-		ValidatorIndex: idx,
-		PqData:         make([]byte, fieldparams.ValidatorPQDataLength),
-		TargetIndex:    target,
-		SweepThreshold: make([]byte, fieldparams.SweepThresholdLength),
-	}
+func builderPQRegistration(b byte) *ethpb.BuilderPQRegistration {
+	pubkey := make([]byte, fieldparams.BLSPubkeyLength)
+	data := make([]byte, fieldparams.BuilderPQDataLength)
+	pubkey[0], data[0] = b, b
+	return &ethpb.BuilderPQRegistration{BuilderPubkey: pubkey, PqData: data, Slot: primitives.Slot(b)}
 }
 
-func TestSetValidatorPQRegistration(t *testing.T) {
-	t.Run("self registrations", func(t *testing.T) {
-		st, err := util.NewBeaconStateHeze()
-		require.NoError(t, err)
-
-		ok, err := st.SetValidatorPQRegistration(selfRegistration(3, 1))
-		require.NoError(t, err)
-		require.Equal(t, true, ok)
-
-		// Same PQ public key as validator 3.
-		ok, err = st.SetValidatorPQRegistration(selfRegistration(5, 1))
-		require.NoError(t, err)
-		require.Equal(t, false, ok)
-
-		ok, err = st.SetValidatorPQRegistration(selfRegistration(7, 2))
-		require.NoError(t, err)
-		require.Equal(t, true, ok)
-
-		ok, err = st.SetValidatorPQRegistration(selfRegistration(3, 4))
-		require.NoError(t, err)
-		require.Equal(t, true, ok)
-
-		regs, err := st.ValidatorPQRegistrations()
-		require.NoError(t, err)
-		require.Equal(t, 2, len(regs))
-		require.DeepEqual(t, selfRegistration(3, 4), regs[0])
-		require.Equal(t, primitives.ValidatorIndex(7), regs[1].ValidatorIndex)
-	})
-
-	t.Run("only the first 40 bytes must be unique", func(t *testing.T) {
-		st, err := util.NewBeaconStateHeze()
-		require.NoError(t, err)
-
-		ok, err := st.SetValidatorPQRegistration(selfRegistration(1, 1))
-		require.NoError(t, err)
-		require.Equal(t, true, ok)
-
-		sameKey := selfRegistration(2, 1)
-		sameKey.PqData[fieldparams.PQPubkeyLength-1] = 9
-		ok, err = st.SetValidatorPQRegistration(sameKey)
-		require.NoError(t, err)
-		require.Equal(t, true, ok)
-
-		sameKey = selfRegistration(3, 1)
-		sameKey.PqData[fieldparams.PQPubkeyLength] = 9
-		ok, err = st.SetValidatorPQRegistration(sameKey)
-		require.NoError(t, err)
-		require.Equal(t, false, ok)
-	})
-
-	t.Run("consolidations", func(t *testing.T) {
-		st, err := util.NewBeaconStateHeze()
-		require.NoError(t, err)
-
-		// Target 1 has not registered.
-		ok, err := st.SetValidatorPQRegistration(consolidation(2, 1))
-		require.NoError(t, err)
-		require.Equal(t, false, ok)
-
-		ok, err = st.SetValidatorPQRegistration(selfRegistration(1, 1))
-		require.NoError(t, err)
-		require.Equal(t, true, ok)
-
-		ok, err = st.SetValidatorPQRegistration(consolidation(2, 1))
-		require.NoError(t, err)
-		require.Equal(t, true, ok)
-
-		// Target 2 is registered, but as a consolidation.
-		ok, err = st.SetValidatorPQRegistration(consolidation(3, 2))
-		require.NoError(t, err)
-		require.Equal(t, false, ok)
-
-		// Several consolidations share zero PQ data.
-		ok, err = st.SetValidatorPQRegistration(consolidation(3, 1))
-		require.NoError(t, err)
-		require.Equal(t, true, ok)
-
-		// A consolidation overwrites a self registration.
-		ok, err = st.SetValidatorPQRegistration(selfRegistration(4, 4))
-		require.NoError(t, err)
-		require.Equal(t, true, ok)
-		ok, err = st.SetValidatorPQRegistration(consolidation(4, 1))
-		require.NoError(t, err)
-		require.Equal(t, true, ok)
-
-		regs, err := st.ValidatorPQRegistrations()
-		require.NoError(t, err)
-		require.Equal(t, 4, len(regs))
-		require.DeepEqual(t, selfRegistration(1, 1), regs[0])
-		require.DeepEqual(t, consolidation(2, 1), regs[1])
-		require.DeepEqual(t, consolidation(3, 1), regs[2])
-		require.DeepEqual(t, consolidation(4, 1), regs[3])
-	})
-
-	t.Run("invalid lengths", func(t *testing.T) {
-		st, err := util.NewBeaconStateHeze()
-		require.NoError(t, err)
-
-		reg := selfRegistration(1, 1)
-		reg.PqData = reg.PqData[1:]
-		_, err = st.SetValidatorPQRegistration(reg)
-		require.ErrorContains(t, "invalid validator pq data length", err)
-
-		reg = selfRegistration(1, 1)
-		reg.SweepThreshold = nil
-		_, err = st.SetValidatorPQRegistration(reg)
-		require.ErrorContains(t, "invalid sweep threshold length", err)
-
-		_, err = st.SetValidatorPQRegistration(nil)
-		require.ErrorContains(t, "nil validator pq registration", err)
-	})
-}
-
-func TestSetBuilderPQRegistration(t *testing.T) {
-	st, err := util.NewBeaconStateHeze()
-	require.NoError(t, err)
-	a, b := [48]byte{1}, [48]byte{2}
-
-	ok, err := st.SetBuilderPQRegistration(a, [40]byte{9}, 1)
-	require.NoError(t, err)
-	require.Equal(t, true, ok)
-
-	ok, err = st.SetBuilderPQRegistration(b, [40]byte{9}, 2)
-	require.NoError(t, err)
-	require.Equal(t, false, ok)
-
-	ok, err = st.SetBuilderPQRegistration(a, [40]byte{9}, 1)
-	require.NoError(t, err)
-	require.Equal(t, false, ok)
-
-	ok, err = st.SetBuilderPQRegistration(b, [40]byte{8}, 2)
-	require.NoError(t, err)
-	require.Equal(t, true, ok)
-
-	ok, err = st.SetBuilderPQRegistration(a, [40]byte{7}, 1)
-	require.NoError(t, err)
-	require.Equal(t, true, ok)
-
-	regs, err := st.BuilderPQRegistrations()
-	require.NoError(t, err)
-	require.Equal(t, 2, len(regs))
-	require.DeepEqual(t, a[:], regs[0].BuilderPubkey)
-	require.DeepEqual(t, []byte{7}, regs[0].PqData[:1])
-	require.Equal(t, primitives.Slot(1), regs[0].Slot)
-	require.DeepEqual(t, b[:], regs[1].BuilderPubkey)
-	require.Equal(t, primitives.Slot(2), regs[1].Slot)
-}
-
-func TestRemovePQRegistration_MovesLastIntoGap(t *testing.T) {
-	st, err := util.NewBeaconStateHeze()
-	require.NoError(t, err)
-	for i := byte(1); i <= 3; i++ {
-		_, err := st.SetValidatorPQRegistration(selfRegistration(primitives.ValidatorIndex(i), i))
-		require.NoError(t, err)
-		_, err = st.SetBuilderPQRegistration([48]byte{i}, [40]byte{i}, primitives.Slot(i))
-		require.NoError(t, err)
-	}
-	require.NoError(t, st.RemoveValidatorPQRegistration(1))
-	require.NoError(t, st.RemoveValidatorPQRegistration(99))
-	require.NoError(t, st.RemoveBuilderPQRegistration([48]byte{1}))
-	require.NoError(t, st.RemoveBuilderPQRegistration([48]byte{99}))
-
-	vals, err := st.ValidatorPQRegistrations()
-	require.NoError(t, err)
-	require.Equal(t, 2, len(vals))
-	require.Equal(t, primitives.ValidatorIndex(3), vals[0].ValidatorIndex)
-	require.Equal(t, primitives.ValidatorIndex(2), vals[1].ValidatorIndex)
-
-	builders, err := st.BuilderPQRegistrations()
-	require.NoError(t, err)
-	require.Equal(t, 2, len(builders))
-	require.Equal(t, byte(3), builders[0].BuilderPubkey[0])
-	require.Equal(t, byte(2), builders[1].BuilderPubkey[0])
-}
-
-func TestPQRegistrations_CopyOnWrite(t *testing.T) {
-	st, err := util.NewBeaconStateHeze()
-	require.NoError(t, err)
-	_, err = st.SetValidatorPQRegistration(selfRegistration(1, 1))
-	require.NoError(t, err)
-	_, err = st.SetBuilderPQRegistration([48]byte{1}, [40]byte{1}, 1)
-	require.NoError(t, err)
-	before, err := st.HashTreeRoot(t.Context())
-	require.NoError(t, err)
-
-	cp := st.Copy()
-	_, err = cp.SetValidatorPQRegistration(selfRegistration(2, 2))
-	require.NoError(t, err)
-	require.NoError(t, cp.RemoveValidatorPQRegistration(1))
-	require.NoError(t, cp.RemoveBuilderPQRegistration([48]byte{1}))
-
-	vals, err := st.ValidatorPQRegistrations()
-	require.NoError(t, err)
-	require.Equal(t, 1, len(vals))
-	require.Equal(t, primitives.ValidatorIndex(1), vals[0].ValidatorIndex)
-	builders, err := st.BuilderPQRegistrations()
-	require.NoError(t, err)
-	require.Equal(t, 1, len(builders))
-
-	after, err := st.HashTreeRoot(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	cpRoot, err := cp.HashTreeRoot(t.Context())
-	require.NoError(t, err)
-	require.NotEqual(t, before, cpRoot)
-}
-
-func TestPQRegistrations_HashTreeRoot(t *testing.T) {
-	st, err := util.NewBeaconStateHeze()
-	require.NoError(t, err)
-	empty, err := st.HashTreeRoot(t.Context())
-	require.NoError(t, err)
-
-	for i := byte(1); i <= 3; i++ {
-		_, err := st.SetValidatorPQRegistration(selfRegistration(primitives.ValidatorIndex(i), i))
-		require.NoError(t, err)
-		_, err = st.SetBuilderPQRegistration([48]byte{i}, [40]byte{i}, primitives.Slot(i))
-		require.NoError(t, err)
-	}
+func requireContainerRoot(t *testing.T, st state.BeaconState) [32]byte {
+	t.Helper()
 	got, err := st.HashTreeRoot(t.Context())
 	require.NoError(t, err)
-	require.NotEqual(t, empty, got)
-
 	container, err := state_native.ContainerFrom[*ethpb.BeaconStateHeze](st.ToContainer())
 	require.NoError(t, err)
-	require.Equal(t, 3, len(container.ValidatorPqRegistrations))
-	require.Equal(t, 3, len(container.BuilderPqRegistrations))
 	want, err := container.HashTreeRoot()
 	require.NoError(t, err)
 	require.Equal(t, want, got)
+	return got
+}
 
-	require.NoError(t, st.RemoveValidatorPQRegistration(2))
-	got, err = st.HashTreeRoot(t.Context())
+func TestValidatorPQRegistrations_AppendAndUpdate(t *testing.T) {
+	st, err := util.NewBeaconStateHeze()
 	require.NoError(t, err)
-	container, err = state_native.ContainerFrom[*ethpb.BeaconStateHeze](st.ToContainer())
+	regs, err := st.ValidatorPQRegistrations()
 	require.NoError(t, err)
-	want, err = container.HashTreeRoot()
+	require.Equal(t, 0, len(regs))
+	empty := requireContainerRoot(t, st)
+
+	first, second := validatorPQRegistration(3, 1), validatorPQRegistration(7, 2)
+	require.NoError(t, st.AppendValidatorPQRegistration(first))
+	require.NoError(t, st.AppendValidatorPQRegistration(second))
+	appended := requireContainerRoot(t, st)
+	require.NotEqual(t, empty, appended)
+
+	replacement := validatorPQRegistration(3, 9)
+	require.NoError(t, st.UpdateValidatorPQRegistrationAtIndex(0, replacement))
+	require.NotEqual(t, appended, requireContainerRoot(t, st))
+
+	regs, err = st.ValidatorPQRegistrations()
 	require.NoError(t, err)
-	require.Equal(t, want, got)
+	require.Equal(t, 2, len(regs))
+	require.Equal(t, replacement, regs[0])
+	require.Equal(t, second, regs[1])
+
+	regs[0] = first
+	regs, err = st.ValidatorPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, replacement, regs[0])
+
+	require.ErrorContains(t, "out of bounds", st.UpdateValidatorPQRegistrationAtIndex(2, first))
+	require.ErrorContains(t, "nil", st.UpdateValidatorPQRegistrationAtIndex(0, nil))
+	require.ErrorContains(t, "nil", st.AppendValidatorPQRegistration(nil))
+}
+
+func TestValidatorPQRegistrations_CopyIsIndependent(t *testing.T) {
+	st, err := util.NewBeaconStateHeze()
+	require.NoError(t, err)
+	require.NoError(t, st.AppendValidatorPQRegistration(validatorPQRegistration(1, 1)))
+	require.NoError(t, st.AppendValidatorPQRegistration(validatorPQRegistration(2, 2)))
+	before := requireContainerRoot(t, st)
+
+	updated := st.Copy()
+	require.NoError(t, updated.UpdateValidatorPQRegistrationAtIndex(1, validatorPQRegistration(2, 9)))
+	appended := st.Copy()
+	require.NoError(t, appended.AppendValidatorPQRegistration(validatorPQRegistration(3, 3)))
+	require.NoError(t, st.AppendValidatorPQRegistration(validatorPQRegistration(4, 4)))
+
+	updatedRegs, err := updated.ValidatorPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, 2, len(updatedRegs))
+	require.Equal(t, primitives.Slot(9), updatedRegs[1].Slot)
+	appendedRegs, err := appended.ValidatorPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, 3, len(appendedRegs))
+	require.Equal(t, primitives.ValidatorIndex(3), appendedRegs[2].ValidatorIndex)
+	regs, err := st.ValidatorPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, 3, len(regs))
+	require.Equal(t, primitives.Slot(2), regs[1].Slot)
+	require.Equal(t, primitives.ValidatorIndex(4), regs[2].ValidatorIndex)
+
+	roots := map[[32]byte]bool{before: true}
+	for _, s := range []state.BeaconState{st, updated, appended} {
+		roots[requireContainerRoot(t, s)] = true
+	}
+	require.Equal(t, 4, len(roots))
+}
+
+func TestValidatorPQRegistrations_IncrementalRoot(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	st, err := util.NewBeaconStateHeze()
+	require.NoError(t, err)
+	states := []state.BeaconState{st}
+	count := make(map[state.BeaconState]uint64)
+	seed := uint64(0)
+	for round := range 60 {
+		s := states[rng.Intn(len(states))]
+		if round%7 == 0 {
+			cp := s.Copy()
+			count[cp] = count[s]
+			states = append(states, cp)
+			s = cp
+		}
+		for range rng.Intn(40) {
+			seed++
+			if count[s] > 0 && rng.Intn(3) == 0 {
+				idx := uint64(rng.Int63n(int64(count[s])))
+				require.NoError(t, s.UpdateValidatorPQRegistrationAtIndex(idx, validatorPQRegistration(primitives.ValidatorIndex(idx), seed)))
+				continue
+			}
+			require.NoError(t, s.AppendValidatorPQRegistration(validatorPQRegistration(primitives.ValidatorIndex(count[s]), seed)))
+			count[s]++
+		}
+		if rng.Intn(2) == 0 {
+			requireContainerRoot(t, s)
+		}
+	}
+	for _, s := range states {
+		regs, err := s.ValidatorPQRegistrations()
+		require.NoError(t, err)
+		require.Equal(t, count[s], uint64(len(regs)))
+		requireContainerRoot(t, s)
+	}
+}
+
+func TestBuilderPQRegistrations_SetAndGet(t *testing.T) {
+	st, err := util.NewBeaconStateHeze()
+	require.NoError(t, err)
+	regs, err := st.BuilderPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, 0, len(regs))
+	empty := requireContainerRoot(t, st)
+
+	first, second := builderPQRegistration(1), builderPQRegistration(2)
+	require.NoError(t, st.SetBuilderPQRegistrations([]*ethpb.BuilderPQRegistration{first, second}))
+	set := requireContainerRoot(t, st)
+	require.NotEqual(t, empty, set)
+
+	cp := st.Copy()
+	regs, err = cp.BuilderPQRegistrations()
+	require.NoError(t, err)
+	regs[0] = builderPQRegistration(9)
+	require.NoError(t, cp.SetBuilderPQRegistrations(regs))
+	require.NotEqual(t, set, requireContainerRoot(t, cp))
+
+	regs, err = st.BuilderPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, 2, len(regs))
+	require.Equal(t, first, regs[0])
+	require.Equal(t, second, regs[1])
+	require.Equal(t, set, requireContainerRoot(t, st))
 }
 
 func TestPQRegistrations_NotSupportedBeforeHeze(t *testing.T) {
@@ -287,10 +184,7 @@ func TestPQRegistrations_NotSupportedBeforeHeze(t *testing.T) {
 	require.ErrorContains(t, "not supported", err)
 	_, err = st.BuilderPQRegistrations()
 	require.ErrorContains(t, "not supported", err)
-	_, err = st.SetValidatorPQRegistration(selfRegistration(0, 1))
-	require.ErrorContains(t, "not supported", err)
-	_, err = st.SetBuilderPQRegistration([48]byte{1}, [40]byte{1}, 1)
-	require.ErrorContains(t, "not supported", err)
-	require.ErrorContains(t, "not supported", st.RemoveValidatorPQRegistration(0))
-	require.ErrorContains(t, "not supported", st.RemoveBuilderPQRegistration([48]byte{1}))
+	require.ErrorContains(t, "not supported", st.AppendValidatorPQRegistration(validatorPQRegistration(1, 1)))
+	require.ErrorContains(t, "not supported", st.UpdateValidatorPQRegistrationAtIndex(0, validatorPQRegistration(1, 1)))
+	require.ErrorContains(t, "not supported", st.SetBuilderPQRegistrations(nil))
 }

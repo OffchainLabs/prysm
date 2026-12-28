@@ -1538,7 +1538,7 @@ func (b *BeaconState) rootSelector(ctx context.Context, field types.FieldIndex) 
 	case types.PTCWindow:
 		return stateutil.PTCWindowRoot(b.ptcWindow)
 	case types.ValidatorPQRegistrations:
-		return ssz.SliceRootProgressive(b.validatorPQRegistrations)
+		return b.validatorPQRegistrationsRootSelector(field)
 	case types.BuilderPQRegistrations:
 		return ssz.SliceRootProgressive(b.builderPQRegistrations)
 	}
@@ -1706,6 +1706,18 @@ func (b *BeaconState) balancesRootSelector(field types.FieldIndex, progressive b
 		Identifiable:    b,
 		MultiValueSlice: b.balancesMultiValue,
 	})
+}
+
+func (b *BeaconState) validatorPQRegistrationsRootSelector(field types.FieldIndex) ([32]byte, error) {
+	if b.rebuildTrie[field] || b.stateFieldLeaves[field].MerkleMode() != fieldtrie.MerkleModeProgressive {
+		err := b.resetFieldTrieWithMode(field, b.validatorPQRegistrations, fieldparams.ValidatorRegistryLimit, fieldtrie.MerkleModeProgressive)
+		if err != nil {
+			return [32]byte{}, err
+		}
+		delete(b.rebuildTrie, field)
+		return b.stateFieldLeaves[field].TrieRoot()
+	}
+	return b.recomputeFieldTrie(field, b.validatorPQRegistrations)
 }
 
 func (b *BeaconState) randaoMixesRootSelector(field types.FieldIndex) ([32]byte, error) {
