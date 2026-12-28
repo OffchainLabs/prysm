@@ -99,7 +99,7 @@ func BenchmarkIndexComparison(b *testing.B) {
 }
 
 func BenchmarkShuffleList(b *testing.B) {
-	listSizes := []uint64{400000, 40000, 400}
+	listSizes := []uint64{1000000, 400000, 40000, 400}
 	seed := [32]byte{123, 42}
 	for _, listSize := range listSizes {
 		testIndices := make([]primitives.ValidatorIndex, listSize)
