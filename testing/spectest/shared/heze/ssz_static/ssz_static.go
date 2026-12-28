@@ -26,12 +26,14 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		"BeaconBlock", "BeaconBlockBody", "BeaconState", "SignedBeaconBlock":
 		t.Skip("Heze types match Gloas until the Heze EIPs are implemented")
 
-	// EIP-8483 adds the post-quantum registration types and extends ExecutionRequests with them,
-	// which also changes the envelopes that carry the requests.
-	case "ValidatorPQRegistrationRequest", "ValidatorPQRegistration", "ValidatorPQRegistrationRequests",
-		"BuilderPQRegistrationRequest", "BuilderPQRegistration", "BuilderPQRegistrationRequests",
-		"ExecutionRequests", "ExecutionPayloadEnvelope", "SignedExecutionPayloadEnvelope":
+	// EIP-8483 adds the post-quantum registrations to the state and changes the envelopes
+	// that carry the execution requests.
+	case "ValidatorPQRegistration", "BuilderPQRegistration",
+		"ExecutionPayloadEnvelope", "SignedExecutionPayloadEnvelope":
 		t.Skip("EIP-8483 is not implemented")
+
+	case "ExecutionRequests":
+		obj = &enginev1.ExecutionRequestsHeze{}
 
 	case "PayloadAttestationData":
 		obj = &ethpb.PayloadAttestationData{}
@@ -45,6 +47,10 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		obj = &ethpb.BuilderPendingPayment{}
 	case "BuilderPendingWithdrawal":
 		obj = &ethpb.BuilderPendingWithdrawal{}
+	case "ValidatorPQRegistrationRequest":
+		obj = &enginev1.ValidatorPQRegistrationRequest{}
+	case "BuilderPQRegistrationRequest":
+		obj = &enginev1.BuilderPQRegistrationRequest{}
 	case "ForkChoiceNode":
 		t.Skip("Not a consensus type")
 	case "IndexedPayloadAttestation", "NewPayloadRequest":
@@ -177,7 +183,8 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		"BLSToExecutionChanges", "BlobKZGCommitments", "BuilderDepositRequests", "BuilderExitRequests",
 		"CellsBitList", "ConsolidationRequests", "DataColumn", "Deposits", "KZGProofs",
 		"PayloadAttestations", "ProposerSlashings", "Transactions", "VoluntaryExits",
-		"WithdrawalRequests", "Withdrawals":
+		"WithdrawalRequests", "Withdrawals",
+		"BuilderPQRegistrationRequests", "ValidatorPQRegistrationRequests":
 		t.Skip("Standalone list type; its limit is tested on the enclosing containers")
 	default:
 		return nil, errors.New("type not found")
