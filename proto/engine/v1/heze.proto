@@ -44,9 +44,11 @@ message ExecutionRequestsHeze {
       [ (ethereum.eth.ext.ssz_max) =
             "max_builder_exit_requests_per_payload.size" ];
   repeated ValidatorPQRegistrationRequest validator_pq_registrations = 6
-      [ (ethereum.eth.ext.ssz_max) = "1024" ];
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_validator_pq_registration_requests_per_payload.size" ];
   repeated BuilderPQRegistrationRequest builder_pq_registrations = 7
-      [ (ethereum.eth.ext.ssz_max) = "1024" ];
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_builder_pq_registration_requests_per_payload.size" ];
 }
 
 message ExecutionBundleHeze {
