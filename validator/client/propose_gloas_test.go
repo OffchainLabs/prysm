@@ -1,6 +1,8 @@
 package client
 
 import (
+	"bytes"
+	"context"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
@@ -31,7 +33,8 @@ func signedGloasBlock(t *testing.T, slot primitives.Slot, builderIndex primitive
 	}
 	blk.Block.Body.SignedExecutionPayloadBid = util.HydrateSignedExecutionPayloadBid(&ethpb.SignedExecutionPayloadBid{
 		Message: &ethpb.ExecutionPayloadBid{
-			BuilderIndex: builderIndex,
+			BuilderIndex:          builderIndex,
+			ExecutionRequestsRoot: emptyGloasRequestsRoot(t),
 		},
 		Signature: make([]byte, 96),
 	})
@@ -39,6 +42,22 @@ func signedGloasBlock(t *testing.T, slot primitives.Slot, builderIndex primitive
 	signed, err := consensusblocks.NewSignedBeaconBlock(blk)
 	require.NoError(t, err)
 	return signed
+}
+
+func emptyGloasRequestsRoot(t *testing.T) []byte {
+	t.Helper()
+	root, err := (&enginev1.ExecutionRequestsGloas{}).HashTreeRoot()
+	require.NoError(t, err)
+	return root[:]
+}
+
+func selfBuildEnvelope(t *testing.T, blk interfaces.SignedBeaconBlock) *ethpb.ExecutionPayloadEnvelope {
+	t.Helper()
+	root, err := blk.Block().HashTreeRoot()
+	require.NoError(t, err)
+	envelope := testExecutionPayloadEnvelope(blk.Block().Slot(), params.BeaconConfig().BuilderIndexSelfBuild)
+	envelope.BeaconBlockRoot = root[:]
+	return envelope
 }
 
 func testExecutionPayloadEnvelope(slot primitives.Slot, builderIndex primitives.BuilderIndex) *ethpb.ExecutionPayloadEnvelope {
@@ -62,21 +81,15 @@ func testExecutionPayloadEnvelope(slot primitives.Slot, builderIndex primitives.
 	}
 }
 
-func wrappedTestEnvelope(t *testing.T, slot primitives.Slot, builderIndex primitives.BuilderIndex) interfaces.ROExecutionPayloadEnvelope {
-	t.Helper()
-	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(testExecutionPayloadEnvelope(slot, builderIndex))
-	require.NoError(t, err)
-	return envelope
-}
-
 func TestProposeSelfBuildEnvelope(t *testing.T) {
 	validator, m, validatorKey, finish := setup(t, false)
 	defer finish()
 
 	slot := primitives.Slot(100)
-	builderIndex := params.BeaconConfig().BuilderIndexSelfBuild
+	signedBlock := signedGloasBlock(t, slot, params.BeaconConfig().BuilderIndexSelfBuild)
 
-	expectedEnvelope := wrappedTestEnvelope(t, slot, builderIndex)
+	expectedEnvelope, err := blocks.WrappedROExecutionPayloadEnvelope(selfBuildEnvelope(t, signedBlock))
+	require.NoError(t, err)
 
 	m.validatorClient.EXPECT().
 		GetExecutionPayloadEnvelope(gomock.Any(), slot, gomock.Any()).
@@ -92,13 +105,97 @@ func TestProposeSelfBuildEnvelope(t *testing.T) {
 		PublishExecutionPayloadEnvelope(gomock.Any(), gomock.Any()).
 		Return(&emptypb.Empty{}, nil)
 
-	signedBlock := signedGloasBlock(t, slot, builderIndex)
-
 	var pubKey [fieldparams.BLSPubkeyLength]byte
 	copy(pubKey[:], validatorKey.PublicKey().Marshal())
 
-	err := validator.proposeSelfBuildEnvelope(t.Context(), slot, pubKey, signedBlock)
-	require.NoError(t, err)
+	require.NoError(t, validator.proposeSelfBuildEnvelope(t.Context(), slot, pubKey, signedBlock))
+}
+
+func TestProposeSelfBuildEnvelope_Mismatch(t *testing.T) {
+	slot := primitives.Slot(100)
+	signedBlock := signedGloasBlock(t, slot, params.BeaconConfig().BuilderIndexSelfBuild)
+
+	tests := []struct {
+		name     string
+		envelope func(*ethpb.ExecutionPayloadEnvelope) any
+		want     string
+	}{
+		{
+			name: "slot",
+			envelope: func(e *ethpb.ExecutionPayloadEnvelope) any {
+				e.Payload.SlotNumber++
+				return e
+			},
+			want: "envelope slot 101, block slot 100",
+		},
+		{
+			name: "beacon block root",
+			envelope: func(e *ethpb.ExecutionPayloadEnvelope) any {
+				e.BeaconBlockRoot = bytes.Repeat([]byte{1}, 32)
+				return e
+			},
+			want: "envelope beacon block root",
+		},
+		{
+			name: "builder index",
+			envelope: func(e *ethpb.ExecutionPayloadEnvelope) any {
+				e.BuilderIndex = 7
+				return e
+			},
+			want: "envelope builder index 7",
+		},
+		{
+			name: "block hash",
+			envelope: func(e *ethpb.ExecutionPayloadEnvelope) any {
+				e.Payload.BlockHash = bytes.Repeat([]byte{1}, 32)
+				return e
+			},
+			want: "envelope block hash",
+		},
+		{
+			name: "execution requests",
+			envelope: func(e *ethpb.ExecutionPayloadEnvelope) any {
+				e.ExecutionRequests.Withdrawals = []*enginev1.WithdrawalRequest{{
+					SourceAddress:   make([]byte, 20),
+					ValidatorPubkey: make([]byte, 48),
+				}}
+				return e
+			},
+			want: "envelope execution requests root",
+		},
+		{
+			name: "fork",
+			envelope: func(e *ethpb.ExecutionPayloadEnvelope) any {
+				return &ethpb.ExecutionPayloadEnvelopeHeze{
+					Payload:               e.Payload,
+					ExecutionRequests:     &enginev1.ExecutionRequestsHeze{},
+					BuilderIndex:          e.BuilderIndex,
+					BeaconBlockRoot:       e.BeaconBlockRoot,
+					ParentBeaconBlockRoot: e.ParentBeaconBlockRoot,
+				}
+			},
+			want: "envelope version heze, block version gloas",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			validator, m, validatorKey, finish := setup(t, false)
+			defer finish()
+
+			envelope, err := blocks.WrappedROExecutionPayloadEnvelope(tt.envelope(selfBuildEnvelope(t, signedBlock)))
+			require.NoError(t, err)
+			m.validatorClient.EXPECT().
+				GetExecutionPayloadEnvelope(gomock.Any(), slot, gomock.Any()).
+				Return(envelope, nil)
+
+			var pubKey [fieldparams.BLSPubkeyLength]byte
+			copy(pubKey[:], validatorKey.PublicKey().Marshal())
+
+			err = validator.proposeSelfBuildEnvelope(t.Context(), slot, pubKey, signedBlock)
+			require.ErrorContains(t, "does not match the proposed block", err)
+			require.ErrorContains(t, tt.want, err)
+		})
+	}
 }
 
 func TestProposeSelfBuildEnvelope_MissingBid(t *testing.T) {
@@ -308,6 +405,7 @@ func TestProposeBlock_Gloas(t *testing.T) {
 		blk := util.NewBeaconBlockGloas()
 		blk.Block.Slot = 1
 		blk.Block.Body.SignedExecutionPayloadBid.Message.BuilderIndex = builderIndex
+		blk.Block.Body.SignedExecutionPayloadBid.Message.ExecutionRequestsRoot = emptyGloasRequestsRoot(t)
 		return &ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Gloas{Gloas: blk.Block}}
 	}
 
@@ -340,7 +438,11 @@ func TestProposeBlock_Gloas(t *testing.T) {
 
 		getEnvelopeCall := m.validatorClient.EXPECT().
 			GetExecutionPayloadEnvelope(gomock.Any(), primitives.Slot(1), gomock.Any()).
-			Return(wrappedTestEnvelope(t, 1, builderIndex), nil).
+			DoAndReturn(func(_ context.Context, slot primitives.Slot, root [32]byte) (interfaces.ROExecutionPayloadEnvelope, error) {
+				envelope := testExecutionPayloadEnvelope(slot, builderIndex)
+				envelope.BeaconBlockRoot = root[:]
+				return blocks.WrappedROExecutionPayloadEnvelope(envelope)
+			}).
 			After(proposeCall)
 
 		// DomainData for envelope signing.
