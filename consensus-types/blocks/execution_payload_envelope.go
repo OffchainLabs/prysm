@@ -118,25 +118,6 @@ func WrappedROSignedBlindedExecutionPayloadEnvelope(s any) (interfaces.ROSignedB
 	return w, nil
 }
 
-// WrappedROBlindedExecutionPayloadEnvelope wraps a blinded execution payload envelope proto of any fork in a read-only interface.
-func WrappedROBlindedExecutionPayloadEnvelope(p any) (interfaces.ROBlindedExecutionPayloadEnvelope, error) {
-	var w *blindedExecutionPayloadEnvelope
-	switch e := p.(type) {
-	case nil:
-		return nil, consensus_types.ErrNilObjectWrapped
-	case *ethpb.BlindedExecutionPayloadEnvelope:
-		w = &blindedExecutionPayloadEnvelope{p: e, version: version.Gloas}
-	case *ethpb.BlindedExecutionPayloadEnvelopeHeze:
-		w = &blindedExecutionPayloadEnvelope{p: e, version: version.Heze}
-	default:
-		return nil, errors.Wrapf(ErrUnsupportedVersion, "type %T", p)
-	}
-	if w.IsNil() {
-		return nil, consensus_types.ErrNilObjectWrapped
-	}
-	return w, nil
-}
-
 func hasExecutionRequests(m any) bool {
 	switch e := m.(type) {
 	case *ethpb.ExecutionPayloadEnvelope:
