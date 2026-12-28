@@ -3,6 +3,7 @@ package blockchain
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/electra"
@@ -94,6 +95,10 @@ func (s *Service) ReceiveBlock(ctx context.Context, block interfaces.ReadOnlySig
 		return nil
 	}
 	defer s.blockBeingSynced.unset(blockRoot)
+
+	if err := s.delayBlockImport(ctx, block.Block().Slot(), blockRoot); err != nil {
+		return fmt.Errorf("delay block import: %w", err)
+	}
 
 	blockCopy, err := block.Copy()
 	if err != nil {
