@@ -13,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -63,24 +64,30 @@ func attestationMatches(raw json.RawMessage, want iface.Head) bool {
 		return false
 	}
 
-	wantIndex, known := attestationIndexFor(want)
+	slot, gotIndex, ok := attestationSlotAndIndex(raw)
+
+	wantIndex, known := attestationIndexFor(want, slot)
 	if !known {
 		// No payload status criterion applies to the head: the root alone is the criterion.
 		return true
 	}
 
-	gotIndex, ok := attestationIndexExtractor(raw)
-
 	return ok && gotIndex == wantIndex
 }
 
-func attestationIndexFor(head iface.Head) (uint64, bool) {
+// attestationIndexFor returns the index an attestation at slot must have for head, if known.
+func attestationIndexFor(head iface.Head, slot primitives.Slot) (uint64, bool) {
 	if slots.ToEpoch(head.Slot) < params.BeaconConfig().GloasForkEpoch {
 		return 0, false
 	}
 
 	switch head.PayloadStatus {
 	case api.PayloadStatusFull:
+		// An attestation for a block of its own slot always has index 0.
+		if slot == head.Slot {
+			return 0, true
+		}
+
 		return 1, true
 	case api.PayloadStatusEmpty:
 		return 0, true
@@ -328,22 +335,28 @@ func rootExtractor(field string) func(json.RawMessage) ([32]byte, bool) {
 	}
 }
 
-// attestationIndexExtractor reads data.index from an attestation data response.
-func attestationIndexExtractor(raw json.RawMessage) (uint64, bool) {
+// attestationSlotAndIndex reads data.slot and data.index from an attestation data response.
+func attestationSlotAndIndex(raw json.RawMessage) (primitives.Slot, uint64, bool) {
 	var body struct {
 		Data struct {
+			Slot  string `json:"slot"`
 			Index string `json:"index"`
 		} `json:"data"`
 	}
 
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return 0, false
+		return 0, 0, false
+	}
+
+	slot, err := strconv.ParseUint(body.Data.Slot, 10, 64)
+	if err != nil {
+		return 0, 0, false
 	}
 
 	index, err := strconv.ParseUint(body.Data.Index, 10, 64)
 	if err != nil {
-		return 0, false
+		return 0, 0, false
 	}
 
-	return index, true
+	return primitives.Slot(slot), index, true
 }
