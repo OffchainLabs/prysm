@@ -269,7 +269,7 @@ func getSignRequestJson(ctx context.Context, validator *validator.Validate, requ
 		return handleBlockV2(ctx, version.Fulu, true, validator, request, genesisValidatorsRoot)
 	case *validatorpb.SignRequest_BlockGloas:
 		return handleBlockV2(ctx, version.Gloas, false, validator, request, genesisValidatorsRoot)
-	case *validatorpb.SignRequest_ExecutionPayloadEnvelope:
+	case *validatorpb.SignRequest_ExecutionPayloadEnvelope, *validatorpb.SignRequest_ExecutionPayloadEnvelopeHeze:
 		return handleExecutionPayloadEnvelope(ctx, ver, validator, request, genesisValidatorsRoot)
 	case *validatorpb.SignRequest_PayloadAttestationData:
 		return handlePayloadAttestationMessage(ctx, ver, validator, request, genesisValidatorsRoot)

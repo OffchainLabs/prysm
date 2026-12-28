@@ -7,6 +7,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
@@ -25,8 +26,8 @@ func (v *validator) signExecutionPayloadEnvelope(
 	ctx context.Context,
 	pubKey [fieldparams.BLSPubkeyLength]byte,
 	slot primitives.Slot,
-	envelope *ethpb.ExecutionPayloadEnvelope,
-) (*ethpb.SignedExecutionPayloadEnvelope, error) {
+	envelope interfaces.ROExecutionPayloadEnvelope,
+) (interfaces.ROSignedExecutionPayloadEnvelope, error) {
 	ctx, span := trace.StartSpan(ctx, "validator.signExecutionPayloadEnvelope")
 	defer span.End()
 
@@ -40,28 +41,31 @@ func (v *validator) signExecutionPayloadEnvelope(
 		return nil, errors.New("nil domain data")
 	}
 
-	signingRoot, err := signing.ComputeSigningRoot(envelope, domain.SignatureDomain)
+	signingRoot, err := signing.Data(envelope.HashTreeRoot, domain.SignatureDomain)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not compute signing root")
 	}
 
-	sig, err := v.km.Sign(ctx, &validatorpb.SignRequest{
+	req := &validatorpb.SignRequest{
 		PublicKey:       pubKey[:],
 		SigningRoot:     signingRoot[:],
 		SignatureDomain: domain.SignatureDomain,
-		Object: &validatorpb.SignRequest_ExecutionPayloadEnvelope{
-			ExecutionPayloadEnvelope: envelope,
-		},
-		SigningSlot: slot,
-	})
+		SigningSlot:     slot,
+	}
+	switch e := envelope.Proto().(type) {
+	case *ethpb.ExecutionPayloadEnvelope:
+		req.Object = &validatorpb.SignRequest_ExecutionPayloadEnvelope{ExecutionPayloadEnvelope: e}
+	case *ethpb.ExecutionPayloadEnvelopeHeze:
+		req.Object = &validatorpb.SignRequest_ExecutionPayloadEnvelopeHeze{ExecutionPayloadEnvelopeHeze: e}
+	default:
+		return nil, errors.Errorf("unsupported execution payload envelope type %T", e)
+	}
+	sig, err := v.km.Sign(ctx, req)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not sign execution payload envelope")
 	}
 
-	return &ethpb.SignedExecutionPayloadEnvelope{
-		Message:   envelope,
-		Signature: sig.Marshal(),
-	}, nil
+	return blocks.NewSignedExecutionPayloadEnvelope(envelope, sig.Marshal())
 }
 
 func (v *validator) proposeSelfBuildEnvelope(

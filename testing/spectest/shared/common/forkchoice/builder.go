@@ -21,7 +21,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
@@ -201,12 +200,10 @@ func (bb *Builder) recordIfEarly(b interfaces.ReadOnlySignedBeaconBlock, root [3
 
 // ExecutionPayloadEnvelope receives an envelope and notifies the chain service.
 // If expectValid is false the receive call must error; otherwise it must succeed.
-func (bb *Builder) ExecutionPayloadEnvelope(t testing.TB, signed *ethpb.SignedExecutionPayloadEnvelope, expectValid bool) {
-	ro, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signed)
-	require.NoError(t, err)
+func (bb *Builder) ExecutionPayloadEnvelope(t testing.TB, signed interfaces.ROSignedExecutionPayloadEnvelope, expectValid bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	err = bb.service.ReceiveExecutionPayloadEnvelope(ctx, ro)
+	err := bb.service.ReceiveExecutionPayloadEnvelope(ctx, signed)
 	if expectValid {
 		require.NoError(t, err)
 	} else {

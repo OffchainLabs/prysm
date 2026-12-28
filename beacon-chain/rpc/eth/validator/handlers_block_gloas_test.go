@@ -662,9 +662,16 @@ func TestProduceBlockV4_Heze(t *testing.T) {
 	params.OverrideBeaconConfig(cfg)
 
 	hezeContents := func() *eth.GenericBeaconBlock {
+		gloas := testEnvelope()
 		return &eth.GenericBeaconBlock{Block: &eth.GenericBeaconBlock_HezeContents{HezeContents: &eth.BeaconBlockContentsHeze{
-			Block:                    util.NewBeaconBlockHeze().Block,
-			ExecutionPayloadEnvelope: testEnvelope(),
+			Block: util.NewBeaconBlockHeze().Block,
+			ExecutionPayloadEnvelope: &eth.ExecutionPayloadEnvelopeHeze{
+				Payload:               gloas.Payload,
+				ExecutionRequests:     gloas.ExecutionRequests.Heze(),
+				BuilderIndex:          gloas.BuilderIndex,
+				BeaconBlockRoot:       gloas.BeaconBlockRoot,
+				ParentBeaconBlockRoot: gloas.ParentBeaconBlockRoot,
+			},
 		}}}
 	}
 	produce := func(t *testing.T, blk *eth.GenericBeaconBlock, ssz bool) *httptest.ResponseRecorder {

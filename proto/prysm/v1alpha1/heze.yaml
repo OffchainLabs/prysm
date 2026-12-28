@@ -31,6 +31,12 @@ types:
       PayloadExpectedWithdrawals: {type: "ProgressiveList"}
       ValidatorPqRegistrations:   {type: "ProgressiveList"}
       BuilderPqRegistrations:     {type: "ProgressiveList"}
+  - name: "BlindedExecutionPayloadEnvelopeHeze"
   - name: "BuilderPQRegistration"
+  - name: "ExecutionPayloadEnvelopeHeze"
+    progressive: {}
   - name: "ValidatorPQRegistration"
   - name: "SignedBeaconBlockHeze"
+  - name: "SignedBlindedExecutionPayloadEnvelopeHeze"
+  - name: "SignedExecutionPayloadEnvelopeContentsHeze"
+  - name: "SignedExecutionPayloadEnvelopeHeze"

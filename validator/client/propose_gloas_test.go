@@ -6,6 +6,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -61,6 +62,13 @@ func testExecutionPayloadEnvelope(slot primitives.Slot, builderIndex primitives.
 	}
 }
 
+func wrappedTestEnvelope(t *testing.T, slot primitives.Slot, builderIndex primitives.BuilderIndex) interfaces.ROExecutionPayloadEnvelope {
+	t.Helper()
+	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(testExecutionPayloadEnvelope(slot, builderIndex))
+	require.NoError(t, err)
+	return envelope
+}
+
 func TestProposeSelfBuildEnvelope(t *testing.T) {
 	validator, m, validatorKey, finish := setup(t, false)
 	defer finish()
@@ -68,7 +76,7 @@ func TestProposeSelfBuildEnvelope(t *testing.T) {
 	slot := primitives.Slot(100)
 	builderIndex := params.BeaconConfig().BuilderIndexSelfBuild
 
-	expectedEnvelope := testExecutionPayloadEnvelope(slot, builderIndex)
+	expectedEnvelope := wrappedTestEnvelope(t, slot, builderIndex)
 
 	m.validatorClient.EXPECT().
 		GetExecutionPayloadEnvelope(gomock.Any(), slot, gomock.Any()).
@@ -81,7 +89,7 @@ func TestProposeSelfBuildEnvelope(t *testing.T) {
 		Return(&ethpb.DomainResponse{SignatureDomain: builderDomain}, nil)
 
 	m.validatorClient.EXPECT().
-		PublishExecutionPayloadEnvelope(gomock.Any(), gomock.AssignableToTypeOf(&ethpb.SignedExecutionPayloadEnvelope{})).
+		PublishExecutionPayloadEnvelope(gomock.Any(), gomock.Any()).
 		Return(&emptypb.Empty{}, nil)
 
 	signedBlock := signedGloasBlock(t, slot, builderIndex)
@@ -143,12 +151,16 @@ func TestSignExecutionPayloadEnvelope(t *testing.T) {
 		Return(&ethpb.DomainResponse{SignatureDomain: builderDomain}, nil)
 
 	envelope := testExecutionPayloadEnvelope(100, 42)
+	wrapped, err := blocks.WrappedROExecutionPayloadEnvelope(envelope)
+	require.NoError(t, err)
 
-	signed, err := validator.signExecutionPayloadEnvelope(t.Context(), kp.pub, 100, envelope)
+	signed, err := validator.signExecutionPayloadEnvelope(t.Context(), kp.pub, 100, wrapped)
 	require.NoError(t, err)
 	require.NotNil(t, signed)
-	require.DeepEqual(t, envelope, signed.Message)
-	require.NotNil(t, signed.Signature)
+	signedProto, ok := signed.Proto().(*ethpb.SignedExecutionPayloadEnvelope)
+	require.Equal(t, true, ok)
+	require.DeepEqual(t, envelope, signedProto.Message)
+	require.NotNil(t, signedProto.Signature)
 
 	// Verify the signature was computed with the builder domain.
 	expectedRoot, err := signing.ComputeSigningRoot(envelope, builderDomain)
@@ -170,15 +182,58 @@ func TestSignExecutionPayloadEnvelope_VerifySignature(t *testing.T) {
 		Return(&ethpb.DomainResponse{SignatureDomain: builderDomain}, nil)
 
 	envelope := testExecutionPayloadEnvelope(100, 42)
+	wrapped, err := blocks.WrappedROExecutionPayloadEnvelope(envelope)
+	require.NoError(t, err)
 
-	signed, err := validator.signExecutionPayloadEnvelope(t.Context(), kp.pub, 100, envelope)
+	signed, err := validator.signExecutionPayloadEnvelope(t.Context(), kp.pub, 100, wrapped)
 	require.NoError(t, err)
 
 	// Compute the expected signing root and verify the signature.
 	signingRoot, err := signing.ComputeSigningRoot(envelope, builderDomain)
 	require.NoError(t, err)
 
-	sig, err := bls.SignatureFromBytes(signed.Signature)
+	signature := signed.Signature()
+	sig, err := bls.SignatureFromBytes(signature[:])
+	require.NoError(t, err)
+	require.Equal(t, true, sig.Verify(kp.pri.PublicKey(), signingRoot[:]))
+}
+
+func TestSignExecutionPayloadEnvelope_Heze(t *testing.T) {
+	validator, m, _, finish := setup(t, false)
+	defer finish()
+
+	kp := testKeyFromBytes(t, []byte{1})
+	validator.km = newMockKeymanager(t, kp)
+
+	builderDomain := make([]byte, 32)
+	copy(builderDomain, params.BeaconConfig().DomainBeaconBuilder[:])
+	m.validatorClient.EXPECT().
+		DomainData(gomock.Any(), gomock.Any()).
+		Return(&ethpb.DomainResponse{SignatureDomain: builderDomain}, nil)
+
+	gloas := testExecutionPayloadEnvelope(100, 42)
+	envelope := &ethpb.ExecutionPayloadEnvelopeHeze{
+		Payload:               gloas.Payload,
+		ExecutionRequests:     &enginev1.ExecutionRequestsHeze{},
+		BuilderIndex:          gloas.BuilderIndex,
+		BeaconBlockRoot:       gloas.BeaconBlockRoot,
+		ParentBeaconBlockRoot: gloas.ParentBeaconBlockRoot,
+	}
+	wrapped, err := blocks.WrappedROExecutionPayloadEnvelope(envelope)
+	require.NoError(t, err)
+
+	signed, err := validator.signExecutionPayloadEnvelope(t.Context(), kp.pub, 100, wrapped)
+	require.NoError(t, err)
+	signedProto, ok := signed.Proto().(*ethpb.SignedExecutionPayloadEnvelopeHeze)
+	require.Equal(t, true, ok)
+	require.DeepEqual(t, envelope, signedProto.Message)
+
+	signingRoot, err := signing.ComputeSigningRoot(envelope, builderDomain)
+	require.NoError(t, err)
+	gloasRoot, err := signing.ComputeSigningRoot(gloas, builderDomain)
+	require.NoError(t, err)
+	require.NotEqual(t, gloasRoot, signingRoot)
+	sig, err := bls.SignatureFromBytes(signedProto.Signature)
 	require.NoError(t, err)
 	require.Equal(t, true, sig.Verify(kp.pri.PublicKey(), signingRoot[:]))
 }
@@ -195,8 +250,10 @@ func TestSignExecutionPayloadEnvelope_DomainDataError(t *testing.T) {
 		Return(nil, errors.New("domain data unavailable"))
 
 	envelope := testExecutionPayloadEnvelope(100, 0)
+	wrapped, err := blocks.WrappedROExecutionPayloadEnvelope(envelope)
+	require.NoError(t, err)
 
-	_, err := validator.signExecutionPayloadEnvelope(t.Context(), kp.pub, 100, envelope)
+	_, err = validator.signExecutionPayloadEnvelope(t.Context(), kp.pub, 100, wrapped)
 	require.ErrorContains(t, "could not get domain data", err)
 }
 
@@ -212,8 +269,10 @@ func TestSignExecutionPayloadEnvelope_NilDomain(t *testing.T) {
 		Return(nil, nil)
 
 	envelope := testExecutionPayloadEnvelope(100, 0)
+	wrapped, err := blocks.WrappedROExecutionPayloadEnvelope(envelope)
+	require.NoError(t, err)
 
-	_, err := validator.signExecutionPayloadEnvelope(t.Context(), kp.pub, 100, envelope)
+	_, err = validator.signExecutionPayloadEnvelope(t.Context(), kp.pub, 100, wrapped)
 	require.ErrorContains(t, "nil domain data", err)
 }
 
@@ -233,8 +292,10 @@ func TestSignExecutionPayloadEnvelope_UsesDomainBeaconBuilder(t *testing.T) {
 		})
 
 	envelope := testExecutionPayloadEnvelope(100, 0)
+	wrapped, err := blocks.WrappedROExecutionPayloadEnvelope(envelope)
+	require.NoError(t, err)
 
-	_, err := validator.signExecutionPayloadEnvelope(t.Context(), kp.pub, 100, envelope)
+	_, err = validator.signExecutionPayloadEnvelope(t.Context(), kp.pub, 100, wrapped)
 	require.NoError(t, err)
 }
 
@@ -279,7 +340,7 @@ func TestProposeBlock_Gloas(t *testing.T) {
 
 		getEnvelopeCall := m.validatorClient.EXPECT().
 			GetExecutionPayloadEnvelope(gomock.Any(), primitives.Slot(1), gomock.Any()).
-			Return(testExecutionPayloadEnvelope(1, builderIndex), nil).
+			Return(wrappedTestEnvelope(t, 1, builderIndex), nil).
 			After(proposeCall)
 
 		// DomainData for envelope signing.
@@ -289,7 +350,7 @@ func TestProposeBlock_Gloas(t *testing.T) {
 			After(getEnvelopeCall)
 
 		m.validatorClient.EXPECT().
-			PublishExecutionPayloadEnvelope(gomock.Any(), gomock.AssignableToTypeOf(&ethpb.SignedExecutionPayloadEnvelope{})).
+			PublishExecutionPayloadEnvelope(gomock.Any(), gomock.Any()).
 			Return(&emptypb.Empty{}, nil)
 
 		validator.ProposeBlock(t.Context(), 1, pubKey)
