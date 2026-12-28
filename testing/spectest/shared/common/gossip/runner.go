@@ -155,15 +155,6 @@ var skipCases = map[string]string{
 	"gossip_proposer_preferences__valid_at_lookahead_disparity_edge":                      "no clock disparity on the proposal epoch",
 }
 
-// realSignatureCases expect a signature failure but lack bls_setting 1, so TestFolders keeps them with fake crypto.
-// Remove this skip when the spec tests include ethereum/consensus-specs#6012 (#18079).
-var realSignatureCases = map[string]bool{
-	"gossip_execution_payload_bid__reject_invalid_signature":       true,
-	"gossip_execution_payload_envelope__reject_invalid_signature":  true,
-	"gossip_payload_attestation_message__reject_invalid_signature": true,
-	"gossip_proposer_preferences__reject_invalid_signature":        true,
-}
-
 var results = map[pubsub.ValidationResult]string{
 	pubsub.ValidationAccept: "valid",
 	pubsub.ValidationIgnore: "ignore",
@@ -205,9 +196,6 @@ type harness struct {
 func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string) {
 	if reason, ok := skipCases[path.Base(dir)]; ok {
 		t.Skip(reason)
-	}
-	if utils.FakeCrypto && realSignatureCases[path.Base(dir)] {
-		t.Skip("the case needs real signatures but its vector has no bls_setting")
 	}
 
 	helpers.ClearCache()
