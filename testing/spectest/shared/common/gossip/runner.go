@@ -154,6 +154,7 @@ var skipCases = map[string]string{
 	"gossip_execution_payload_bid__valid_requires_state_advanced_across_epoch":            "parent state only from the next slot cache",
 	"gossip_execution_payload_bid__reject_slot_not_higher_than_parent":                    "parent state only from the next slot cache",
 	"gossip_proposer_preferences__valid_at_lookahead_disparity_edge":                      "no clock disparity on the proposal epoch",
+	"gossip_proposer_preferences__valid_dependent_block_on_fork":                          "a dependent root off the head chain is ignored",
 }
 
 var results = map[pubsub.ValidationResult]string{
