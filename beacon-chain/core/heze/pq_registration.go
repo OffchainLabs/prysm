@@ -2,7 +2,6 @@ package heze
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -113,7 +112,7 @@ func validatorPQRegistrationFromRequest(st state.ReadOnlyBeaconState, req *engin
 	if !ok || targetIdx == idx {
 		return nil, nil
 	}
-	if binary.LittleEndian.Uint16(req.SweepThreshold) != 0 {
+	if bytesutil.FromBytes2(req.SweepThreshold) != 0 {
 		return nil, nil
 	}
 	target, err := st.ValidatorAtIndexReadOnly(targetIdx)
