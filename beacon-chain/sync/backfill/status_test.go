@@ -13,15 +13,12 @@ import (
 	blocktest "github.com/OffchainLabs/prysm/v7/consensus-types/blocks/testing"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/proto/dbval"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
-	"google.golang.org/protobuf/proto"
 )
 
 func backfillMetric(t *testing.T, metric prometheus.Metric) *dto.Metric {
@@ -46,12 +43,12 @@ type mockBackfillDB struct {
 	block                     func(ctx context.Context, blockRoot [32]byte) (interfaces.ReadOnlySignedBeaconBlock, error)
 	saveBackfillStatus        func(ctx context.Context, status *dbval.BackfillStatus) error
 	backfillStatus            func(context.Context) (*dbval.BackfillStatus, error)
-	saveBlindedEnvelope       func(ctx context.Context, env *ethpb.SignedBlindedExecutionPayloadEnvelope) (iface.EnvelopeSaveOutcome, error)
+	saveBlindedEnvelope       func(ctx context.Context, env interfaces.ROSignedBlindedExecutionPayloadEnvelope) (iface.EnvelopeSaveOutcome, error)
 	status                    *dbval.BackfillStatus
 	err                       error
 	states                    map[[32]byte]state.BeaconState
 	blocks                    map[[32]byte]blocks.ROBlock
-	envelopes                 map[[32]byte]*ethpb.SignedBlindedExecutionPayloadEnvelope
+	envelopes                 map[[32]byte]interfaces.ROSignedBlindedExecutionPayloadEnvelope
 }
 
 var _ BeaconDB = &mockBackfillDB{}
@@ -116,20 +113,28 @@ func (d *mockBackfillDB) HasExecutionPayloadEnvelope(_ context.Context, blockRoo
 	return ok
 }
 
-func (d *mockBackfillDB) SaveBlindedExecutionPayloadEnvelope(ctx context.Context, env *ethpb.SignedBlindedExecutionPayloadEnvelope) (iface.EnvelopeSaveOutcome, error) {
+func (d *mockBackfillDB) SaveBlindedExecutionPayloadEnvelope(ctx context.Context, env interfaces.ROSignedBlindedExecutionPayloadEnvelope) (iface.EnvelopeSaveOutcome, error) {
 	if d.saveBlindedEnvelope != nil {
 		return d.saveBlindedEnvelope(ctx, env)
 	}
 	if d.envelopes == nil {
-		d.envelopes = make(map[[32]byte]*ethpb.SignedBlindedExecutionPayloadEnvelope)
+		d.envelopes = make(map[[32]byte]interfaces.ROSignedBlindedExecutionPayloadEnvelope)
 	}
-	root := bytesutil.ToBytes32(env.Message.BeaconBlockRoot)
+	root := env.Envelope().BeaconBlockRoot()
 	existing, ok := d.envelopes[root]
 	if !ok {
 		d.envelopes[root] = env
 		return iface.EnvelopeSaveInserted, nil
 	}
-	if proto.Equal(existing, env) {
+	stored, err := existing.MarshalSSZ()
+	if err != nil {
+		return iface.EnvelopeSaveUnknown, err
+	}
+	incoming, err := env.MarshalSSZ()
+	if err != nil {
+		return iface.EnvelopeSaveUnknown, err
+	}
+	if bytes.Equal(stored, incoming) {
 		return iface.EnvelopeSaveByteIdentical, nil
 	}
 	return iface.EnvelopeSaveConflict, nil

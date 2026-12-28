@@ -87,8 +87,27 @@ type BeaconStateHeze struct {
 }
 
 type BlockContentsHeze struct {
-	Block                    *BeaconBlockHeze          `json:"block"`
-	ExecutionPayloadEnvelope *ExecutionPayloadEnvelope `json:"execution_payload_envelope"`
-	KzgProofs                []string                  `json:"kzg_proofs"`
-	Blobs                    []string                  `json:"blobs"`
+	Block                    *BeaconBlockHeze              `json:"block"`
+	ExecutionPayloadEnvelope *ExecutionPayloadEnvelopeHeze `json:"execution_payload_envelope"`
+	KzgProofs                []string                      `json:"kzg_proofs"`
+	Blobs                    []string                      `json:"blobs"`
+}
+
+type ExecutionPayloadEnvelopeHeze struct {
+	Payload               *ExecutionPayloadGloas `json:"payload"`
+	ExecutionRequests     *ExecutionRequestsHeze `json:"execution_requests"`
+	BuilderIndex          string                 `json:"builder_index"`
+	BeaconBlockRoot       string                 `json:"beacon_block_root"`
+	ParentBeaconBlockRoot string                 `json:"parent_beacon_block_root"`
+}
+
+type SignedExecutionPayloadEnvelopeHeze struct {
+	Message   *ExecutionPayloadEnvelopeHeze `json:"message"`
+	Signature string                        `json:"signature"`
+}
+
+type SignedExecutionPayloadEnvelopeContentsHeze struct {
+	SignedExecutionPayloadEnvelope *SignedExecutionPayloadEnvelopeHeze `json:"signed_execution_payload_envelope"`
+	KzgProofs                      []string                            `json:"kzg_proofs"`
+	Blobs                          []string                            `json:"blobs"`
 }

@@ -422,20 +422,33 @@ func MapExecutionPayloadEnvelope(envelope *ethpb.ExecutionPayloadEnvelope) (*Exe
 	if err != nil {
 		return nil, errors.Wrap(err, "could not map execution payload")
 	}
-	var requests *ExecutionRequestsHeze
-	if envelope.ExecutionRequestsHeze != nil {
-		requests, err = MapExecutionRequestsHeze(envelope.ExecutionRequestsHeze)
-	} else {
-		var gloas *ExecutionRequestsGloas
-		gloas, err = MapExecutionRequestsGloas(envelope.ExecutionRequests)
-		if err == nil {
-			requests = &ExecutionRequestsHeze{ExecutionRequestsGloas: *gloas}
-		}
-	}
+	requests, err := MapExecutionRequestsGloas(envelope.ExecutionRequests)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not map execution requests")
 	}
 	return &ExecutionPayloadEnvelope{
+		Payload:               payload,
+		ExecutionRequests:     requests,
+		BuilderIndex:          fmt.Sprint(envelope.BuilderIndex),
+		BeaconBlockRoot:       envelope.BeaconBlockRoot,
+		ParentBeaconBlockRoot: envelope.ParentBeaconBlockRoot,
+	}, nil
+}
+
+// MapExecutionPayloadEnvelopeHeze maps the heze ExecutionPayloadEnvelope proto to the Web3Signer spec.
+func MapExecutionPayloadEnvelopeHeze(envelope *ethpb.ExecutionPayloadEnvelopeHeze) (*ExecutionPayloadEnvelopeHeze, error) {
+	if envelope == nil {
+		return nil, fmt.Errorf("execution payload envelope is nil")
+	}
+	payload, err := MapExecutionPayloadGloas(envelope.Payload)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not map execution payload")
+	}
+	requests, err := MapExecutionRequestsHeze(envelope.ExecutionRequests)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not map execution requests")
+	}
+	return &ExecutionPayloadEnvelopeHeze{
 		Payload:               payload,
 		ExecutionRequests:     requests,
 		BuilderIndex:          fmt.Sprint(envelope.BuilderIndex),

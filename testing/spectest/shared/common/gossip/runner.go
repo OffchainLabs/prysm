@@ -402,13 +402,14 @@ func (h *harness) receivePayload(e blockEntry) {
 	if e.Payload == "" {
 		return
 	}
-	env := &ethpb.SignedExecutionPayloadEnvelope{}
-	require.NoError(h.t, env.UnmarshalSSZ(decode(h.t, h.dir, e.Payload)))
+	signed := forkchoice.UnmarshalSignedEnvelope(h.t, h.fork, decode(h.t, h.dir, e.Payload))
 	invalid := e.PayloadStatus == "INVALIDATED"
-	h.builder.ExecutionPayloadEnvelope(h.t, env, !invalid)
+	h.builder.ExecutionPayloadEnvelope(h.t, signed, !invalid)
 	if invalid {
+		env, err := signed.Envelope()
+		require.NoError(h.t, err)
 		// The envelope subscriber records a payload the engine rejects as bad.
-		h.sync.SetBadPayload(h.t.Context(), [32]byte(env.Message.BeaconBlockRoot))
+		h.sync.SetBadPayload(h.t.Context(), env.BeaconBlockRoot())
 	}
 }
 

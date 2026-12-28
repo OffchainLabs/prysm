@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -153,7 +154,7 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 					if step.PayloadStatus != nil {
 						require.NoError(t, builder.SetPayloadStatus(step.PayloadStatus))
 					}
-					runExecutionPayloadStep(t, step, folder, testsFolderPath, builder)
+					runExecutionPayloadStep(t, step, fork, folder, testsFolderPath, builder)
 					runPayloadAttestationStep(t, step, folder, testsFolderPath, builder)
 					runPowBlockStep(t, step, folder, testsFolderPath, builder)
 					builder.Check(t, step.Check)
@@ -197,7 +198,7 @@ func runAttestationStep(t *testing.T, step Step, fork int, folder os.DirEntry, t
 	builder.Attestation(t, att)
 }
 
-func runExecutionPayloadStep(t *testing.T, step Step, folder os.DirEntry, testsFolderPath string, builder *Builder) {
+func runExecutionPayloadStep(t *testing.T, step Step, fork int, folder os.DirEntry, testsFolderPath string, builder *Builder) {
 	if step.ExecutionPayload == nil {
 		return
 	}
@@ -205,10 +206,20 @@ func runExecutionPayloadStep(t *testing.T, step Step, folder os.DirEntry, testsF
 	require.NoError(t, err)
 	envSSZ, err := snappy.Decode(nil /* dst */, envFile)
 	require.NoError(t, err)
-	signed := &ethpb.SignedExecutionPayloadEnvelope{}
-	require.NoError(t, signed.UnmarshalSSZ(envSSZ), "Failed to unmarshal signed envelope")
 	expectValid := step.Valid == nil || *step.Valid
-	builder.ExecutionPayloadEnvelope(t, signed, expectValid)
+	builder.ExecutionPayloadEnvelope(t, UnmarshalSignedEnvelope(t, fork, envSSZ), expectValid)
+}
+
+// UnmarshalSignedEnvelope decodes a signed execution payload envelope of the given fork.
+func UnmarshalSignedEnvelope(t testing.TB, fork int, envSSZ []byte) interfaces.ROSignedExecutionPayloadEnvelope {
+	var signed ssz.Unmarshaler = &ethpb.SignedExecutionPayloadEnvelope{}
+	if fork >= version.Heze {
+		signed = &ethpb.SignedExecutionPayloadEnvelopeHeze{}
+	}
+	require.NoError(t, signed.UnmarshalSSZ(envSSZ), "Failed to unmarshal signed envelope")
+	ro, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signed)
+	require.NoError(t, err)
+	return ro
 }
 
 func runPowBlockStep(t *testing.T, step Step, folder os.DirEntry, testsFolderPath string, builder *Builder) {

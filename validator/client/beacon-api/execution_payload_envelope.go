@@ -7,10 +7,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -24,9 +26,9 @@ func (c *beaconApiValidatorClient) getExecutionPayloadEnvelope(
 	ctx context.Context,
 	slot primitives.Slot,
 	beaconBlockRoot [32]byte,
-) (*ethpb.ExecutionPayloadEnvelope, error) {
+) (interfaces.ROExecutionPayloadEnvelope, error) {
 	if envelope, _, _ := c.envelopeCache.Peek(slot); envelope != nil {
-		if bytesutil.ToBytes32(envelope.BeaconBlockRoot) != beaconBlockRoot {
+		if envelope.BeaconBlockRoot() != beaconBlockRoot {
 			return nil, errors.New("cached execution payload envelope beacon_block_root does not match requested block")
 		}
 		return envelope, nil
@@ -38,66 +40,90 @@ func (c *beaconApiValidatorClient) getExecutionPayloadEnvelope(
 		return nil, errors.Wrap(err, "could not get execution payload envelope")
 	}
 	if strings.Contains(header.Get("Content-Type"), api.OctetStreamMediaType) {
-		envelope := &ethpb.ExecutionPayloadEnvelope{}
+		v, err := version.FromString(header.Get(api.VersionHeader))
+		if err != nil {
+			return nil, errors.Wrap(err, "could not read the version of the execution payload envelope")
+		}
+		var envelope ssz.Unmarshaler = &ethpb.ExecutionPayloadEnvelope{}
+		if v >= version.Heze {
+			envelope = &ethpb.ExecutionPayloadEnvelopeHeze{}
+		}
 		if err := envelope.UnmarshalSSZ(body); err != nil {
 			return nil, errors.Wrap(err, "could not unmarshal envelope SSZ")
 		}
-		return envelope, nil
+		return blocks.WrappedROExecutionPayloadEnvelope(envelope)
 	}
 	var resp structs.GetValidatorExecutionPayloadEnvelopeResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil, errors.Wrap(err, "could not decode envelope JSON")
 	}
-	if resp.Data == nil {
+	if len(resp.Data) == 0 {
 		return nil, errors.New("execution payload envelope data is nil")
 	}
-	envelope, err := resp.Data.ToConsensus()
+	v, err := version.FromString(resp.Version)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not read the version of the execution payload envelope")
+	}
+	envelope, err := structs.ExecutionPayloadEnvelopeFromJSON(v, resp.Data)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not convert envelope")
 	}
-	return envelope, nil
+	return blocks.WrappedROExecutionPayloadEnvelope(envelope)
 }
 
 // publishExecutionPayloadEnvelope posts contents (stateless) when blobs/proofs are cached locally,
 // otherwise the bare signed envelope (stateful; the BN attaches its cached blobs and proofs).
 func (c *beaconApiValidatorClient) publishExecutionPayloadEnvelope(
 	ctx context.Context,
-	envelope *ethpb.SignedExecutionPayloadEnvelope,
+	signed interfaces.ROSignedExecutionPayloadEnvelope,
 ) (*empty.Empty, error) {
 	const endpoint = "/eth/v1/beacon/execution_payload_envelopes"
-	if envelope == nil || envelope.Message == nil || envelope.Message.Payload == nil {
+	if signed == nil || signed.IsNil() {
 		return nil, errors.New("nil signed envelope or payload")
 	}
+	envelope, err := signed.Envelope()
+	if err != nil {
+		return nil, err
+	}
 
-	slot := primitives.Slot(envelope.Message.Payload.SlotNumber)
-	cachedEnv, blobs, kzgProofs := c.envelopeCache.Take(slot)
+	cachedEnv, blobs, kzgProofs := c.envelopeCache.Take(envelope.Slot())
 	if cachedEnv == nil {
 		jsonFn := func() ([]byte, error) {
-			j, jerr := structs.SignedExecutionPayloadEnvelopeFromConsensus(envelope)
-			if jerr != nil {
-				return nil, jerr
-			}
-			return json.Marshal(j)
+			return structs.SignedExecutionPayloadEnvelopeJSON(signed.Proto())
 		}
-		if err := c.handler.PostSSZWithFallback(ctx, endpoint, envelopeHeaders(envelope.Message.Version(), false), envelope.MarshalSSZ, jsonFn); err != nil {
+		if err := c.handler.PostSSZWithFallback(ctx, endpoint, envelopeHeaders(envelope.Version(), false), signed.MarshalSSZ, jsonFn); err != nil {
 			return nil, errors.Wrap(err, "could not publish execution payload envelope")
 		}
 		return &empty.Empty{}, nil
 	}
 
-	contents := &ethpb.SignedExecutionPayloadEnvelopeContents{
-		SignedExecutionPayloadEnvelope: envelope,
-		KzgProofs:                      kzgProofs,
-		Blobs:                          blobs,
-	}
-	jsonFn := func() ([]byte, error) {
-		j, jerr := structs.SignedExecutionPayloadEnvelopeContentsFromConsensus(envelope, kzgProofs, blobs)
-		if jerr != nil {
-			return nil, jerr
+	var (
+		sszFn  func() ([]byte, error)
+		jsonFn func() ([]byte, error)
+	)
+	switch e := signed.Proto().(type) {
+	case *ethpb.SignedExecutionPayloadEnvelope:
+		sszFn = (&ethpb.SignedExecutionPayloadEnvelopeContents{SignedExecutionPayloadEnvelope: e, KzgProofs: kzgProofs, Blobs: blobs}).MarshalSSZ
+		jsonFn = func() ([]byte, error) {
+			j, err := structs.SignedExecutionPayloadEnvelopeContentsFromConsensus(e, kzgProofs, blobs)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(j)
 		}
-		return json.Marshal(j)
+	case *ethpb.SignedExecutionPayloadEnvelopeHeze:
+		sszFn = (&ethpb.SignedExecutionPayloadEnvelopeContentsHeze{SignedExecutionPayloadEnvelope: e, KzgProofs: kzgProofs, Blobs: blobs}).MarshalSSZ
+		jsonFn = func() ([]byte, error) {
+			j, err := structs.SignedExecutionPayloadEnvelopeContentsHezeFromConsensus(e, kzgProofs, blobs)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(j)
+		}
+	default:
+		return nil, errors.Errorf("unsupported signed execution payload envelope type %T", e)
 	}
-	if err := c.handler.PostSSZWithFallback(ctx, endpoint, envelopeHeaders(envelope.Message.Version(), true), contents.MarshalSSZ, jsonFn); err != nil {
+	if err := c.handler.PostSSZWithFallback(ctx, endpoint, envelopeHeaders(envelope.Version(), true), sszFn, jsonFn); err != nil {
 		return nil, errors.Wrap(err, "could not publish execution payload envelope contents")
 	}
 	return &empty.Empty{}, nil

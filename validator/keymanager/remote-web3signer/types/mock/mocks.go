@@ -879,14 +879,12 @@ func ExecutionPayloadEnvelopeSignRequest() *types.ExecutionPayloadEnvelopeSignRe
 					BlockAccessList: []byte{},
 					SlotNumber:      "0",
 				},
-				ExecutionRequests: &types.ExecutionRequestsHeze{
-					ExecutionRequestsGloas: types.ExecutionRequestsGloas{
-						Deposits:        []*types.DepositRequest{},
-						Withdrawals:     []*types.WithdrawalRequest{},
-						Consolidations:  []*types.ConsolidationRequest{},
-						BuilderDeposits: []*types.BuilderDepositRequest{},
-						BuilderExits:    []*types.BuilderExitRequest{},
-					},
+				ExecutionRequests: &types.ExecutionRequestsGloas{
+					Deposits:        []*types.DepositRequest{},
+					Withdrawals:     []*types.WithdrawalRequest{},
+					Consolidations:  []*types.ConsolidationRequest{},
+					BuilderDeposits: []*types.BuilderDepositRequest{},
+					BuilderExits:    []*types.BuilderExitRequest{},
 				},
 				BuilderIndex:          "0",
 				BeaconBlockRoot:       make([]byte, fieldparams.RootLength),

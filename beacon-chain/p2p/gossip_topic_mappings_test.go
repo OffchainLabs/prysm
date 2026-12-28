@@ -214,3 +214,17 @@ func TestGossipTopicMappings_CorrectType(t *testing.T) {
 	assert.Equal(t, true, ok)
 	assert.Equal(t, SignedProposerPreferencesTopicFormat, GossipTypeMapping[reflect.TypeFor[*ethpb.SignedProposerPreferences]()])
 }
+
+func TestGossipTopicMappings_ExecutionPayloadEnvelope(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch, cfg.HezeForkEpoch = 7, 8
+	params.OverrideBeaconConfig(cfg)
+
+	_, ok := GossipTopicMappings(ExecutionPayloadEnvelopeTopicFormat, 7).(*ethpb.SignedExecutionPayloadEnvelope)
+	assert.Equal(t, true, ok)
+	_, ok = GossipTopicMappings(ExecutionPayloadEnvelopeTopicFormat, 8).(*ethpb.SignedExecutionPayloadEnvelopeHeze)
+	assert.Equal(t, true, ok)
+	assert.Equal(t, ExecutionPayloadEnvelopeTopicFormat, GossipTypeMapping[reflect.TypeFor[*ethpb.SignedExecutionPayloadEnvelope]()])
+	assert.Equal(t, ExecutionPayloadEnvelopeTopicFormat, GossipTypeMapping[reflect.TypeFor[*ethpb.SignedExecutionPayloadEnvelopeHeze]()])
+}

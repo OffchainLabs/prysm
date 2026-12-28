@@ -92,6 +92,8 @@ message SignRequest {
 
     // Heze objects.
     ethereum.eth.v1alpha1.BeaconBlockHeze block_heze = 128;
+    ethereum.eth.v1alpha1.ExecutionPayloadEnvelopeHeze
+        execution_payload_envelope_heze = 129;
   }
 
   reserved 4, 5; // Reserving old, deleted fields.

@@ -231,30 +231,30 @@ func TestReceiveExecutionPayloadEnvelope(t *testing.T) {
 		base, blk, signedProto := gloasEnvelopeFixture(t, blockRoot)
 		insertGloasBlock(t, s, base, blk, blockRoot)
 
-		db := s.cfg.BeaconDB
-		require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, signedProto))
-		stored, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
-		require.NoError(t, err)
-		require.DeepSSZEqual(t, signedProto.Signature, stored.Signature)
-
 		signed, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signedProto)
 		require.NoError(t, err)
+		db := s.cfg.BeaconDB
+		require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, signed))
+		stored, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
+		require.NoError(t, err)
+		require.Equal(t, signed.Signature(), stored.Signature())
+
 		require.ErrorIs(t, s.ReceiveExecutionPayloadEnvelope(ctx, signed), ErrUndefinedExecutionEngineError)
 		require.Equal(t, false, s.HasFullNode(blockRoot))
 		byRoot, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
 		require.NoError(t, err)
-		require.DeepSSZEqual(t, stored, byRoot)
+		requireSameStoredEnvelope(t, stored, byRoot)
 		blockHash := bytesutil.ToBytes32(signedProto.Message.Payload.BlockHash)
 		byHash, err := db.ExecutionPayloadEnvelopeByBlockHash(ctx, blockHash)
 		require.NoError(t, err)
-		require.DeepSSZEqual(t, stored, byHash)
+		requireSameStoredEnvelope(t, stored, byHash)
 
 		engine.ErrNewPayload = nil
 		require.NoError(t, s.ReceiveExecutionPayloadEnvelope(ctx, signed))
 		require.Equal(t, true, s.HasFullNode(blockRoot))
 		byRoot, err = db.ExecutionPayloadEnvelope(ctx, blockRoot)
 		require.NoError(t, err)
-		require.DeepSSZEqual(t, stored, byRoot)
+		requireSameStoredEnvelope(t, stored, byRoot)
 	})
 
 	tests := []struct {
@@ -289,10 +289,12 @@ func TestReceiveExecutionPayloadEnvelope(t *testing.T) {
 				toStore = &ethpb.SignedExecutionPayloadEnvelope{Message: signedProto.Message, Signature: tt.storedSig}
 			}
 			db := s.cfg.BeaconDB
-			require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, toStore))
+			wrappedToStore, err := blocks.WrappedROSignedExecutionPayloadEnvelope(toStore)
+			require.NoError(t, err)
+			require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, wrappedToStore))
 			stored, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
 			require.NoError(t, err)
-			require.DeepSSZEqual(t, toStore.Signature, stored.Signature)
+			require.Equal(t, wrappedToStore.Signature(), stored.Signature())
 
 			signed, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signedProto)
 			require.NoError(t, err)
@@ -304,7 +306,7 @@ func TestReceiveExecutionPayloadEnvelope(t *testing.T) {
 			require.Equal(t, false, s.HasFullNode(blockRoot))
 			byRoot, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
 			require.NoError(t, err)
-			require.DeepSSZEqual(t, stored, byRoot)
+			requireSameStoredEnvelope(t, stored, byRoot)
 		})
 	}
 }
@@ -446,4 +448,14 @@ func countStateEventsByType(ch chan *feed.Event) map[feed.EventType]int {
 			return got
 		}
 	}
+}
+
+func requireSameStoredEnvelope(t *testing.T, want, got interfaces.ROSignedBlindedExecutionPayloadEnvelope) {
+	t.Helper()
+	wantSSZ, err := want.MarshalSSZ()
+	require.NoError(t, err)
+	gotSSZ, err := got.MarshalSSZ()
+	require.NoError(t, err)
+	require.DeepEqual(t, wantSSZ, gotSSZ)
+	require.Equal(t, want.Envelope().Version(), got.Envelope().Version())
 }

@@ -18,7 +18,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
-	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -82,7 +81,6 @@ var (
 	ErrTooManyTransactions            = errors.New("too many transactions in payload")
 	ErrEmptyTransaction               = errors.New("empty transaction in payload")
 	ErrEnvelopeExecutionBlockHash     = errors.New("computed execution block hash does not match payload")
-	ErrEnvelopeRequestsFork           = errors.New("execution requests do not match the fork of the envelope slot")
 )
 
 var _ ExecutionPayloadEnvelopeVerifier = &EnvelopeVerifier{}
@@ -206,7 +204,7 @@ func (v *EnvelopeVerifier) VerifyExecutionRequestsRoot(bid interfaces.ROExecutio
 	if err != nil {
 		return errors.Wrap(err, "failed to get envelope")
 	}
-	requestsRoot, err := env.ExecutionRequestsRoot()
+	requestsRoot, err := env.ExecutionRequests().HashTreeRoot()
 	if err != nil {
 		return errors.Wrap(err, "could not compute execution requests root")
 	}
@@ -224,14 +222,14 @@ func (v *EnvelopeVerifier) VerifyExecutionRequestsLimits() (err error) {
 	if err != nil {
 		return errors.Wrap(err, "failed to get envelope")
 	}
-	// The SSZ decoder accepts either requests shape, so the shape must be checked against the fork.
-	if (env.Version() >= version.Heze) != (slots.ToForkVersion(env.Slot()) >= version.Heze) {
-		return ErrEnvelopeRequestsFork
+	switch requests := env.ExecutionRequests().(type) {
+	case *enginev1.ExecutionRequestsGloas:
+		return gloas.ValidateExecutionRequestLengths(requests)
+	case *enginev1.ExecutionRequestsHeze:
+		return heze.ValidateExecutionRequestLengths(requests)
+	default:
+		return errors.Errorf("unsupported execution requests type %T", requests)
 	}
-	if env.Version() >= version.Heze {
-		return heze.ValidateExecutionRequestLengths(env.ExecutionRequestsHeze())
-	}
-	return gloas.ValidateExecutionRequestLengths(env.ExecutionRequests())
 }
 
 // VerifyWithdrawalsLimit checks that len(payload.withdrawals) <= MAX_WITHDRAWALS_PER_PAYLOAD.
@@ -329,7 +327,7 @@ func (v *EnvelopeVerifier) VerifyExecutionBlockHash() (err error) {
 		return errors.Wrap(err, "failed to get execution payload")
 	}
 	root := env.ParentBeaconBlockRoot()
-	if err := blockhash.Verify(payload, &root, env.ExecutionRequester()); err != nil {
+	if err := blockhash.Verify(payload, &root, env.ExecutionRequests()); err != nil {
 		return fmt.Errorf("%w: %w", ErrEnvelopeExecutionBlockHash, err)
 	}
 	return nil

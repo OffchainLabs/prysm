@@ -414,12 +414,21 @@ type BuilderRequestAuth struct {
 
 // VersionedExecutionPayloadEnvelope a sub property of ExecutionPayloadEnvelopeSignRequest.
 type VersionedExecutionPayloadEnvelope struct {
-	Version string                    `json:"version" validate:"required"`
-	Data    *ExecutionPayloadEnvelope `json:"data" validate:"required"`
+	Version string `json:"version" validate:"required"`
+	Data    any    `json:"data" validate:"required"`
 }
 
 // ExecutionPayloadEnvelope a sub property of VersionedExecutionPayloadEnvelope (gloas).
 type ExecutionPayloadEnvelope struct {
+	Payload               *ExecutionPayloadGloas  `json:"payload"`
+	ExecutionRequests     *ExecutionRequestsGloas `json:"execution_requests"`
+	BuilderIndex          string                  `json:"builder_index"` /* uint64 */
+	BeaconBlockRoot       hexutil.Bytes           `json:"beacon_block_root"`
+	ParentBeaconBlockRoot hexutil.Bytes           `json:"parent_beacon_block_root"`
+}
+
+// ExecutionPayloadEnvelopeHeze a sub property of VersionedExecutionPayloadEnvelope (heze).
+type ExecutionPayloadEnvelopeHeze struct {
 	Payload               *ExecutionPayloadGloas `json:"payload"`
 	ExecutionRequests     *ExecutionRequestsHeze `json:"execution_requests"`
 	BuilderIndex          string                 `json:"builder_index"` /* uint64 */
@@ -469,8 +478,8 @@ type ExecutionRequestsGloas struct {
 
 type ExecutionRequestsHeze struct {
 	ExecutionRequestsGloas
-	ValidatorPQRegistrations []*ValidatorPQRegistrationRequest `json:"validator_pq_registrations,omitzero"`
-	BuilderPQRegistrations   []*BuilderPQRegistrationRequest   `json:"builder_pq_registrations,omitzero"`
+	ValidatorPQRegistrations []*ValidatorPQRegistrationRequest `json:"validator_pq_registrations"`
+	BuilderPQRegistrations   []*BuilderPQRegistrationRequest   `json:"builder_pq_registrations"`
 }
 
 type ValidatorPQRegistrationRequest struct {

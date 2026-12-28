@@ -9,6 +9,8 @@ import (
 	eventClient "github.com/OffchainLabs/prysm/v7/api/client/event"
 	"github.com/OffchainLabs/prysm/v7/api/fallback"
 	"github.com/OffchainLabs/prysm/v7/config/features"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
@@ -261,14 +263,14 @@ func (c *grpcValidatorClient) BeaconBlock(ctx context.Context, in *ethpb.BlockRe
 	switch b := resp.GetBlock().(type) {
 	case *ethpb.GenericBeaconBlock_GloasContents:
 		gc := b.GloasContents
-		if c.stateless && gc.GetExecutionPayloadEnvelope() != nil {
-			c.envelopeCache.Add(in.Slot, gc.ExecutionPayloadEnvelope, gc.Blobs, gc.KzgProofs)
+		if envelope, err := blocks.WrappedROExecutionPayloadEnvelope(gc.GetExecutionPayloadEnvelope()); c.stateless && err == nil {
+			c.envelopeCache.Add(in.Slot, envelope, gc.Blobs, gc.KzgProofs)
 		}
 		return &ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Gloas{Gloas: gc.Block}}, nil
 	case *ethpb.GenericBeaconBlock_HezeContents:
 		hc := b.HezeContents
-		if c.stateless && hc.GetExecutionPayloadEnvelope() != nil {
-			c.envelopeCache.Add(in.Slot, hc.ExecutionPayloadEnvelope, hc.Blobs, hc.KzgProofs)
+		if envelope, err := blocks.WrappedROExecutionPayloadEnvelope(hc.GetExecutionPayloadEnvelope()); c.stateless && err == nil {
+			c.envelopeCache.Add(in.Slot, envelope, hc.Blobs, hc.KzgProofs)
 		}
 		return &ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Heze{Heze: hc.Block}}, nil
 	default:
@@ -436,10 +438,10 @@ func (c *grpcValidatorClient) ConnectionGeneration() uint64 {
 
 // Gloas fork methods mirror the REST split: stateless self-build publishes the contents arm
 // (envelope + blobs); stateful publishes the bare signed_envelope arm (BN attaches cached blob data).
-func (c *grpcValidatorClient) GetExecutionPayloadEnvelope(ctx context.Context, slot primitives.Slot, beaconBlockRoot [32]byte) (*ethpb.ExecutionPayloadEnvelope, error) {
+func (c *grpcValidatorClient) GetExecutionPayloadEnvelope(ctx context.Context, slot primitives.Slot, beaconBlockRoot [32]byte) (interfaces.ROExecutionPayloadEnvelope, error) {
 	// Stateless: the full envelope + blobs were cached during block production.
 	if envelope, _, _ := c.envelopeCache.Peek(slot); envelope != nil {
-		if bytesutil.ToBytes32(envelope.BeaconBlockRoot) != beaconBlockRoot {
+		if envelope.BeaconBlockRoot() != beaconBlockRoot {
 			return nil, errors.New("cached execution payload envelope beacon_block_root does not match requested block")
 		}
 		return envelope, nil
@@ -455,36 +457,50 @@ func (c *grpcValidatorClient) GetExecutionPayloadEnvelope(ctx context.Context, s
 			errors.Wrap(err, "GetExecutionPayloadEnvelopeV2").Error(),
 		)
 	}
-	if resp.Envelope == nil {
+	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(resp.GetEnvelope())
+	if resp.GetEnvelopeHeze() != nil {
+		envelope, err = blocks.WrappedROExecutionPayloadEnvelope(resp.GetEnvelopeHeze())
+	}
+	if err != nil {
 		return nil, errors.New("beacon node returned nil execution payload envelope")
 	}
 	// Mirror the REST handler's root check (the gRPC request carries only the slot): the returned
 	// envelope must be for the block we are proposing before the VC signs and publishes it.
-	if bytesutil.ToBytes32(resp.Envelope.BeaconBlockRoot) != beaconBlockRoot {
+	if envelope.BeaconBlockRoot() != beaconBlockRoot {
 		return nil, errors.New("execution payload envelope beacon_block_root does not match requested block")
 	}
-	return resp.Envelope, nil
+	return envelope, nil
 }
 
 // PublishExecutionPayloadEnvelope publishes the contents arm when blobs/proofs were cached during
 // block production, and the bare signed_envelope arm otherwise (BN attaches cached blob data).
-func (c *grpcValidatorClient) PublishExecutionPayloadEnvelope(ctx context.Context, in *ethpb.SignedExecutionPayloadEnvelope) (*empty.Empty, error) {
-	var cachedEnv *ethpb.ExecutionPayloadEnvelope
-	var blobs, kzgProofs [][]byte
-	if in.GetMessage().GetPayload() != nil {
-		cachedEnv, blobs, kzgProofs = c.envelopeCache.Take(primitives.Slot(in.Message.Payload.SlotNumber))
+func (c *grpcValidatorClient) PublishExecutionPayloadEnvelope(ctx context.Context, in interfaces.ROSignedExecutionPayloadEnvelope) (*empty.Empty, error) {
+	if in == nil || in.IsNil() {
+		return nil, errors.New("nil signed envelope or payload")
 	}
+	envelope, err := in.Envelope()
+	if err != nil {
+		return nil, err
+	}
+	cachedEnv, blobs, kzgProofs := c.envelopeCache.Take(envelope.Slot())
 	generic := &ethpb.GenericSignedExecutionPayloadEnvelope{}
-	if cachedEnv == nil {
-		generic.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelope{SignedEnvelope: in}
-	} else {
-		generic.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_Contents{
-			Contents: &ethpb.SignedExecutionPayloadEnvelopeContents{
-				SignedExecutionPayloadEnvelope: in,
-				KzgProofs:                      kzgProofs,
-				Blobs:                          blobs,
-			},
+	switch signed := in.Proto().(type) {
+	case *ethpb.SignedExecutionPayloadEnvelope:
+		generic.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelope{SignedEnvelope: signed}
+		if cachedEnv != nil {
+			generic.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_Contents{
+				Contents: &ethpb.SignedExecutionPayloadEnvelopeContents{SignedExecutionPayloadEnvelope: signed, KzgProofs: kzgProofs, Blobs: blobs},
+			}
 		}
+	case *ethpb.SignedExecutionPayloadEnvelopeHeze:
+		generic.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelopeHeze{SignedEnvelopeHeze: signed}
+		if cachedEnv != nil {
+			generic.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_ContentsHeze{
+				ContentsHeze: &ethpb.SignedExecutionPayloadEnvelopeContentsHeze{SignedExecutionPayloadEnvelope: signed, KzgProofs: kzgProofs, Blobs: blobs},
+			}
+		}
+	default:
+		return nil, errors.Errorf("unsupported signed execution payload envelope type %T", signed)
 	}
 	return c.getClient().PublishExecutionPayloadEnvelopeV2(ctx, generic)
 }
