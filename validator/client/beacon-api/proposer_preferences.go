@@ -3,9 +3,12 @@ package beacon_api
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -21,26 +24,30 @@ func (c *beaconApiValidatorClient) submitSignedProposerPreferences(ctx context.C
 		}
 	}
 
-	v := version.Gloas
-	if len(prefs) > 0 {
-		v = slots.ToForkVersion(prefs[0].Message.ProposalSlot)
-	}
-	headers := map[string]string{api.VersionHeader: version.String(v)}
+	slot := func(p *ethpb.SignedProposerPreferences) primitives.Slot { return p.Message.ProposalSlot }
+	return postByFork(prefs, slot, func(headers map[string]string, prefs []*ethpb.SignedProposerPreferences) error {
+		return c.handler.PostSSZWithFallback(
+			ctx,
+			proposerPreferencesEndpoint,
+			headers,
+			func() ([]byte, error) { return marshalSignedProposerPreferencesSSZ(prefs) },
+			func() ([]byte, error) { return marshalSignedProposerPreferencesJSON(prefs) },
+		)
+	})
+}
 
-	sszFn := func() ([]byte, error) {
-		return marshalSignedProposerPreferencesSSZ(prefs)
+func postByFork[T any](items []T, slot func(T) primitives.Slot, post func(headers map[string]string, items []T) error) error {
+	byVersion := make(map[int][]T)
+	for _, item := range items {
+		v := max(version.Gloas, slots.ToForkVersion(slot(item)))
+		byVersion[v] = append(byVersion[v], item)
 	}
-	jsonFn := func() ([]byte, error) {
-		return marshalSignedProposerPreferencesJSON(prefs)
+	for _, v := range slices.Sorted(maps.Keys(byVersion)) {
+		if err := post(map[string]string{api.VersionHeader: version.String(v)}, byVersion[v]); err != nil {
+			return err
+		}
 	}
-
-	return c.handler.PostSSZWithFallback(
-		ctx,
-		proposerPreferencesEndpoint,
-		headers,
-		sszFn,
-		jsonFn,
-	)
+	return nil
 }
 
 // marshalSignedProposerPreferencesSSZ encodes prefs as the SSZ List[SignedProposerPreferences],

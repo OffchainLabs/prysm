@@ -308,6 +308,41 @@ func TestJSONSignedBeaconBlock(t *testing.T) {
 	}
 }
 
+func TestClient_SubmitBuilderPreferences_VersionHeader(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	cfg.HezeForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+
+	for _, tc := range []struct {
+		slot primitives.Slot
+		want string
+	}{
+		{slot: 31, want: "gloas"},
+		{slot: 32, want: "heze"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			hc := &http.Client{
+				Transport: roundtrip(func(r *http.Request) (*http.Response, error) {
+					require.NoError(t, r.Body.Close())
+					require.Equal(t, tc.want, r.Header.Get(api.VersionHeader))
+					return &http.Response{StatusCode: http.StatusAccepted, Body: io.NopCloser(bytes.NewReader(nil)), Request: r}, nil
+				}),
+			}
+			c := &Client{hc: hc, baseURL: &url.URL{Host: "localhost:3500", Scheme: "http"}}
+			req := &eth.BuilderPreferencesRequest{
+				Preferences: &eth.BuilderPreferences{MaxExecutionPayment: 1000},
+				Auth: &eth.SignedBuilderRequestAuth{
+					Message:   &eth.BuilderRequestAuth{Data: []byte("http://builder.example"), Slot: tc.slot},
+					Signature: bytes.Repeat([]byte{9}, 96),
+				},
+			}
+			require.NoError(t, c.SubmitBuilderPreferences(t.Context(), [48]byte{}, req))
+		})
+	}
+}
+
 func TestClient_SubmitBuilderPreferences_SSZFallback(t *testing.T) {
 	ctx := t.Context()
 	var pubkey [48]byte
