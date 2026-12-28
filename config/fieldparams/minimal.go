@@ -18,6 +18,10 @@ const (
 	RootLength                            = 32                // RootLength defines the byte length of a Merkle root.
 	BLSSignatureLength                    = 96                // BLSSignatureLength defines the byte length of a BLSSignature.
 	BLSPubkeyLength                       = 48                // BLSPubkeyLength defines the byte length of a BLSSignature.
+	PQPubkeyLength                        = 40                // PQPubkeyLength defines the byte length of a post-quantum public key, the first bytes of PQ data.
+	ValidatorPQDataLength                 = 80                // ValidatorPQDataLength defines the byte length of validator PQ data (EIP-8483).
+	BuilderPQDataLength                   = 40                // BuilderPQDataLength defines the byte length of builder PQ data (EIP-8483).
+	SweepThresholdLength                  = 2                 // SweepThresholdLength defines the byte length of a Uint16 sweep threshold.
 	MaxTxsPerPayloadLength                = 1048576           // MaxTxsPerPayloadLength defines the maximum number of transactions that can be included in a payload.
 	MaxBytesPerTxLength                   = 1073741824        // MaxBytesPerTxLength defines the maximum number of bytes that can be included in a transaction.
 	FeeRecipientLength                    = 20                // FeeRecipientLength defines the byte length of a fee recipient.
