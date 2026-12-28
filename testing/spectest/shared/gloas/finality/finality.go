@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
-	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/encoding/ssz/detect"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/spectest/utils"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
@@ -27,10 +28,10 @@ type Config struct {
 }
 
 // RunFinalityTest executes finality spec tests.
-func RunFinalityTest(t *testing.T, config string) {
+func RunFinalityTest(t *testing.T, config string, fork int) {
 	require.NoError(t, utils.SetConfig(t, config))
 
-	testFolders, testsFolderPath := utils.TestFolders(t, config, "gloas", "finality/finality/pyspec_tests")
+	testFolders, testsFolderPath := utils.TestFolders(t, config, version.String(fork), "finality/finality/pyspec_tests")
 	for _, folder := range testFolders {
 		t.Run(folder.Name(), func(t *testing.T) {
 			params.SetupTestConfigCleanup(t)
@@ -38,6 +39,9 @@ func RunFinalityTest(t *testing.T, config string) {
 			cfg.BlobSchedule = []params.BlobScheduleEntry{{MaxBlobsPerBlock: 9}}
 			cfg.FuluForkEpoch = 0
 			cfg.GloasForkEpoch = 0
+			if fork >= version.Heze {
+				cfg.HezeForkEpoch = 0
+			}
 			params.OverrideBeaconConfig(cfg)
 
 			helpers.ClearCache()
@@ -45,10 +49,9 @@ func RunFinalityTest(t *testing.T, config string) {
 			require.NoError(t, err)
 			preBeaconStateSSZ, err := snappy.Decode(nil /* dst */, preBeaconStateFile)
 			require.NoError(t, err, "Failed to decompress")
-			beaconStateBase := &ethpb.BeaconStateGloas{}
-			require.NoError(t, beaconStateBase.UnmarshalSSZ(preBeaconStateSSZ), "Failed to unmarshal")
-			beaconState, err := state_native.New(beaconStateBase)
-			require.NoError(t, err)
+			unmarshaler := &detect.VersionedUnmarshaler{Fork: fork}
+			beaconState, err := unmarshaler.UnmarshalBeaconState(preBeaconStateSSZ)
+			require.NoError(t, err, "Failed to unmarshal")
 
 			file, err := util.BazelFileBytes(testsFolderPath, folder.Name(), "meta.yaml")
 			require.NoError(t, err)
@@ -56,33 +59,30 @@ func RunFinalityTest(t *testing.T, config string) {
 			metaYaml := &Config{}
 			require.NoError(t, utils.UnmarshalYaml(file, metaYaml), "Failed to Unmarshal")
 
-			var processedState state.BeaconState
-			var ok bool
 			for i := 0; i < metaYaml.BlocksCount; i++ {
 				filename := fmt.Sprintf("blocks_%d.ssz_snappy", i)
 				blockFile, err := util.BazelFileBytes(testsFolderPath, folder.Name(), filename)
 				require.NoError(t, err)
 				blockSSZ, err := snappy.Decode(nil /* dst */, blockFile)
 				require.NoError(t, err, "Failed to decompress")
-				block := &ethpb.SignedBeaconBlockGloas{}
+				var block ssz.Unmarshaler = &ethpb.SignedBeaconBlockGloas{}
+				if fork >= version.Heze {
+					block = &ethpb.SignedBeaconBlockHeze{}
+				}
 				require.NoError(t, block.UnmarshalSSZ(blockSSZ), "Failed to unmarshal")
 				wsb, err := blocks.NewSignedBeaconBlock(block)
 				require.NoError(t, err)
-				processedState, err = transition.ExecuteStateTransition(context.Background(), beaconState, wsb)
+				beaconState, err = transition.ExecuteStateTransition(context.Background(), beaconState, wsb)
 				require.NoError(t, err)
-				beaconState, ok = processedState.(*state_native.BeaconState)
-				require.Equal(t, true, ok)
 			}
 
 			postBeaconStateFile, err := util.BazelFileBytes(testsFolderPath, folder.Name(), "post.ssz_snappy")
 			require.NoError(t, err)
 			postBeaconStateSSZ, err := snappy.Decode(nil /* dst */, postBeaconStateFile)
 			require.NoError(t, err, "Failed to decompress")
-			postBeaconState := &ethpb.BeaconStateGloas{}
-			require.NoError(t, postBeaconState.UnmarshalSSZ(postBeaconStateSSZ), "Failed to unmarshal")
-			container, err := state_native.ContainerFrom[*ethpb.BeaconStateGloas](beaconState.ToContainerUnsafe())
-			require.NoError(t, err)
-			require.DeepSSZEqual(t, container, postBeaconState, "Post state does not match expected")
+			postBeaconState, err := unmarshaler.UnmarshalBeaconState(postBeaconStateSSZ)
+			require.NoError(t, err, "Failed to unmarshal")
+			require.DeepSSZEqual(t, beaconState.ToContainerUnsafe(), postBeaconState.ToContainerUnsafe(), "Post state does not match expected")
 		})
 	}
 }

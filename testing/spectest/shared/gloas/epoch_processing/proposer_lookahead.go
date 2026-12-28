@@ -6,19 +6,20 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/spectest/utils"
 )
 
 // RunProposerLookaheadTests executes "epoch_processing/proposer_lookahead" tests.
-func RunProposerLookaheadTests(t *testing.T, config string) {
+func RunProposerLookaheadTests(t *testing.T, config string, fork int) {
 	require.NoError(t, utils.SetConfig(t, config))
 
-	testFolders, testsFolderPath := utils.TestFolders(t, config, "gloas", "epoch_processing/proposer_lookahead/pyspec_tests")
+	testFolders, testsFolderPath := utils.TestFolders(t, config, version.String(fork), "epoch_processing/proposer_lookahead/pyspec_tests")
 	for _, folder := range testFolders {
 		t.Run(folder.Name(), func(t *testing.T) {
 			folderPath := path.Join(testsFolderPath, folder.Name())
-			RunEpochOperationTest(t, folderPath, processProposerLookaheadWrapper)
+			RunEpochOperationTest(t, fork, folderPath, processProposerLookaheadWrapper)
 		})
 	}
 }

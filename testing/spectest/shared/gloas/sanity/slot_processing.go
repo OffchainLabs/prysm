@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
-	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/encoding/ssz/detect"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/spectest/utils"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
@@ -19,10 +19,10 @@ func init() {
 }
 
 // RunSlotProcessingTests executes "sanity/slots" tests.
-func RunSlotProcessingTests(t *testing.T, config string) {
+func RunSlotProcessingTests(t *testing.T, config string, fork int) {
 	require.NoError(t, utils.SetConfig(t, config))
 
-	testFolders, testsFolderPath := utils.TestFolders(t, config, "gloas", "sanity/slots/pyspec_tests")
+	testFolders, testsFolderPath := utils.TestFolders(t, config, version.String(fork), "sanity/slots/pyspec_tests")
 
 	for _, folder := range testFolders {
 		t.Run(folder.Name(), func(t *testing.T) {
@@ -30,10 +30,9 @@ func RunSlotProcessingTests(t *testing.T, config string) {
 			require.NoError(t, err)
 			preBeaconStateSSZ, err := snappy.Decode(nil /* dst */, preBeaconStateFile)
 			require.NoError(t, err, "Failed to decompress")
-			base := &ethpb.BeaconStateGloas{}
-			require.NoError(t, base.UnmarshalSSZ(preBeaconStateSSZ), "Failed to unmarshal")
-			beaconState, err := state_native.NewUnsafe(base)
-			require.NoError(t, err)
+			unmarshaler := &detect.VersionedUnmarshaler{Fork: fork}
+			beaconState, err := unmarshaler.UnmarshalBeaconState(preBeaconStateSSZ)
+			require.NoError(t, err, "Failed to unmarshal")
 
 			file, err := util.BazelFileBytes(testsFolderPath, folder.Name(), "slots.yaml")
 			require.NoError(t, err)
@@ -45,14 +44,12 @@ func RunSlotProcessingTests(t *testing.T, config string) {
 			require.NoError(t, err)
 			postBeaconStateSSZ, err := snappy.Decode(nil /* dst */, postBeaconStateFile)
 			require.NoError(t, err, "Failed to decompress")
-			postBeaconState := &ethpb.BeaconStateGloas{}
-			require.NoError(t, postBeaconState.UnmarshalSSZ(postBeaconStateSSZ), "Failed to unmarshal")
+			postBeaconState, err := unmarshaler.UnmarshalBeaconState(postBeaconStateSSZ)
+			require.NoError(t, err, "Failed to unmarshal")
 			postState, err := transition.ProcessSlots(context.Background(), beaconState, beaconState.Slot().Add(slotsCount))
 			require.NoError(t, err)
 
-			container, err := state_native.ContainerFrom[*ethpb.BeaconStateGloas](postState.ToContainer())
-			require.NoError(t, err)
-			require.DeepSSZEqual(t, container, postBeaconState, "Did not receive expected post state")
+			require.DeepSSZEqual(t, postState.ToContainerUnsafe(), postBeaconState.ToContainerUnsafe(), "Did not receive expected post state")
 		})
 	}
 }

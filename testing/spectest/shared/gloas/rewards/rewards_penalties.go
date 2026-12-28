@@ -11,8 +11,8 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/electra"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
-	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/encoding/ssz/detect"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/spectest/utils"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
@@ -37,35 +37,33 @@ func (d *Delta) unmarshalSSZ(buf []byte) error {
 }
 
 // RunPrecomputeRewardsAndPenaltiesTests executes "rewards/{basic, leak, random}" tests.
-func RunPrecomputeRewardsAndPenaltiesTests(t *testing.T, config string) {
+func RunPrecomputeRewardsAndPenaltiesTests(t *testing.T, config string, fork int) {
 	require.NoError(t, utils.SetConfig(t, config))
 
-	_, testsFolderPath := utils.TestFolders(t, config, "gloas", "rewards")
+	_, testsFolderPath := utils.TestFolders(t, config, version.String(fork), "rewards")
 	testTypes, err := util.BazelListDirectories(testsFolderPath)
 	require.NoError(t, err)
 
 	for _, testType := range testTypes {
-		testFolders, testsFolderPath := utils.TestFolders(t, config, "gloas", fmt.Sprintf("rewards/%s/pyspec_tests", testType))
+		testFolders, testsFolderPath := utils.TestFolders(t, config, version.String(fork), fmt.Sprintf("rewards/%s/pyspec_tests", testType))
 		for _, folder := range testFolders {
 			helpers.ClearCache()
 			t.Run(fmt.Sprintf("%v/%v", testType, folder.Name()), func(t *testing.T) {
 				folderPath := path.Join(testsFolderPath, folder.Name())
-				runPrecomputeRewardsAndPenaltiesTest(t, folderPath)
+				runPrecomputeRewardsAndPenaltiesTest(t, fork, folderPath)
 			})
 		}
 	}
 }
 
-func runPrecomputeRewardsAndPenaltiesTest(t *testing.T, testFolderPath string) {
+func runPrecomputeRewardsAndPenaltiesTest(t *testing.T, fork int, testFolderPath string) {
 	ctx := context.Background()
 	preBeaconStateFile, err := util.BazelFileBytes(path.Join(testFolderPath, "pre.ssz_snappy"))
 	require.NoError(t, err)
 	preBeaconStateSSZ, err := snappy.Decode(nil /* dst */, preBeaconStateFile)
 	require.NoError(t, err, "Failed to decompress")
-	preBeaconStateBase := &ethpb.BeaconStateGloas{}
-	require.NoError(t, preBeaconStateBase.UnmarshalSSZ(preBeaconStateSSZ), "Failed to unmarshal")
-	preBeaconState, err := state_native.NewUnsafe(preBeaconStateBase)
-	require.NoError(t, err)
+	preBeaconState, err := (&detect.VersionedUnmarshaler{Fork: fork}).UnmarshalBeaconState(preBeaconStateSSZ)
+	require.NoError(t, err, "Failed to unmarshal")
 
 	vp, bp, err := electra.InitializePrecomputeValidators(ctx, preBeaconState)
 	require.NoError(t, err)
