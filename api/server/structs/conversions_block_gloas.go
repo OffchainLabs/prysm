@@ -19,9 +19,12 @@ func ExecutionPayloadEnvelopeFromConsensus(e *eth.ExecutionPayloadEnvelope) (*Ex
 	if err != nil {
 		return nil, err
 	}
-	var requests *ExecutionRequestsGloas
-	if e.ExecutionRequests != nil {
-		requests = ExecutionRequestsGloasFromConsensus(e.ExecutionRequests)
+	var requests *ExecutionRequestsHeze
+	switch {
+	case e.ExecutionRequestsHeze != nil:
+		requests = ExecutionRequestsHezeFromConsensus(e.ExecutionRequestsHeze)
+	case e.ExecutionRequests != nil:
+		requests = &ExecutionRequestsHeze{ExecutionRequestsGloas: *ExecutionRequestsGloasFromConsensus(e.ExecutionRequests)}
 	}
 	return &ExecutionPayloadEnvelope{
 		Payload:               payload,
@@ -81,8 +84,13 @@ func (e *ExecutionPayloadEnvelope) ToConsensus() (*eth.ExecutionPayloadEnvelope,
 		return nil, server.NewDecodeError(err, "Payload")
 	}
 	var requests *enginev1.ExecutionRequestsGloas
-	if e.ExecutionRequests != nil {
-		requests, err = e.ExecutionRequests.ToConsensus()
+	var requestsHeze *enginev1.ExecutionRequestsHeze
+	if r := e.ExecutionRequests; r != nil {
+		if r.ValidatorPQRegistrations != nil || r.BuilderPQRegistrations != nil {
+			requestsHeze, err = r.ToConsensus()
+		} else {
+			requests, err = r.ExecutionRequestsGloas.ToConsensus()
+		}
 		if err != nil {
 			return nil, server.NewDecodeError(err, "ExecutionRequests")
 		}
@@ -102,6 +110,7 @@ func (e *ExecutionPayloadEnvelope) ToConsensus() (*eth.ExecutionPayloadEnvelope,
 	return &eth.ExecutionPayloadEnvelope{
 		Payload:               payload,
 		ExecutionRequests:     requests,
+		ExecutionRequestsHeze: requestsHeze,
 		BuilderIndex:          primitives.BuilderIndex(builderIndex),
 		BeaconBlockRoot:       beaconBlockRoot,
 		ParentBeaconBlockRoot: parentBeaconBlockRoot,

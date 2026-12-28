@@ -110,6 +110,7 @@ func (s *Service) ReconstructExecutionPayloadEnvelope(
 		Message: &ethpb.ExecutionPayloadEnvelope{
 			Payload:               payload,
 			ExecutionRequests:     envelope.Message.ExecutionRequests,
+			ExecutionRequestsHeze: envelope.Message.ExecutionRequestsHeze,
 			BuilderIndex:          envelope.Message.BuilderIndex,
 			BeaconBlockRoot:       envelope.Message.BeaconBlockRoot,
 			ParentBeaconBlockRoot: envelope.Message.ParentBeaconBlockRoot,

@@ -26,14 +26,14 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		"BeaconBlock", "BeaconBlockBody", "SignedBeaconBlock":
 		t.Skip("Heze types match Gloas until the Heze EIPs are implemented")
 
-	// EIP-8483 changes the envelopes that carry the execution requests.
-	case "ExecutionPayloadEnvelope", "SignedExecutionPayloadEnvelope":
-		t.Skip("EIP-8483 is not implemented")
-
 	case "BeaconState":
 		obj = &ethpb.BeaconStateHeze{}
 	case "ExecutionRequests":
 		obj = &enginev1.ExecutionRequestsHeze{}
+	case "ExecutionPayloadEnvelope":
+		obj = &ethpb.ExecutionPayloadEnvelope{}
+	case "SignedExecutionPayloadEnvelope":
+		obj = &ethpb.SignedExecutionPayloadEnvelope{}
 
 	case "PayloadAttestationData":
 		obj = &ethpb.PayloadAttestationData{}

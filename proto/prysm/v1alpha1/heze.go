@@ -2,6 +2,8 @@ package eth
 
 import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // CopySignedBeaconBlockHeze copies the provided signed beacon block Heze object.
@@ -50,6 +52,13 @@ func copyBeaconBlockBodyHeze(body *BeaconBlockBodyHeze) *BeaconBlockBodyHeze {
 		copied.SyncAggregate = body.SyncAggregate.Copy()
 	}
 	return copied
+}
+
+func CopyExecutionRequestsHeze(e *enginev1.ExecutionRequestsHeze) *enginev1.ExecutionRequestsHeze {
+	if e == nil {
+		return nil
+	}
+	return proto.Clone(e).(*enginev1.ExecutionRequestsHeze)
 }
 
 func (r *ValidatorPQRegistration) Copy() *ValidatorPQRegistration {

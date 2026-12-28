@@ -218,3 +218,20 @@ func TestProcessBuilderPQRegistrationRequests_ReplaceAndDedup(t *testing.T) {
 	require.DeepEqual(t, pqPubkey(13), regs[1].BuilderPubkey)
 	require.DeepEqual(t, pqData(fieldparams.BuilderPQDataLength, 2), regs[1].PqData)
 }
+
+func TestApplyParent_Limits(t *testing.T) {
+	cfg := params.BeaconConfig()
+	st := pqState(t)
+
+	tooManyValidators := &enginev1.ExecutionRequestsHeze{
+		ValidatorPqRegistrations: make([]*enginev1.ValidatorPQRegistrationRequest, cfg.MaxValidatorPQRegistrationRequestsPerPayload+1),
+	}
+	require.ErrorContains(t, "too many validator pq registration requests", heze.ApplyParentExecutionPayload(t.Context(), st, tooManyValidators))
+
+	tooManyBuilders := &enginev1.ExecutionRequestsHeze{
+		BuilderPqRegistrations: make([]*enginev1.BuilderPQRegistrationRequest, cfg.MaxBuilderPQRegistrationRequestsPerPayload+1),
+	}
+	require.ErrorContains(t, "too many builder pq registration requests", heze.ApplyParentExecutionPayload(t.Context(), st, tooManyBuilders))
+
+	require.ErrorContains(t, "nil execution requests", heze.ApplyParentExecutionPayload(t.Context(), st, nil))
+}

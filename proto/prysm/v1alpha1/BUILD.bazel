@@ -178,6 +178,7 @@ go_library(
         "beacon_state.go",
         "cloners.go",
         "eip_7521.go",
+        "execution_payload_envelope.go",
         "gloas.go",
         "heze.go",
         "log.go",

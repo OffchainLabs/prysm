@@ -47,6 +47,7 @@ func (vs *Server) storeExecutionPayloadEnvelope(
 	envelope := &ethpb.ExecutionPayloadEnvelope{
 		Payload:               payload,
 		ExecutionRequests:     local.ExecutionRequestsGloas,
+		ExecutionRequestsHeze: local.ExecutionRequestsHeze,
 		BuilderIndex:          params.BeaconConfig().BuilderIndexSelfBuild,
 		BeaconBlockRoot:       blockRoot[:],
 		ParentBeaconBlockRoot: parentRoot[:],
