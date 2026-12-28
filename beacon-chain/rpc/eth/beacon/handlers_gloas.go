@@ -78,7 +78,12 @@ func (s *Server) GetExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Requ
 	}
 	finalized := s.FinalizationFetcher.IsFinalized(ctx, root)
 
-	jsonEnvelope, err := structs.SignedExecutionPayloadEnvelopeFromConsensus(full)
+	signed, ok := full.Proto().(*eth.SignedExecutionPayloadEnvelope)
+	if !ok {
+		httputil.HandleError(w, fmt.Sprintf("unexpected envelope type %T", full.Proto()), http.StatusInternalServerError)
+		return
+	}
+	jsonEnvelope, err := structs.SignedExecutionPayloadEnvelopeFromConsensus(signed)
 	if err != nil {
 		httputil.HandleError(w, "could not convert envelope to JSON: "+err.Error(), http.StatusInternalServerError)
 		return

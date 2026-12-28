@@ -25,6 +25,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -159,7 +160,9 @@ func TestGetExecutionPayloadEnvelope_AcceptsSlotID(t *testing.T) {
 		},
 		Signature: bytesutil.PadTo([]byte("sig"), 96),
 	}
-	require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(ctx, env))
+	wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+	require.NoError(t, err)
+	require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(ctx, wrapped))
 
 	reconstructor := &executiontesting.EngineClient{
 		ExecutionPayloadByBlockHash: map[[32]byte]*enginev1.ExecutionPayload{

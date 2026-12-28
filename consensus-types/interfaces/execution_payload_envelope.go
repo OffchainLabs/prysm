@@ -1,6 +1,7 @@
 package interfaces
 
 import (
+	"github.com/OffchainLabs/methodical-ssz/ssz"
 	field_params "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
@@ -11,8 +12,19 @@ type ROSignedExecutionPayloadEnvelope interface {
 	Envelope() (ROExecutionPayloadEnvelope, error)
 	Signature() [field_params.BLSSignatureLength]byte
 	SigningRoot([]byte) ([32]byte, error)
+	Blind() (ROSignedBlindedExecutionPayloadEnvelope, error)
 	IsNil() bool
 	Proto() proto.Message
+	ssz.Marshaler
+}
+
+// ROSignedBlindedExecutionPayloadEnvelope is the storage form of a signed
+// envelope: the payload is replaced by its block hash.
+type ROSignedBlindedExecutionPayloadEnvelope interface {
+	Envelope() ROBlindedExecutionPayloadEnvelope
+	Signature() [field_params.BLSSignatureLength]byte
+	Unblind(*enginev1.ExecutionPayloadGloas) (ROSignedExecutionPayloadEnvelope, error)
+	ssz.Marshaler
 }
 
 // ROBlindedExecutionPayloadEnvelope contains the fields common to both
@@ -24,6 +36,7 @@ type ROBlindedExecutionPayloadEnvelope interface {
 	ParentBeaconBlockRoot() [field_params.RootLength]byte
 	Slot() primitives.Slot
 	BlockHash() [field_params.RootLength]byte
+	ParentBlockHash() [field_params.RootLength]byte
 	IsBlinded() bool
 	IsNil() bool
 }

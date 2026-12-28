@@ -222,7 +222,7 @@ func (w *p2pWorker) handleEnvelopes(ctx context.Context, b batch) batch {
 	if b.envelopes == nil {
 		return b.transitionToNext()
 	}
-	fetch := func(ctx context.Context, pid peer.ID, req *eth.ExecutionPayloadEnvelopesByRangeRequest) ([]*eth.SignedExecutionPayloadEnvelope, error) {
+	fetch := func(ctx context.Context, pid peer.ID, req *eth.ExecutionPayloadEnvelopesByRangeRequest) ([]interfaces.ROSignedExecutionPayloadEnvelope, error) {
 		return sync.SendExecutionPayloadEnvelopesByRangeRequest(ctx, w.cfg.clock, w.p2p, pid, w.cfg.ctxMap, req)
 	}
 	b.envelopes.fetchPass(ctx, b.assignedPeer, fetch)
