@@ -145,8 +145,8 @@ type stateDiff struct {
 	payloadExpectedWithdrawals     []*enginev1.Withdrawal            // override.
 	ptcWindow                      []*ethpb.PTCs                     // override.
 	// Heze
-	validatorPQRegistrations []*ethpb.ValidatorPQRegistration // override.
-	builderPQRegistrations   []*ethpb.BuilderPQRegistration   // override.
+	validatorPQRegistrationDiffs []indexedDiff[*ethpb.ValidatorPQRegistration] // sparse diff: only new or replaced registrations.
+	builderPQRegistrationDiffs   []indexedDiff[*ethpb.BuilderPQRegistration]   // sparse diff: only new or replaced registrations.
 }
 
 type hdiff struct {
@@ -1654,7 +1654,7 @@ func diffToState(source, target state.ReadOnlyBeaconState) (*stateDiff, error) {
 		return nil, err
 	}
 	if target.Version() >= version.Heze {
-		if err := diffHezeFields(ret, target); err != nil {
+		if err := diffHezeFields(ret, source, target); err != nil {
 			return nil, err
 		}
 	}
