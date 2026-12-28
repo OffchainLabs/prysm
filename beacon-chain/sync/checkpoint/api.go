@@ -119,6 +119,9 @@ func DownloadFinalizedData(ctx context.Context, client *beacon.Client) (*OriginD
 	if err != nil {
 		return nil, errors.Wrap(err, "error unmarshaling finalized state to correct version")
 	}
+	if err := detect.ValidateStateFork(s); err != nil {
+		return nil, errors.Wrap(err, "finalized state")
+	}
 
 	slot := s.LatestBlockHeader().Slot
 	bb, err := client.GetBlock(ctx, beacon.IdFromSlot(slot))

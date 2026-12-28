@@ -40,6 +40,9 @@ func (s *Store) SaveOrigin(ctx context.Context, serState, serBlock []byte) error
 	if err != nil {
 		return errors.Wrap(err, "failed to initialize origin state w/ bytes + config+fork")
 	}
+	if err := detect.ValidateStateFork(state); err != nil {
+		return errors.Wrap(err, "origin state")
+	}
 
 	// The block is from an earlier fork than the state when the first slot of a fork epoch is empty.
 	bvu, err := detect.FromBlock(serBlock)

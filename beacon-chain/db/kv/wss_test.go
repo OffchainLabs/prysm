@@ -131,6 +131,26 @@ func TestSaveOrigin(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, version.Fulu, blk.Version())
 		})
+
+		t.Run("pre-fork state at fork epoch start", func(t *testing.T) {
+			db := setupDB(t)
+
+			cst, err := util.NewBeaconStateFulu()
+			require.NoError(t, err)
+			require.NoError(t, cst.SetSlot(boundarySlot))
+			require.NoError(t, cst.SetFork(&ethpb.Fork{
+				PreviousVersion: cfg.ElectraForkVersion,
+				CurrentVersion:  cfg.FuluForkVersion,
+				Epoch:           cfg.FuluForkEpoch,
+			}))
+			broot, cbb := fuluBlock(t, cst, boundarySlot-1)
+			csb, err := cst.MarshalSSZ()
+			require.NoError(t, err)
+
+			err = db.SaveOrigin(t.Context(), csb, cbb)
+			require.ErrorContains(t, "origin state: state fork fulu (0x06000080) does not match fork gloas (0x07000080) scheduled at slot 64", err)
+			require.Equal(t, false, db.HasBlock(t.Context(), broot))
+		})
 	})
 }
 

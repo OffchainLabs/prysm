@@ -327,6 +327,21 @@ func (cf *VersionedUnmarshaler) validateVersion(slot primitives.Slot) error {
 	return nil
 }
 
+// ValidateStateFork checks the state fork against the local fork schedule at the state slot.
+func ValidateStateFork(st state.ReadOnlyBeaconState) error {
+	epoch := slots.ToEpoch(st.Slot())
+	fork, err := params.Fork(epoch)
+	if err != nil {
+		return fmt.Errorf("fork at epoch %d: %w", epoch, err)
+	}
+	got, want := bytesutil.ToBytes4(st.Fork().CurrentVersion), bytesutil.ToBytes4(fork.CurrentVersion)
+	if got != want {
+		return fmt.Errorf("state fork %s (%#x) does not match fork %s (%#x) scheduled at slot %d (epoch %d)",
+			version.String(st.Version()), got, params.BeaconConfig().ForkVersionNames[want], want, st.Slot(), epoch)
+	}
+	return nil
+}
+
 func UnmarshalState(marshaled []byte) (state.BeaconState, error) {
 	vu, err := FromState(marshaled)
 	if err != nil {

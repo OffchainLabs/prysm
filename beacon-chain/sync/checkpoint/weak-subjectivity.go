@@ -68,6 +68,9 @@ func computeBackwardsCompatible(ctx context.Context, client *beacon.Client) (*be
 	if err != nil {
 		return nil, errors.Wrap(err, "error using detected config fork to unmarshal state bytes")
 	}
+	if err := detect.ValidateStateFork(s); err != nil {
+		return nil, errors.Wrap(err, "checkpoint state")
+	}
 
 	// compute state and block roots
 	sr, err := s.HashTreeRoot(ctx)
@@ -124,6 +127,9 @@ func getWeakSubjectivityEpochFromHead(ctx context.Context, client *beacon.Client
 	headState, err := vu.UnmarshalBeaconState(headBytes)
 	if err != nil {
 		return 0, errors.Wrap(err, "error unmarshaling state to correct version")
+	}
+	if err := detect.ValidateStateFork(headState); err != nil {
+		return 0, errors.Wrap(err, "head state")
 	}
 
 	epoch, err := helpers.LatestWeakSubjectivityEpoch(ctx, headState, vu.Config)

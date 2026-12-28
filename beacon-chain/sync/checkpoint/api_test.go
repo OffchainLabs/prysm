@@ -122,8 +122,11 @@ func TestDownloadFinalizedData(t *testing.T) {
 			name         string
 			stateVersion int
 			stateSlot    primitives.Slot
+			wantErr      string
 		}{
 			{name: "upgraded state with pre-fork block", stateVersion: version.Gloas, stateSlot: 64},
+			{name: "pre-fork state at fork epoch start", stateVersion: version.Fulu, stateSlot: 64, wantErr: "finalized state: state fork fulu"},
+			{name: "upgraded state before fork epoch", stateVersion: version.Gloas, stateSlot: 63, wantErr: "finalized state: state fork gloas"},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -138,6 +141,10 @@ func TestDownloadFinalizedData(t *testing.T) {
 				})
 
 				od, err := DownloadFinalizedData(ctx, c)
+				if tt.wantErr != "" {
+					require.ErrorContains(t, tt.wantErr, err)
+					return
+				}
 				require.NoError(t, err)
 				require.Equal(t, version.Gloas, od.st.Version())
 				require.Equal(t, version.Fulu, od.b.Version())

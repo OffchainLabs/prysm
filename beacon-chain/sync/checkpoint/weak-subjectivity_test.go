@@ -248,8 +248,12 @@ func TestDownloadBackwardsCompatibleCombined(t *testing.T) {
 			gloasEpoch  primitives.Epoch
 			cpVersion   int
 			headVersion int
+			wantErr     string
 		}{
 			{name: "upgraded state with pre-fork block", gloasEpoch: wsEpoch, cpVersion: version.Gloas, headVersion: version.Gloas},
+			{name: "pre-fork checkpoint state at fork epoch start", gloasEpoch: wsEpoch, cpVersion: version.Fulu, headVersion: version.Gloas, wantErr: "checkpoint state: state fork fulu"},
+			{name: "upgraded checkpoint state before fork epoch", gloasEpoch: wsEpoch + 1, cpVersion: version.Gloas, headVersion: version.Gloas, wantErr: "checkpoint state: state fork gloas"},
+			{name: "pre-fork head state after fork epoch", gloasEpoch: wsEpoch, cpVersion: version.Gloas, headVersion: version.Fulu, wantErr: "head state: state fork fulu"},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -289,6 +293,10 @@ func TestDownloadBackwardsCompatibleCombined(t *testing.T) {
 				})
 
 				wsd, err := computeBackwardsCompatible(ctx, c)
+				if tt.wantErr != "" {
+					require.ErrorContains(t, tt.wantErr, err)
+					return
+				}
 				require.NoError(t, err)
 				require.Equal(t, wsEpoch, wsd.Epoch)
 				require.Equal(t, wRoot, wsd.StateRoot)
