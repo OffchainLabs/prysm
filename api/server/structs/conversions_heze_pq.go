@@ -1,11 +1,9 @@
 package structs
 
 import (
-	"encoding/binary"
 	"fmt"
-	"strconv"
 
-	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 )
@@ -31,7 +29,7 @@ func ValidatorPQRegistrationsFromConsensus(regs []*eth.ValidatorPQRegistration) 
 			ValidatorIndex: fmt.Sprintf("%d", r.ValidatorIndex),
 			PQData:         hexutil.Encode(r.PqData),
 			TargetIndex:    fmt.Sprintf("%d", r.TargetIndex),
-			SweepThreshold: sweepThresholdToString(r.SweepThreshold),
+			SweepThreshold: fmt.Sprintf("%d", bytesutil.FromBytes2(r.SweepThreshold)),
 			Slot:           fmt.Sprintf("%d", r.Slot),
 		}
 	}
@@ -44,13 +42,4 @@ func BuilderPQRegistrationsFromConsensus(regs []*eth.BuilderPQRegistration) []*B
 		out[i] = &BuilderPQRegistration{BuilderPubkey: hexutil.Encode(r.BuilderPubkey), PQData: hexutil.Encode(r.PqData), Slot: fmt.Sprintf("%d", r.Slot)}
 	}
 	return out
-}
-
-// sweepThresholdToString renders a 2-byte little-endian SSZ Uint16 sweep threshold as a decimal string.
-func sweepThresholdToString(b []byte) string {
-	if len(b) != fieldparams.SweepThresholdLength {
-		return "0"
-	}
-
-	return strconv.FormatUint(uint64(binary.LittleEndian.Uint16(b)), 10)
 }
