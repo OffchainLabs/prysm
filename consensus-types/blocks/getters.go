@@ -1377,10 +1377,17 @@ func (b *BeaconBlockBody) ExecutionPayloadBid() (interfaces.ROExecutionPayloadBi
 
 // ParentExecutionRequests returns the parent's deferred execution requests.
 func (b *BeaconBlockBody) ParentExecutionRequests() (*enginev1.ExecutionRequestsGloas, error) {
-	if b.version >= version.Gloas {
+	if b.version == version.Gloas {
 		return b.parentExecutionRequests, nil
 	}
 	return nil, consensus_types.ErrNotSupported("ParentExecutionRequests", b.version)
+}
+
+func (b *BeaconBlockBody) ParentExecutionRequestsHeze() (*enginev1.ExecutionRequestsHeze, error) {
+	if b.version >= version.Heze {
+		return b.parentExecutionRequestsHeze, nil
+	}
+	return nil, consensus_types.ErrNotSupported("ParentExecutionRequestsHeze", b.version)
 }
 
 // Version returns the version of the beacon block body

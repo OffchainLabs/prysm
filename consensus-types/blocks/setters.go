@@ -217,7 +217,19 @@ func (b *SignedBeaconBlock) SetParentExecutionRequests(r *enginev1.ExecutionRequ
 	if b.version < version.Gloas {
 		return consensus_types.ErrNotSupported("SetParentExecutionRequests", b.version)
 	}
+	if b.version >= version.Heze {
+		b.block.body.parentExecutionRequestsHeze = r.Heze()
+		return nil
+	}
 	b.block.body.parentExecutionRequests = r
+	return nil
+}
+
+func (b *SignedBeaconBlock) SetParentExecutionRequestsHeze(r *enginev1.ExecutionRequestsHeze) error {
+	if b.version < version.Heze {
+		return consensus_types.ErrNotSupported("SetParentExecutionRequestsHeze", b.version)
+	}
+	b.block.body.parentExecutionRequestsHeze = r
 	return nil
 }
 
