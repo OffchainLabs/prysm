@@ -82,6 +82,13 @@ var keccak256Pool = sync.Pool{New: func() any {
 
 // Keccak256 defines a function which returns the Keccak-256/SHA3
 // hash of the data passed in.
+// Spec: shake256
+func Shake256(data []byte) [40]byte {
+	var out [40]byte
+	sha3.ShakeSum256(out[:], data)
+	return out
+}
+
 func Keccak256(data []byte) [32]byte {
 	var b [32]byte
 

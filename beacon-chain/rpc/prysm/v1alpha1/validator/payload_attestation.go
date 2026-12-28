@@ -12,6 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -75,7 +76,7 @@ func (vs *Server) SubmitPayloadAttestation(
 		return nil, status.Errorf(codes.InvalidArgument, "Invalid payload attestation signature: %v", err)
 	}
 
-	if err := vs.P2P.Broadcast(ctx, msg); err != nil {
+	if err := vs.P2P.Broadcast(cltel.VoteHandoff(ctx, cltel.PTCVote(msg), false), msg); err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not broadcast payload attestation message: %v", err)
 	}
 

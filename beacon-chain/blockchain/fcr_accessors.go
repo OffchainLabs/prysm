@@ -13,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -71,13 +72,32 @@ type pulledUpCacheKey struct {
 }
 
 func extractBalanceInfo(ctx context.Context, st state.ReadOnlyBeaconState) (*confirmation.FFGStateInfo, error) {
+	balances := make([]uint64, st.NumValidators())
+	slashedBalances := make(map[primitives.ValidatorIndex]uint64)
+	epoch := coreTime.CurrentEpoch(st)
+	// Spec: get_fork_choice_indices, only the core votes and justifies at PQ.
+	if st.Version() == version.PQ {
+		set, err := st.AttestingSet(epoch)
+		if err != nil {
+			return nil, err
+		}
+		for _, idx := range set.Core {
+			val, err := st.ValidatorAtIndexReadOnly(idx)
+			if err != nil {
+				return nil, err
+			}
+			if val.Slashed() {
+				slashedBalances[idx] = val.EffectiveBalance()
+				continue
+			}
+			balances[idx] = val.EffectiveBalance()
+		}
+		return &confirmation.FFGStateInfo{TotalActiveBalance: helpers.TotalBalance(st, set.Core), Balances: balances, SlashedBalances: slashedBalances}, nil
+	}
 	total, err := helpers.TotalActiveBalance(ctx, st)
 	if err != nil {
 		return nil, err
 	}
-	balances := make([]uint64, st.NumValidators())
-	slashedBalances := make(map[primitives.ValidatorIndex]uint64)
-	epoch := coreTime.CurrentEpoch(st)
 	for idx, val := range st.ValidatorsReadOnlySeq() {
 		if !helpers.IsActiveValidatorUsingTrie(val, epoch) {
 			continue

@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package ethereum.engine.v1;
+
+import "proto/eth/ext/options.proto";
+import "proto/engine/v1/electra.proto";
+import "proto/engine/v1/gloas.proto";
+import "proto/engine/v1/heze.proto";
+
+option csharp_namespace = "Ethereum.Engine.V1";
+option go_package = "github.com/OffchainLabs/prysm/v7/proto/engine/v1;enginev1";
+option java_multiple_files = true;
+option java_outer_classname = "PQProto";
+option java_package = "org.ethereum.engine.v1";
+option php_namespace = "Ethereum\\Engine\\v1";
+
+message ExecutionRequestsPQ {
+  repeated DepositRequest deposits = 1 [ (ethereum.eth.ext.ssz_max) = "0" ];
+  repeated WithdrawalRequest withdrawals = 2
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_withdrawal_requests_per_payload.size" ];
+  repeated ConsolidationRequest consolidations = 3
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_consolidation_requests_per_payload.size" ];
+  repeated BuilderDepositRequest builder_deposits = 4
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_builder_deposit_requests_per_payload.size" ];
+  repeated BuilderExitRequest builder_exits = 5
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_builder_exit_requests_per_payload.size" ];
+  repeated ValidatorPQRegistrationRequest validator_pq_registrations = 6
+      [ (ethereum.eth.ext.ssz_max) = "1024" ];
+  repeated BuilderPQRegistrationRequest builder_pq_registrations = 7
+      [ (ethereum.eth.ext.ssz_max) = "1024" ];
+}

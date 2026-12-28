@@ -48,6 +48,7 @@ func SepoliaConfig() *BeaconChainConfig {
 	cfg.FuluForkVersion = []byte{0x90, 0x00, 0x00, 0x75}
 	cfg.GloasForkEpoch = 353024 // 2026-10-06 13:53:36 UTC
 	cfg.GloasForkVersion = []byte{0x90, 0x00, 0x00, 0x76}
+	cfg.PQForkVersion = []byte{0xe0, 0x00, 0x00, 0x77}
 	cfg.AttesterSlashingsDisabledEpoch = 373880 // 2027-01-07 06:32:00 UTC
 	cfg.HezeForkVersion = []byte{0x90, 0x00, 0x00, 0x77}
 	cfg.TerminalTotalDifficulty = "17000000000000000"

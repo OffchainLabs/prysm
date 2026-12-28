@@ -1,0 +1,24 @@
+load("@prysm//tools/go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "go_default_library",
+    srcs = ["signer.go"],
+    importpath = "github.com/OffchainLabs/prysm/v7/validator/xmsssigner",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//consensus-types/primitives:go_default_library",
+        "//validator/db/signingprotection:go_default_library",
+        "@org_leanvm_go//:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["signer_test.go"],
+    embed = [":go_default_library"],
+    deps = [
+        "//testing/require:go_default_library",
+        "//validator/db/signingprotection:go_default_library",
+        "@org_leanvm_go//:go_default_library",
+    ],
+)

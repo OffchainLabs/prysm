@@ -29,6 +29,7 @@ go_library(
         "sync_committee.root.go",
         "trie_helpers.go",
         "unrealized_justification.go",
+        "unrealized_justification_pq.go",
         "validator_map_handler.go",
         "validator_reader.go",
         "validator_root.go",

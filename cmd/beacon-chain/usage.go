@@ -215,6 +215,9 @@ var appHelpFlagGroups = []flagGroup{
 		Name: "slasher",
 		Flags: []cli.Flag{
 			flags.HistoricalSlasherNode,
+			flags.TelemetryEvents,
+			flags.TelemetryPTCSlots,
+			flags.TelemetryAttestationSlots,
 			flags.SlasherDirFlag,
 			flags.SlasherFlag,
 		},

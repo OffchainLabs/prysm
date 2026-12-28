@@ -49,6 +49,9 @@ func (s *Service) rpcHandlerByTopicFromFork(forkIndex int) (map[string]rpcHandle
 		handlers[p2p.RPCLightClientFinalityUpdateTopicV1] = s.lightClientFinalityUpdateRPCHandler
 		handlers[p2p.RPCLightClientOptimisticUpdateTopicV1] = s.lightClientOptimisticUpdateRPCHandler
 	}
+	if forkIndex >= version.PQ {
+		handlers[p2p.RPCMetaDataTopicV4] = s.metaDataHandler
+	}
 	return handlers, nil
 }
 
@@ -268,6 +271,7 @@ func (s *Service) registerRPC(baseTopic string, handle rpcHandler) {
 			p2p.RPCMetaDataTopicV1:                    true,
 			p2p.RPCMetaDataTopicV2:                    true,
 			p2p.RPCMetaDataTopicV3:                    true,
+			p2p.RPCMetaDataTopicV4:                    true,
 			p2p.RPCLightClientOptimisticUpdateTopicV1: true,
 			p2p.RPCLightClientFinalityUpdateTopicV1:   true,
 		}

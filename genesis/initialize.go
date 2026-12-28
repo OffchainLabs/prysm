@@ -8,9 +8,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/pkg/errors"
 )
@@ -44,6 +48,22 @@ func initializeFromProviders(ctx context.Context, dir string, providers ...Provi
 		gd, err := newGenesisData(gs, dir)
 		if err != nil {
 			return errors.Wrapf(err, "new genesis data")
+		}
+		if err := blocks.SetPQGenesisBodyRoot(ctx, gd.State); err != nil {
+			return errors.Wrap(err, "set pq genesis body root")
+		}
+		if err := pq.InitializeAttestingSets(gd.State); err != nil {
+			return errors.Wrap(err, "set pq genesis attesting sets")
+		}
+		if gd.State.Version() == version.PQ {
+			// The genesis tool drew the PTCs from committees over every validator, not the attesting sets.
+			window, err := gloas.InitializePTCWindow(ctx, gd.State)
+			if err != nil {
+				return errors.Wrap(err, "initialize pq genesis ptc window")
+			}
+			if err := gd.State.SetPTCWindow(window); err != nil {
+				return errors.Wrap(err, "set pq genesis ptc window")
+			}
 		}
 		return Store(gd)
 	}

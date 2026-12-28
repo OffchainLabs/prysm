@@ -213,6 +213,7 @@ func (s *Service) validatorEndpoints(
 		PeerManager:               s.cfg.PeerManager,
 		Broadcaster:               s.cfg.Broadcaster,
 		V1Alpha1Server:            validatorServer,
+		PQValidator:               validatorServer,
 		Stater:                    stater,
 		SyncCommitteePool:         s.cfg.SyncCommitteeObjectPool,
 		ChainInfoFetcher:          s.cfg.ChainInfoFetcher,
@@ -600,6 +601,7 @@ func (s *Service) beaconEndpoints(
 		TimeFetcher:                s.cfg.GenesisTimeFetcher,
 		VoluntaryExitsPool:         s.cfg.ExitPool,
 		V1Alpha1ValidatorServer:    validatorServer,
+		PQValidator:                validatorServer,
 		DataColumnReceiver:         s.cfg.DataColumnReceiver,
 		SyncChecker:                s.cfg.SyncService,
 		ExecutionReconstructor:     s.cfg.ExecutionReconstructor,
@@ -933,6 +935,16 @@ func (s *Service) beaconEndpoints(
 				middleware.AcceptHeaderHandler([]string{api.JsonMediaType, api.OctetStreamMediaType}),
 			},
 			handler: server.GetValidatorIdentities,
+			methods: []string{http.MethodPost},
+		},
+		{
+			template: "/eth/v1/beacon/states/{state_id}/validator_pq_registrations",
+			name:     namespace + ".GetValidatorPQRegistrations",
+			middleware: []middleware.Middleware{
+				middleware.ContentTypeHandler([]string{api.JsonMediaType}),
+				middleware.AcceptHeaderHandler([]string{api.JsonMediaType}),
+			},
+			handler: server.GetValidatorPQRegistrations,
 			methods: []string{http.MethodPost},
 		},
 		{

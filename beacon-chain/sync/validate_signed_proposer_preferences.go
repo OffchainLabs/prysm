@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
@@ -12,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -38,9 +40,15 @@ func (s *Service) validateSignedProposerPreferencesGossip(ctx context.Context, p
 		return pubsub.ValidationReject, err
 	}
 
+	var pqPreferences *ethpb.SignedProposerPreferencesPQ
 	signedPreferences, ok := m.(*ethpb.SignedProposerPreferences)
 	if !ok {
-		return pubsub.ValidationReject, errWrongMessage
+		pqPreferences, ok = m.(*ethpb.SignedProposerPreferencesPQ)
+		if !ok {
+			return pubsub.ValidationReject, errWrongMessage
+		}
+		// The shared checks and the cache read only the message, so a BLS shaped copy carries it.
+		signedPreferences = &ethpb.SignedProposerPreferences{Message: pqPreferences.Message, Signature: make([]byte, fieldparams.BLSSignatureLength)}
 	}
 	if signedPreferences.Message == nil {
 		return pubsub.ValidationReject, errNilMessage
@@ -118,7 +126,15 @@ func (s *Service) validateSignedProposerPreferencesGossip(ctx context.Context, p
 
 	// [REJECT] signed_proposer_preferences.signature is valid with respect to the
 	// validator's public key.
-	if err := v.VerifySignature(st); err != nil {
+	if pqPreferences != nil {
+		// Proposers and keys of the fork epoch are only known once the head state has crossed the upgrade.
+		if st.Version() < version.PQ {
+			return pubsub.ValidationIgnore, nil
+		}
+		if err := pq.VerifyProposerPreferences(st, pqPreferences); err != nil {
+			return pubsub.ValidationReject, err
+		}
+	} else if err := v.VerifySignature(st); err != nil {
 		return pubsub.ValidationReject, err
 	}
 

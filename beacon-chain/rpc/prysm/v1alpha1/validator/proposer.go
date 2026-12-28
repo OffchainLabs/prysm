@@ -24,6 +24,8 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
+	orbittel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/orbit"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -204,6 +206,9 @@ func (vs *Server) getParentState(ctx context.Context, slot primitives.Slot) (sta
 }
 
 func (vs *Server) BuildBlockParallel(ctx context.Context, sBlk interfaces.SignedBeaconBlock, head state.BeaconState, skipMevBoost bool, builderBoostFactor primitives.Gwei, parentFull, eagerPayloadStateRoot bool, builderConfig *ethpb.BuilderConfig) (*ethpb.GenericBeaconBlock, error) {
+	if sBlk.Version() == version.PQ {
+		return vs.buildBlockPQ(ctx, sBlk, head, parentFull)
+	}
 	if sBlk.Version() >= version.Gloas {
 		return vs.buildBlockGloas(ctx, sBlk, head, skipMevBoost, parentFull, eagerPayloadStateRoot, builderConfig)
 	}
@@ -504,7 +509,7 @@ func (vs *Server) broadcastReceiveBlock(ctx context.Context, wg *sync.WaitGroup,
 		Data: &blockfeed.ReceivedBlockData{SignedBlock: block},
 	})
 
-	if err := vs.BlockReceiver.ReceiveBlock(ctx, block, root, nil); err != nil {
+	if err := vs.BlockReceiver.ReceiveBlock(cltel.Local(ctx), block, root, nil); err != nil {
 		return errors.Wrap(err, "receive block")
 	}
 
@@ -518,7 +523,12 @@ func (vs *Server) broadcastBlock(ctx context.Context, wg *sync.WaitGroup, block 
 	if err != nil {
 		return errors.Wrap(err, "protobuf conversion failed")
 	}
-	if err := vs.P2P.Broadcast(ctx, protoBlock); err != nil {
+	ctx = cltel.Submitted(ctx, cltel.Block(block.Block().Slot(), block.Block().ProposerIndex(), root))
+	publish := orbittel.Publishing(block.Block().Slot(), block.Block().ProposerIndex())
+	err = vs.P2P.Broadcast(publish.Context(ctx), protoBlock)
+	clPublication, clInvoked := cltel.PublicationRef(ctx)
+	publish.Done(err, root, clPublication, clInvoked, cltel.Enabled())
+	if err != nil {
 		return errors.Wrap(err, "broadcast failed")
 	}
 

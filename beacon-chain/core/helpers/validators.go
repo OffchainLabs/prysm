@@ -101,8 +101,12 @@ func ActiveValidatorIndices(ctx context.Context, s state.ReadOnlyBeaconState, ep
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get seed")
 	}
+	cacheKey, err := committeeCacheKey(s, epoch, seed)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get committee cache key")
+	}
 	cc := committeeCacheFrom(ctx)
-	activeIndices, err := cc.ActiveIndices(ctx, seed)
+	activeIndices, err := cc.ActiveIndices(ctx, cacheKey)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not interface with committee cache")
 	}
@@ -110,7 +114,7 @@ func ActiveValidatorIndices(ctx context.Context, s state.ReadOnlyBeaconState, ep
 		return activeIndices, nil
 	}
 
-	indices, err := scanActiveValidatorIndices(cc, s, epoch, seed)
+	indices, err := scanActiveValidatorIndices(cc, s, epoch, seed, cacheKey)
 	if err != nil {
 		return nil, err
 	}
@@ -148,8 +152,12 @@ func ActiveValidatorCount(ctx context.Context, s state.ReadOnlyBeaconState, epoc
 	if err != nil {
 		return 0, errors.Wrap(err, "could not get seed")
 	}
+	cacheKey, err := committeeCacheKey(s, epoch, seed)
+	if err != nil {
+		return 0, errors.Wrap(err, "could not get committee cache key")
+	}
 	cc := committeeCacheFrom(ctx)
-	activeCount, err := cc.ActiveIndicesCount(seed)
+	activeCount, err := cc.ActiveIndicesCount(cacheKey)
 	if err != nil {
 		return 0, errors.Wrap(err, "could not interface with committee cache")
 	}
@@ -157,8 +165,8 @@ func ActiveValidatorCount(ctx context.Context, s state.ReadOnlyBeaconState, epoc
 		return uint64(activeCount), nil
 	}
 
-	if !cc.HasEntry(string(seed[:])) {
-		indices, err := scanActiveValidatorIndices(cc, s, epoch, seed)
+	if !cc.HasEntry(string(cacheKey[:])) {
+		indices, err := scanActiveValidatorIndices(cc, s, epoch, seed, cacheKey)
 		if err != nil {
 			return 0, fmt.Errorf("scan active validator indices: %w", err)
 		}
@@ -166,14 +174,11 @@ func ActiveValidatorCount(ctx context.Context, s state.ReadOnlyBeaconState, epoc
 		return uint64(len(indices)), nil
 	}
 
-	count := uint64(0)
-	for _, val := range s.ValidatorsReadOnlySeq() {
-		if IsActiveValidatorUsingTrie(val, epoch) {
-			count++
-		}
+	indices, err := activeIndices(s, epoch)
+	if err != nil {
+		return 0, err
 	}
-
-	return count, nil
+	return uint64(len(indices)), nil
 }
 
 // ActivationExitEpoch takes in epoch number and returns when
@@ -280,7 +285,12 @@ func BeaconProposerIndexAtSlot(ctx context.Context, state state.ReadOnlyBeaconSt
 	seedWithSlot := append(seed[:], bytesutil.Bytes8(uint64(slot))...)
 	seedWithSlotHash := hash.Hash(seedWithSlot)
 
-	indices, err := ActiveValidatorIndices(ctx, state, e)
+	// Proposers at PQ are drawn from every attesting candidate, not only the attesting set.
+	activeIndices := ActiveValidatorIndices
+	if state.Version() == version.PQ {
+		activeIndices = ActiveNonSlashedValidatorIndices
+	}
+	indices, err := activeIndices(ctx, state, e)
 	if err != nil {
 		return 0, errors.Wrap(err, "could not get active indices")
 	}
@@ -321,6 +331,10 @@ func ComputeProposerIndex(bState state.ReadOnlyBeaconState, activeIndices []prim
 	cfg := params.BeaconConfig()
 	seedBuffer := make([]byte, len(seed)+8)
 	copy(seedBuffer, seed[:])
+	maxEffectiveBalance := cfg.MaxEffectiveBalanceElectra
+	if bState.Version() >= version.PQ {
+		maxEffectiveBalance = cfg.MaxEffectiveBalanceIzar
+	}
 
 	for i := uint64(0); ; i++ {
 		candidateIndex, err := ComputeShuffledIndex(primitives.ValidatorIndex(i%length), length, seed, true /* shuffle */)
@@ -343,7 +357,7 @@ func ComputeProposerIndex(bState state.ReadOnlyBeaconState, activeIndices []prim
 			offset := (i % 16) * 2
 			randomValue := uint64(randomBytes[offset]) | uint64(randomBytes[offset+1])<<8
 
-			if effectiveBal*fieldparams.MaxRandomValueElectra >= cfg.MaxEffectiveBalanceElectra*randomValue {
+			if effectiveBal*fieldparams.MaxRandomValueElectra >= maxEffectiveBalance*randomValue {
 				return candidateIndex, nil
 			}
 		} else {
@@ -542,6 +556,9 @@ func isPartiallyWithdrawableValidatorCapella(val state.ReadOnlyValidator, balanc
 //	    else:
 //	        return MIN_ACTIVATION_BALANCE
 func ValidatorMaxEffectiveBalance(val state.ReadOnlyValidator) uint64 {
+	if maxEffectiveBalance := val.MaxEffectiveBalance(); maxEffectiveBalance != 0 {
+		return maxEffectiveBalance
+	}
 	if val.HasCompoundingWithdrawalCredentials() {
 		return params.BeaconConfig().MaxEffectiveBalanceElectra
 	}

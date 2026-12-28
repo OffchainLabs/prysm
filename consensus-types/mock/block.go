@@ -293,10 +293,34 @@ func (b *BeaconBlockBody) ParentExecutionRequests() (*enginev1.ExecutionRequests
 	panic("implement me")
 }
 
+func (b *BeaconBlockBody) ParentExecutionRequestsHeze() (*enginev1.ExecutionRequestsHeze, error) {
+	panic("implement me")
+}
+
 func (b *BeaconBlockBody) Attestations() []eth.Att {
 	panic("implement me")
 }
 func (b *BeaconBlockBody) Version() int {
+	panic("implement me")
+}
+
+func (SignedBeaconBlock) XMSSSignature() []byte {
+	panic("implement me")
+}
+
+func (b *BeaconBlockBody) VRFProof() []byte {
+	panic("implement me")
+}
+
+func (b *BeaconBlockBody) ProposerSlashingsPQ() []*eth.ProposerSlashingPQ {
+	panic("implement me")
+}
+
+func (b *BeaconBlockBody) ParentExecutionRequestsPQ() *enginev1.ExecutionRequestsPQ {
+	panic("implement me")
+}
+
+func (b *BeaconBlockBody) XMSSBidSignature() []byte {
 	panic("implement me")
 }
 

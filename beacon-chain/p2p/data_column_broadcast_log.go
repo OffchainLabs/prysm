@@ -1,7 +1,6 @@
 package p2p
 
 import (
-	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	prysmTime "github.com/OffchainLabs/prysm/v7/time"
 	"github.com/sirupsen/logrus"
 )
 
@@ -96,10 +96,6 @@ func (l *dataColumnBroadcastLogger) flush(root [fieldparams.RootLength]byte, inf
 		"root":           bytesutil.ShortRoot(root[:]),
 		"count":          count,
 		"indices":        slice.PrettySlice(info.indices),
-		"sinceStartTime": prettyMinMaxAverage(info.minSinceStartTime, info.maxSinceStartTime, avgSinceStartTime),
+		"sinceStartTime": prysmTime.PrettyMinMaxAverage(info.minSinceStartTime, info.maxSinceStartTime, avgSinceStartTime),
 	}).Debug("Broadcasted data column sidecars summary")
-}
-
-func prettyMinMaxAverage(min, max, average time.Duration) string {
-	return fmt.Sprintf("[min: %v, avg: %v, max: %v]", min, average, max)
 }

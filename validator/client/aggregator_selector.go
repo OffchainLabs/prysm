@@ -264,7 +264,7 @@ func (p *distributedSelector) RefreshSelectionProofs(ctx context.Context) error 
 func (p *distributedSelector) fetchSelectionProofs(ctx context.Context) (map[attSelectionKey]iface.BeaconCommitteeSelection, error) {
 	var req []iface.BeaconCommitteeSelection
 	for pk, duty := range p.v.duties.snapshot().currentDuties() {
-		if duty.Status != ethpb.ValidatorStatus_ACTIVE && duty.Status != ethpb.ValidatorStatus_EXITING {
+		if (duty.Status != ethpb.ValidatorStatus_ACTIVE && duty.Status != ethpb.ValidatorStatus_EXITING) || !hasAttesterDuty(duty) {
 			continue
 		}
 		slotSig, err := p.v.signSlotWithSelectionProof(ctx, pk, duty.AttesterSlot)

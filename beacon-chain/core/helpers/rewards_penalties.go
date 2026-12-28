@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	mathutil "github.com/OffchainLabs/prysm/v7/math"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
@@ -77,13 +78,21 @@ func TotalActiveBalance(ctx context.Context, s state.ReadOnlyBeaconState) (uint6
 
 	total := uint64(0)
 	epoch := slots.ToEpoch(s.Slot())
-	for _, val := range s.ValidatorsReadOnlySeq() {
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
+	if s.Version() == version.PQ {
+		indices, err := activeIndices(s, epoch)
+		if err != nil {
+			return 0, err
 		}
+		total = TotalBalance(s, indices)
+	} else {
+		for _, val := range s.ValidatorsReadOnlySeq() {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
 
-		if IsActiveValidatorUsingTrie(val, epoch) {
-			total += val.EffectiveBalance()
+			if IsActiveValidatorUsingTrie(val, epoch) {
+				total += val.EffectiveBalance()
+			}
 		}
 	}
 
@@ -94,6 +103,18 @@ func TotalActiveBalance(ctx context.Context, s state.ReadOnlyBeaconState) (uint6
 	}
 
 	return total, nil
+}
+
+// Spec: get_total_active_stake
+func TotalActiveStake(s state.ReadOnlyBeaconState) uint64 {
+	total := uint64(0)
+	epoch := slots.ToEpoch(s.Slot())
+	for _, val := range s.ValidatorsReadOnlySeq() {
+		if IsActiveValidatorUsingTrie(val, epoch) {
+			total += val.EffectiveBalance()
+		}
+	}
+	return max(params.BeaconConfig().EffectiveBalanceIncrement, total)
 }
 
 // UpdateTotalActiveBalanceCache updates the cache with the given total active balance.
@@ -190,4 +211,15 @@ func IsInInactivityLeak(prevEpoch, finalizedEpoch primitives.Epoch) bool {
 //	return get_previous_epoch(state) - state.finalized_checkpoint.epoch
 func FinalityDelay(prevEpoch, finalizedEpoch primitives.Epoch) primitives.Epoch {
 	return prevEpoch - finalizedEpoch
+}
+
+// Spec: PARTICIPATION_FLAG_WEIGHTS, the sync committee weight moves to the source and head flags at PQ.
+func FlagWeights(fork int) (source, target, head uint64) {
+	cfg := params.BeaconConfig()
+	source, target, head = cfg.TimelySourceWeight, cfg.TimelyTargetWeight, cfg.TimelyHeadWeight
+	if fork == version.PQ {
+		source += cfg.SyncRewardWeight / 2
+		head += cfg.SyncRewardWeight / 2
+	}
+	return source, target, head
 }

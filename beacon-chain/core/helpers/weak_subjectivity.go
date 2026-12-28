@@ -15,6 +15,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	v1alpha1 "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
@@ -56,6 +57,9 @@ import (
 //
 //	return ws_period
 func ComputeWeakSubjectivityPeriod(ctx context.Context, st state.ReadOnlyBeaconState, cfg *params.BeaconChainConfig) (primitives.Epoch, error) {
+	if st.Version() == version.PQ {
+		return computeWeakSubjectivityPeriodPQ(ctx, st, cfg)
+	}
 	// Weak subjectivity period cannot be smaller than withdrawal delay.
 	wsp := uint64(cfg.MinValidatorWithdrawabilityDelay)
 
@@ -200,4 +204,25 @@ func ParseWeakSubjectivityInputString(wsCheckpointString string) (*v1alpha1.Chec
 		Epoch: primitives.Epoch(epoch),
 		Root:  bRoot,
 	}, nil
+}
+
+// Spec: compute_weak_subjectivity_period, the total is the core's stake and core entry churn (the exit churn limit) counts at weight 1/3.
+func computeWeakSubjectivityPeriodPQ(ctx context.Context, st state.ReadOnlyBeaconState, cfg *params.BeaconChainConfig) (primitives.Epoch, error) {
+	set, err := st.AttestingSet(time.CurrentEpoch(st))
+	if err != nil {
+		return 0, err
+	}
+	active, err := TotalActiveBalance(ctx, st)
+	if err != nil {
+		return 0, err
+	}
+	exit := uint64(ExitChurnLimitForVersion(st.Version(), primitives.Gwei(active)))
+	delta := 2*exit/3 +
+		uint64(ActivationChurnLimitForVersion(st.Version(), primitives.Gwei(active)))/3 +
+		uint64(ConsolidationChurnLimitForVersion(st.Version(), primitives.Gwei(active))) +
+		exit/3
+	if delta == 0 {
+		return 0, errors.New("validator churn limit is zero")
+	}
+	return cfg.MinValidatorWithdrawabilityDelay + primitives.Epoch(cfg.SafetyDecay*TotalBalance(st, set.Core)/(2*delta*100)), nil
 }

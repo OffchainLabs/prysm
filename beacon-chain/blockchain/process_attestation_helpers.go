@@ -45,12 +45,16 @@ func (s *Service) getRecentPreState(ctx context.Context, c *ethpb.Checkpoint) st
 	if err != nil {
 		return nil
 	}
-	if c.Epoch <= headEpoch {
-		return st
-	}
 	slot, err := slots.EpochStart(c.Epoch)
 	if err != nil {
 		return nil
+	}
+	if c.Epoch <= headEpoch {
+		// A head state past a fork holds another registry and other committees than a target before it.
+		if slots.ToForkVersion(slot) != st.Version() {
+			return nil
+		}
+		return st
 	}
 	if c.Epoch == slots.ToEpoch(st.Slot())+1 && slots.ToForkVersion(slot) == slots.ToForkVersion(st.Slot()) {
 		return st

@@ -45,7 +45,7 @@ func (v *validator) signExecutionPayloadEnvelope(
 		return nil, errors.Wrap(err, "could not compute signing root")
 	}
 
-	sig, err := v.km.Sign(ctx, &validatorpb.SignRequest{
+	sig, err := v.currentKeymanager().Sign(ctx, &validatorpb.SignRequest{
 		PublicKey:       pubKey[:],
 		SigningRoot:     signingRoot[:],
 		SignatureDomain: domain.SignatureDomain,

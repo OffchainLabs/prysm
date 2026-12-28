@@ -7,6 +7,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -63,7 +64,15 @@ func ProcessJustificationAndFinalizationPreCompute(state state.BeaconState, pBal
 		return state, nil
 	}
 
-	newBits := processJustificationBits(state, pBal.ActiveCurrentEpoch, pBal.PrevEpochTargetAttested, pBal.CurrentEpochTargetAttested)
+	active, prevTarget, currentTarget := pBal.ActiveCurrentEpoch, pBal.PrevEpochTargetAttested, pBal.CurrentEpochTargetAttested
+	// Only the core justifies at PQ, the precomputed balances also count the orbit.
+	if state.Version() == version.PQ {
+		active, prevTarget, currentTarget, err = state.UnrealizedCheckpointBalances()
+		if err != nil {
+			return nil, err
+		}
+	}
+	newBits := processJustificationBits(state, active, prevTarget, currentTarget)
 
 	return weighJustificationAndFinalization(state, newBits)
 }
