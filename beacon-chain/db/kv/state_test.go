@@ -1501,6 +1501,29 @@ func TestStore_CanSaveRetrieveStateUsingStateDiff(t *testing.T) {
 		require.Equal(t, beforeVerify+1, histogramCount(t, stateDiffHTRVerifyTime))
 	})
 
+	t.Run("state after empty slot with other block header", func(t *testing.T) {
+		db := setupDB(t)
+		defer features.InitWithReset(&features.Flags{EnableStateDiff: true})()
+		setDefaultStateDiffExponents()
+
+		st, _ := createState(t, 32, version.Phase0)
+		require.NoError(t, db.initializeStateDiff(32, st))
+
+		blk := util.NewBeaconBlock()
+		blk.Block.Slot = 31
+		signedBlk, err := blocks.NewSignedBeaconBlock(blk)
+		require.NoError(t, err)
+		require.NoError(t, db.SaveBlock(t.Context(), signedBlk))
+		r, err := signedBlk.Block().HashTreeRoot()
+		require.NoError(t, err)
+		require.NoError(t, db.SaveStateSummary(t.Context(), &ethpb.StateSummary{Slot: 32, Root: r[:]}))
+
+		got, err := db.getStateUsingStateDiff(t.Context(), r)
+		require.ErrorIs(t, err, ErrNotFoundState)
+		require.ErrorIs(t, err, errOriginBlockMismatch)
+		require.IsNil(t, got)
+	})
+
 	t.Run("Full state snapshot", func(t *testing.T) {
 		t.Run("using state summary", func(t *testing.T) {
 			for v := range version.All() {

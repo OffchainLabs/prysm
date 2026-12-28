@@ -74,6 +74,41 @@ func TestSaveOrigin(t *testing.T) {
 		require.Equal(t, true, db.IsFinalizedBlock(ctx, broot))
 	})
 
+	t.Run("state diff after empty slot", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		params.OverrideBeaconConfig(params.MainnetConfig())
+		defer features.InitWithReset(&features.Flags{EnableStateDiff: true})()
+		setDefaultStateDiffExponents()
+
+		ctx := t.Context()
+		db := setupDB(t)
+
+		cst, err := util.NewBeaconState()
+		require.NoError(t, err)
+		require.NoError(t, cst.SetSlot(64))
+		cb := util.NewBeaconBlock()
+		cb.Block.Slot = 63
+		cb.Block.StateRoot = bytesutil.PadTo([]byte("block state root"), 32)
+		linkOriginBlock(t, cst, cb)
+		csb, err := cst.MarshalSSZ()
+		require.NoError(t, err)
+		scb, err := blocks.NewSignedBeaconBlock(cb)
+		require.NoError(t, err)
+		cbb, err := scb.MarshalSSZ()
+		require.NoError(t, err)
+		require.NoError(t, db.SaveOrigin(ctx, csb, cbb))
+
+		broot, err := scb.Block().HashTreeRoot()
+		require.NoError(t, err)
+		got, err := db.State(ctx, broot)
+		require.NoError(t, err)
+		want, err := cst.HashTreeRoot(ctx)
+		require.NoError(t, err)
+		gotRoot, err := got.HashTreeRoot(ctx)
+		require.NoError(t, err)
+		require.Equal(t, want, gotRoot)
+	})
+
 	t.Run("fork boundary", func(t *testing.T) {
 		params.SetupTestConfigCleanup(t)
 		cfg := params.BeaconConfig().Copy()
