@@ -278,6 +278,9 @@ func builderPQRegistrationFromRequest(st state.ReadOnlyBeaconState, req *enginev
 	if err != nil {
 		return nil, fmt.Errorf("builder at index %d: %w", idx, err)
 	}
+	if builder == nil {
+		return nil, fmt.Errorf("builder at index %d is nil", idx)
+	}
 	if builder.WithdrawableEpoch != params.BeaconConfig().FarFutureEpoch {
 		return nil, nil
 	}
