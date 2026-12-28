@@ -31,6 +31,7 @@ func TestLightClient_NewLightClientOptimisticUpdateFromBeaconState(t *testing.T)
 	cfg.ElectraForkEpoch = 5
 	cfg.FuluForkEpoch = 6
 	cfg.GloasForkEpoch = 7
+	cfg.HezeForkEpoch = 8
 	params.OverrideBeaconConfig(cfg)
 
 	for _, testVersion := range version.All()[1:] {
