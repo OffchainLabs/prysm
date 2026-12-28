@@ -9,6 +9,8 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
@@ -46,6 +48,20 @@ func testProtoEnvelope() *ethpb.ExecutionPayloadEnvelope {
 	}
 }
 
+func wrapTestEnvelope(t *testing.T, envelope any) interfaces.ROExecutionPayloadEnvelope {
+	t.Helper()
+	wrapped, err := blocks.WrappedROExecutionPayloadEnvelope(envelope)
+	require.NoError(t, err)
+	return wrapped
+}
+
+func wrapTestSignedEnvelope(t *testing.T, signed any) interfaces.ROSignedExecutionPayloadEnvelope {
+	t.Helper()
+	wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signed)
+	require.NoError(t, err)
+	return wrapped
+}
+
 func TestGetExecutionPayloadEnvelope_CachedHit(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -58,12 +74,12 @@ func TestGetExecutionPayloadEnvelope_CachedHit(t *testing.T) {
 		handler:       handler,
 		envelopeCache: cache.NewExecutionPayloadEnvelopeCache(),
 	}
-	client.envelopeCache.Add(100, envelope, nil, nil)
+	client.envelopeCache.Add(100, wrapTestEnvelope(t, envelope), nil, nil)
 
 	full, err := client.getExecutionPayloadEnvelope(t.Context(), 100, bytesutil.ToBytes32(envelope.BeaconBlockRoot))
 	require.NoError(t, err)
 	require.NotNil(t, full)
-	assert.Equal(t, primitives.BuilderIndex(42), full.BuilderIndex)
+	assert.Equal(t, primitives.BuilderIndex(42), full.BuilderIndex())
 
 	// Peek must leave the entry in the cache so the publish path can read blob data.
 	cached, _, _ := client.envelopeCache.Peek(100)
@@ -83,7 +99,7 @@ func TestGetExecutionPayloadEnvelope_CachedRootMismatch(t *testing.T) {
 		handler:       handler,
 		envelopeCache: cache.NewExecutionPayloadEnvelopeCache(),
 	}
-	client.envelopeCache.Add(100, envelope, nil, nil)
+	client.envelopeCache.Add(100, wrapTestEnvelope(t, envelope), nil, nil)
 
 	full, err := client.getExecutionPayloadEnvelope(t.Context(), 100, [32]byte{})
 	require.ErrorContains(t, "does not match requested block", err)
@@ -102,6 +118,7 @@ func TestGetExecutionPayloadEnvelope_StatefulFetchesEnvelope(t *testing.T) {
 	root := bytesutil.ToBytes32(envelope.BeaconBlockRoot)
 	respHeader := http.Header{}
 	respHeader.Set("Content-Type", api.OctetStreamMediaType)
+	respHeader.Set(api.VersionHeader, version.String(version.Gloas))
 
 	handler := mock.NewMockHandler(ctrl)
 	handler.EXPECT().GetSSZ(
@@ -113,7 +130,7 @@ func TestGetExecutionPayloadEnvelope_StatefulFetchesEnvelope(t *testing.T) {
 	full, err := client.getExecutionPayloadEnvelope(t.Context(), 100, root)
 	require.NoError(t, err)
 	require.NotNil(t, full)
-	assert.Equal(t, primitives.BuilderIndex(42), full.BuilderIndex)
+	assert.Equal(t, primitives.BuilderIndex(42), full.BuilderIndex())
 }
 
 // Stateful publish (local cache miss) sends the bare signed envelope with
@@ -140,7 +157,7 @@ func TestPublishExecutionPayloadEnvelope_StatefulSendsBareEnvelope(t *testing.T)
 	).Return(nil)
 
 	client := &beaconApiValidatorClient{handler: handler, envelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
-	resp, err := client.publishExecutionPayloadEnvelope(t.Context(), signed)
+	resp, err := client.publishExecutionPayloadEnvelope(t.Context(), wrapTestSignedEnvelope(t, signed))
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 }
@@ -173,7 +190,7 @@ func TestPublishExecutionPayloadEnvelope_StatefulJSONFallbackOn415(t *testing.T)
 	).Return(nil)
 
 	client := &beaconApiValidatorClient{handler: handler, envelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
-	resp, err := client.publishExecutionPayloadEnvelope(t.Context(), signed)
+	resp, err := client.publishExecutionPayloadEnvelope(t.Context(), wrapTestSignedEnvelope(t, signed))
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 }
@@ -215,15 +232,15 @@ func TestPublishExecutionPayloadEnvelope_StatelessSendsContents(t *testing.T) {
 		stateless:     true,
 		envelopeCache: cache.NewExecutionPayloadEnvelopeCache(),
 	}
-	client.envelopeCache.Add(primitives.Slot(envelope.Payload.SlotNumber), envelope, [][]byte{blob}, [][]byte{proof})
+	client.envelopeCache.Add(primitives.Slot(envelope.Payload.SlotNumber), wrapTestEnvelope(t, envelope), [][]byte{blob}, [][]byte{proof})
 
-	resp, err := client.publishExecutionPayloadEnvelope(t.Context(), signed)
+	resp, err := client.publishExecutionPayloadEnvelope(t.Context(), wrapTestSignedEnvelope(t, signed))
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 
 	// Cache must be drained after publish.
 	cached, _, _ := client.envelopeCache.Peek(primitives.Slot(envelope.Payload.SlotNumber))
-	assert.Equal(t, (*ethpb.ExecutionPayloadEnvelope)(nil), cached)
+	assert.Equal(t, true, cached == nil)
 }
 
 func TestPublishExecutionPayloadEnvelope_Error(t *testing.T) {
@@ -243,9 +260,9 @@ func TestPublishExecutionPayloadEnvelope_Error(t *testing.T) {
 	).Return(errors.New("server error"))
 
 	client := &beaconApiValidatorClient{handler: handler, envelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
-	client.envelopeCache.Add(primitives.Slot(envelope.Payload.SlotNumber), envelope, nil, nil)
+	client.envelopeCache.Add(primitives.Slot(envelope.Payload.SlotNumber), wrapTestEnvelope(t, envelope), nil, nil)
 
-	_, err := client.publishExecutionPayloadEnvelope(t.Context(), signed)
+	_, err := client.publishExecutionPayloadEnvelope(t.Context(), wrapTestSignedEnvelope(t, signed))
 	assert.ErrorContains(t, "server error", err)
 }
 
@@ -261,4 +278,121 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 	assert.Equal(t, envelope.Payload.SlotNumber, roundTripped.Payload.SlotNumber)
 	assert.DeepEqual(t, envelope.BeaconBlockRoot, roundTripped.BeaconBlockRoot)
 	assert.Equal(t, hexutil.Encode(envelope.Payload.BlockHash), hexutil.Encode(roundTripped.Payload.BlockHash))
+}
+
+func testProtoEnvelopeHeze() *ethpb.ExecutionPayloadEnvelopeHeze {
+	gloas := testProtoEnvelope()
+	requests := gloas.ExecutionRequests.Heze()
+	requests.BuilderPqRegistrations = []*enginev1.BuilderPQRegistrationRequest{{
+		SourceAddress: bytesutil.PadTo([]byte("address"), 20),
+		BuilderPubkey: bytesutil.PadTo([]byte("pubkey"), 48),
+		PqData:        bytesutil.PadTo([]byte("pq"), 40),
+	}}
+	return &ethpb.ExecutionPayloadEnvelopeHeze{
+		Payload:               gloas.Payload,
+		ExecutionRequests:     requests,
+		BuilderIndex:          gloas.BuilderIndex,
+		BeaconBlockRoot:       gloas.BeaconBlockRoot,
+		ParentBeaconBlockRoot: gloas.ParentBeaconBlockRoot,
+	}
+}
+
+func TestGetExecutionPayloadEnvelope_Heze(t *testing.T) {
+	envelope := testProtoEnvelopeHeze()
+	root := bytesutil.ToBytes32(envelope.BeaconBlockRoot)
+	endpoint := fmt.Sprintf("/eth/v1/validator/execution_payload_envelopes/100/%s", hexutil.Encode(root[:]))
+
+	t.Run("ssz", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		body, err := envelope.MarshalSSZ()
+		require.NoError(t, err)
+		header := http.Header{}
+		header.Set("Content-Type", api.OctetStreamMediaType)
+		header.Set(api.VersionHeader, version.String(version.Heze))
+		handler := mock.NewMockHandler(ctrl)
+		handler.EXPECT().GetSSZ(gomock.Any(), endpoint).Return(body, header, nil)
+
+		client := &beaconApiValidatorClient{handler: handler, envelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+		got, err := client.getExecutionPayloadEnvelope(t.Context(), 100, root)
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, got.Version())
+		require.DeepEqual(t, envelope, got.Proto())
+	})
+
+	t.Run("json", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		data, err := structs.ExecutionPayloadEnvelopeJSON(envelope)
+		require.NoError(t, err)
+		body, err := json.Marshal(&structs.GetValidatorExecutionPayloadEnvelopeResponse{Version: version.String(version.Heze), Data: data})
+		require.NoError(t, err)
+		header := http.Header{}
+		header.Set("Content-Type", api.JsonMediaType)
+		handler := mock.NewMockHandler(ctrl)
+		handler.EXPECT().GetSSZ(gomock.Any(), endpoint).Return(body, header, nil)
+
+		client := &beaconApiValidatorClient{handler: handler, envelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+		got, err := client.getExecutionPayloadEnvelope(t.Context(), 100, root)
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, got.Version())
+		require.DeepEqual(t, envelope, got.Proto())
+	})
+
+	t.Run("ssz without a version", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		body, err := envelope.MarshalSSZ()
+		require.NoError(t, err)
+		header := http.Header{}
+		header.Set("Content-Type", api.OctetStreamMediaType)
+		handler := mock.NewMockHandler(ctrl)
+		handler.EXPECT().GetSSZ(gomock.Any(), endpoint).Return(body, header, nil)
+
+		client := &beaconApiValidatorClient{handler: handler, envelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+		_, err = client.getExecutionPayloadEnvelope(t.Context(), 100, root)
+		require.ErrorContains(t, "could not read the version", err)
+	})
+}
+
+func TestPublishExecutionPayloadEnvelope_Heze(t *testing.T) {
+	envelope := testProtoEnvelopeHeze()
+	signed := &ethpb.SignedExecutionPayloadEnvelopeHeze{Message: envelope, Signature: bytesutil.PadTo([]byte("sig"), 96)}
+	blob := bytesutil.PadTo([]byte("blob"), 131072)
+	proof := bytesutil.PadTo([]byte("proof"), 48)
+
+	t.Run("bare", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		expectedBody, err := signed.MarshalSSZ()
+		require.NoError(t, err)
+		handler := mock.NewMockHandler(ctrl)
+		expectPostSSZWithFallback(handler)
+		handler.EXPECT().PostSSZ(gomock.Any(), "/eth/v1/beacon/execution_payload_envelopes",
+			map[string]string{api.VersionHeader: version.String(version.Heze), api.BlobDataIncludedHeader: "false"},
+			bytes.NewBuffer(expectedBody)).Return(nil)
+
+		client := &beaconApiValidatorClient{handler: handler, envelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+		_, err = client.publishExecutionPayloadEnvelope(t.Context(), wrapTestSignedEnvelope(t, signed))
+		require.NoError(t, err)
+	})
+
+	t.Run("contents", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		expectedBody, err := (&ethpb.SignedExecutionPayloadEnvelopeContentsHeze{
+			SignedExecutionPayloadEnvelope: signed, KzgProofs: [][]byte{proof}, Blobs: [][]byte{blob},
+		}).MarshalSSZ()
+		require.NoError(t, err)
+		handler := mock.NewMockHandler(ctrl)
+		expectPostSSZWithFallback(handler)
+		handler.EXPECT().PostSSZ(gomock.Any(), "/eth/v1/beacon/execution_payload_envelopes",
+			map[string]string{api.VersionHeader: version.String(version.Heze), api.BlobDataIncludedHeader: "true"},
+			bytes.NewBuffer(expectedBody)).Return(nil)
+
+		client := &beaconApiValidatorClient{handler: handler, stateless: true, envelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+		client.envelopeCache.Add(envelope.Payload.SlotNumber, wrapTestEnvelope(t, envelope), [][]byte{blob}, [][]byte{proof})
+		_, err = client.publishExecutionPayloadEnvelope(t.Context(), wrapTestSignedEnvelope(t, signed))
+		require.NoError(t, err)
+	})
 }

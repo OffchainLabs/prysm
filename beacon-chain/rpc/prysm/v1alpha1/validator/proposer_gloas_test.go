@@ -14,6 +14,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
@@ -203,33 +204,45 @@ func TestGloasPayloadValue(t *testing.T) {
 }
 
 func TestBundleBlockContents(t *testing.T) {
-	envelope := &ethpb.ExecutionPayloadEnvelope{BuilderIndex: 1}
+	gloasEnvelope := testEnvelope(1)
+	hezeEnvelope := &ethpb.ExecutionPayloadEnvelopeHeze{
+		Payload:               gloasEnvelope.Payload,
+		ExecutionRequests:     &enginev1.ExecutionRequestsHeze{},
+		BeaconBlockRoot:       gloasEnvelope.BeaconBlockRoot,
+		ParentBeaconBlockRoot: gloasEnvelope.ParentBeaconBlockRoot,
+	}
 	proofs, blobs := [][]byte{{1}}, [][]byte{{2}}
 
 	t.Run("gloas", func(t *testing.T) {
 		block := util.NewBeaconBlockGloas().Block
 		blk := &ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Gloas{Gloas: block}}
-		require.NoError(t, bundleBlockContents(blk, envelope, proofs, blobs))
+		require.NoError(t, bundleBlockContents(blk, wrapTestEnvelope(t, gloasEnvelope), proofs, blobs))
 		got := blk.GetGloasContents()
 		require.NotNil(t, got)
 		require.Equal(t, block, got.Block)
-		require.Equal(t, envelope, got.ExecutionPayloadEnvelope)
+		require.Equal(t, gloasEnvelope, got.ExecutionPayloadEnvelope)
 		require.DeepEqual(t, proofs, got.KzgProofs)
 		require.DeepEqual(t, blobs, got.Blobs)
 	})
 	t.Run("heze", func(t *testing.T) {
 		block := util.NewBeaconBlockHeze().Block
 		blk := &ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Heze{Heze: block}}
-		require.NoError(t, bundleBlockContents(blk, envelope, proofs, blobs))
+		require.NoError(t, bundleBlockContents(blk, wrapTestEnvelope(t, hezeEnvelope), proofs, blobs))
 		got := blk.GetHezeContents()
 		require.NotNil(t, got)
 		require.Equal(t, block, got.Block)
-		require.Equal(t, envelope, got.ExecutionPayloadEnvelope)
+		require.Equal(t, hezeEnvelope, got.ExecutionPayloadEnvelope)
 		require.DeepEqual(t, proofs, got.KzgProofs)
 		require.DeepEqual(t, blobs, got.Blobs)
 	})
+	t.Run("envelope of another fork", func(t *testing.T) {
+		blk := &ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Heze{Heze: util.NewBeaconBlockHeze().Block}}
+		require.ErrorContains(t, "unexpected envelope type", bundleBlockContents(blk, wrapTestEnvelope(t, gloasEnvelope), proofs, blobs))
+		blk = &ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Gloas{Gloas: util.NewBeaconBlockGloas().Block}}
+		require.ErrorContains(t, "unexpected envelope type", bundleBlockContents(blk, wrapTestEnvelope(t, hezeEnvelope), proofs, blobs))
+	})
 	t.Run("unexpected block type", func(t *testing.T) {
 		blk := &ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Fulu{}}
-		require.ErrorContains(t, "unexpected block type", bundleBlockContents(blk, envelope, proofs, blobs))
+		require.ErrorContains(t, "unexpected block type", bundleBlockContents(blk, wrapTestEnvelope(t, gloasEnvelope), proofs, blobs))
 	})
 }

@@ -222,27 +222,19 @@ func (b *BeaconBlockHeze) ToGeneric() (*eth.GenericBeaconBlock, error) {
 
 // BlockContentsHezeFromConsensus converts a proto Heze block, envelope, and
 // blob data to the API struct.
-func BlockContentsHezeFromConsensus(block *eth.BeaconBlockHeze, envelope *eth.ExecutionPayloadEnvelope, kzgProofs [][]byte, blobs [][]byte) (*BlockContentsHeze, error) {
+func BlockContentsHezeFromConsensus(block *eth.BeaconBlockHeze, envelope *eth.ExecutionPayloadEnvelopeHeze, kzgProofs [][]byte, blobs [][]byte) (*BlockContentsHeze, error) {
 	b, err := BeaconBlockHezeFromConsensus(block)
 	if err != nil {
 		return nil, fmt.Errorf("convert Heze block: %w", err)
 	}
-	env, err := ExecutionPayloadEnvelopeFromConsensus(envelope)
+	env, err := ExecutionPayloadEnvelopeHezeFromConsensus(envelope)
 	if err != nil {
 		return nil, fmt.Errorf("convert execution payload envelope: %w", err)
-	}
-	encodedProofs := make([]string, len(kzgProofs))
-	for i, p := range kzgProofs {
-		encodedProofs[i] = hexutil.Encode(p)
-	}
-	encodedBlobs := make([]string, len(blobs))
-	for i, b := range blobs {
-		encodedBlobs[i] = hexutil.Encode(b)
 	}
 	return &BlockContentsHeze{
 		Block:                    b,
 		ExecutionPayloadEnvelope: env,
-		KzgProofs:                encodedProofs,
-		Blobs:                    encodedBlobs,
+		KzgProofs:                encodeHexSlice(kzgProofs),
+		Blobs:                    encodeHexSlice(blobs),
 	}, nil
 }

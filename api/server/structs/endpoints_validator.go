@@ -166,8 +166,8 @@ type ValidatorParticipation struct {
 }
 
 type GetValidatorExecutionPayloadEnvelopeResponse struct {
-	Version string                    `json:"version"`
-	Data    *ExecutionPayloadEnvelope `json:"data"`
+	Version string          `json:"version"`
+	Data    json.RawMessage `json:"data"`
 }
 
 type ActiveSetChanges struct {
