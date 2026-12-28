@@ -244,7 +244,7 @@ func TestLogAggregatedPerformance(t *testing.T) {
 			balance: 32000000000,
 		},
 		2: {
-			balance: 32000000000,
+			balance: 31_680_000_000,
 		},
 		12: {
 			balance: 31900000000,
@@ -267,7 +267,11 @@ func TestLogAggregatedPerformance(t *testing.T) {
 			totalSyncCommitteeContributions: 0,
 			totalSyncCommitteeAggregations:  0,
 		},
-		2:  {},
+		2: {
+			startBalance:        32_000_000_000,
+			totalAttestedCount:  1,
+			totalRequestedCount: 1,
+		},
 		12: {},
 		15: {},
 	}
@@ -283,4 +287,5 @@ func TestLogAggregatedPerformance(t *testing.T) {
 		"startEpoch=0 totalAggregations=0 totalProposedBlocks=1 totalRequested=15 totalSyncContributions=0 " +
 		"validatorIndex=1"
 	require.LogsContain(t, hook, wanted)
+	require.LogsContain(t, hook, `balanceChangePct="-1.00%"`)
 }
