@@ -107,15 +107,14 @@
 - name: Attestation#izar
   sources: []
   spec: |
-    <spec ssz_object="Attestation" fork="izar" hash="87bc1d3c">
+    <spec ssz_object="Attestation" fork="izar" hash="b7cbec9d">
     class Attestation(ProgressiveContainer):
-        ACTIVE_FIELDS = active_fields(width=4, gaps=(2,))
+        ACTIVE_FIELDS = active_fields(width=4)
 
         aggregation_bits: AggregationBits
         data: AttestationData
-        # [Modified in Izar:EIP8530]
-        # Removed `signature`
-        # TODO: Add a field that proves the signatures of the attesters
+        # [Modified in Izar:EIP8530:EIP8558]
+        signature: XMSSSignatures
         committee_bits: CommitteeBits
     </spec>
 
@@ -167,6 +166,19 @@
         """
 
         LIMIT = MAX_ATTESTATIONS_ELECTRA
+    </spec>
+
+- name: Attestations#izar
+  sources: []
+  spec: |
+    <spec ssz_object="Attestations" fork="izar" hash="d106ffd0">
+    class Attestations(ProgressiveList[Attestation]):
+        """
+        The attestations included in a beacon block.
+        """
+
+        # [Modified in Izar:EIP8558]
+        LIMIT = MAX_ATTESTATIONS_IZAR
     </spec>
 
 - name: AttesterSlashing#phase0
@@ -229,6 +241,19 @@
         LIMIT = MAX_ATTESTER_SLASHINGS_ELECTRA
     </spec>
 
+- name: AttesterSlashings#izar
+  sources: []
+  spec: |
+    <spec ssz_object="AttesterSlashings" fork="izar" hash="aaf52940">
+    class AttesterSlashings(ProgressiveList[AttesterSlashing]):
+        """
+        The attester slashings included in a beacon block.
+        """
+
+        # [Modified in Izar:EIP8558]
+        LIMIT = MAX_ATTESTER_SLASHINGS_IZAR
+    </spec>
+
 - name: AttestingIndices#phase0
   sources: []
   spec: |
@@ -263,6 +288,42 @@
         """
 
         LIMIT = MAX_VALIDATORS_PER_COMMITTEE * MAX_COMMITTEES_PER_SLOT
+    </spec>
+
+- name: AttestingSet#izar
+  sources: []
+  spec: |
+    <spec ssz_object="AttestingSet" fork="izar" hash="e5a82ee3">
+    class AttestingSet(Container):
+        epoch: Epoch
+        core: AttestingSetIndices
+        orbit: AttestingSetIndices
+        orbit_candidate_count: Uint64
+    </spec>
+
+- name: AttestingSetIndices#izar
+  sources: []
+  spec: |
+    <spec ssz_object="AttestingSetIndices" fork="izar" hash="1e265309">
+    class AttestingSetIndices(ProgressiveList[ValidatorIndex]):
+        """
+        Validator indices of a core or an orbit.
+        """
+
+        LIMIT = ATTESTING_SET_LIMIT
+    </spec>
+
+- name: AttestingSets#izar
+  sources: []
+  spec: |
+    <spec ssz_object="AttestingSets" fork="izar" hash="010f4a19">
+    class AttestingSets(Vector[AttestingSet]):
+        """
+        The attesting sets of the previous, current and next epochs, indexed by
+        epoch modulo ``ATTESTING_SET_EPOCHS``.
+        """
+
+        LENGTH = ATTESTING_SET_EPOCHS
     </spec>
 
 - name: Attnets#phase0
@@ -1091,7 +1152,7 @@
 - name: BeaconState#izar
   sources: []
   spec: |
-    <spec ssz_object="BeaconState" fork="izar" hash="56c26eaa">
+    <spec ssz_object="BeaconState" fork="izar" hash="477a1597">
     class BeaconState(ProgressiveContainer):
         ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
 
@@ -1143,10 +1204,10 @@
         # Removed `validator_pq_registrations`
         # [Modified in Izar:EIP8530]
         # Removed `builder_pq_registrations`
-        # [New in Izar:EIP8205]
-        validator_preregistrations: ValidatorPreregistrations
-        # [New in Izar:EIP8205]
-        builder_preregistrations: BuilderPreregistrations
+        # [New in Izar:EIP8558]
+        attesting_sets: AttestingSets
+        # [New in Izar:EIP8558]
+        core_entry_balance: Gwei
     </spec>
 
 - name: Blob#deneb
@@ -1425,50 +1486,6 @@
     class BuilderPendingWithdrawals(ProgressiveList[BuilderPendingWithdrawal]):
         """
         The queue of builder withdrawals awaiting processing.
-        """
-
-        LIMIT = None
-    </spec>
-
-- name: BuilderPreregistration#izar
-  sources: []
-  spec: |
-    <spec ssz_object="BuilderPreregistration" fork="izar" hash="1986b11b">
-    class BuilderPreregistration(Container):
-        pubkey: XMSSPubkey
-        withdrawal_credentials: Bytes32
-        expiry_epoch: Epoch
-    </spec>
-
-- name: BuilderPreregistrationRequest#izar
-  sources: []
-  spec: |
-    <spec ssz_object="BuilderPreregistrationRequest" fork="izar" hash="b55932f2">
-    class BuilderPreregistrationRequest(Container):
-        pubkey: XMSSPubkey
-        withdrawal_credentials: Bytes32
-    </spec>
-
-- name: BuilderPreregistrationRequests#izar
-  sources: []
-  spec: |
-    <spec ssz_object="BuilderPreregistrationRequests" fork="izar" hash="3acb8fd9">
-    class BuilderPreregistrationRequests(ProgressiveList[BuilderPreregistrationRequest]):
-        """
-        The builder preregistration requests pertaining to a single execution
-        payload.
-        """
-
-        LIMIT = MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD
-    </spec>
-
-- name: BuilderPreregistrations#izar
-  sources: []
-  spec: |
-    <spec ssz_object="BuilderPreregistrations" fork="izar" hash="186c5610">
-    class BuilderPreregistrations(ProgressiveList[BuilderPreregistration]):
-        """
-        The builder preregistrations stored in the beacon state.
         """
 
         LIMIT = None
@@ -1953,11 +1970,12 @@
 - name: Eth1Block#phase0
   sources: []
   spec: |
-    <spec ssz_object="Eth1Block" fork="phase0" hash="587ddda8">
+    <spec ssz_object="Eth1Block" fork="phase0" hash="73a478ff">
     class Eth1Block(Container):
         timestamp: Uint64
         deposit_root: Root
         deposit_count: Uint64
+        # All other eth1 block fields
     </spec>
 
 - name: Eth1Data#phase0
@@ -2327,9 +2345,9 @@
 - name: ExecutionRequests#izar
   sources: []
   spec: |
-    <spec ssz_object="ExecutionRequests" fork="izar" hash="c6196045">
+    <spec ssz_object="ExecutionRequests" fork="izar" hash="598b17d3">
     class ExecutionRequests(ProgressiveContainer):
-        ACTIVE_FIELDS = active_fields(width=11)
+        ACTIVE_FIELDS = active_fields(width=9)
 
         deposits: DepositRequests
         withdrawals: WithdrawalRequests
@@ -2338,10 +2356,6 @@
         builder_exits: BuilderExitRequests
         validator_pq_registrations: ValidatorPQRegistrationRequests
         builder_pq_registrations: BuilderPQRegistrationRequests
-        # [New in Izar:EIP8205]
-        validator_preregistrations: ValidatorPreregistrationRequests
-        # [New in Izar:EIP8205]
-        builder_preregistrations: BuilderPreregistrationRequests
         # [New in Izar:EIP8531]
         voluntary_exits: VoluntaryExitRequests
         # [New in Izar:EIP8148]
@@ -2535,12 +2549,14 @@
 - name: IndexedAttestation#izar
   sources: []
   spec: |
-    <spec ssz_object="IndexedAttestation" fork="izar" hash="6ba72e1c">
+    <spec ssz_object="IndexedAttestation" fork="izar" hash="98789249">
     class IndexedAttestation(ProgressiveContainer):
-        ACTIVE_FIELDS = active_fields(width=2)
+        ACTIVE_FIELDS = active_fields(width=3)
 
         attesting_indices: AttestingIndices
         data: AttestationData
+        # [Modified in Izar:EIP8530:EIP8558]
+        signature: XMSSSignatures
     </spec>
 
 - name: IndexedPayloadAttestation#gloas
@@ -2985,11 +3001,13 @@
 - name: PartialDataColumnSidecar#gloas
   sources: []
   spec: |
-    <spec ssz_object="PartialDataColumnSidecar" fork="gloas" hash="b7052f45">
+    <spec ssz_object="PartialDataColumnSidecar" fork="gloas" hash="ba4f134e">
     class PartialDataColumnSidecar(Container):
         cells_present_bitmap: CellsBitList
         partial_column: DataColumn
         kzg_proofs: KZGProofs
+        # [Modified in Gloas:EIP7732]
+        # Removed `header`
     </spec>
 
 - name: PayloadAttestation#gloas
@@ -3875,52 +3893,6 @@
         LIMIT = None
     </spec>
 
-- name: ValidatorPreregistration#izar
-  sources: []
-  spec: |
-    <spec ssz_object="ValidatorPreregistration" fork="izar" hash="0b76e493">
-    class ValidatorPreregistration(Container):
-        pubkey: XMSSPubkey
-        withdrawal_credentials: Bytes32
-        vrf_root: VRFRoot
-        expiry_epoch: Epoch
-    </spec>
-
-- name: ValidatorPreregistrationRequest#izar
-  sources: []
-  spec: |
-    <spec ssz_object="ValidatorPreregistrationRequest" fork="izar" hash="171b5f62">
-    class ValidatorPreregistrationRequest(Container):
-        pubkey: XMSSPubkey
-        withdrawal_credentials: Bytes32
-        vrf_root: VRFRoot
-    </spec>
-
-- name: ValidatorPreregistrationRequests#izar
-  sources: []
-  spec: |
-    <spec ssz_object="ValidatorPreregistrationRequests" fork="izar" hash="c59e5a04">
-    class ValidatorPreregistrationRequests(ProgressiveList[ValidatorPreregistrationRequest]):
-        """
-        The validator preregistration requests pertaining to a single execution
-        payload.
-        """
-
-        LIMIT = MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD
-    </spec>
-
-- name: ValidatorPreregistrations#izar
-  sources: []
-  spec: |
-    <spec ssz_object="ValidatorPreregistrations" fork="izar" hash="1222f315">
-    class ValidatorPreregistrations(ProgressiveList[ValidatorPreregistration]):
-        """
-        The validator preregistrations stored in the beacon state.
-        """
-
-        LIMIT = None
-    </spec>
-
 - name: Validators#phase0
   sources: []
   spec: |
@@ -4108,4 +4080,16 @@
         """
 
         LENGTH = XMSS_SIGNATURE_SIZE
+    </spec>
+
+- name: XMSSSignatures#izar
+  sources: []
+  spec: |
+    <spec ssz_object="XMSSSignatures" fork="izar" hash="1dabf2c2">
+    class XMSSSignatures(ProgressiveList[XMSSSignature]):
+        """
+        The XMSS signatures of the participants of an attestation.
+        """
+
+        LIMIT = MAX_VALIDATORS_PER_COMMITTEE * MAX_COMMITTEES_PER_SLOT
     </spec>

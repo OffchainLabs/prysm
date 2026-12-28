@@ -27,8 +27,10 @@ import (
 // IMPORTANT: Use one field per line and sort these alphabetically to reduce conflicts.
 var placeholderFields = []string{
 	"ATTESTATION_DEADLINE",
+	"ATTESTATION_SUBNET_COUNT_IZAR",
 	"BLOB_SIDECAR_SUBNET_COUNT_FULU",
 	"CELLS_PER_EXT_BLOB",
+	"CORE_SIZE",
 	"EIP6110_FORK_EPOCH",
 	"EIP6110_FORK_VERSION",
 	"EIP7002_FORK_EPOCH",
@@ -43,8 +45,6 @@ var placeholderFields = []string{
 	"EIP8025_FORK_VERSION",
 	"EIP8198_FORK_EPOCH",
 	"EIP8198_FORK_VERSION",
-	"EIP8321_FORK_EPOCH",
-	"EIP8321_FORK_VERSION",
 	"EPOCHS_PER_SHUFFLING_PHASE",
 	"FIELD_ELEMENTS_PER_CELL",     // Configured as a constant in config/fieldparams/mainnet.go
 	"FIELD_ELEMENTS_PER_EXT_BLOB", // Configured in proto/ssz_proto_library.bzl
@@ -59,7 +59,9 @@ var placeholderFields = []string{
 	"MIN_BLOB_DATA_RETENTION_MS",
 	"MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS",
 	"NUMBER_OF_COLUMNS", // Configured as a constant in config/fieldparams/mainnet.go
+	"ORBIT_SIZE",
 	"SLOT_DURATION_MS_EIP8198",
+	"SUBNETS_PER_NODE_IZAR",
 	"TARGET_NUMBER_OF_PEERS",
 	"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY",
 	"UPDATE_TIMEOUT",
