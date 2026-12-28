@@ -127,9 +127,10 @@ func (s *Service) validateSignedProposerPreferencesGossip(ctx context.Context, p
 		if err != nil {
 			return pubsub.ValidationIgnore, errors.Wrap(err, "compute boundary slot")
 		}
-		st, err = transition.ProcessSlotsIfNeeded(ctx, st, headRoot, boundarySlot)
-		if err != nil {
-			return pubsub.ValidationIgnore, errors.Wrap(err, "advance state to boundary")
+		st = transition.NextSlotStateReadOnly(headRoot, boundarySlot)
+		// The cached state can be older than boundarySlot and then lacks the proposers of proposalEpoch.
+		if st == nil || st.Slot() < boundarySlot {
+			return pubsub.ValidationIgnore, errors.Errorf("no cached head state at boundary slot %d", boundarySlot)
 		}
 	}
 
