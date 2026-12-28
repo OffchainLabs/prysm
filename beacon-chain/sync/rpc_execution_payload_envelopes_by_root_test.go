@@ -25,6 +25,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/libp2p/go-libp2p/core/network"
 )
 
@@ -347,6 +348,52 @@ func TestSendExecutionPayloadEnvelopesByRootRequest(t *testing.T) {
 		require.Equal(t, 2, len(envelopes))
 		assert.Equal(t, rootA, envelopeMessage(t, envelopes[0]).BeaconBlockRoot())
 		assert.Equal(t, rootB, envelopeMessage(t, envelopes[1]).BeaconBlockRoot())
+
+		if util.WaitTimeout(&wg, time.Second) {
+			t.Fatal("Did not receive stream within 1 sec")
+		}
+	})
+
+	t.Run("context of another fork rejected", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig()
+		cfg.FuluForkEpoch = 0
+		cfg.GloasForkEpoch = 0
+		cfg.HezeForkEpoch = 1
+		params.OverrideBeaconConfig(cfg)
+		params.BeaconConfig().InitializeForkSchedule()
+		ctxMap, err := ContextByteVersionsForValRoot(params.BeaconConfig().GenesisValidatorsRoot)
+		require.NoError(t, err)
+
+		p1, p2p2 := p2ptest.NewTestP2P(t), p2ptest.NewTestP2P(t)
+		p1.Connect(p2p2)
+
+		hezeSlot, err := slots.EpochStart(1)
+		require.NoError(t, err)
+		envelopeA := makeEnvelope(rootA, hezeSlot)
+		gloasDigest := params.ForkDigest(0)
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		p2p2.SetStreamHandler(protocol, func(stream network.Stream) {
+			defer wg.Done()
+
+			req := new(p2ptypes.ExecutionPayloadEnvelopesByRootReq)
+			assert.NoError(t, p2p2.Encoding().DecodeWithMaxLength(stream, req))
+
+			_, err := stream.Write([]byte{responseCodeSuccess})
+			assert.NoError(t, err)
+			assert.NoError(t, writeContextToStream(gloasDigest[:], stream))
+			_, err = p2p2.Encoding().EncodeWithMaxLength(stream, envelopeA)
+			assert.NoError(t, err)
+
+			assert.NoError(t, stream.CloseWrite())
+		})
+
+		reqRoots := p2ptypes.ExecutionPayloadEnvelopesByRootReq{rootA}
+		_, err = SendExecutionPayloadEnvelopesByRootRequest(t.Context(), clock, p1, p2p2.PeerID(), ctxMap, &reqRoots)
+		require.ErrorIs(t, err, ErrInvalidFetchedData)
+		require.ErrorContains(t, "do not match fork digest", err)
 
 		if util.WaitTimeout(&wg, time.Second) {
 			t.Fatal("Did not receive stream within 1 sec")
