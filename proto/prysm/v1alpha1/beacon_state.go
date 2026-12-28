@@ -310,5 +310,7 @@ func (st *BeaconStateHeze) Copy() *BeaconStateHeze {
 	cp.LatestExecutionPayloadBid = st.LatestExecutionPayloadBid.Copy()
 	cp.PayloadExpectedWithdrawals = CopySlice(st.PayloadExpectedWithdrawals)
 	cp.PtcWindow = CopyPTCWindow(st.PtcWindow)
+	cp.ValidatorPqRegistrations = CopySlice(st.ValidatorPqRegistrations)
+	cp.BuilderPqRegistrations = CopySlice(st.BuilderPqRegistrations)
 	return &cp
 }

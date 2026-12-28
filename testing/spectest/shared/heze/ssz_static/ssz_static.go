@@ -23,15 +23,15 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 	switch folderName {
 	// Heze types still match Gloas, so skip the types that the Heze EIPs change.
 	case "ExecutionPayloadBid", "SignedExecutionPayloadBid", "InclusionList", "SignedInclusionList",
-		"BeaconBlock", "BeaconBlockBody", "BeaconState", "SignedBeaconBlock":
+		"BeaconBlock", "BeaconBlockBody", "SignedBeaconBlock":
 		t.Skip("Heze types match Gloas until the Heze EIPs are implemented")
 
-	// EIP-8483 adds the post-quantum registrations to the state and changes the envelopes
-	// that carry the execution requests.
-	case "ValidatorPQRegistration", "BuilderPQRegistration",
-		"ExecutionPayloadEnvelope", "SignedExecutionPayloadEnvelope":
+	// EIP-8483 changes the envelopes that carry the execution requests.
+	case "ExecutionPayloadEnvelope", "SignedExecutionPayloadEnvelope":
 		t.Skip("EIP-8483 is not implemented")
 
+	case "BeaconState":
+		obj = &ethpb.BeaconStateHeze{}
 	case "ExecutionRequests":
 		obj = &enginev1.ExecutionRequestsHeze{}
 
@@ -51,6 +51,10 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		obj = &enginev1.ValidatorPQRegistrationRequest{}
 	case "BuilderPQRegistrationRequest":
 		obj = &enginev1.BuilderPQRegistrationRequest{}
+	case "ValidatorPQRegistration":
+		obj = &ethpb.ValidatorPQRegistration{}
+	case "BuilderPQRegistration":
+		obj = &ethpb.BuilderPQRegistration{}
 	case "ForkChoiceNode":
 		t.Skip("Not a consensus type")
 	case "IndexedPayloadAttestation", "NewPayloadRequest":
