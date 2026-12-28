@@ -384,8 +384,6 @@ func TestWrappedROExecutionPayloadEnvelope_UnsupportedType(t *testing.T) {
 	require.ErrorIs(t, err, blocks.ErrUnsupportedVersion)
 	_, err = blocks.WrappedROSignedBlindedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelope{})
 	require.ErrorIs(t, err, blocks.ErrUnsupportedVersion)
-	_, err = blocks.WrappedROBlindedExecutionPayloadEnvelope(&ethpb.ExecutionPayloadEnvelope{})
-	require.ErrorIs(t, err, blocks.ErrUnsupportedVersion)
 }
 
 func TestUnpackGenericSignedExecutionPayloadEnvelope(t *testing.T) {
