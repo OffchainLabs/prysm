@@ -33,6 +33,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -2414,6 +2415,7 @@ func TestSubmitAttesterSlashingsV2(t *testing.T) {
 		broadcaster := &p2pMock.MockBroadcaster{}
 		s := &Server{
 			ChainInfoFetcher:  chainmock,
+			TimeFetcher:       chainmock,
 			SlashingsPool:     &slashingsmock.PoolMock{},
 			Broadcaster:       broadcaster,
 			OperationNotifier: chainmock.OperationNotifier(),
@@ -2478,6 +2480,7 @@ func TestSubmitAttesterSlashingsV2(t *testing.T) {
 		chainmock := &blockchainmock.ChainService{State: bs}
 		s := &Server{
 			ChainInfoFetcher:  chainmock,
+			TimeFetcher:       chainmock,
 			SlashingsPool:     &slashingsmock.PoolMock{},
 			Broadcaster:       broadcaster,
 			OperationNotifier: chainmock.OperationNotifier(),
@@ -2511,6 +2514,7 @@ func TestSubmitAttesterSlashingsV2(t *testing.T) {
 		broadcaster := &p2pMock.MockBroadcaster{}
 		s := &Server{
 			ChainInfoFetcher: &blockchainmock.ChainService{State: bs},
+			TimeFetcher:      &blockchainmock.ChainService{},
 			SlashingsPool:    &slashingsmock.PoolMock{},
 			Broadcaster:      broadcaster,
 		}
@@ -2538,6 +2542,7 @@ func TestSubmitAttesterSlashingsV2(t *testing.T) {
 		broadcaster := &p2pMock.MockBroadcaster{}
 		s := &Server{
 			ChainInfoFetcher: &blockchainmock.ChainService{State: bs},
+			TimeFetcher:      &blockchainmock.ChainService{},
 			SlashingsPool:    &slashingsmock.PoolMock{},
 			Broadcaster:      broadcaster,
 		}
@@ -2556,6 +2561,33 @@ func TestSubmitAttesterSlashingsV2(t *testing.T) {
 		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), e))
 		assert.Equal(t, http.StatusBadRequest, e.Code)
 		assert.StringContains(t, api.VersionHeader+" header is required", e.Message)
+	})
+	t.Run("disabled", func(t *testing.T) {
+		resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
+		defer resetCfg()
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig()
+		cfg.AttesterSlashingsDisabledEpoch = 1
+		params.OverrideBeaconConfig(cfg)
+
+		for _, tt := range []struct {
+			slot primitives.Slot
+			want string
+		}{
+			{slot: params.BeaconConfig().SlotsPerEpoch - 1, want: api.VersionHeader + " header is required"},
+			{slot: params.BeaconConfig().SlotsPerEpoch, want: "Attester slashings are disabled"},
+		} {
+			s := &Server{TimeFetcher: &blockchainmock.ChainService{Slot: &tt.slot}}
+			request := httptest.NewRequest(http.MethodPost, "http://example.com/beacon/pool/attester_slashings", &bytes.Buffer{})
+			writer := httptest.NewRecorder()
+			writer.Body = &bytes.Buffer{}
+
+			s.SubmitAttesterSlashingsV2(writer, request)
+			require.Equal(t, http.StatusBadRequest, writer.Code)
+			e := &httputil.DefaultJsonError{}
+			require.NoError(t, json.Unmarshal(writer.Body.Bytes(), e))
+			assert.StringContains(t, tt.want, e.Message)
+		}
 	})
 }
 
