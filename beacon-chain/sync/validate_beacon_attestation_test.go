@@ -19,6 +19,7 @@ import (
 	lruwrpr "github.com/OffchainLabs/prysm/v7/cache/lru"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -1152,7 +1153,7 @@ func TestService_validateCommitteeIndexBeaconAttestation_GloasPayloadPresentVote
 		ctxMap:                           ctxMap,
 		blkRootToPendingAtts:             make(map[[32]byte][]any),
 		seenPendingBlocks:                make(map[[32]byte]parentLink),
-		pendingPayloadEnvelopes:          make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope),
+		pendingPayloadEnvelopes:          make(map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope),
 		seenUnAggregatedAttestationCache: lruwrpr.New(10),
 		signatureChan:                    make(chan *signatureVerifier, verifierLimit),
 	}

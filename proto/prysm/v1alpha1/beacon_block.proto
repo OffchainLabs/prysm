@@ -142,6 +142,17 @@ message GenericBeaconBlock {
   string builder_url = 102;
 }
 
+// GenericSignedExecutionPayloadEnvelope carries either publish form: stateless contents (envelope
+// + blobs + proofs) or the stateful bare envelope (BN attaches cached blob data).
+message GenericSignedExecutionPayloadEnvelope {
+  oneof envelope {
+    SignedExecutionPayloadEnvelopeContents contents = 1;
+    SignedExecutionPayloadEnvelope signed_envelope = 2;
+    SignedExecutionPayloadEnvelopeContentsHeze contents_heze = 3;
+    SignedExecutionPayloadEnvelopeHeze signed_envelope_heze = 4;
+  }
+}
+
 // ----------------------------------------------------------------------------
 // Phase 0
 // ----------------------------------------------------------------------------

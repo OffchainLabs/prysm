@@ -30,8 +30,8 @@ type BuilderPQRegistrationRequest struct {
 
 type ExecutionRequestsHeze struct {
 	ExecutionRequestsGloas
-	ValidatorPQRegistrations []*ValidatorPQRegistrationRequest `json:"validator_pq_registrations,omitzero"`
-	BuilderPQRegistrations   []*BuilderPQRegistrationRequest   `json:"builder_pq_registrations,omitzero"`
+	ValidatorPQRegistrations []*ValidatorPQRegistrationRequest `json:"validator_pq_registrations"`
+	BuilderPQRegistrations   []*BuilderPQRegistrationRequest   `json:"builder_pq_registrations"`
 }
 
 type ValidatorPQRegistration struct {
