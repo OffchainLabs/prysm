@@ -4,11 +4,10 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/ssz"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
-	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/pkg/errors"
 )
 
@@ -21,22 +20,16 @@ func (c *beaconApiValidatorClient) submitBuilderPreferences(ctx context.Context,
 		}
 	}
 
-	headers := map[string]string{api.VersionHeader: version.String(version.Gloas)}
-
-	sszFn := func() ([]byte, error) {
-		return marshalBuilderPreferencesEntriesSSZ(entries)
-	}
-	jsonFn := func() ([]byte, error) {
-		return marshalBuilderPreferencesEntriesJSON(entries)
-	}
-
-	return c.handler.PostSSZWithFallback(
-		ctx,
-		builderPreferencesEndpoint,
-		headers,
-		sszFn,
-		jsonFn,
-	)
+	slot := func(e *ethpb.BuilderPreferencesEntry) primitives.Slot { return e.GetAuth().GetMessage().GetSlot() }
+	return postByFork(entries, slot, func(headers map[string]string, entries []*ethpb.BuilderPreferencesEntry) error {
+		return c.handler.PostSSZWithFallback(
+			ctx,
+			builderPreferencesEndpoint,
+			headers,
+			func() ([]byte, error) { return marshalBuilderPreferencesEntriesSSZ(entries) },
+			func() ([]byte, error) { return marshalBuilderPreferencesEntriesJSON(entries) },
+		)
+	})
 }
 
 // marshalBuilderPreferencesEntriesSSZ encodes entries as the SSZ

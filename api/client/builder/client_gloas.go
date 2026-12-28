@@ -225,7 +225,8 @@ func (c *Client) submitBuilderPreferences(ctx context.Context, proposerPubkey [4
 			return errors.Wrap(err, "could not json encode BuilderPreferencesRequest")
 		}
 	}
-	if _, _, err := c.do(ctx, http.MethodPost, builderPreferencesPath(proposerPubkey), bytes.NewReader(body), http.StatusAccepted, contentTypeOpts(contentType, version.Gloas)); err != nil {
+	v := max(version.Gloas, slots.ToForkVersion(req.GetAuth().GetMessage().GetSlot()))
+	if _, _, err := c.do(ctx, http.MethodPost, builderPreferencesPath(proposerPubkey), bytes.NewReader(body), http.StatusAccepted, contentTypeOpts(contentType, v)); err != nil {
 		return errors.Wrap(err, "error submitting builder preferences")
 	}
 	return nil

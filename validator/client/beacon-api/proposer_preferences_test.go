@@ -77,6 +77,47 @@ func TestSubmitSignedProposerPreferences_HezeVersionHeader(t *testing.T) {
 	require.NoError(t, client.submitSignedProposerPreferences(t.Context(), []*ethpb.SignedProposerPreferences{pref}))
 }
 
+func TestSubmitSignedProposerPreferences_SplitsBatchByFork(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.HezeForkEpoch = 1
+	params.SetGenesisFork(t, cfg, version.Gloas)
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	gloasPref := testSignedProposerPreferences()
+	gloasPref.Message.ProposalSlot = 31
+	hezePref := testSignedProposerPreferences()
+	laterHezePref := testSignedProposerPreferences()
+	laterHezePref.Message.ProposalSlot = 33
+
+	gloasBody, err := marshalSignedProposerPreferencesSSZ([]*ethpb.SignedProposerPreferences{gloasPref})
+	require.NoError(t, err)
+	hezeBody, err := marshalSignedProposerPreferencesSSZ([]*ethpb.SignedProposerPreferences{hezePref, laterHezePref})
+	require.NoError(t, err)
+
+	handler := mock.NewMockHandler(ctrl)
+	expectPostSSZWithFallback(handler)
+	gomock.InOrder(
+		handler.EXPECT().PostSSZ(
+			gomock.Any(),
+			proposerPreferencesEndpoint,
+			map[string]string{"Eth-Consensus-Version": "gloas"},
+			bytes.NewBuffer(gloasBody),
+		).Return(nil),
+		handler.EXPECT().PostSSZ(
+			gomock.Any(),
+			proposerPreferencesEndpoint,
+			map[string]string{"Eth-Consensus-Version": "heze"},
+			bytes.NewBuffer(hezeBody),
+		).Return(nil),
+	)
+
+	client := &beaconApiValidatorClient{handler: handler}
+	prefs := []*ethpb.SignedProposerPreferences{hezePref, gloasPref, laterHezePref}
+	require.NoError(t, client.submitSignedProposerPreferences(t.Context(), prefs))
+}
+
 func TestSubmitSignedProposerPreferences_FallsBackToJSONOn415(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
 	params.SetGenesisFork(t, params.BeaconConfig().Copy(), version.Gloas)
