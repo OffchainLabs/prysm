@@ -4,7 +4,9 @@ package shuffle
 
 import (
 	"encoding/hex"
+	"fmt"
 	"path"
+	"slices"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -41,7 +43,7 @@ func RunShuffleTests(t *testing.T, config string) {
 func runShuffleTest(t *testing.T, testCase *TestCase) error {
 	baseSeed, err := hex.DecodeString(testCase.Seed[2:])
 	if err != nil {
-		return err
+		return fmt.Errorf("decode seed: %w", err)
 	}
 
 	seed := common.BytesToHash(baseSeed)
@@ -53,10 +55,23 @@ func runShuffleTest(t *testing.T, testCase *TestCase) error {
 	for i := primitives.ValidatorIndex(0); uint64(i) < testCase.Count; i++ {
 		si, err := helpers.ShuffledIndex(i, testCase.Count, seed)
 		if err != nil {
-			return err
+			return fmt.Errorf("shuffle index %d: %w", i, err)
 		}
 		shuffledList[i] = si
 	}
 	require.DeepSSZEqual(t, shuffledList, testCase.Mapping)
+
+	unshuffled, err := helpers.UnshuffleList(slices.Clone(testIndices), seed)
+	if err != nil {
+		return fmt.Errorf("unshuffle list: %w", err)
+	}
+	require.DeepSSZEqual(t, testCase.Mapping, unshuffled)
+
+	// ShuffleList is the inverse of UnshuffleList.
+	restored, err := helpers.ShuffleList(unshuffled, seed)
+	if err != nil {
+		return fmt.Errorf("shuffle list: %w", err)
+	}
+	require.DeepSSZEqual(t, testIndices, restored)
 	return nil
 }
