@@ -494,8 +494,21 @@ func setupExecutionPayloadEnvelopeService(t *testing.T, envelopeSlot, blockSlot 
 	return newEnvelopeServiceForTest(t, envelopeSlot, blockSlot, true /* saveBlockToDB */)
 }
 
+// gloasFromGenesis makes the current fork digest a Gloas one. The envelope topic exists from
+// Gloas, and gossip decodes it by the fork of its digest.
+func gloasFromGenesis(t *testing.T) {
+	t.Helper()
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+	params.BeaconConfig().InitializeForkSchedule()
+}
+
 func newEnvelopeServiceForTest(t *testing.T, envelopeSlot, blockSlot primitives.Slot, saveBlockToDB bool) (*Service, *pubsub.Message, primitives.BuilderIndex, [32]byte) {
 	t.Helper()
+
+	gloasFromGenesis(t)
 
 	ctx := context.Background()
 	db := dbtest.SetupDB(t)
@@ -565,6 +578,7 @@ func envelopeToPubsub(t *testing.T, s *Service, p p2p.P2P, env *ethpb.SignedExec
 }
 
 func TestQueuePendingPayloadEnvelope_SelfBuildInvalidSignature(t *testing.T) {
+	gloasFromGenesis(t)
 	ctx := context.Background()
 	tests := []struct {
 		name       string
