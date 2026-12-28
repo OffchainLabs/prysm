@@ -908,6 +908,13 @@ func readChunkedExecutionPayloadEnvelope(
 	if err != nil {
 		return nil, errors.Wrap(ErrInvalidFetchedData, "invalid execution payload envelope")
 	}
+	env, err := wrapped.Envelope()
+	if err != nil {
+		return nil, errors.Wrap(ErrInvalidFetchedData, "invalid execution payload envelope")
+	}
+	if digest := params.ForkDigest(slots.ToEpoch(env.Slot())); !bytes.Equal(ctxb, digest[:]) {
+		return nil, errors.Wrapf(ErrInvalidFetchedData, "context bytes %#x do not match fork digest %#x of envelope slot %d", ctxb, digest, env.Slot())
+	}
 	return wrapped, nil
 }
 

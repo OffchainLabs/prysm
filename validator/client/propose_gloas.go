@@ -98,6 +98,11 @@ func (v *validator) proposeSelfBuildEnvelope(
 		return errors.Wrap(err, "failed to get execution payload envelope for self-build")
 	}
 
+	if err := verifySelfBuildEnvelope(envelope, blk.Block(), bid, blockRoot); err != nil {
+		validatorSelfBuildEnvelopeSubmissionTotal.WithLabelValues("failed").Inc()
+		return errors.Wrap(err, "execution payload envelope does not match the proposed block")
+	}
+
 	signedEnvelope, err := v.signExecutionPayloadEnvelope(ctx, pubKey, slot, envelope)
 	if err != nil {
 		validatorSelfBuildEnvelopeSubmissionTotal.WithLabelValues("failed").Inc()
@@ -110,5 +115,36 @@ func (v *validator) proposeSelfBuildEnvelope(
 	}
 	validatorSelfBuildEnvelopeSubmissionTotal.WithLabelValues("success").Inc()
 
+	return nil
+}
+
+func verifySelfBuildEnvelope(
+	envelope interfaces.ROExecutionPayloadEnvelope,
+	blk interfaces.ReadOnlyBeaconBlock,
+	bid interfaces.ROExecutionPayloadBid,
+	blockRoot [fieldparams.RootLength]byte,
+) error {
+	if envelope.Version() != blk.Version() {
+		return errors.Errorf("envelope version %s, block version %s", version.String(envelope.Version()), version.String(blk.Version()))
+	}
+	if envelope.Slot() != blk.Slot() {
+		return errors.Errorf("envelope slot %d, block slot %d", envelope.Slot(), blk.Slot())
+	}
+	if envelope.BeaconBlockRoot() != blockRoot {
+		return errors.Errorf("envelope beacon block root %#x, block root %#x", envelope.BeaconBlockRoot(), blockRoot)
+	}
+	if envelope.BuilderIndex() != bid.BuilderIndex() {
+		return errors.Errorf("envelope builder index %d, bid builder index %d", envelope.BuilderIndex(), bid.BuilderIndex())
+	}
+	if envelope.BlockHash() != bid.BlockHash() {
+		return errors.Errorf("envelope block hash %#x, bid block hash %#x", envelope.BlockHash(), bid.BlockHash())
+	}
+	requestsRoot, err := envelope.ExecutionRequests().HashTreeRoot()
+	if err != nil {
+		return errors.Wrap(err, "could not compute execution requests root")
+	}
+	if requestsRoot != bid.ExecutionRequestsRoot() {
+		return errors.Errorf("envelope execution requests root %#x, bid execution requests root %#x", requestsRoot, bid.ExecutionRequestsRoot())
+	}
 	return nil
 }
