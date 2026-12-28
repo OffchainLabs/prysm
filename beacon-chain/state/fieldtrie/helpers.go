@@ -214,6 +214,8 @@ func fieldConverters(field types.FieldIndex, elements any, indices []uint64) ([]
 		return convertAttestations(indices, elements)
 	case types.Balances:
 		return convertBalances(indices, elements)
+	case types.ValidatorPQRegistrations:
+		return convertValidatorPQRegistrations(indices, elements)
 	default:
 		return [][32]byte{}, errors.Errorf("got unsupported type of %v", reflect.TypeOf(elements).Name())
 	}
@@ -270,6 +272,28 @@ func convertBalances(indices []uint64, elements any) ([][32]byte, error) {
 	default:
 		return nil, errors.Errorf("Wanted type of %T but got %T", []uint64{}, elements)
 	}
+}
+
+func convertValidatorPQRegistrations(indices []uint64, elements any) ([][32]byte, error) {
+	val, ok := elements.([]*ethpb.ValidatorPQRegistration)
+	if !ok {
+		return nil, errors.Errorf("Wanted type of %T but got %T", []*ethpb.ValidatorPQRegistration{}, elements)
+	}
+	if len(indices) == 0 {
+		return ssz.ElementRoots(val)
+	}
+	roots := make([][32]byte, 0, len(indices))
+	for _, idx := range indices {
+		if idx >= uint64(len(val)) {
+			return nil, fmt.Errorf("index %d greater than number of validator pq registrations %d", idx, len(val))
+		}
+		root, err := val[idx].HashTreeRoot()
+		if err != nil {
+			return nil, err
+		}
+		roots = append(roots, root)
+	}
+	return roots, nil
 }
 
 // handle32ByteMVslice computes and returns 32 byte arrays in a slice of root format. This is modified
