@@ -25,6 +25,7 @@ func init() {
 	fieldMap[types.PreviousEpochAttestations] = types.CompositeArray
 	fieldMap[types.CurrentEpochAttestations] = types.CompositeArray
 	fieldMap[types.Balances] = types.CompressedArray
+	fieldMap[types.ValidatorPQRegistrations] = types.CompositeArray
 }
 
 // fieldMap keeps track of each field

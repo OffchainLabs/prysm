@@ -10,8 +10,10 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	multi_value_slice "github.com/OffchainLabs/prysm/v7/container/multi-value-slice"
 	mvslice "github.com/OffchainLabs/prysm/v7/container/multi-value-slice"
+	"github.com/OffchainLabs/prysm/v7/encoding/ssz"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -381,4 +383,45 @@ func TestValidateElements(t *testing.T) {
 		err := validateElements(types.BlockRoots, types.BasicArray, mockSliceAccessor{len: testBlockRootsSize + 1}, testBlockRootsSize)
 		require.ErrorContains(t, "elements length is larger than expected", err)
 	})
+}
+
+func TestConvertValidatorPQRegistrations(t *testing.T) {
+	regs := make([]*ethpb.ValidatorPQRegistration, 5)
+	for i := range regs {
+		data := make([]byte, fieldparams.ValidatorPQDataLength)
+		data[0] = byte(i + 1)
+		regs[i] = &ethpb.ValidatorPQRegistration{
+			ValidatorIndex: primitives.ValidatorIndex(i),
+			PqData:         data,
+			TargetIndex:    primitives.ValidatorIndex(i),
+			SweepThreshold: []byte{byte(i), 0},
+			Slot:           primitives.Slot(i),
+		}
+	}
+
+	all, err := fieldConverters(types.ValidatorPQRegistrations, regs, nil)
+	require.NoError(t, err)
+	require.Equal(t, len(regs), len(all))
+	for i, reg := range regs {
+		want, err := reg.HashTreeRoot()
+		require.NoError(t, err)
+		require.Equal(t, want, all[i])
+	}
+
+	some, err := fieldConverters(types.ValidatorPQRegistrations, regs, []uint64{4, 1})
+	require.NoError(t, err)
+	require.DeepEqual(t, [][32]byte{all[4], all[1]}, some)
+
+	_, err = fieldConverters(types.ValidatorPQRegistrations, regs, []uint64{5})
+	require.ErrorContains(t, "index 5 greater than number of validator pq registrations 5", err)
+	_, err = fieldConverters(types.ValidatorPQRegistrations, []*ethpb.Eth1Data{}, nil)
+	require.ErrorContains(t, "Wanted type of", err)
+
+	progressive, err := NewFieldTrieWithMode(types.ValidatorPQRegistrations, types.CompositeArray, MerkleModeProgressive, regs, fieldparams.ValidatorRegistryLimit, 0)
+	require.NoError(t, err)
+	got, err := progressive.TrieRoot()
+	require.NoError(t, err)
+	want, err := ssz.SliceRootProgressive(regs)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
 }
