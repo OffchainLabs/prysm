@@ -1102,7 +1102,8 @@ func (s *Server) ListPayloadAttestations(w http.ResponseWriter, r *http.Request)
 
 	atts := s.PayloadAttestationPool.PendingPayloadAttestations(primitives.Slot(slot))
 
-	w.Header().Set(api.VersionHeader, version.String(version.Gloas))
+	v := version.String(slots.ToForkVersion(primitives.Slot(slot)))
+	w.Header().Set(api.VersionHeader, v)
 	if httputil.RespondWithSsz(r) {
 		body, err := marshalPayloadAttestationsSSZ(atts)
 		if err != nil {
@@ -1118,7 +1119,7 @@ func (s *Server) ListPayloadAttestations(w http.ResponseWriter, r *http.Request)
 		data[i] = structs.PayloadAttestationFromConsensus(att)
 	}
 	httputil.WriteJson(w, &structs.GetPoolPayloadAttestationsResponse{
-		Version: version.String(version.Gloas),
+		Version: v,
 		Data:    data,
 	})
 }

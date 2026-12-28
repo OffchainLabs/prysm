@@ -1,7 +1,9 @@
 package types_test
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/OffchainLabs/go-bitfield"
@@ -963,6 +965,58 @@ func TestMapExecutionPayloadEnvelope(t *testing.T) {
 		require.NotNil(t, got.ExecutionRequests)
 		require.DeepEqual(t, hexutil.Bytes(envelope.ParentBeaconBlockRoot), got.ParentBeaconBlockRoot)
 	})
+}
+
+func TestMapExecutionPayloadEnvelope_Heze(t *testing.T) {
+	gloas := mock.ExecutionPayloadEnvelopeProto()
+	got, err := types.MapExecutionPayloadEnvelope(gloas)
+	require.NoError(t, err)
+	enc, err := json.Marshal(got)
+	require.NoError(t, err)
+	require.Equal(t, false, strings.Contains(string(enc), "pq_registrations"))
+
+	heze := mock.ExecutionPayloadEnvelopeProto()
+	heze.ExecutionRequestsHeze = heze.ExecutionRequests.Heze()
+	heze.ExecutionRequests = nil
+	got, err = types.MapExecutionPayloadEnvelope(heze)
+	require.NoError(t, err)
+	enc, err = json.Marshal(got)
+	require.NoError(t, err)
+	require.Equal(t, true, strings.Contains(string(enc), `"validator_pq_registrations":[]`))
+	require.Equal(t, true, strings.Contains(string(enc), `"builder_pq_registrations":[]`))
+
+	heze.ExecutionRequestsHeze.ValidatorPqRegistrations = []*enginev1.ValidatorPQRegistrationRequest{{
+		SourceAddress:   bytesutil.PadTo([]byte{1}, 20),
+		ValidatorPubkey: bytesutil.PadTo([]byte{2}, fieldparams.BLSPubkeyLength),
+		PqData:          bytesutil.PadTo([]byte{3}, fieldparams.ValidatorPQDataLength),
+		SweepThreshold:  []byte{0x01, 0x02},
+	}}
+	heze.ExecutionRequestsHeze.BuilderPqRegistrations = []*enginev1.BuilderPQRegistrationRequest{{
+		SourceAddress: bytesutil.PadTo([]byte{4}, 20),
+		BuilderPubkey: bytesutil.PadTo([]byte{5}, fieldparams.BLSPubkeyLength),
+		PqData:        bytesutil.PadTo([]byte{6}, fieldparams.BuilderPQDataLength),
+	}}
+	got, err = types.MapExecutionPayloadEnvelope(heze)
+	require.NoError(t, err)
+	require.Equal(t, 1, len(got.ExecutionRequests.ValidatorPQRegistrations))
+	v := got.ExecutionRequests.ValidatorPQRegistrations[0]
+	require.Equal(t, "513", v.SweepThreshold)
+	require.DeepEqual(t, hexutil.Bytes(bytesutil.PadTo([]byte{3}, fieldparams.ValidatorPQDataLength)), v.PQData)
+	require.Equal(t, 1, len(got.ExecutionRequests.BuilderPQRegistrations))
+	require.DeepEqual(t, hexutil.Bytes(bytesutil.PadTo([]byte{5}, fieldparams.BLSPubkeyLength)), got.ExecutionRequests.BuilderPQRegistrations[0].BuilderPubkey)
+
+	heze.ExecutionRequestsHeze.ValidatorPqRegistrations[0].SweepThreshold = []byte{1}
+	_, err = types.MapExecutionPayloadEnvelope(heze)
+	require.ErrorContains(t, "sweep threshold of 1 bytes", err)
+
+	heze.ExecutionRequestsHeze.ValidatorPqRegistrations = []*enginev1.ValidatorPQRegistrationRequest{nil}
+	_, err = types.MapExecutionPayloadEnvelope(heze)
+	require.ErrorContains(t, "validator pq registration request at index 0 is nil", err)
+
+	heze.ExecutionRequestsHeze.ValidatorPqRegistrations = nil
+	heze.ExecutionRequestsHeze.BuilderPqRegistrations = []*enginev1.BuilderPQRegistrationRequest{nil}
+	_, err = types.MapExecutionPayloadEnvelope(heze)
+	require.ErrorContains(t, "builder pq registration request at index 0 is nil", err)
 }
 
 // txList builds a serialized transaction list from fixture transactions.

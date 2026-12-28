@@ -1,8 +1,10 @@
 package types
 
 import (
+	"encoding/binary"
 	"fmt"
 
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
@@ -420,7 +422,16 @@ func MapExecutionPayloadEnvelope(envelope *ethpb.ExecutionPayloadEnvelope) (*Exe
 	if err != nil {
 		return nil, errors.Wrap(err, "could not map execution payload")
 	}
-	requests, err := MapExecutionRequestsGloas(envelope.ExecutionRequests)
+	var requests *ExecutionRequestsHeze
+	if envelope.ExecutionRequestsHeze != nil {
+		requests, err = MapExecutionRequestsHeze(envelope.ExecutionRequestsHeze)
+	} else {
+		var gloas *ExecutionRequestsGloas
+		gloas, err = MapExecutionRequestsGloas(envelope.ExecutionRequests)
+		if err == nil {
+			requests = &ExecutionRequestsHeze{ExecutionRequestsGloas: *gloas}
+		}
+	}
 	if err != nil {
 		return nil, errors.Wrap(err, "could not map execution requests")
 	}
@@ -549,6 +560,47 @@ func MapExecutionRequestsGloas(requests *enginev1.ExecutionRequestsGloas) (*Exec
 		Consolidations:  consolidations,
 		BuilderDeposits: builderDeposits,
 		BuilderExits:    builderExits,
+	}, nil
+}
+
+func MapExecutionRequestsHeze(requests *enginev1.ExecutionRequestsHeze) (*ExecutionRequestsHeze, error) {
+	if requests == nil {
+		return nil, fmt.Errorf("execution requests is nil")
+	}
+	gloas, err := MapExecutionRequestsGloas(requests.Gloas())
+	if err != nil {
+		return nil, err
+	}
+	validatorRegistrations := make([]*ValidatorPQRegistrationRequest, len(requests.ValidatorPqRegistrations))
+	for i, r := range requests.ValidatorPqRegistrations {
+		if r == nil {
+			return nil, fmt.Errorf("validator pq registration request at index %d is nil", i)
+		}
+		if len(r.SweepThreshold) != fieldparams.SweepThresholdLength {
+			return nil, fmt.Errorf("validator pq registration request at index %d has a sweep threshold of %d bytes", i, len(r.SweepThreshold))
+		}
+		validatorRegistrations[i] = &ValidatorPQRegistrationRequest{
+			SourceAddress:   r.SourceAddress,
+			ValidatorPubkey: r.ValidatorPubkey,
+			PQData:          r.PqData,
+			SweepThreshold:  fmt.Sprint(binary.LittleEndian.Uint16(r.SweepThreshold)),
+		}
+	}
+	builderRegistrations := make([]*BuilderPQRegistrationRequest, len(requests.BuilderPqRegistrations))
+	for i, r := range requests.BuilderPqRegistrations {
+		if r == nil {
+			return nil, fmt.Errorf("builder pq registration request at index %d is nil", i)
+		}
+		builderRegistrations[i] = &BuilderPQRegistrationRequest{
+			SourceAddress: r.SourceAddress,
+			BuilderPubkey: r.BuilderPubkey,
+			PQData:        r.PqData,
+		}
+	}
+	return &ExecutionRequestsHeze{
+		ExecutionRequestsGloas:   *gloas,
+		ValidatorPQRegistrations: validatorRegistrations,
+		BuilderPQRegistrations:   builderRegistrations,
 	}, nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
 
@@ -20,7 +21,11 @@ func (c *beaconApiValidatorClient) submitSignedProposerPreferences(ctx context.C
 		}
 	}
 
-	headers := map[string]string{api.VersionHeader: version.String(version.Gloas)}
+	v := version.Gloas
+	if len(prefs) > 0 {
+		v = slots.ToForkVersion(prefs[0].Message.ProposalSlot)
+	}
+	headers := map[string]string{api.VersionHeader: version.String(v)}
 
 	sszFn := func() ([]byte, error) {
 		return marshalSignedProposerPreferencesSSZ(prefs)

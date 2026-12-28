@@ -725,6 +725,29 @@ func TestSendExecutionPayloadEnvelopesByRangeRequest(t *testing.T) {
 		assert.Equal(t, startSlot+2, primitives.Slot(envelopes[2].Message.Payload.SlotNumber))
 	})
 
+	t.Run("requests of another fork return error", func(t *testing.T) {
+		p1 := p2ptest.NewTestP2P(t)
+		p2 := p2ptest.NewTestP2P(t)
+		p1.Connect(p2)
+
+		p2.SetStreamHandler(topic, func(stream network.Stream) {
+			defer func() {
+				assert.NoError(t, stream.Close())
+			}()
+			req := &pb.ExecutionPayloadEnvelopesByRangeRequest{}
+			assert.NoError(t, p2.Encoding().DecodeWithMaxLength(stream, req))
+
+			env := testSignedEnvelope(5, make([]byte, 32))
+			env.Message.ExecutionRequestsHeze = env.Message.ExecutionRequests.Heze()
+			env.Message.ExecutionRequests = nil
+			assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), env))
+		})
+
+		req := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: 5, Count: 1}
+		_, recvErr := SendExecutionPayloadEnvelopesByRangeRequest(ctx, clock, p1, p2.PeerID(), ctxMap, req)
+		require.ErrorContains(t, "do not match the context fork gloas", recvErr)
+	})
+
 	t.Run("empty response from remote peer", func(t *testing.T) {
 		p1 := p2ptest.NewTestP2P(t)
 		p2 := p2ptest.NewTestP2P(t)

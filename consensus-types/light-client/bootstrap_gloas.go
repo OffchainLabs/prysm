@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	pb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -62,7 +63,7 @@ func (h *bootstrapGloas) SizeSSZ() int {
 }
 
 func (h *bootstrapGloas) Version() int {
-	return version.Gloas
+	return max(version.Gloas, slots.ToForkVersion(h.header.Beacon().Slot))
 }
 
 func (h *bootstrapGloas) Proto() proto.Message {

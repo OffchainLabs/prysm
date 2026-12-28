@@ -150,6 +150,53 @@ func TestLightClientConstruction_GloasUpdates(t *testing.T) {
 	}
 }
 
+func TestLightClientConstruction_HezeAttestedBlock(t *testing.T) {
+	setupConstructionConfig(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.HezeForkEpoch = 8
+	params.OverrideBeaconConfig(cfg)
+	attestedSlot := primitives.Slot(8*fieldparams.SlotsPerEpoch + 1)
+	for _, finalizedFork := range []int{version.Fulu, version.Gloas, version.Heze} {
+		t.Run(version.String(finalizedFork), func(t *testing.T) {
+			finalized := constructionBlock(t, finalizedFork, primitives.Slot(finalizedFork*fieldparams.SlotsPerEpoch))
+			attestedState, attestedBlock := constructionStateBlock(t, version.Heze, attestedSlot, [32]byte{}, finalized)
+			attestedRoot, err := attestedBlock.Block().HashTreeRoot()
+			require.NoError(t, err)
+			signatureState, signatureBlock := constructionStateBlock(t, version.Heze, attestedSlot+1, attestedRoot, nil)
+
+			update, err := NewLightClientUpdateFromBeaconState(t.Context(), signatureState, signatureBlock, attestedState, attestedBlock, finalized)
+			require.NoError(t, err)
+			require.Equal(t, version.Heze, update.Version())
+			checkConstructionHeader(t, update.AttestedHeader(), attestedBlock)
+			checkConstructionHeader(t, update.FinalizedHeader(), finalized)
+			p := update.Proto().(*pb.LightClientUpdateGloas)
+			committeeRoot, err := p.NextSyncCommittee.HashTreeRoot()
+			require.NoError(t, err)
+			require.Equal(t, true, trie.VerifyMerkleProof(p.AttestedHeader.Beacon.StateRoot, committeeRoot[:], 2946, p.NextSyncCommitteeBranch))
+			require.Equal(t, true, trie.VerifyMerkleProof(p.AttestedHeader.Beacon.StateRoot, attestedState.FinalizedCheckpoint().Root, 735, p.FinalityBranch))
+			encoded, err := update.MarshalSSZ()
+			require.NoError(t, err)
+			decoded := &pb.LightClientUpdateGloas{}
+			require.NoError(t, decoded.UnmarshalSSZ(encoded))
+			require.Equal(t, true, proto.Equal(p, decoded))
+
+			finality, err := NewLightClientFinalityUpdateFromBeaconState(t.Context(), signatureState, signatureBlock, attestedState, attestedBlock, finalized)
+			require.NoError(t, err)
+			require.Equal(t, version.Heze, finality.Version())
+			require.Equal(t, true, proto.Equal(p.FinalizedHeader, finality.FinalizedHeader().Proto()))
+			optimistic, err := NewLightClientOptimisticUpdateFromBeaconState(t.Context(), signatureState, signatureBlock, attestedState, attestedBlock)
+			require.NoError(t, err)
+			require.Equal(t, version.Heze, optimistic.Version())
+			require.Equal(t, true, proto.Equal(p.AttestedHeader, optimistic.AttestedHeader().Proto()))
+
+			bootstrap, err := NewLightClientBootstrapFromBeaconState(t.Context(), attestedSlot, attestedState, attestedBlock)
+			require.NoError(t, err)
+			require.Equal(t, version.Heze, bootstrap.Version())
+			checkConstructionHeader(t, bootstrap.Header(), attestedBlock)
+		})
+	}
+}
+
 func TestLightClientConstruction_FinalizedCheckpointRoot(t *testing.T) {
 	setupConstructionConfig(t)
 	attestedSlot := primitives.Slot(7*fieldparams.SlotsPerEpoch + 1)
@@ -411,6 +458,7 @@ func constructionBlock(t *testing.T, fork int, slot primitives.Slot) interfaces.
 		func() any { return util.NewBeaconBlockElectra() },
 		func() any { return util.NewBeaconBlockFulu() },
 		func() any { return util.NewBeaconBlockGloas() },
+		func() any { return util.NewBeaconBlockHeze() },
 	}
 	block, err := blocks.NewSignedBeaconBlock(constructors[fork]())
 	require.NoError(t, err)
@@ -446,6 +494,12 @@ func constructionStateBlock(t *testing.T, fork int, slot primitives.Slot, parent
 		st, err = util.NewBeaconStateFulu()
 	case version.Gloas:
 		st, err = util.NewBeaconStateGloas(func(p *pb.BeaconStateGloas) error {
+			p.BuilderPendingPayments = p.BuilderPendingPayments[:2*fieldparams.SlotsPerEpoch]
+			p.ExecutionPayloadAvailability = make([]byte, params.BeaconConfig().SlotsPerHistoricalRoot/8)
+			return nil
+		})
+	case version.Heze:
+		st, err = util.NewBeaconStateHeze(func(p *pb.BeaconStateHeze) error {
 			p.BuilderPendingPayments = p.BuilderPendingPayments[:2*fieldparams.SlotsPerEpoch]
 			p.ExecutionPayloadAvailability = make([]byte, params.BeaconConfig().SlotsPerHistoricalRoot/8)
 			return nil
@@ -501,7 +555,7 @@ func checkConstructionHeader(t *testing.T, header interfaces.LightClientHeader, 
 	depth := 9
 	if block.Version() == version.Capella {
 		gindex, depth = 412, 8
-	} else if block.Version() == version.Gloas {
+	} else if block.Version() >= version.Gloas {
 		gindex, depth = 2856, 11
 	}
 	for _, node := range p.ExecutionBranch[:11-depth] {

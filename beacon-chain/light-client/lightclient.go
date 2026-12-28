@@ -474,7 +474,7 @@ func CreateDefaultLightClientUpdate(attestedBlock interfaces.ReadOnlySignedBeaco
 				SyncCommitteeSignature: make([]byte, 96),
 			},
 		}
-	case version.Gloas:
+	case version.Gloas, version.Heze:
 		m = &pb.LightClientUpdateGloas{
 			AttestedHeader:          emptyLightClientHeaderGloas(attestedBlock.Block().Slot()),
 			NextSyncCommittee:       nextSyncCommittee,
@@ -586,7 +586,7 @@ func BlockToLightClientHeader(
 			Execution:       payloadHeader,
 			ExecutionBranch: payloadProof,
 		}
-	case version.Gloas:
+	case version.Gloas, version.Heze:
 		blockHash, proof, err := makeExecutionAndProofGloas(ctx, block)
 		if err != nil {
 			return nil, errors.Wrap(err, "could not make execution block hash and proof")

@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
 
@@ -45,7 +46,7 @@ func (c *beaconApiValidatorClient) submitPayloadAttestation(ctx context.Context,
 	if msg == nil || msg.Data == nil {
 		return errors.New("payload attestation message is nil")
 	}
-	headers := map[string]string{api.VersionHeader: version.String(version.Gloas)}
+	headers := map[string]string{api.VersionHeader: version.String(slots.ToForkVersion(msg.Data.Slot))}
 
 	jsonFn := func() ([]byte, error) {
 		return json.Marshal([]*structs.PayloadAttestationMessage{structs.PayloadAttestationMessageFromConsensus(msg)})

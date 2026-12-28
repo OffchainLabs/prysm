@@ -898,6 +898,9 @@ func readChunkedExecutionPayloadEnvelope(
 	if err := encoding.DecodeWithMaxLength(stream, envelope); err != nil {
 		return nil, errors.Wrap(err, "failed to decode execution payload envelope from RPC chunk stream")
 	}
+	if envelope.Message != nil && (envelope.Message.Version() >= version.Heze) != (v >= version.Heze) {
+		return nil, errors.Errorf("execution requests of the envelope do not match the context fork %s", version.String(v))
+	}
 	return envelope, nil
 }
 
