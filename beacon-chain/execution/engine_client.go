@@ -45,7 +45,7 @@ type Reconstructor interface {
 	ReconstructBlobSidecars(ctx context.Context, block interfaces.ReadOnlySignedBeaconBlock, blockRoot [fieldparams.RootLength]byte, hi func(uint64) bool) ([]blocks.VerifiedROBlob, error)
 	ConstructDataColumnSidecars(ctx context.Context, populator peerdas.ConstructionPopulator) ([]blocks.VerifiedRODataColumn, []blocks.PartialDataColumn, error)
 	ConstructPartialDataColumnSidecarsFromHasBlobs(ctx context.Context, populator peerdas.ConstructionPopulator) ([]blocks.PartialDataColumn, bool, error)
-	ReconstructExecutionPayloadEnvelope(ctx context.Context, envelope *ethpb.SignedBlindedExecutionPayloadEnvelope) (*ethpb.SignedExecutionPayloadEnvelope, error)
+	ReconstructExecutionPayloadEnvelope(ctx context.Context, envelope interfaces.ROSignedBlindedExecutionPayloadEnvelope) (interfaces.ROSignedExecutionPayloadEnvelope, error)
 }
 
 // EngineCaller defines a client that can interact with an Ethereum
@@ -92,12 +92,12 @@ func (s *Service) ReconstructFullBellatrixBlockBatch(
 
 // ReconstructExecutionPayloadEnvelope reconstructs a full Gloas envelope from a blinded envelope.
 func (s *Service) ReconstructExecutionPayloadEnvelope(
-	ctx context.Context, envelope *ethpb.SignedBlindedExecutionPayloadEnvelope,
-) (*ethpb.SignedExecutionPayloadEnvelope, error) {
-	if envelope == nil || envelope.Message == nil {
+	ctx context.Context, envelope interfaces.ROSignedBlindedExecutionPayloadEnvelope,
+) (interfaces.ROSignedExecutionPayloadEnvelope, error) {
+	if envelope == nil {
 		return nil, errors.New("nil blinded execution payload envelope")
 	}
-	blockHash := bytesutil.ToBytes32(envelope.Message.BlockHash)
+	blockHash := envelope.Envelope().BlockHash()
 	payloads, err := s.ReconstructFullGloasExecutionPayloadsByHash(ctx, [][32]byte{blockHash})
 	if err != nil {
 		return nil, errors.Wrap(err, "could not reconstruct execution payload")
@@ -106,17 +106,7 @@ func (s *Service) ReconstructExecutionPayloadEnvelope(
 	if !ok || payload == nil {
 		return nil, errors.New("execution payload not found")
 	}
-	return &ethpb.SignedExecutionPayloadEnvelope{
-		Message: &ethpb.ExecutionPayloadEnvelope{
-			Payload:               payload,
-			ExecutionRequests:     envelope.Message.ExecutionRequests,
-			ExecutionRequestsHeze: envelope.Message.ExecutionRequestsHeze,
-			BuilderIndex:          envelope.Message.BuilderIndex,
-			BeaconBlockRoot:       envelope.Message.BeaconBlockRoot,
-			ParentBeaconBlockRoot: envelope.Message.ParentBeaconBlockRoot,
-		},
-		Signature: envelope.Signature,
-	}, nil
+	return envelope.Unblind(payload)
 }
 
 // ReconstructFullGloasExecutionPayloadsByHash reconstructs full Gloas payloads from EL data.

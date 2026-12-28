@@ -38,6 +38,7 @@ types:
       Builders:                   {type: "ProgressiveList"}
       BuilderPendingWithdrawals:  {type: "ProgressiveList"}
       PayloadExpectedWithdrawals: {type: "ProgressiveList"}
+  - name: "BlindedExecutionPayloadEnvelope"
   - name: "Builder"
   - name: "BuilderPendingPayment"
   - name: "BuilderPendingWithdrawal"
@@ -54,6 +55,8 @@ types:
     progressive: {}
     fields:
       BlobKzgCommitments: {type: "ProgressiveList"}
+  - name: "ExecutionPayloadEnvelope"
+    progressive: {}
   - name: "IndexedAttestationGloas"
     progressive: {}
     fields:
