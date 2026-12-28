@@ -1,17 +1,23 @@
 package heze_test
 
 import (
+	"bytes"
+	"math/rand"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/validators"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
 func pqAddress(b byte) []byte {
@@ -66,6 +72,7 @@ func pqCredentials(prefix, addr byte) []byte {
 }
 
 func pqState(t *testing.T) state.BeaconState {
+	t.Helper()
 	cfg := params.BeaconConfig()
 	st, err := util.NewBeaconStateHeze(func(s *ethpb.BeaconStateHeze) error {
 		s.Validators = []*ethpb.Validator{
@@ -175,6 +182,86 @@ func TestProcessValidatorPQRegistrationRequests(t *testing.T) {
 	}
 }
 
+func TestProcessValidatorPQRegistrationRequests_ExistingRegistry(t *testing.T) {
+	st := pqState(t)
+	require.NoError(t, heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{
+		selfRequest(1, 1), selfRequest(4, 2), selfRequest(3, 3),
+	}))
+	before := st.Copy()
+	require.NoError(t, st.SetSlot(43))
+	require.NoError(t, heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{
+		selfRequest(6, 2),
+		selfRequest(4, 4),
+		selfRequest(6, 2),
+		selfRequest(1, 3),
+		consolidationRequest(3, 4),
+		selfRequest(1, 3),
+		consolidationRequest(6, 3),
+	}))
+
+	regs, err := st.ValidatorPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, 4, len(regs))
+	want := []struct {
+		validator, target primitives.ValidatorIndex
+		data              byte
+		slot              primitives.Slot
+	}{{0, 0, 3, 43}, {3, 3, 4, 43}, {2, 3, 0, 43}, {5, 5, 2, 43}}
+	for i, w := range want {
+		require.Equal(t, w.validator, regs[i].ValidatorIndex)
+		require.Equal(t, w.target, regs[i].TargetIndex)
+		require.Equal(t, w.data, regs[i].PqData[0])
+		require.Equal(t, w.slot, regs[i].Slot)
+	}
+
+	regs, err = before.ValidatorPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, 3, len(regs))
+	for i, data := range []byte{1, 2, 3} {
+		require.Equal(t, data, regs[i].PqData[0])
+		require.Equal(t, primitives.Slot(42), regs[i].Slot)
+	}
+}
+
+func TestProcessValidatorPQRegistrationRequests_TargetExitsAfterRegistering(t *testing.T) {
+	st := pqState(t)
+	require.NoError(t, heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{selfRequest(4, 1)}))
+	_, err := validators.InitiateValidatorExit(t.Context(), st, 3, nil)
+	require.NoError(t, err)
+	require.NoError(t, heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{consolidationRequest(1, 4)}))
+
+	regs, err := st.ValidatorPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, 1, len(regs))
+	require.Equal(t, primitives.ValidatorIndex(3), regs[0].ValidatorIndex)
+}
+
+func TestProcessValidatorPQRegistrationRequests_DoesNotAliasRequest(t *testing.T) {
+	st := pqState(t)
+	req := selfRequest(1, 1)
+	require.NoError(t, heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{req}))
+	req.PqData[0], req.SweepThreshold[0] = 9, 9
+	regs, err := st.ValidatorPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, byte(1), regs[0].PqData[0])
+	require.Equal(t, byte(1), regs[0].SweepThreshold[0])
+}
+
+func TestProcessPQRegistrationRequests_Malformed(t *testing.T) {
+	st := pqState(t)
+	short := selfRequest(1, 1)
+	short.PqData = short.PqData[:79]
+	require.ErrorContains(t, "invalid validator pq data length", heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{short}))
+	threshold := selfRequest(1, 1)
+	threshold.SweepThreshold = []byte{1}
+	require.ErrorContains(t, "invalid sweep threshold length", heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{threshold}))
+	require.ErrorContains(t, "nil validator pq registration request", heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{nil}))
+	require.ErrorContains(t, "nil builder pq registration request", heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{nil}))
+	require.ErrorContains(t, "invalid builder pq data length", heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{
+		{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11), PqData: make([]byte, 39)},
+	}))
+}
+
 func TestProcessBuilderPQRegistrationRequests(t *testing.T) {
 	tests := []struct {
 		name string
@@ -234,4 +321,211 @@ func TestApplyParent_Limits(t *testing.T) {
 	require.ErrorContains(t, "too many builder pq registration requests", heze.ApplyParentExecutionPayload(t.Context(), st, tooManyBuilders))
 
 	require.ErrorContains(t, "nil execution requests", heze.ApplyParentExecutionPayload(t.Context(), st, nil))
+}
+
+func TestProcessBuilderPQRegistrationRequests_ExistingRegistry(t *testing.T) {
+	st := pqState(t)
+	request := func(builder, data byte) *enginev1.BuilderPQRegistrationRequest {
+		return &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(builder), BuilderPubkey: pqPubkey(builder), PqData: pqData(fieldparams.BuilderPQDataLength, data)}
+	}
+	require.NoError(t, heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{request(11, 1), request(13, 2)}))
+	before := st.Copy()
+	require.NoError(t, st.SetSlot(43))
+	require.NoError(t, heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{
+		request(13, 1),
+		request(11, 1),
+		request(11, 3),
+		request(13, 1),
+	}))
+
+	regs, err := st.BuilderPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, 2, len(regs))
+	require.Equal(t, byte(3), regs[0].PqData[0])
+	require.Equal(t, primitives.Slot(43), regs[0].Slot)
+	require.Equal(t, byte(1), regs[1].PqData[0])
+	require.Equal(t, primitives.Slot(43), regs[1].Slot)
+
+	regs, err = before.BuilderPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, byte(1), regs[0].PqData[0])
+	require.Equal(t, byte(2), regs[1].PqData[0])
+	require.Equal(t, primitives.Slot(42), regs[0].Slot)
+}
+
+func specValidatorPQRegistration(t *testing.T, st state.BeaconState, regs []*ethpb.ValidatorPQRegistration, req *enginev1.ValidatorPQRegistrationRequest) []*ethpb.ValidatorPQRegistration {
+	t.Helper()
+	cfg := params.BeaconConfig()
+	idx, ok := st.ValidatorIndexByPubkey(bytesutil.ToBytes48(req.ValidatorPubkey))
+	if !ok {
+		return regs
+	}
+	val, err := st.ValidatorAtIndexReadOnly(idx)
+	require.NoError(t, err)
+	if val.ExitEpoch() != cfg.FarFutureEpoch || !val.HasExecutionWithdrawalCredentials() {
+		return regs
+	}
+	if !bytes.Equal(val.GetWithdrawalCredentials()[12:], req.SourceAddress) {
+		return regs
+	}
+	targetIdx := idx
+	data := req.PqData
+	if !bytes.Equal(req.PqData[:32], make([]byte, 32)) {
+		for _, r := range regs {
+			if r.ValidatorIndex != idx && bytes.Equal(r.PqData[:40], req.PqData[:40]) {
+				return regs
+			}
+		}
+	} else {
+		targetIdx, ok = st.ValidatorIndexByPubkey(bytesutil.ToBytes48(req.PqData[32:]))
+		if !ok || targetIdx == idx || !bytes.Equal(req.SweepThreshold, []byte{0, 0}) {
+			return regs
+		}
+		data = make([]byte, 80)
+		target, err := st.ValidatorAtIndexReadOnly(targetIdx)
+		require.NoError(t, err)
+		epoch := slots.ToEpoch(st.Slot())
+		if target.ActivationEpoch() > epoch || epoch >= target.ExitEpoch() || target.ExitEpoch() != cfg.FarFutureEpoch {
+			return regs
+		}
+		registered := false
+		for _, r := range regs {
+			if r.TargetIndex == r.ValidatorIndex && r.ValidatorIndex == targetIdx {
+				registered = true
+			}
+		}
+		if !registered {
+			return regs
+		}
+	}
+	written := &ethpb.ValidatorPQRegistration{ValidatorIndex: idx, PqData: data, TargetIndex: targetIdx, SweepThreshold: req.SweepThreshold, Slot: st.Slot()}
+	for i, r := range regs {
+		if r.ValidatorIndex == idx {
+			regs[i] = written
+			return regs
+		}
+	}
+	return append(regs, written)
+}
+
+func specBuilderPQRegistration(t *testing.T, st state.BeaconState, regs []*ethpb.BuilderPQRegistration, req *enginev1.BuilderPQRegistrationRequest) []*ethpb.BuilderPQRegistration {
+	t.Helper()
+	idx, ok := st.BuilderIndexByPubkey(bytesutil.ToBytes48(req.BuilderPubkey))
+	if !ok {
+		return regs
+	}
+	builder, err := st.Builder(idx)
+	require.NoError(t, err)
+	if builder.WithdrawableEpoch != params.BeaconConfig().FarFutureEpoch || !bytes.Equal(builder.ExecutionAddress, req.SourceAddress) {
+		return regs
+	}
+	for _, r := range regs {
+		if bytes.Equal(r.PqData, req.PqData) {
+			return regs
+		}
+	}
+	written := &ethpb.BuilderPQRegistration{BuilderPubkey: req.BuilderPubkey, PqData: req.PqData, Slot: st.Slot()}
+	for i, r := range regs {
+		if bytes.Equal(r.BuilderPubkey, req.BuilderPubkey) {
+			regs[i] = written
+			return regs
+		}
+	}
+	return append(regs, written)
+}
+
+func TestProcessPQRegistrationRequests_MatchesSpecOneRequestAtATime(t *testing.T) {
+	cfg := params.BeaconConfig()
+	const validatorCount, builderCount = 24, 8
+	st, err := util.NewBeaconStateHeze(func(s *ethpb.BeaconStateHeze) error {
+		s.Slot = 100
+		for i := range validatorCount {
+			v := &ethpb.Validator{
+				PublicKey:             pqPubkey(byte(i + 1)),
+				WithdrawalCredentials: pqCredentials(cfg.CompoundingWithdrawalPrefixByte, byte(i+1)),
+				ExitEpoch:             cfg.FarFutureEpoch,
+				WithdrawableEpoch:     cfg.FarFutureEpoch,
+			}
+			switch i % 8 {
+			case 5:
+				v.ExitEpoch = 1000
+			case 6:
+				v.ActivationEpoch = cfg.FarFutureEpoch
+			case 7:
+				v.WithdrawalCredentials = pqCredentials(cfg.BLSWithdrawalPrefixByte, byte(i+1))
+			}
+			s.Validators = append(s.Validators, v)
+		}
+		s.Balances = make([]uint64, validatorCount)
+		for i := range builderCount {
+			b := &ethpb.Builder{Pubkey: pqPubkey(byte(100 + i)), Version: []byte{0}, ExecutionAddress: pqAddress(byte(100 + i)), WithdrawableEpoch: cfg.FarFutureEpoch}
+			if i == 3 {
+				b.WithdrawableEpoch = 7
+			}
+			s.Builders = append(s.Builders, b)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+
+	rng := rand.New(rand.NewSource(8483))
+	var wantValidators []*ethpb.ValidatorPQRegistration
+	var wantBuilders []*ethpb.BuilderPQRegistration
+	for round := range 400 {
+		require.NoError(t, st.SetSlot(primitives.Slot(100+round)))
+
+		validatorReqs := make([]*enginev1.ValidatorPQRegistrationRequest, rng.Intn(12))
+		for i := range validatorReqs {
+			key := byte(rng.Intn(validatorCount+1) + 1)
+			req := selfRequest(key, byte(rng.Intn(6)+1))
+			if rng.Intn(3) == 0 {
+				req = consolidationRequest(key, byte(rng.Intn(validatorCount+1)+1))
+			}
+			switch rng.Intn(20) {
+			case 0:
+				req.SourceAddress = pqAddress(byte(rng.Intn(validatorCount) + 1))
+			case 1:
+				req.SweepThreshold = []byte{0, 1}
+			case 2:
+				req.PqData[39] = byte(rng.Intn(2))
+			}
+			validatorReqs[i] = req
+			wantValidators = specValidatorPQRegistration(t, st, wantValidators, req)
+		}
+		require.NoError(t, heze.ProcessValidatorPQRegistrationRequests(st, validatorReqs))
+		gotValidators, err := st.ValidatorPQRegistrations()
+		require.NoError(t, err)
+		require.Equal(t, len(wantValidators), len(gotValidators))
+		for i := range wantValidators {
+			require.DeepSSZEqual(t, wantValidators[i], gotValidators[i])
+		}
+
+		builderReqs := make([]*enginev1.BuilderPQRegistrationRequest, rng.Intn(6))
+		for i := range builderReqs {
+			builder := byte(100 + rng.Intn(builderCount+1))
+			req := &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(builder), BuilderPubkey: pqPubkey(builder), PqData: pqData(fieldparams.BuilderPQDataLength, byte(rng.Intn(6)+1))}
+			if rng.Intn(20) == 0 {
+				req.SourceAddress = pqAddress(byte(100 + rng.Intn(builderCount)))
+			}
+			builderReqs[i] = req
+			wantBuilders = specBuilderPQRegistration(t, st, wantBuilders, req)
+		}
+		require.NoError(t, heze.ProcessBuilderPQRegistrationRequests(st, builderReqs))
+		gotBuilders, err := st.BuilderPQRegistrations()
+		require.NoError(t, err)
+		require.Equal(t, len(wantBuilders), len(gotBuilders))
+		for i := range wantBuilders {
+			require.DeepSSZEqual(t, wantBuilders[i], gotBuilders[i])
+		}
+	}
+	require.Equal(t, true, len(wantValidators) > 8)
+	require.Equal(t, true, len(wantBuilders) > 4)
+
+	root, err := st.HashTreeRoot(t.Context())
+	require.NoError(t, err)
+	container, err := state_native.ContainerFrom[*ethpb.BeaconStateHeze](st.ToContainer())
+	require.NoError(t, err)
+	want, err := container.HashTreeRoot()
+	require.NoError(t, err)
+	require.Equal(t, want, root)
 }
