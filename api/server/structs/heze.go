@@ -82,6 +82,8 @@ type BeaconStateHeze struct {
 	LatestBlockHash               string                      `json:"latest_block_hash"`
 	PayloadExpectedWithdrawals    []*Withdrawal               `json:"payload_expected_withdrawals"`
 	PtcWindow                     [][]string                  `json:"ptc_window"`
+	ValidatorPQRegistrations      []*ValidatorPQRegistration  `json:"validator_pq_registrations"`
+	BuilderPQRegistrations        []*BuilderPQRegistration    `json:"builder_pq_registrations"`
 }
 
 type BlockContentsHeze struct {

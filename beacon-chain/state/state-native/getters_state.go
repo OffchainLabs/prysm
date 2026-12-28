@@ -350,6 +350,8 @@ func (b *BeaconState) ToContainerUnsafe() any {
 			LatestBlockHash:               b.latestBlockHash,
 			PayloadExpectedWithdrawals:    b.payloadExpectedWithdrawals,
 			PtcWindow:                     b.ptcWindow,
+			ValidatorPqRegistrations:      b.validatorPQRegistrations,
+			BuilderPqRegistrations:        b.builderPQRegistrations,
 		}
 	default:
 		return nil
@@ -691,6 +693,8 @@ func (b *BeaconState) ToContainer() any {
 			LatestBlockHash:               b.latestBlockHashVal(),
 			PayloadExpectedWithdrawals:    b.payloadExpectedWithdrawalsVal(),
 			PtcWindow:                     b.ptcWindowVal(),
+			ValidatorPqRegistrations:      ethpb.CopySlice(b.validatorPQRegistrations),
+			BuilderPqRegistrations:        ethpb.CopySlice(b.builderPQRegistrations),
 		}
 	default:
 		return nil
