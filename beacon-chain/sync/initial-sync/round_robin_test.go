@@ -822,7 +822,7 @@ func TestService_ValidUnprocessed(t *testing.T) {
 		envB2 := makeEnvelopeForRoot(t, 34, b2.Root(), hash4, hash3)
 
 		for _, e := range []interfaces.ROSignedExecutionPayloadEnvelope{envHead, envB1, envB2} {
-			require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(t.Context(), e.Proto().(*eth.SignedExecutionPayloadEnvelope)))
+			require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(t.Context(), e))
 		}
 		s := &Service{cfg: &Config{DB: beaconDB, Chain: &mock.ChainService{ForkchoiceRoots: map[[32]byte]bool{head.Root(): true}}}}
 		isProcessed := func(_ context.Context, b blocks.ROBlock) bool { return b.Root() == head.Root() }

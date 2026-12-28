@@ -6,14 +6,14 @@ package cache
 import (
 	"sync"
 
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 )
 
 // contents bundles the cached execution payload envelope with the raw blobs and KZG proofs so the
 // stateless publish path can submit them together to the beacon node.
 type contents struct {
-	envelope  *ethpb.ExecutionPayloadEnvelope
+	envelope  interfaces.ROExecutionPayloadEnvelope
 	blobs     [][]byte
 	kzgProofs [][]byte
 }
@@ -33,7 +33,7 @@ func NewExecutionPayloadEnvelopeCache() *ExecutionPayloadEnvelopeCache {
 
 // Add stores an envelope and its blob data for the slot and drops entries for older slots (a
 // lingering older entry belongs to an aborted proposal). No-op on a nil receiver.
-func (c *ExecutionPayloadEnvelopeCache) Add(slot primitives.Slot, envelope *ethpb.ExecutionPayloadEnvelope, blobs, kzgProofs [][]byte) {
+func (c *ExecutionPayloadEnvelopeCache) Add(slot primitives.Slot, envelope interfaces.ROExecutionPayloadEnvelope, blobs, kzgProofs [][]byte) {
 	if c == nil {
 		return
 	}
@@ -44,7 +44,7 @@ func (c *ExecutionPayloadEnvelopeCache) Add(slot primitives.Slot, envelope *ethp
 }
 
 // Peek returns the cached envelope and blob data for the slot without removing the entry.
-func (c *ExecutionPayloadEnvelopeCache) Peek(slot primitives.Slot) (*ethpb.ExecutionPayloadEnvelope, [][]byte, [][]byte) {
+func (c *ExecutionPayloadEnvelopeCache) Peek(slot primitives.Slot) (interfaces.ROExecutionPayloadEnvelope, [][]byte, [][]byte) {
 	if c == nil {
 		return nil, nil, nil
 	}
@@ -59,7 +59,7 @@ func (c *ExecutionPayloadEnvelopeCache) Peek(slot primitives.Slot) (*ethpb.Execu
 }
 
 // Take returns the cached envelope and blob data for the slot and removes the entry.
-func (c *ExecutionPayloadEnvelopeCache) Take(slot primitives.Slot) (*ethpb.ExecutionPayloadEnvelope, [][]byte, [][]byte) {
+func (c *ExecutionPayloadEnvelopeCache) Take(slot primitives.Slot) (interfaces.ROExecutionPayloadEnvelope, [][]byte, [][]byte) {
 	if c == nil {
 		return nil, nil, nil
 	}

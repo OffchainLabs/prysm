@@ -32,9 +32,9 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 	case "ExecutionRequests":
 		obj = &enginev1.ExecutionRequestsHeze{}
 	case "ExecutionPayloadEnvelope":
-		obj = &ethpb.ExecutionPayloadEnvelope{}
+		obj = &ethpb.ExecutionPayloadEnvelopeHeze{}
 	case "SignedExecutionPayloadEnvelope":
-		obj = &ethpb.SignedExecutionPayloadEnvelope{}
+		obj = &ethpb.SignedExecutionPayloadEnvelopeHeze{}
 	case "ExecutionPayloadBid":
 		obj = &ethpb.ExecutionPayloadBid{}
 	case "SignedExecutionPayloadBid":

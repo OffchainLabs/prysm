@@ -4,14 +4,14 @@ import (
 	"sync"
 
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 )
 
 // ExecutionPayloadContents holds the producer's envelope with precomputed
 // data column sidecars; raw blobs/proofs are derived from the columns at read
 // time so the publish hot path skips the KZG cell extension.
 type ExecutionPayloadContents struct {
-	Envelope       *ethpb.ExecutionPayloadEnvelope
+	Envelope       interfaces.ROExecutionPayloadEnvelope
 	DataColumns    []consensusblocks.RODataColumn
 	PartialColumns []consensusblocks.PartialDataColumn
 }
@@ -30,7 +30,7 @@ func NewExecutionPayloadEnvelopeCache() *ExecutionPayloadEnvelopeCache {
 // Set replaces the cached contents. No-op on nil receiver/contents/envelope so
 // readers can treat Envelope and Envelope.Payload as non-nil on a hit.
 func (c *ExecutionPayloadEnvelopeCache) Set(contents *ExecutionPayloadContents) {
-	if c == nil || contents == nil || contents.Envelope == nil || contents.Envelope.Payload == nil {
+	if c == nil || contents == nil || contents.Envelope == nil || contents.Envelope.IsNil() {
 		return
 	}
 	c.mu.Lock()

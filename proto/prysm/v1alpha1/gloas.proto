@@ -4,7 +4,6 @@ package ethereum.eth.v1alpha1;
 
 import "proto/engine/v1/execution_engine.proto";
 import "proto/engine/v1/gloas.proto";
-import "proto/engine/v1/heze.proto";
 import "proto/eth/ext/options.proto";
 import "proto/prysm/v1alpha1/attestation.proto";
 import "proto/prysm/v1alpha1/withdrawals.proto";
@@ -390,8 +389,6 @@ message ExecutionPayloadEnvelope {
                                  "consensus-types/primitives.BuilderIndex" ];
   bytes beacon_block_root = 4 [ (ethereum.eth.ext.ssz_size) = "32" ];
   bytes parent_beacon_block_root = 5 [ (ethereum.eth.ext.ssz_size) = "32" ];
-  // Set from Heze onward in place of execution_requests.
-  ethereum.engine.v1.ExecutionRequestsHeze execution_requests_heze = 6;
 }
 
 // SignedExecutionPayloadEnvelope wraps an execution payload envelope with a
@@ -424,8 +421,6 @@ message BlindedExecutionPayloadEnvelope {
   ];
   bytes parent_block_hash = 7 [ (ethereum.eth.ext.ssz_size) = "32" ];
   bytes parent_beacon_block_root = 8 [ (ethereum.eth.ext.ssz_size) = "32" ];
-  // Set from Heze onward in place of execution_requests.
-  ethereum.engine.v1.ExecutionRequestsHeze execution_requests_heze = 9;
 }
 
 // SignedBlindedExecutionPayloadEnvelope wraps a blinded execution payload
@@ -433,15 +428,6 @@ message BlindedExecutionPayloadEnvelope {
 message SignedBlindedExecutionPayloadEnvelope {
   BlindedExecutionPayloadEnvelope message = 1;
   bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "96" ];
-}
-
-// GenericSignedExecutionPayloadEnvelope carries either publish form: stateless contents (envelope
-// + blobs + proofs) or the stateful bare envelope (BN attaches cached blob data).
-message GenericSignedExecutionPayloadEnvelope {
-  oneof envelope {
-    SignedExecutionPayloadEnvelopeContents contents = 1;
-    SignedExecutionPayloadEnvelope signed_envelope = 2;
-  }
 }
 
 // Builder represents a builder in the Gloas fork.
