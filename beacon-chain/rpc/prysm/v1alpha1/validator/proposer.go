@@ -327,7 +327,7 @@ func (vs *Server) ProposeBeaconBlock(ctx context.Context, req *ethpb.GenericSign
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "%s: %v", "decode block failed", err)
 	}
-	if features.Get().RejectAttesterSlashings && block.Version() >= version.Gloas && len(block.Block().Body().AttesterSlashings()) > 0 {
+	if features.RejectAttesterSlashings(slots.ToEpoch(block.Block().Slot())) && len(block.Block().Body().AttesterSlashings()) > 0 {
 		return nil, status.Error(codes.InvalidArgument, "block contains attester slashings")
 	}
 	root, err := block.Block().HashTreeRoot()

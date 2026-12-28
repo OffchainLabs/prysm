@@ -4009,41 +4009,36 @@ func TestServer_ProposeBeaconBlock_PostFuluBlindedBlock(t *testing.T) {
 
 func TestServer_ProposeBeaconBlock_RejectAttesterSlashings(t *testing.T) {
 	parentRoot := bytesutil.PadTo([]byte("parent"), 32)
-	gloasBlock := func() *ethpb.GenericSignedBeaconBlock {
+	disabledSlot := params.BeaconConfig().SlotsPerEpoch
+	gloasBlock := func(slot primitives.Slot) *ethpb.GenericSignedBeaconBlock {
 		att := func() *ethpb.IndexedAttestationGloas {
 			return util.HydrateIndexedAttestationGloas(&ethpb.IndexedAttestationGloas{AttestingIndices: []uint64{5}})
 		}
 		b := util.NewBeaconBlockGloas()
-		b.Block.Slot = 1
+		b.Block.Slot = slot
 		b.Block.ParentRoot = parentRoot
 		b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashingGloas{{Attestation_1: att(), Attestation_2: att()}}
 		return &ethpb.GenericSignedBeaconBlock{Block: &ethpb.GenericSignedBeaconBlock_Gloas{Gloas: b}}
 	}
-	phase0Block := func() *ethpb.GenericSignedBeaconBlock {
-		att := func() *ethpb.IndexedAttestation {
-			return util.HydrateIndexedAttestation(&ethpb.IndexedAttestation{AttestingIndices: []uint64{5}})
-		}
-		b := util.NewBeaconBlock()
-		b.Block.Slot = 1
-		b.Block.ParentRoot = parentRoot
-		b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashing{{Attestation_1: att(), Attestation_2: att()}}
-		return &ethpb.GenericSignedBeaconBlock{Block: &ethpb.GenericSignedBeaconBlock_Phase0{Phase0: b}}
-	}
 
 	tests := []struct {
 		name     string
-		block    func() *ethpb.GenericSignedBeaconBlock
-		disabled bool
+		slot     primitives.Slot
+		flagOff  bool
 		rejected bool
 	}{
-		{name: "gloas", block: gloasBlock, rejected: true},
-		{name: "gloas with the feature disabled", block: gloasBlock, disabled: true},
-		{name: "pre-gloas", block: phase0Block},
+		{name: "from the disabled epoch", slot: disabledSlot, rejected: true},
+		{name: "gloas before the disabled epoch", slot: disabledSlot - 1},
+		{name: "from the disabled epoch with the flag off", slot: disabledSlot, flagOff: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: !tt.disabled})
+			resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: !tt.flagOff})
 			defer resetCfg()
+			params.SetupTestConfigCleanup(t)
+			cfg := params.BeaconConfig().Copy()
+			cfg.AttesterSlashingsDisabledEpoch = 1
+			params.OverrideBeaconConfig(cfg)
 			beaconState, _ := util.DeterministicGenesisState(t, 64)
 			c := &mock.ChainService{State: beaconState, Root: parentRoot}
 			broadcaster := &mockp2p.MockBroadcaster{}
@@ -4053,7 +4048,7 @@ func TestServer_ProposeBeaconBlock_RejectAttesterSlashings(t *testing.T) {
 				P2P:           broadcaster,
 			}
 
-			res, err := proposerServer.ProposeBeaconBlock(t.Context(), tt.block())
+			res, err := proposerServer.ProposeBeaconBlock(t.Context(), gloasBlock(tt.slot))
 			if tt.rejected {
 				require.ErrorContains(t, "block contains attester slashings", err)
 				require.Equal(t, codes.InvalidArgument, status.Code(err))
