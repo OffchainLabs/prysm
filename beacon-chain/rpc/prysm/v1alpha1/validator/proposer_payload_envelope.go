@@ -192,6 +192,10 @@ func (vs *Server) PublishExecutionPayloadEnvelopeV2(
 		return nil, status.Errorf(codes.InvalidArgument,
 			"execution payload envelopes are not supported before Gloas fork (slot %d)", envSlot)
 	}
+	if v := slots.ToForkVersion(envSlot); envelope.Version() != v {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"%s execution payload envelope at slot %d of fork %s", version.String(envelope.Version()), envSlot, version.String(v))
+	}
 
 	beaconBlockRoot := envelope.BeaconBlockRoot()
 	span.SetAttributes(
@@ -236,7 +240,7 @@ func (vs *Server) PublishExecutionPayloadEnvelopeV2(
 		}
 	}
 
-	if err := vs.P2P.Broadcast(ctx, roSigned.Proto()); err != nil {
+	if err := vs.P2P.BroadcastForEpoch(ctx, roSigned.Proto(), slots.ToEpoch(envSlot)); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to broadcast execution payload envelope: %v", err)
 	}
 
