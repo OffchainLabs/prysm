@@ -419,6 +419,12 @@ Gloas replaces `executionPayloadHeader` with two state fields — `latestBlockHa
 
 When the source state is pre-Gloas and the target is Gloas, `updateToVersion` calls `gloas.UpgradeToGloas` which performs the full fork upgrade including `OnboardBuildersFromPendingDeposits`. The diff helpers guard source-side Gloas getter calls with `source.Version() >= version.Gloas`, treating a pre-Gloas source as having empty builders and empty builder pending withdrawals.
 
+#### Heze fields
+
+Heze adds two registries of post-quantum registrations, serialized after the Gloas fields when `targetVersion >= version.Heze`. The diff logic lives in `state_diff_heze.go`.
+
+**Validator PQ Registration Diffs** and **Builder PQ Registration Diffs.** Both registries are diffed sparsely, like the builder registry. The first 8 bytes encode the count of changed or appended entries. Each entry is a `uint32` index followed by the fixed-size SSZ-encoded `ValidatorPQRegistration` (106 bytes) or `BuilderPQRegistration` (96 bytes). When applying, an index inside the source registry replaces that entry and an index equal to its length appends; any other index is an error. A registry never shrinks, so the diff computation errors if the target has fewer entries than the source. A pre-Heze source is treated as having empty registries.
+
 #### Applying a diff
 
 The exported function

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
@@ -133,11 +134,27 @@ func verifySelfBuildEnvelope(
 	if envelope.BeaconBlockRoot() != blockRoot {
 		return errors.Errorf("envelope beacon block root %#x, block root %#x", envelope.BeaconBlockRoot(), blockRoot)
 	}
+	if envelope.ParentBeaconBlockRoot() != blk.ParentRoot() {
+		return errors.Errorf("envelope parent beacon block root %#x, block parent root %#x", envelope.ParentBeaconBlockRoot(), blk.ParentRoot())
+	}
 	if envelope.BuilderIndex() != bid.BuilderIndex() {
 		return errors.Errorf("envelope builder index %d, bid builder index %d", envelope.BuilderIndex(), bid.BuilderIndex())
 	}
 	if envelope.BlockHash() != bid.BlockHash() {
 		return errors.Errorf("envelope block hash %#x, bid block hash %#x", envelope.BlockHash(), bid.BlockHash())
+	}
+	if envelope.ParentBlockHash() != bid.ParentBlockHash() {
+		return errors.Errorf("envelope parent block hash %#x, bid parent block hash %#x", envelope.ParentBlockHash(), bid.ParentBlockHash())
+	}
+	payload, err := envelope.Execution()
+	if err != nil {
+		return errors.Wrap(err, "could not get execution payload")
+	}
+	if payload.GasLimit() != bid.GasLimit() {
+		return errors.Errorf("payload gas limit %d, bid gas limit %d", payload.GasLimit(), bid.GasLimit())
+	}
+	if prevRandao := bid.PrevRandao(); !bytes.Equal(payload.PrevRandao(), prevRandao[:]) {
+		return errors.Errorf("payload prev randao %#x, bid prev randao %#x", payload.PrevRandao(), prevRandao)
 	}
 	requestsRoot, err := envelope.ExecutionRequests().HashTreeRoot()
 	if err != nil {

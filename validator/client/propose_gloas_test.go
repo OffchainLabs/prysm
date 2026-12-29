@@ -153,6 +153,38 @@ func TestProposeSelfBuildEnvelope_Mismatch(t *testing.T) {
 			want: "envelope block hash",
 		},
 		{
+			name: "parent beacon block root",
+			envelope: func(e *ethpb.ExecutionPayloadEnvelope) any {
+				e.ParentBeaconBlockRoot = bytes.Repeat([]byte{1}, 32)
+				return e
+			},
+			want: "envelope parent beacon block root",
+		},
+		{
+			name: "parent block hash",
+			envelope: func(e *ethpb.ExecutionPayloadEnvelope) any {
+				e.Payload.ParentHash = bytes.Repeat([]byte{1}, 32)
+				return e
+			},
+			want: "envelope parent block hash",
+		},
+		{
+			name: "gas limit",
+			envelope: func(e *ethpb.ExecutionPayloadEnvelope) any {
+				e.Payload.GasLimit = 1
+				return e
+			},
+			want: "payload gas limit 1, bid gas limit 0",
+		},
+		{
+			name: "prev randao",
+			envelope: func(e *ethpb.ExecutionPayloadEnvelope) any {
+				e.Payload.PrevRandao = bytes.Repeat([]byte{1}, 32)
+				return e
+			},
+			want: "payload prev randao",
+		},
+		{
 			name: "execution requests",
 			envelope: func(e *ethpb.ExecutionPayloadEnvelope) any {
 				e.ExecutionRequests.Withdrawals = []*enginev1.WithdrawalRequest{{
