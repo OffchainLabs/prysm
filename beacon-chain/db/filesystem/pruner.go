@@ -56,11 +56,16 @@ func (p *blobPruner) notify(latest primitives.Epoch, layout fsLayout) chan struc
 		if err != nil {
 			log.WithError(err).WithFields(sum.LogFields()).Warn("Encountered errors during blob pruning.")
 		}
-		log.WithFields(logrus.Fields{
+		entry := log.WithFields(logrus.Fields{
 			"upToEpoch":    floor,
 			"duration":     time.Since(start).String(),
 			"filesRemoved": sum.blobsPruned,
-		}).Debug("Pruned old blobs")
+		})
+		if sum.blobsPruned > 0 {
+			entry.Info("Pruned old blobs")
+		} else {
+			entry.Debug("No old blobs to prune")
+		}
 		blobsPrunedCounter.Add(float64(sum.blobsPruned))
 		close(done)
 	}()
