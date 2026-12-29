@@ -15,6 +15,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/math"
@@ -261,7 +262,22 @@ func (p *BeaconDbStater) stateByRoot(ctx context.Context, stateRoot []byte) (sta
 
 		if bytes.Equal(stateRoots[idx], stateRoot) {
 			blockRoot := blkRoots[idx]
-			return p.StateGenService.StateByRoot(ctx, bytesutil.ToBytes32(blockRoot))
+			st, err := p.StateGenService.StateByRoot(ctx, bytesutil.ToBytes32(blockRoot))
+			if err != nil {
+				return nil, err
+			}
+			// The entry was written i slots before the head slot, or n slots before it for i == 0.
+			back := primitives.Slot(i)
+			if i == 0 {
+				back = primitives.Slot(n)
+			}
+			// A root recorded at an empty slot is the root of the state advanced through that slot.
+			if headState.Slot() >= back {
+				if entrySlot := headState.Slot() - back; st.Slot() < entrySlot {
+					return p.StateBySlot(ctx, entrySlot)
+				}
+			}
+			return st, nil
 		}
 
 		// this is to support fetching states by pre-payload state roots after gloas
@@ -430,8 +446,7 @@ func (p *BeaconDbStater) finalizedStateRoot(ctx context.Context) ([]byte, error)
 	if err := blocks.BeaconBlockIsNil(b); err != nil {
 		return nil, newStateNotFoundErrorf("finalized block %#x is unavailable: %s", cp.Root, err.Error())
 	}
-	stateRoot := b.Block().StateRoot()
-	return stateRoot[:], nil
+	return p.checkpointStateRoot(ctx, b, cp.Epoch)
 }
 
 func (p *BeaconDbStater) justifiedStateRoot(ctx context.Context) ([]byte, error) {
@@ -446,7 +461,28 @@ func (p *BeaconDbStater) justifiedStateRoot(ctx context.Context) ([]byte, error)
 	if err := blocks.BeaconBlockIsNil(b); err != nil {
 		return nil, newStateNotFoundErrorf("justified block %#x is unavailable: %s", cp.Root, err.Error())
 	}
-	stateRoot := b.Block().StateRoot()
+	return p.checkpointStateRoot(ctx, b, cp.Epoch)
+}
+
+// checkpointStateRoot returns the root of the state at the start slot of the checkpoint epoch, the state that State serves for "finalized" and "justified".
+func (p *BeaconDbStater) checkpointStateRoot(ctx context.Context, b interfaces.ReadOnlySignedBeaconBlock, epoch primitives.Epoch) ([]byte, error) {
+	targetSlot, err := slots.EpochStart(epoch)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get start slot")
+	}
+	if b.Block().Slot() == targetSlot {
+		stateRoot := b.Block().StateRoot()
+		return stateRoot[:], nil
+	}
+	// The start slot is empty, so the state differs from the post-state of the checkpoint block.
+	st, err := p.ReplayerBuilder.ReplayerForSlot(targetSlot).ReplayToSlot(ctx, targetSlot)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not replay to the checkpoint epoch start")
+	}
+	stateRoot, err := st.HashTreeRoot(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not compute state root")
+	}
 	return stateRoot[:], nil
 }
 
@@ -472,19 +508,36 @@ func (p *BeaconDbStater) stateRootBySlot(ctx context.Context, slot primitives.Sl
 	if slot > currentSlot {
 		return nil, newStateNotFoundErrorf("slot cannot be in the future (requested %d, current %d)", slot, currentSlot)
 	}
-	blks, err := p.BeaconDB.BlocksBySlot(ctx, slot)
+	_, roots, err := p.BeaconDB.BlockRootsBySlot(ctx, slot)
 	if err != nil {
-		return nil, errors.Wrap(err, "could not get blocks")
+		return nil, errors.Wrap(err, "could not get block roots")
 	}
-	if len(blks) == 0 {
-		return nil, newStateNotFoundErrorf("no block exists at slot %d", slot)
+	for _, root := range roots {
+		canonical, err := p.ChainInfoFetcher.IsCanonical(ctx, root)
+		if err != nil {
+			return nil, errors.Wrap(err, "could not determine if block root is canonical")
+		}
+		if !canonical {
+			continue
+		}
+		b, err := p.BeaconDB.Block(ctx, root)
+		if err != nil {
+			return nil, errors.Wrap(err, "could not get block")
+		}
+		if err := blocks.BeaconBlockIsNil(b); err != nil {
+			return nil, newStateNotFoundErrorf("canonical block %#x at slot %d is unavailable: %s", root, slot, err.Error())
+		}
+		stateRoot := b.Block().StateRoot()
+		return stateRoot[:], nil
 	}
-	if len(blks) != 1 {
-		return nil, errors.New("multiple blocks exist in same slot")
+	// No canonical block at this slot: State serves the state advanced through the empty slot.
+	st, err := p.StateBySlot(ctx, slot)
+	if err != nil {
+		return nil, err
 	}
-	if blks[0] == nil || blks[0].Block() == nil {
-		return nil, newStateNotFoundErrorf("nil block at slot %d", slot)
+	stateRoot, err := st.HashTreeRoot(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not compute state root")
 	}
-	stateRoot := blks[0].Block().StateRoot()
 	return stateRoot[:], nil
 }
