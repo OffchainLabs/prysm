@@ -128,6 +128,13 @@ func TestStore_SaveExecutionPayloadEnvelope_NilRejected(t *testing.T) {
 	require.ErrorContains(t, "nil", err)
 }
 
+func TestCompressEnvelope_UnknownVersion(t *testing.T) {
+	_, err := compressEnvelope(version.Heze+1, []byte{1})
+	require.ErrorContains(t, "no storage format", err)
+	_, err = compressEnvelope(version.Fulu, []byte{1})
+	require.ErrorContains(t, "no storage format", err)
+}
+
 func TestStore_ExecutionPayloadEnvelopeByBlockHash(t *testing.T) {
 	db := setupDB(t)
 	ctx := context.Background()
