@@ -125,6 +125,9 @@ func verifySelfBuildEnvelope(
 	bid interfaces.ROExecutionPayloadBid,
 	blockRoot [fieldparams.RootLength]byte,
 ) error {
+	if envelope == nil || envelope.IsNil() {
+		return errors.New("nil execution payload envelope")
+	}
 	if envelope.Version() != blk.Version() {
 		return errors.Errorf("envelope version %s, block version %s", version.String(envelope.Version()), version.String(blk.Version()))
 	}

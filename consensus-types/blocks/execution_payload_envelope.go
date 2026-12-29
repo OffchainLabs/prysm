@@ -112,7 +112,7 @@ func WrappedROSignedBlindedExecutionPayloadEnvelope(s any) (interfaces.ROSignedB
 	default:
 		return nil, errors.Wrapf(ErrUnsupportedVersion, "type %T", s)
 	}
-	if len(w.s.GetSignature()) != field_params.BLSSignatureLength || w.msg.IsNil() || !hasExecutionRequests(w.msg.p) {
+	if len(w.s.GetSignature()) != field_params.BLSSignatureLength || w.msg.IsNil() {
 		return nil, consensus_types.ErrNilObjectWrapped
 	}
 	return w, nil
@@ -415,6 +415,9 @@ func (s signedBlindedExecutionPayloadEnvelope) SizeSSZ() int {
 
 func (p *blindedExecutionPayloadEnvelope) IsNil() bool {
 	if p == nil || p.p == nil {
+		return true
+	}
+	if !hasExecutionRequests(p.p) {
 		return true
 	}
 	if len(p.p.GetBeaconBlockRoot()) != field_params.RootLength {

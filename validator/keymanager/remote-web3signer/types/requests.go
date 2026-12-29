@@ -433,25 +433,31 @@ func GetExecutionPayloadEnvelopeSignRequest(v int, request *validatorpb.SignRequ
 		return nil, errors.New("nil sign request provided")
 	}
 	var (
-		envelope any
-		err      error
+		envelope      any
+		objectVersion int
+		err           error
 	)
 	switch o := request.Object.(type) {
 	case *validatorpb.SignRequest_ExecutionPayloadEnvelope:
 		if o == nil || o.ExecutionPayloadEnvelope == nil {
 			return nil, errors.New("invalid sign request: ExecutionPayloadEnvelope is nil")
 		}
+		objectVersion = version.Gloas
 		envelope, err = MapExecutionPayloadEnvelope(o.ExecutionPayloadEnvelope)
 	case *validatorpb.SignRequest_ExecutionPayloadEnvelopeHeze:
 		if o == nil || o.ExecutionPayloadEnvelopeHeze == nil {
 			return nil, errors.New("invalid sign request: ExecutionPayloadEnvelope is nil")
 		}
+		objectVersion = version.Heze
 		envelope, err = MapExecutionPayloadEnvelopeHeze(o.ExecutionPayloadEnvelopeHeze)
 	default:
 		return nil, errors.New("failed to cast request object to execution payload envelope")
 	}
 	if err != nil {
 		return nil, err
+	}
+	if objectVersion != v {
+		return nil, fmt.Errorf("%s execution payload envelope at a %s signing slot", version.String(objectVersion), version.String(v))
 	}
 	fork, err := MapForkInfo(request.SigningSlot, genesisValidatorsRoot)
 	if err != nil {

@@ -199,6 +199,35 @@ func TestPQRegistrations_MarshalJSON(t *testing.T) {
 	require.DeepEqual(t, builderPQRegistration(9).BuilderPubkey, decoded.Builders[0].BuilderPubkey)
 }
 
+func TestPQRegistrations_SettersRejectMalformedEntries(t *testing.T) {
+	st, err := util.NewBeaconStateHeze()
+	require.NoError(t, err)
+
+	short := validatorPQRegistration(1, 1)
+	short.PqData = short.PqData[:len(short.PqData)-1]
+	require.ErrorContains(t, "validator pq data has 79 bytes", st.AppendValidatorPQRegistration(short))
+	require.ErrorContains(t, "nil validator pq registration", st.AppendValidatorPQRegistration(nil))
+	require.NoError(t, st.AppendValidatorPQRegistration(validatorPQRegistration(1, 1)))
+	noThreshold := validatorPQRegistration(1, 2)
+	noThreshold.SweepThreshold = nil
+	require.ErrorContains(t, "sweep threshold has 0 bytes", st.UpdateValidatorPQRegistrationAtIndex(0, noThreshold))
+
+	shortPubkey := builderPQRegistration(1)
+	shortPubkey.BuilderPubkey = shortPubkey.BuilderPubkey[:47]
+	require.ErrorContains(t, "builder pubkey at position 0 has 47 bytes", st.SetBuilderPQRegistrations([]*ethpb.BuilderPQRegistration{shortPubkey}))
+	noData := builderPQRegistration(1)
+	noData.PqData = nil
+	require.ErrorContains(t, "builder pq data at position 1 has 0 bytes", st.SetBuilderPQRegistrations([]*ethpb.BuilderPQRegistration{builderPQRegistration(2), noData}))
+	require.ErrorContains(t, "nil builder pq registration at position 0", st.SetBuilderPQRegistrations([]*ethpb.BuilderPQRegistration{nil}))
+
+	validators, err := st.ValidatorPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, 1, len(validators))
+	builders, err := st.BuilderPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, 0, len(builders))
+}
+
 func TestPQRegistrations_NotSupportedBeforeHeze(t *testing.T) {
 	st, err := util.NewBeaconStateGloas()
 	require.NoError(t, err)
