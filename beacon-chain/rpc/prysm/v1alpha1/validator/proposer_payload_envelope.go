@@ -236,7 +236,7 @@ func (vs *Server) PublishExecutionPayloadEnvelopeV2(
 		}
 	}
 
-	if err := vs.P2P.Broadcast(ctx, roSigned.Proto()); err != nil {
+	if err := vs.P2P.BroadcastForEpoch(ctx, roSigned.Proto(), slots.ToEpoch(envSlot)); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to broadcast execution payload envelope: %v", err)
 	}
 

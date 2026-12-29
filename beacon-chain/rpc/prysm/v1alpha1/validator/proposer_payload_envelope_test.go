@@ -400,6 +400,7 @@ func TestPublishExecutionPayloadEnvelope_Success(t *testing.T) {
 	require.NotNil(t, resp)
 	require.Equal(t, true, broadcaster.BroadcastCalled.Load())
 	require.Equal(t, 1, len(broadcaster.BroadcastMessages))
+	require.DeepEqual(t, []primitives.Epoch{0}, broadcaster.BroadcastEpochs)
 	waitForEnvelopeImport(t, receiver)
 	require.Equal(t, int32(1), receiver.calls.Load())
 
