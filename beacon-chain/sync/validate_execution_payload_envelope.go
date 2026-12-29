@@ -87,8 +87,8 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	if finalized == nil {
 		return pubsub.ValidationIgnore, errors.New("nil finalized checkpoint")
 	}
-	// [IGNORE] The envelope is from a slot greater than or equal to the latest finalized slot --
-	// i.e. validate that envelope.slot >= compute_start_slot_at_epoch(store.finalized_checkpoint.epoch).
+	// [IGNORE] The envelope is from a slot greater than the latest finalized slot --
+	// i.e. validate that envelope.slot > compute_start_slot_at_epoch(store.finalized_checkpoint.epoch).
 	if err := v.VerifySlotAboveFinalized(finalized.Epoch); err != nil {
 		return pubsub.ValidationIgnore, err
 	}

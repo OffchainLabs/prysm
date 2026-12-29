@@ -70,7 +70,7 @@ var GossipExecutionPayloadEnvelopeRequirements = requirementList(ExecutionPayloa
 var (
 	ErrEnvelopeBlockRootNotSeen       = errors.New("block root not seen")
 	ErrEnvelopeBlockRootInvalid       = errors.New("block root invalid")
-	ErrEnvelopeSlotBeforeFinalized    = errors.New("envelope slot is before finalized checkpoint")
+	ErrEnvelopeSlotBeforeFinalized    = errors.New("envelope slot is not after finalized checkpoint")
 	ErrEnvelopeSlotMismatch           = errors.New("envelope slot does not match block slot")
 	ErrEnvelopeBlockMismatch          = errors.New("envelope does not match its block")
 	ErrIncorrectEnvelopeBuilder       = errors.New("builder index does not match committed header")
@@ -123,7 +123,7 @@ func (v *EnvelopeVerifier) VerifyBlockRootValid(badBlock func([32]byte) bool) (e
 	return nil
 }
 
-// VerifySlotAboveFinalized ensures the envelope slot is not before the latest finalized epoch start.
+// VerifySlotAboveFinalized ensures the envelope slot is after the latest finalized epoch start.
 func (v *EnvelopeVerifier) VerifySlotAboveFinalized(finalizedEpoch primitives.Epoch) (err error) {
 	defer v.record(RequireEnvelopeSlotAboveFinalized, &err)
 	env, err := v.e.Envelope()
@@ -134,7 +134,7 @@ func (v *EnvelopeVerifier) VerifySlotAboveFinalized(finalizedEpoch primitives.Ep
 	if err != nil {
 		return errors.Wrapf(ErrEnvelopeSlotBeforeFinalized, "error computing epoch start slot for finalized checkpoint (%d) %s", finalizedEpoch, err.Error())
 	}
-	if env.Slot() < startSlot {
+	if env.Slot() <= startSlot {
 		return fmt.Errorf("%w: slot=%d start=%d", ErrEnvelopeSlotBeforeFinalized, env.Slot(), startSlot)
 	}
 	return nil

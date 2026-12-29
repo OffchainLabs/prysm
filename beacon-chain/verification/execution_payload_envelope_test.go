@@ -34,6 +34,15 @@ func TestEnvelopeVerifier_VerifySlotAboveFinalized(t *testing.T) {
 
 	verifier = &EnvelopeVerifier{results: newResults(RequireEnvelopeSlotAboveFinalized), e: wrapped}
 	require.NoError(t, verifier.VerifySlotAboveFinalized(0))
+
+	finalizedSlot, err := slots.EpochStart(1)
+	require.NoError(t, err)
+	env = testSignedExecutionPayloadEnvelope(t, finalizedSlot, 1, root, blockHash)
+	wrapped, err = blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+	require.NoError(t, err)
+
+	verifier = &EnvelopeVerifier{results: newResults(RequireEnvelopeSlotAboveFinalized), e: wrapped}
+	require.ErrorIs(t, verifier.VerifySlotAboveFinalized(1), ErrEnvelopeSlotBeforeFinalized)
 }
 
 func TestEnvelopeVerifier_VerifySlotMatchesBlock(t *testing.T) {
