@@ -214,7 +214,7 @@ func (p *Status) ENR(pid peer.ID) (*enr.Record, error) {
 
 // Updated returns a channel which is closed the next time the connection state or the chain state of a peer is set.
 // To not miss an update, get the channel first, then read the peers, then wait on the channel.
-func (p *Status) Updated() <-chan bool {
+func (p *Status) Updated() <-chan struct{} {
 	return p.store.Updated()
 }
 
