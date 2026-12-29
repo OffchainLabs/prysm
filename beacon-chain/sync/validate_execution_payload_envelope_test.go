@@ -165,6 +165,7 @@ func TestValidateExecutionPayloadEnvelope_ErrorPathsWithMock(t *testing.T) {
 				require.NotNil(t, err)
 			}
 			require.Equal(t, result, tc.result)
+			require.Equal(t, 0, s.parentBuilderExitsCache.Len())
 		})
 	}
 }
@@ -203,6 +204,7 @@ func TestValidateExecutionPayloadEnvelope_HappyPath(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, result, pubsub.ValidationAccept)
 	require.Equal(t, true, s.hasSeenPayloadEnvelope(root, builderIdx))
+	require.Equal(t, true, s.parentBuilderExitsCache.Contains(root))
 }
 
 func TestValidateExecutionPayloadEnvelope_UnknownBuilderPubkey(t *testing.T) {
@@ -507,8 +509,7 @@ func newEnvelopeServiceForTest(t *testing.T, envelopeSlot, blockSlot primitives.
 	}
 	stateGen := stategen.New(db, doublylinkedtree.New())
 	s := &Service{
-		seenPayloadEnvelopeCache: lruwrpr.New(10),
-		pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope),
+		pendingPayloadEnvelopes: make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope),
 		cfg: &config{
 			p2p:               p,
 			initialSync:       &mockSync.Sync{},
@@ -520,6 +521,7 @@ func newEnvelopeServiceForTest(t *testing.T, envelopeSlot, blockSlot primitives.
 		},
 	}
 
+	s.initCaches()
 	bid := util.GenerateTestSignedExecutionPayloadBid(blockSlot)
 	sb := util.NewBeaconBlockGloas()
 	sb.Block.Slot = blockSlot

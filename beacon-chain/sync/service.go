@@ -162,6 +162,7 @@ type Service struct {
 	seenBlockLock                        sync.RWMutex
 	seenBlockCache                       *lru.Cache
 	seenPayloadEnvelopeCache             *lru.Cache
+	parentBuilderExitsCache              *lru.Cache
 	executionPayloadBidCounts            *slotAwareCache
 	executionPayloadBidCountLock         sync.Mutex
 	highestExecutionPayloadBidCache      *cache.HighestExecutionPayloadBidCache
@@ -434,6 +435,7 @@ func (s *Service) HighestExecutionPayloadBidCache() *cache.HighestExecutionPaylo
 func (s *Service) initCaches() {
 	s.seenBlockCache = lruwrpr.New(seenBlockSize)
 	s.seenPayloadEnvelopeCache = lruwrpr.New(seenPayloadEnvelopeSize)
+	s.parentBuilderExitsCache = lruwrpr.New(2) // Bid validation uses the two roots in the next-slot state cache.
 	s.executionPayloadBidCounts = newSlotAwareCache(seenExecutionPayloadBidSize)
 	s.highestExecutionPayloadBidCache = cache.NewHighestExecutionPayloadBidCache()
 	s.seenBlobCache = lruwrpr.New(seenBlockSize * params.BeaconConfig().DeprecatedMaxBlobsPerBlockElectra)

@@ -11,6 +11,7 @@ import (
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/db"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
@@ -343,6 +344,93 @@ func TestValidateExecutionPayloadBidGossip_ErrorPathsWithMock(t *testing.T) {
 			require.Equal(t, pubsub.ValidationAccept, result)
 		})
 	}
+}
+
+func TestValidateExecutionPayloadBidGossip_CachedParentBuilderExits(t *testing.T) {
+	s, _, bid := setupExecutionPayloadBidService(t)
+	chain := s.cfg.chain.(*mock.ChainService)
+	bid.Message.ExecutionPayment = 0
+	bid.Message.BlobKzgCommitments = nil
+	builder := testBuilder(2 * params.BeaconConfig().GweiPerEth)
+	builder.WithdrawableEpoch = params.BeaconConfig().FarFutureEpoch
+	requests := &enginev1.ExecutionRequestsGloas{
+		BuilderExits: []*enginev1.BuilderExitRequest{{Pubkey: builder.Pubkey, SourceAddress: builder.ExecutionAddress}},
+	}
+	requestsRoot, err := requests.HashTreeRoot()
+	require.NoError(t, err)
+	parent := util.NewBeaconBlockGloas()
+	parentBid := parent.Block.Body.SignedExecutionPayloadBid.Message
+	parentBid.ExecutionRequestsRoot = requestsRoot[:]
+	parentBid.BlockHash = bid.Message.ParentBlockHash
+	block, err := blocks.NewSignedBeaconBlock(parent)
+	require.NoError(t, err)
+	root, err := block.Block().HashTreeRoot()
+	require.NoError(t, err)
+	bid.Message.ParentBlockRoot = root[:]
+	env := makeSignedEnvelope(root, 0)
+	env.Message.Payload.BlockHash = parentBid.BlockHash
+	env.Message.ExecutionRequests = requests
+	st, err := util.NewBeaconStateGloas(func(st *ethpb.BeaconStateGloas) error {
+		st.Builders = []*ethpb.Builder{testBuilder(0), builder}
+		st.FinalizedCheckpoint.Epoch = 1
+		st.LatestExecutionPayloadBid.BlockHash = bid.Message.ParentBlockHash
+		st.RandaoMixes[0] = bid.Message.PrevRandao
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, transition.UpdateNextSlotCache(t.Context(), root[:], st))
+	cw := startup.NewClockSynchronizer()
+	require.NoError(t, cw.SetClock(startup.NewClock(chain.Genesis, [32]byte{}, startup.WithSlotAsNow(1))))
+	ini, err := verification.NewInitializerWaiter(cw, nil, nil, nil).WaitForInitializer(t.Context())
+	require.NoError(t, err)
+	s.newExecutionPayloadBidVerifier = newExecutionPayloadBidVerifierFromInitializer(ini)
+	msg := executionPayloadBidToPubsub(t, s, s.cfg.p2p, bid)
+	checkExit := func(t *testing.T) {
+		t.Helper()
+		result, err := s.validateExecutionPayloadBidGossip(t.Context(), "", msg)
+		require.ErrorIs(t, err, verification.ErrBidBuilderExitedByParent)
+		require.Equal(t, pubsub.ValidationIgnore, result)
+	}
+	store := s.cfg.beaconDB
+	known, unknown := true, false
+	chain.HasPayloadBlockHashVal = &known
+	t.Run("unknown parent payload skips the database", func(t *testing.T) {
+		s.initCaches()
+		chain.HasPayloadBlockHashVal = &unknown
+		s.cfg.beaconDB = nil
+		t.Cleanup(func() {
+			chain.HasPayloadBlockHashVal = &known
+			s.cfg.beaconDB = store
+		})
+		result, err := s.validateExecutionPayloadBidGossip(t.Context(), "", msg)
+		require.ErrorIs(t, err, verification.ErrBidParentBlockHashMismatch)
+		require.Equal(t, pubsub.ValidationIgnore, result)
+	})
+	t.Run("first bid after envelope gossip", func(t *testing.T) {
+		s.initCaches()
+		require.NoError(t, store.SaveBlock(t.Context(), block))
+		chain.FinalizedCheckPoint = &ethpb.Checkpoint{}
+		chain.BuilderPubkeys = map[[32]byte]*[48]byte{root: {1}}
+		s.newExecutionPayloadEnvelopeVerifier = testNewExecutionPayloadEnvelopeVerifier(mockExecutionPayloadEnvelopeVerifier{})
+		result, err := s.validateExecutionPayloadEnvelope(t.Context(), "", envelopeToPubsub(t, s, s.cfg.p2p, env))
+		require.NoError(t, err)
+		require.Equal(t, pubsub.ValidationAccept, result)
+
+		s.cfg.beaconDB = nil
+		t.Cleanup(func() { s.cfg.beaconDB = store })
+		checkExit(t)
+	})
+	t.Run("database fallback", func(t *testing.T) {
+		s.initCaches()
+		result, err := s.validateExecutionPayloadBidGossip(t.Context(), "", msg)
+		require.ErrorIs(t, err, db.ErrNotFound)
+		require.Equal(t, pubsub.ValidationIgnore, result)
+
+		require.NoError(t, store.SaveExecutionPayloadEnvelope(t.Context(), env))
+		checkExit(t)
+		s.cfg.beaconDB = nil
+		checkExit(t)
+	})
 }
 
 func TestValidateExecutionPayloadBidGossip_LowerOrEqualBidIgnored(t *testing.T) {

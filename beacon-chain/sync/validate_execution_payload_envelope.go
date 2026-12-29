@@ -179,6 +179,7 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 		return blockHashResult(err), err
 	}
 	s.setSeenPayloadEnvelope(root, env.BuilderIndex())
+	s.parentBuilderExitsCache.Add(root, signedEnvelope.Message.ExecutionRequests.GetBuilderExits())
 	msg.ValidatorData = signedEnvelope
 	startTime, err := slots.StartTime(s.cfg.clock.GenesisTime(), env.Slot())
 	if err == nil {
