@@ -274,6 +274,78 @@ func TestVerifyExecutionPayloadEnvelope_AdvancedCheckpointState(t *testing.T) {
 	}
 }
 
+func TestValidatePayloadConsistency_Version(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	cfg.HezeForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+	params.BeaconConfig().InitializeForkSchedule()
+
+	fixture := buildPayloadFixture(t, nil)
+	gloasEnvelope, err := fixture.signed.Envelope()
+	require.NoError(t, err)
+	hezeEnvelope, err := blocks.WrappedROExecutionPayloadEnvelope(&ethpb.ExecutionPayloadEnvelopeHeze{
+		Payload:               fixture.payload,
+		ExecutionRequests:     &enginev1.ExecutionRequestsHeze{},
+		BuilderIndex:          fixture.envelope.BuilderIndex,
+		BeaconBlockRoot:       fixture.envelope.BeaconBlockRoot,
+		ParentBeaconBlockRoot: fixture.envelope.ParentBeaconBlockRoot,
+	})
+	require.NoError(t, err)
+
+	gloasState, ok := fixture.state.ToContainer().(*ethpb.BeaconStateGloas)
+	require.Equal(t, true, ok)
+	advanced, err := state_native.New(&ethpb.BeaconStateHeze{
+		GenesisTime:           gloasState.GenesisTime,
+		GenesisValidatorsRoot: gloasState.GenesisValidatorsRoot,
+		Slot:                  params.BeaconConfig().SlotsPerEpoch,
+		Fork: &ethpb.Fork{
+			PreviousVersion: gloasState.Fork.CurrentVersion,
+			CurrentVersion:  params.BeaconConfig().HezeForkVersion,
+			Epoch:           1,
+		},
+		LatestBlockHeader:            gloasState.LatestBlockHeader,
+		BlockRoots:                   gloasState.BlockRoots,
+		StateRoots:                   gloasState.StateRoots,
+		RandaoMixes:                  gloasState.RandaoMixes,
+		Validators:                   gloasState.Validators,
+		Balances:                     gloasState.Balances,
+		LatestBlockHash:              gloasState.LatestBlockHash,
+		LatestExecutionPayloadBid:    gloasState.LatestExecutionPayloadBid,
+		BuilderPendingPayments:       gloasState.BuilderPendingPayments,
+		ExecutionPayloadAvailability: gloasState.ExecutionPayloadAvailability,
+		BuilderPendingWithdrawals:    gloasState.BuilderPendingWithdrawals,
+		PayloadExpectedWithdrawals:   gloasState.PayloadExpectedWithdrawals,
+		Builders:                     gloasState.Builders,
+	})
+	require.NoError(t, err)
+
+	const mismatch = "envelope version does not match block version"
+	for _, test := range []struct {
+		name     string
+		state    state.BeaconState
+		envelope interfaces.ROExecutionPayloadEnvelope
+		wantErr  string
+	}{
+		{name: "gloas envelope for a gloas state", state: fixture.state, envelope: gloasEnvelope},
+		{name: "heze envelope for a gloas state", state: fixture.state, envelope: hezeEnvelope, wantErr: mismatch},
+		{name: "gloas envelope for a state advanced into heze after its gloas block", state: advanced, envelope: gloasEnvelope},
+		{name: "heze envelope for a state advanced into heze after its gloas block", state: advanced, envelope: hezeEnvelope, wantErr: mismatch},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := validatePayloadConsistency(t.Context(), test.state, test.envelope)
+			if test.wantErr != "" {
+				require.ErrorContains(t, test.wantErr, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+
+	require.NoError(t, VerifyExecutionPayloadEnvelope(t.Context(), advanced, fixture.signed))
+}
+
 func TestVerifyExecutionPayloadEnvelopeSignature(t *testing.T) {
 	fixture := buildPayloadFixture(t, nil)
 

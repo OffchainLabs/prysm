@@ -122,7 +122,8 @@ func prepareGloasForkchoicePayload(
 	env := &ethpb.ExecutionPayloadEnvelope{
 		BeaconBlockRoot:       blockRoot[:],
 		ParentBeaconBlockRoot: make([]byte, 32),
-		Payload:               &enginev1.ExecutionPayloadGloas{},
+		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	}
 	return blocks.WrappedROExecutionPayloadEnvelope(env)
 }
@@ -2306,7 +2307,8 @@ func TestGasLimit_GloasEmptyNodeWalksToFullAncestor(t *testing.T) {
 	env := &ethpb.ExecutionPayloadEnvelope{
 		BeaconBlockRoot:       rootA[:],
 		ParentBeaconBlockRoot: make([]byte, 32),
-		Payload:               &enginev1.ExecutionPayloadGloas{GasLimit: gl},
+		Payload:               &enginev1.ExecutionPayloadGloas{GasLimit: gl, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	}
 	pe, err := blocks.WrappedROExecutionPayloadEnvelope(env)
 	require.NoError(t, err)
@@ -2347,7 +2349,8 @@ func TestGasLimit_GloasParentPayloadVsOwnPayload(t *testing.T) {
 	pe, err := blocks.WrappedROExecutionPayloadEnvelope(&ethpb.ExecutionPayloadEnvelope{
 		BeaconBlockRoot:       rootA[:],
 		ParentBeaconBlockRoot: make([]byte, 32),
-		Payload:               &enginev1.ExecutionPayloadGloas{GasLimit: glA},
+		Payload:               &enginev1.ExecutionPayloadGloas{GasLimit: glA, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	})
 	require.NoError(t, err)
 	require.NoError(t, f.InsertPayload(pe))
@@ -2371,7 +2374,8 @@ func TestGasLimit_GloasParentPayloadVsOwnPayload(t *testing.T) {
 	pe, err = blocks.WrappedROExecutionPayloadEnvelope(&ethpb.ExecutionPayloadEnvelope{
 		BeaconBlockRoot:       rootB[:],
 		ParentBeaconBlockRoot: rootA[:],
-		Payload:               &enginev1.ExecutionPayloadGloas{GasLimit: glB},
+		Payload:               &enginev1.ExecutionPayloadGloas{GasLimit: glB, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	})
 	require.NoError(t, err)
 	require.NoError(t, f.InsertPayload(pe))

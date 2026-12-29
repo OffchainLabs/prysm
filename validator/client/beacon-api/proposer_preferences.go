@@ -3,6 +3,7 @@ package beacon_api
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"maps"
 	"slices"
 
@@ -42,12 +43,11 @@ func postByFork[T any](items []T, slot func(T) primitives.Slot, post func(header
 		v := max(version.Gloas, slots.ToForkVersion(slot(item)))
 		byVersion[v] = append(byVersion[v], item)
 	}
+	var errs []error
 	for _, v := range slices.Sorted(maps.Keys(byVersion)) {
-		if err := post(map[string]string{api.VersionHeader: version.String(v)}, byVersion[v]); err != nil {
-			return err
-		}
+		errs = append(errs, post(map[string]string{api.VersionHeader: version.String(v)}, byVersion[v]))
 	}
-	return nil
+	return stderrors.Join(errs...)
 }
 
 // marshalSignedProposerPreferencesSSZ encodes prefs as the SSZ List[SignedProposerPreferences],

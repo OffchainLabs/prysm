@@ -193,6 +193,22 @@ func TestValidateExecutionPayloadEnvelope_BadBlockRejectedBeforeQueue(t *testing
 	require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
 }
 
+func TestValidateExecutionPayloadEnvelope_ForkMismatchRejectedBeforeQueue(t *testing.T) {
+	ctx := context.Background()
+	s, _, builderIdx, root := newEnvelopeServiceForTest(t, 1, 1, false /* saveBlockToDB */)
+	s.newExecutionPayloadEnvelopeVerifier = verification.NewEnvelopeVerifier
+	cfg := params.BeaconConfig().Copy()
+	cfg.HezeForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+	params.BeaconConfig().InitializeForkSchedule()
+
+	env := testSignedExecutionPayloadEnvelope(t, params.BeaconConfig().SlotsPerEpoch, builderIdx, root, [32]byte{})
+	result, err := s.validateExecutionPayloadEnvelope(ctx, "", envelopeToPubsub(t, s, s.cfg.p2p, env))
+	require.ErrorIs(t, err, errEnvelopeForkMismatch)
+	require.Equal(t, pubsub.ValidationReject, result)
+	require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
+}
+
 func TestValidateExecutionPayloadEnvelope_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	s, msg, builderIdx, root := setupExecutionPayloadEnvelopeService(t, 1, 1)

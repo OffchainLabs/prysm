@@ -22,7 +22,6 @@ type ROSignedExecutionPayloadEnvelope interface {
 // envelope: the payload is replaced by its block hash.
 type ROSignedBlindedExecutionPayloadEnvelope interface {
 	Envelope() ROBlindedExecutionPayloadEnvelope
-	Signature() [field_params.BLSSignatureLength]byte
 	Unblind(*enginev1.ExecutionPayloadGloas) (ROSignedExecutionPayloadEnvelope, error)
 	ssz.Marshaler
 }

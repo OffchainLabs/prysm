@@ -268,9 +268,10 @@ func TestBeaconBlock(t *testing.T) {
 			GloasContents: &eth.BeaconBlockContentsGloas{
 				Block: gloasBlock,
 				ExecutionPayloadEnvelope: &eth.ExecutionPayloadEnvelope{
-					Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot},
+					Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
 					BeaconBlockRoot:       blockRoot[:],
 					ParentBeaconBlockRoot: make([]byte, 32),
+					ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 				},
 				Blobs:     [][]byte{[]byte("blob")},
 				KzgProofs: [][]byte{[]byte("proof")},
@@ -284,9 +285,10 @@ func TestBeaconBlock(t *testing.T) {
 			HezeContents: &eth.BeaconBlockContentsHeze{
 				Block: hezeBlock,
 				ExecutionPayloadEnvelope: &eth.ExecutionPayloadEnvelopeHeze{
-					Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot},
+					Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
 					BeaconBlockRoot:       blockRoot[:],
 					ParentBeaconBlockRoot: make([]byte, 32),
+					ExecutionRequests:     &enginev1.ExecutionRequestsHeze{},
 				},
 				Blobs:     [][]byte{[]byte("blob")},
 				KzgProofs: [][]byte{[]byte("proof")},
@@ -371,9 +373,10 @@ func TestGetExecutionPayloadEnvelope(t *testing.T) {
 	matchingRoot := bytesutil.ToBytes32([]byte("matching-root"))
 	requestedRoot := bytesutil.ToBytes32([]byte("requested-root"))
 	cachedEnvelope := &eth.ExecutionPayloadEnvelope{
-		Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot},
+		Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
 		BeaconBlockRoot:       matchingRoot[:],
 		ParentBeaconBlockRoot: make([]byte, 32),
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	}
 	wrappedEnvelope, err := blocks.WrappedROExecutionPayloadEnvelope(cachedEnvelope)
 	require.NoError(t, err)
@@ -463,7 +466,7 @@ func TestGetExecutionPayloadEnvelope(t *testing.T) {
 func TestPublishExecutionPayloadEnvelope_ArmSelection(t *testing.T) {
 	slot := primitives.Slot(9)
 	message := &eth.ExecutionPayloadEnvelope{
-		Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot},
+		Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
 		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 		BeaconBlockRoot:       make([]byte, 32),
 		ParentBeaconBlockRoot: make([]byte, 32),
