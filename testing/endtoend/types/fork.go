@@ -69,7 +69,7 @@ func InitForkCfg(start, end int, c *params.BeaconChainConfig) *params.BeaconChai
 	// Update blob schedule to use the modified fork epochs.
 	// Only include entries for forks that are enabled (not set to MaxUint64).
 	c.BlobSchedule = nil
-	if c.DenebForkEpoch != math.MaxUint64 {
+	if c.DenebForkEpoch < c.ElectraForkEpoch {
 		c.BlobSchedule = append(c.BlobSchedule, params.BlobScheduleEntry{
 			Epoch: c.DenebForkEpoch, MaxBlobsPerBlock: uint64(c.DeprecatedMaxBlobsPerBlock),
 		})
