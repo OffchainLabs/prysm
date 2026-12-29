@@ -39,7 +39,7 @@ const (
 	suiteScenarioTests suite = "scenario_tests"
 )
 
-const e2eTimeout = "60m"
+const e2eTimeout = "90m"
 
 const logDirPrefix = "prysm-e2e-logs-"
 

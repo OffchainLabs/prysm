@@ -7,7 +7,6 @@ package endtoend
 import (
 	"context"
 	"fmt"
-	"math"
 	"math/big"
 	"os"
 	"path"
@@ -51,6 +50,9 @@ const (
 	// syncMatchTimeout is the longest checkpoint/beacon sync helpers should wait for a new node
 	// to match a known-good head. A matching head usually happens quickly, but CI can be slow.
 	syncMatchTimeout = 5 * time.Minute
+
+	// scenarioBaseEpoch is the last epoch before the scenario steps. The voluntary exit checks run before it.
+	scenarioBaseEpoch = primitives.Epoch(8)
 
 	// errGeneralCode is used to represent the string value for all general process errors.
 	errGeneralCode = "exit status 1"
@@ -660,21 +662,15 @@ func (r *testRunner) multiScenarioMulticlient(ec *e2etypes.EvaluationContext, ep
 		Status    *enginev1.PayloadStatus  `json:"payloadStatus"`
 		PayloadId *enginev1.PayloadIDBytes `json:"payloadId"`
 	}
-	lastForkEpoch := params.LastForkEpoch()
-	freezeStartEpoch := lastForkEpoch + 1
-	freezeEndEpoch := lastForkEpoch + 2
-	optimisticStartEpoch := lastForkEpoch + 6
-	optimisticEndEpoch := lastForkEpoch + 7
-	recoveryEpochStart, recoveryEpochEnd := lastForkEpoch+3, lastForkEpoch+4
-	secondRecoveryEpochStart, secondRecoveryEpochEnd := lastForkEpoch+8, lastForkEpoch+9
+	freezeStartEpoch := scenarioBaseEpoch + 1
+	freezeEndEpoch := scenarioBaseEpoch + 2
+	optimisticStartEpoch := scenarioBaseEpoch + 6
+	optimisticEndEpoch := scenarioBaseEpoch + 7
+	recoveryEpochStart, recoveryEpochEnd := scenarioBaseEpoch+3, scenarioBaseEpoch+4
+	secondRecoveryEpochStart, secondRecoveryEpochEnd := scenarioBaseEpoch+8, scenarioBaseEpoch+9
 
 	newPayloadMethod := "engine_newPayloadV4"
 	forkChoiceUpdatedMethod := "engine_forkchoiceUpdatedV3"
-	//  Fallback if Electra is not set.
-	if params.BeaconConfig().ElectraForkEpoch == math.MaxUint64 {
-		newPayloadMethod = "engine_newPayloadV3"
-		forkChoiceUpdatedMethod = "engine_forkchoiceUpdatedV3"
-	}
 
 	switch primitives.Epoch(epoch) {
 	case freezeStartEpoch:
@@ -750,21 +746,6 @@ func (r *testRunner) multiScenarioMulticlient(ec *e2etypes.EvaluationContext, ep
 	return false
 }
 
-func (r *testRunner) eeOffline(_ *e2etypes.EvaluationContext, epoch uint64, _ []*grpc.ClientConn) bool {
-	switch epoch {
-	case 9:
-		require.NoError(r.t, r.comHandler.eth1Miner.Pause())
-		return true
-	case 10:
-		require.NoError(r.t, r.comHandler.eth1Miner.Resume())
-		return true
-	case 11, 12:
-		// Allow 2 epochs for the network to finalize again.
-		return true
-	}
-	return false
-}
-
 // This interceptor will define the multi scenario run for our minimal tests.
 // 1) In the first scenario we will be taking a single node and its validator offline.
 // After 1 epoch we will then attempt to bring it online again.
@@ -777,23 +758,18 @@ func (r *testRunner) eeOffline(_ *e2etypes.EvaluationContext, epoch uint64, _ []
 // will test this with our optimistic sync evaluator to ensure everything works
 // as expected.
 func (r *testRunner) multiScenario(ec *e2etypes.EvaluationContext, epoch uint64, conns []*grpc.ClientConn) bool {
-	lastForkEpoch := params.LastForkEpoch()
-	freezeStartEpoch := lastForkEpoch + 1
-	freezeEndEpoch := lastForkEpoch + 2
-	valOfflineStartEpoch := lastForkEpoch + 6
-	valOfflineEndEpoch := lastForkEpoch + 7
-	optimisticStartEpoch := lastForkEpoch + 11
-	optimisticEndEpoch := lastForkEpoch + 12
+	freezeStartEpoch := scenarioBaseEpoch + 1
+	freezeEndEpoch := scenarioBaseEpoch + 2
+	valOfflineStartEpoch := scenarioBaseEpoch + 6
+	valOfflineEndEpoch := scenarioBaseEpoch + 7
+	optimisticStartEpoch := scenarioBaseEpoch + 11
+	optimisticEndEpoch := scenarioBaseEpoch + 12
 
-	recoveryEpochStart, recoveryEpochEnd := lastForkEpoch+3, lastForkEpoch+4
-	secondRecoveryEpochStart, secondRecoveryEpochEnd := lastForkEpoch+8, lastForkEpoch+9
-	thirdRecoveryEpochStart, thirdRecoveryEpochEnd := lastForkEpoch+13, lastForkEpoch+14
+	recoveryEpochStart, recoveryEpochEnd := scenarioBaseEpoch+3, scenarioBaseEpoch+4
+	secondRecoveryEpochStart, secondRecoveryEpochEnd := scenarioBaseEpoch+8, scenarioBaseEpoch+9
+	thirdRecoveryEpochStart, thirdRecoveryEpochEnd := scenarioBaseEpoch+13, scenarioBaseEpoch+14
 
 	newPayloadMethod := "engine_newPayloadV4"
-	//  Fallback if Electra is not set.
-	if params.BeaconConfig().ElectraForkEpoch == math.MaxUint64 {
-		newPayloadMethod = "engine_newPayloadV3"
-	}
 	switch primitives.Epoch(epoch) {
 	case freezeStartEpoch:
 		require.NoError(r.t, r.comHandler.beaconNodes.PauseAtIndex(0))
