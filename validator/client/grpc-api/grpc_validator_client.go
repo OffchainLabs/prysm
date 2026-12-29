@@ -462,7 +462,7 @@ func (c *grpcValidatorClient) GetExecutionPayloadEnvelope(ctx context.Context, s
 		envelope, err = blocks.WrappedROExecutionPayloadEnvelope(resp.GetEnvelopeHeze())
 	}
 	if err != nil {
-		return nil, errors.New("beacon node returned nil execution payload envelope")
+		return nil, errors.Wrap(err, "beacon node returned an invalid execution payload envelope")
 	}
 	// Mirror the REST handler's root check (the gRPC request carries only the slot): the returned
 	// envelope must be for the block we are proposing before the VC signs and publishes it.

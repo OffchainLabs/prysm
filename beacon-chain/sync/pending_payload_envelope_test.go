@@ -72,52 +72,70 @@ func TestProcessPendingPayloadEnvelope_AlreadySeen(t *testing.T) {
 
 func TestProcessPendingPayloadEnvelope_HappyPath(t *testing.T) {
 	ctx := context.Background()
-	db := dbtest.SetupDB(t)
-	chainService := &mock.ChainService{
-		Genesis:             time.Unix(time.Now().Unix()-int64(2*uint64(params.BeaconConfig().SlotsPerEpoch)*params.BeaconConfig().SecondsPerSlot), 0),
-		FinalizedCheckPoint: &ethpb.Checkpoint{},
-		DB:                  db,
+	for _, tt := range []struct {
+		name      string
+		hezeEpoch primitives.Epoch
+		want      []primitives.Epoch
+	}{
+		{name: "relayed for its own epoch", hezeEpoch: params.BeaconConfig().FarFutureEpoch, want: []primitives.Epoch{0}},
+		{name: "not relayed once peers have left its fork topic", hezeEpoch: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			params.SetupTestConfigCleanup(t)
+			cfg := params.BeaconConfig().Copy()
+			cfg.GloasForkEpoch = 0
+			cfg.HezeForkEpoch = tt.hezeEpoch
+			params.OverrideBeaconConfig(cfg)
+			params.BeaconConfig().InitializeForkSchedule()
+
+			db := dbtest.SetupDB(t)
+			chainService := &mock.ChainService{
+				Genesis:             time.Unix(time.Now().Unix()-int64(2*uint64(params.BeaconConfig().SlotsPerEpoch)*params.BeaconConfig().SecondsPerSlot), 0),
+				FinalizedCheckPoint: &ethpb.Checkpoint{},
+				DB:                  db,
+			}
+			stateGen := stategen.New(db, doublylinkedtree.New())
+			broadcaster := &epochRecordingP2P{TestP2P: p2ptesting.NewTestP2P(t)}
+			s := &Service{
+				pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope),
+				seenPayloadEnvelopeCache: lruwrpr.New(10),
+				badBlockCache:            lruwrpr.New(10),
+				cfg: &config{
+					chain:    chainService,
+					beaconDB: db,
+					stateGen: stateGen,
+					clock:    startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot),
+					p2p:      broadcaster,
+				},
+			}
+
+			bid := util.GenerateTestSignedExecutionPayloadBid(1)
+			sb := util.NewBeaconBlockGloas()
+			sb.Block.Slot = 1
+			sb.Block.Body.SignedExecutionPayloadBid = bid
+			signedBlock, err := blocks.NewSignedBeaconBlock(sb)
+			require.NoError(t, err)
+			root, err := signedBlock.Block().HashTreeRoot()
+			require.NoError(t, err)
+			require.NoError(t, db.SaveBlock(ctx, signedBlock))
+
+			st, err := util.NewBeaconStateFulu()
+			require.NoError(t, err)
+			require.NoError(t, db.SaveState(ctx, st, root))
+
+			builderIdx := primitives.BuilderIndex(bid.Message.BuilderIndex)
+			blockHash := bytesutil.ToBytes32(bid.Message.BlockHash)
+			env := testSignedExecutionPayloadEnvelope(t, 1, builderIdx, root, blockHash)
+			s.pendingPayloadEnvelopes[root] = map[uint64]interfaces.ROSignedExecutionPayloadEnvelope{uint64(builderIdx): wrapEnvelope(t, env)}
+
+			require.Equal(t, false, s.hasSeenPayloadEnvelope(root, builderIdx))
+			s.processPendingPayloadEnvelope(ctx, root)
+			require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
+			require.Equal(t, true, s.hasSeenPayloadEnvelope(root, builderIdx))
+			require.DeepEqual(t, tt.want, broadcaster.epochs)
+			require.Equal(t, true, chainService.ReceivePayloadEnvelopeCtxHadDeadline)
+		})
 	}
-	stateGen := stategen.New(db, doublylinkedtree.New())
-	broadcaster := &epochRecordingP2P{TestP2P: p2ptesting.NewTestP2P(t)}
-	s := &Service{
-		pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope),
-		seenPayloadEnvelopeCache: lruwrpr.New(10),
-		badBlockCache:            lruwrpr.New(10),
-		cfg: &config{
-			chain:    chainService,
-			beaconDB: db,
-			stateGen: stateGen,
-			clock:    startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot),
-			p2p:      broadcaster,
-		},
-	}
-
-	bid := util.GenerateTestSignedExecutionPayloadBid(1)
-	sb := util.NewBeaconBlockGloas()
-	sb.Block.Slot = 1
-	sb.Block.Body.SignedExecutionPayloadBid = bid
-	signedBlock, err := blocks.NewSignedBeaconBlock(sb)
-	require.NoError(t, err)
-	root, err := signedBlock.Block().HashTreeRoot()
-	require.NoError(t, err)
-	require.NoError(t, db.SaveBlock(ctx, signedBlock))
-
-	st, err := util.NewBeaconStateFulu()
-	require.NoError(t, err)
-	require.NoError(t, db.SaveState(ctx, st, root))
-
-	builderIdx := primitives.BuilderIndex(bid.Message.BuilderIndex)
-	blockHash := bytesutil.ToBytes32(bid.Message.BlockHash)
-	env := testSignedExecutionPayloadEnvelope(t, 1, builderIdx, root, blockHash)
-	s.pendingPayloadEnvelopes[root] = map[uint64]interfaces.ROSignedExecutionPayloadEnvelope{uint64(builderIdx): wrapEnvelope(t, env)}
-
-	require.Equal(t, false, s.hasSeenPayloadEnvelope(root, builderIdx))
-	s.processPendingPayloadEnvelope(ctx, root)
-	require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
-	require.Equal(t, true, s.hasSeenPayloadEnvelope(root, builderIdx))
-	require.DeepEqual(t, []primitives.Epoch{0}, broadcaster.epochs)
-	require.Equal(t, true, chainService.ReceivePayloadEnvelopeCtxHadDeadline)
 }
 
 type epochRecordingP2P struct {
