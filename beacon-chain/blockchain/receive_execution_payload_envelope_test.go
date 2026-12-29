@@ -237,9 +237,7 @@ func TestReceiveExecutionPayloadEnvelope(t *testing.T) {
 		require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, signed))
 		stored, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
 		require.NoError(t, err)
-		blinded, err := signed.Blind()
-		require.NoError(t, err)
-		require.DeepSSZEqual(t, blinded, stored)
+		requireStoredEnvelope(t, signed, stored)
 
 		require.ErrorIs(t, s.ReceiveExecutionPayloadEnvelope(ctx, signed), ErrUndefinedExecutionEngineError)
 		require.Equal(t, false, s.HasFullNode(blockRoot))
@@ -296,9 +294,7 @@ func TestReceiveExecutionPayloadEnvelope(t *testing.T) {
 			require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, wrappedToStore))
 			stored, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
 			require.NoError(t, err)
-			blinded, err := wrappedToStore.Blind()
-			require.NoError(t, err)
-			require.DeepSSZEqual(t, blinded, stored)
+			requireStoredEnvelope(t, wrappedToStore, stored)
 
 			signed, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signedProto)
 			require.NoError(t, err)
@@ -313,6 +309,17 @@ func TestReceiveExecutionPayloadEnvelope(t *testing.T) {
 			require.DeepSSZEqual(t, stored, byRoot)
 		})
 	}
+}
+
+func requireStoredEnvelope(t *testing.T, signed interfaces.ROSignedExecutionPayloadEnvelope, stored interfaces.ROSignedBlindedExecutionPayloadEnvelope) {
+	t.Helper()
+	blinded, err := signed.Blind()
+	require.NoError(t, err)
+	want, err := blinded.MarshalSSZ()
+	require.NoError(t, err)
+	got, err := stored.MarshalSSZ()
+	require.NoError(t, err)
+	require.DeepEqual(t, want, got)
 }
 
 // TestReceiveExecutionPayloadEnvelope_EmitsHeadV2Event verifies the second head_v2
