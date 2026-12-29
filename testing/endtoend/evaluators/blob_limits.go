@@ -26,8 +26,8 @@ const minBlobUtilizationPercent = 50
 var BlobsIncludedInBlocks = e2etypes.Evaluator{
 	Name: "blobs_included_in_blocks_epoch_%d",
 	Policy: func(currentEpoch primitives.Epoch) bool {
-		// Only run from Fulu onwards. Geth does not include blobs before Osaka
-		return policies.OnwardsNthEpoch(params.BeaconConfig().FuluForkEpoch)(currentEpoch)
+		// The transaction generator starts late, after the post-genesis deposits.
+		return policies.AfterNthEpoch(params.BeaconConfig().FuluForkEpoch + 2)(currentEpoch)
 	},
 	Evaluation: blobsIncludedInBlocks,
 }
@@ -146,7 +146,7 @@ func blobLimitsRespected(_ *e2etypes.EvaluationContext, conns ...*grpc.ClientCon
 	}
 
 	// Check if this is a BPO transition epoch (limit increased from previous epoch)
-	isBPOTransitionEpoch := maxBlobsForEpoch > prevEpochMaxBlobs
+	isBPOTransitionEpoch := epochToCheck > 0 && maxBlobsForEpoch > prevEpochMaxBlobs
 
 	var totalBlobs int
 	var maxBlobsInBlock int
