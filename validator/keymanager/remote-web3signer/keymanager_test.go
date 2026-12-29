@@ -243,6 +243,7 @@ func TestKeymanager_Sign(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
 	cfg := params.BeaconConfig().Copy()
 	cfg.GloasForkEpoch = cfg.FuluForkEpoch + 1
+	cfg.HezeForkEpoch = cfg.GloasForkEpoch + 1
 	params.OverrideBeaconConfig(cfg)
 	client := &MockClient{
 		Signature: "0xb3baa751d0a9132cfe93e4e3d5ff9075111100e3789dca219ade5a24d27e19d16b3353149da1833e9b691bb38634e8dc04469be7032132906c927d7e1a49b414730612877bc6b2810c8f202daf793d1ab0d6b5cb21d52f9e52e883859887a5d9",
@@ -388,6 +389,14 @@ func TestKeymanager_Sign(t *testing.T) {
 			name: "EXECUTION_PAYLOAD_ENVELOPE",
 			args: args{
 				request: mock.GetMockSignRequest("EXECUTION_PAYLOAD_ENVELOPE"),
+			},
+			want:    desiredSig,
+			wantErr: false,
+		},
+		{
+			name: "EXECUTION_PAYLOAD_ENVELOPE_HEZE",
+			args: args{
+				request: mock.GetMockSignRequest("EXECUTION_PAYLOAD_ENVELOPE_HEZE"),
 			},
 			want:    desiredSig,
 			wantErr: false,

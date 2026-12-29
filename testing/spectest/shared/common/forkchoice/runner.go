@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -36,6 +37,23 @@ var proposerBoostTests3s = []string{
 	"proposer_boost_is_first_block",
 	"proposer_boost",
 	"is_one_confirmed_fails_with_competing_branch",
+}
+
+// proposerBoostTick moves a tick just before the proposer boost deadline earlier in its slot: fork choice
+// reads the wall clock, so the block import after the tick can otherwise land past the deadline.
+func proposerBoostTick(fork int, tick int64) int64 {
+	cfg := params.BeaconConfig()
+	intoSlot := uint64(tick) % cfg.SecondsPerSlot
+	if fork >= version.Gloas {
+		if time.Duration(intoSlot)*time.Second < cfg.SlotComponentDuration(cfg.AttestationDueBPSGloas) {
+			return tick - int64(intoSlot) // #nosec G115 -- less than the seconds in a slot
+		}
+		return tick
+	}
+	if intoSlot == cfg.SecondsPerSlot/cfg.IntervalsPerSlot-1 {
+		return tick - 1
+	}
+	return tick
 }
 
 func init() {
@@ -118,15 +136,8 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 				for _, step := range steps {
 					if step.Tick != nil {
 						tick := int64(*step.Tick)
-						// If the test is for proposer boost starting 3 seconds into the slot and the tick aligns with this,
-						// we provide an additional second buffer. Instead of starting 3 seconds into the slot, we start 2 seconds in to avoid missing the proposer boost.
-						// A 1-second buffer has proven insufficient during parallel spec test runs, as the likelihood of missing the proposer boost increases significantly,
-						// often extending to 4 seconds. Starting 2 seconds into the slot ensures close to a 100% pass rate.
 						if slices.Contains(proposerBoostTests3s, folder.Name()) {
-							deadline := params.BeaconConfig().SecondsPerSlot / params.BeaconConfig().IntervalsPerSlot
-							if uint64(tick)%params.BeaconConfig().SecondsPerSlot == deadline-1 {
-								tick--
-							}
+							tick = proposerBoostTick(fork, tick)
 						}
 						builder.Tick(t, tick)
 					}

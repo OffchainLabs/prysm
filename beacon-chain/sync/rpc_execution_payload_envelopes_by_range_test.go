@@ -834,7 +834,7 @@ func TestSendExecutionPayloadEnvelopesByRangeRequest_AcrossHezeFork(t *testing.T
 			Signature: gloas.Signature,
 		}
 	}
-	serve := func(t *testing.T, envelopes ...any) []interfaces.ROSignedExecutionPayloadEnvelope {
+	serve := func(t *testing.T, envelopes ...any) ([]interfaces.ROSignedExecutionPayloadEnvelope, error) {
 		p1 := p2ptest.NewTestP2P(t)
 		p2 := p2ptest.NewTestP2P(t)
 		p1.Connect(p2)
@@ -851,19 +851,19 @@ func TestSendExecutionPayloadEnvelopesByRangeRequest_AcrossHezeFork(t *testing.T
 			}
 		})
 		req := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: forkSlot - 1, Count: 2}
-		got, err := SendExecutionPayloadEnvelopesByRangeRequest(t.Context(), clock, p1, p2.PeerID(), ctxMap, req)
-		if err != nil {
-			return nil
-		}
-		return got
+		return SendExecutionPayloadEnvelopesByRangeRequest(t.Context(), clock, p1, p2.PeerID(), ctxMap, req)
 	}
 
-	got := serve(t, testSignedEnvelope(forkSlot-1, make([]byte, 32)), hezeEnvelope(forkSlot))
+	got, err := serve(t, testSignedEnvelope(forkSlot-1, make([]byte, 32)), hezeEnvelope(forkSlot))
+	require.NoError(t, err)
 	require.Equal(t, 2, len(got))
 	require.Equal(t, version.Gloas, envelopeMessage(t, got[0]).Version())
 	require.Equal(t, version.Heze, envelopeMessage(t, got[1]).Version())
 
 	// The context bytes follow the slot, so an envelope of the wrong fork for its slot does not decode.
-	require.Equal(t, 0, len(serve(t, hezeEnvelope(forkSlot-1))))
-	require.Equal(t, 0, len(serve(t, testSignedEnvelope(forkSlot, make([]byte, 32)))))
+	const undecodable = "failed to decode execution payload envelope"
+	_, err = serve(t, hezeEnvelope(forkSlot-1))
+	require.ErrorContains(t, undecodable, err)
+	_, err = serve(t, testSignedEnvelope(forkSlot, make([]byte, 32)))
+	require.ErrorContains(t, undecodable, err)
 }

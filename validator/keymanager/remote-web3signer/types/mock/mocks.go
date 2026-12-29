@@ -517,6 +517,23 @@ func GetMockSignRequest(t string) *validatorpb.SignRequest {
 			},
 			SigningSlot: gloasSlot(),
 		}
+	case "EXECUTION_PAYLOAD_ENVELOPE_HEZE":
+		gloas := ExecutionPayloadEnvelopeProto()
+		return &validatorpb.SignRequest{
+			PublicKey:       make([]byte, fieldparams.BLSPubkeyLength),
+			SigningRoot:     make([]byte, fieldparams.RootLength),
+			SignatureDomain: make([]byte, 4),
+			Object: &validatorpb.SignRequest_ExecutionPayloadEnvelopeHeze{
+				ExecutionPayloadEnvelopeHeze: &eth.ExecutionPayloadEnvelopeHeze{
+					Payload:               gloas.Payload,
+					ExecutionRequests:     gloas.ExecutionRequests.Heze(),
+					BuilderIndex:          gloas.BuilderIndex,
+					BeaconBlockRoot:       gloas.BeaconBlockRoot,
+					ParentBeaconBlockRoot: gloas.ParentBeaconBlockRoot,
+				},
+			},
+			SigningSlot: primitives.Slot(params.BeaconConfig().HezeForkEpoch) * params.BeaconConfig().SlotsPerEpoch,
+		}
 	case "PAYLOAD_ATTESTATION_MESSAGE":
 		return &validatorpb.SignRequest{
 			PublicKey:       make([]byte, fieldparams.BLSPubkeyLength),

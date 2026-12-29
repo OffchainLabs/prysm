@@ -8853,19 +8853,6 @@
         builder.withdrawable_epoch = get_current_epoch(state) + MIN_BUILDER_WITHDRAWABILITY_DELAY
     </spec>
 
-- name: initiate_builder_exit#heze
-  sources: []
-  spec: |
-    <spec fn="initiate_builder_exit" fork="heze" hash="f71d22b9">
-    def initiate_builder_exit(state: BeaconState, builder_index: BuilderIndex) -> None:
-        """
-        Initiate the exit of the builder with index ``index``.
-        """
-        # Set builder exit epoch
-        builder = state.builders[builder_index]
-        builder.withdrawable_epoch = get_current_epoch(state) + MIN_BUILDER_WITHDRAWABILITY_DELAY
-    </spec>
-
 - name: initiate_builder_exit#izar
   sources: []
   spec: |
@@ -8912,29 +8899,6 @@
       search: srcV.WithdrawableEpoch = exitEpoch + minValWithdrawDelay
   spec: |
     <spec fn="initiate_validator_consolidation" fork="electra" hash="d27e800c">
-    def initiate_validator_consolidation(
-        state: BeaconState, source_index: ValidatorIndex, target_index: ValidatorIndex
-    ) -> None:
-        """
-        Initiate the consolidation of the validator with index ``source_index`` into
-        the validator with index ``target_index``.
-        """
-        source_validator = state.validators[source_index]
-        source_validator.exit_epoch = compute_consolidation_epoch_and_update_churn(
-            state, source_validator.effective_balance
-        )
-        source_validator.withdrawable_epoch = (
-            source_validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-        )
-        state.pending_consolidations.append(
-            PendingConsolidation(source_index=source_index, target_index=target_index)
-        )
-    </spec>
-
-- name: initiate_validator_consolidation#heze
-  sources: []
-  spec: |
-    <spec fn="initiate_validator_consolidation" fork="heze" hash="d27e800c">
     def initiate_validator_consolidation(
         state: BeaconState, source_index: ValidatorIndex, target_index: ValidatorIndex
     ) -> None:
@@ -9016,27 +8980,6 @@
       search: func InitiateValidatorExit(
   spec: |
     <spec fn="initiate_validator_exit" fork="electra" hash="e85c0ddd">
-    def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
-        """
-        Initiate the exit of the validator with index ``index``.
-        """
-        # Return if validator already initiated exit
-        validator = state.validators[index]
-        if validator.exit_epoch != FAR_FUTURE_EPOCH:
-            return
-
-        # Compute exit queue epoch [Modified in Electra:EIP7251]
-        exit_queue_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
-
-        # Set validator exit epoch and withdrawable epoch
-        validator.exit_epoch = exit_queue_epoch
-        validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-    </spec>
-
-- name: initiate_validator_exit#heze
-  sources: []
-  spec: |
-    <spec fn="initiate_validator_exit" fork="heze" hash="e85c0ddd">
     def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
         """
         Initiate the exit of the validator with index ``index``.

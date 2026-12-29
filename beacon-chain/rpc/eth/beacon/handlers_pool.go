@@ -1102,7 +1102,7 @@ func (s *Server) ListPayloadAttestations(w http.ResponseWriter, r *http.Request)
 
 	atts := s.PayloadAttestationPool.PendingPayloadAttestations(primitives.Slot(slot))
 
-	v := version.String(slots.ToForkVersion(primitives.Slot(slot)))
+	v := version.String(max(version.Gloas, slots.ToForkVersion(primitives.Slot(slot))))
 	w.Header().Set(api.VersionHeader, v)
 	if httputil.RespondWithSsz(r) {
 		body, err := marshalPayloadAttestationsSSZ(atts)

@@ -27,6 +27,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+var errEnvelopeForkMismatch = errors.New("execution payload envelope is not of the fork of its slot")
+
 func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer.ID, msg *pubsub.Message) (pubsub.ValidationResult, error) {
 	if pid == s.cfg.p2p.PeerID() {
 		return pubsub.ValidationAccept, nil
@@ -65,6 +67,9 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	env, err := e.Envelope()
 	if err != nil {
 		return pubsub.ValidationIgnore, err
+	}
+	if env.Version() != slots.ToForkVersion(env.Slot()) {
+		return pubsub.ValidationReject, errEnvelopeForkMismatch
 	}
 
 	// [REJECT] block passes validation.
