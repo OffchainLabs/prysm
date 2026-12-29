@@ -241,6 +241,21 @@ func (s *Service) queuePendingPayloadEnvelope(
 		log.Debug("Too many pending builders for root, ignoring new payload envelope")
 		return pubsub.ValidationIgnore, nil
 	}
+	for _, existing := range inner {
+		existingEnv, err := existing.Envelope()
+		if err != nil {
+			return pubsub.ValidationIgnore, err
+		}
+		if existingEnv.Slot() != env.Slot() {
+			log.Debug("Ignoring payload envelope with mismatched slot")
+			return pubsub.ValidationIgnore, nil
+		}
+		break
+	}
+	if _, exists := inner[builderIdx]; exists {
+		log.Debug("Already have a pending payload envelope for this builder and root, ignoring")
+		return pubsub.ValidationIgnore, nil
+	}
 
 	// Per-slot self-build state resets each slot.
 	if isSelfBuild && s.selfBuildSlot != currentSlot {
@@ -287,22 +302,6 @@ func (s *Service) queuePendingPayloadEnvelope(
 	if !rootExists {
 		inner = make(map[uint64]interfaces.ROSignedExecutionPayloadEnvelope)
 		s.pendingPayloadEnvelopes[root] = inner
-	} else {
-		for _, existing := range inner {
-			existingEnv, err := existing.Envelope()
-			if err != nil {
-				return pubsub.ValidationIgnore, err
-			}
-			if existingEnv.Slot() != env.Slot() {
-				log.Debug("Ignoring payload envelope with mismatched slot")
-				return pubsub.ValidationIgnore, nil
-			}
-			break
-		}
-	}
-	if _, exists := inner[builderIdx]; exists {
-		log.Debug("Already have a pending payload envelope for this builder and root, ignoring")
-		return pubsub.ValidationIgnore, nil
 	}
 	inner[builderIdx] = signedEnvelope
 
