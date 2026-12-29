@@ -111,6 +111,13 @@ func TestProposeSelfBuildEnvelope(t *testing.T) {
 	require.NoError(t, validator.proposeSelfBuildEnvelope(t.Context(), slot, pubKey, signedBlock))
 }
 
+func TestVerifySelfBuildEnvelope_Nil(t *testing.T) {
+	blk := signedGloasBlock(t, 100, params.BeaconConfig().BuilderIndexSelfBuild)
+	bid, err := blk.Block().Body().ExecutionPayloadBid()
+	require.NoError(t, err)
+	require.ErrorContains(t, "nil execution payload envelope", verifySelfBuildEnvelope(nil, blk.Block(), bid, [32]byte{}))
+}
+
 func TestProposeSelfBuildEnvelope_Mismatch(t *testing.T) {
 	slot := primitives.Slot(100)
 	signedBlock := signedGloasBlock(t, slot, params.BeaconConfig().BuilderIndexSelfBuild)

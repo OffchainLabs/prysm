@@ -55,6 +55,7 @@ func TestApplyParentExecutionPayload_ByFork(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, transition.ApplyParentExecutionPayload(t.Context(), gloasState, gloasRequests))
 	require.ErrorContains(t, "cannot be applied to a gloas state", transition.ApplyParentExecutionPayload(t.Context(), gloasState, hezeRequests))
+	require.ErrorContains(t, "nil execution requests", transition.ApplyParentExecutionPayload(t.Context(), gloasState, (*enginev1.ExecutionRequestsGloas)(nil)))
 
 	hezeState, err := util.NewBeaconStateHeze()
 	require.NoError(t, err)

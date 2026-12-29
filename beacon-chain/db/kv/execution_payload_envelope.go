@@ -85,7 +85,11 @@ func (s *Store) SaveBlindedExecutionPayloadEnvelope(ctx context.Context, env int
 			}
 			return nil
 		}
-		if err := bkt.Put(blockRoot[:], compressEnvelope(env.Envelope().Version(), sszBytes)); err != nil {
+		enc, err := compressEnvelope(env.Envelope().Version(), sszBytes)
+		if err != nil {
+			return err
+		}
+		if err := bkt.Put(blockRoot[:], enc); err != nil {
 			return err
 		}
 		if err := tx.Bucket(executionPayloadEnvelopeBlockHashBucket).Put(blockHash[:], blockRoot[:]); err != nil {
@@ -189,18 +193,22 @@ func encodeBlindedEnvelope(env interfaces.ROSignedBlindedExecutionPayloadEnvelop
 	if err != nil {
 		return nil, errors.Wrap(err, "could not marshal blinded envelope")
 	}
-	return compressEnvelope(env.Envelope().Version(), sszBytes), nil
+	return compressEnvelope(env.Envelope().Version(), sszBytes)
 }
 
 // compressEnvelope prefixes the compressed envelope with its fork key from Heze. A Gloas entry has
 // no prefix: it is a snappy block, which starts with the varint of an uncompressed length of over
 // 127 bytes, so its first byte has the high bit set and cannot be mistaken for a fork key.
-func compressEnvelope(v int, sszBytes []byte) []byte {
+func compressEnvelope(v int, sszBytes []byte) ([]byte, error) {
 	compressed := snappy.Encode(nil, sszBytes)
-	if v >= version.Heze {
-		return append(bytes.Clone(hezeKey), compressed...)
+	switch v {
+	case version.Gloas:
+		return compressed, nil
+	case version.Heze:
+		return append(bytes.Clone(hezeKey), compressed...), nil
+	default:
+		return nil, errors.Errorf("no storage format for a %s envelope", version.String(v))
 	}
-	return compressed
 }
 
 func splitEnvelopeVersion(enc []byte) (int, []byte) {

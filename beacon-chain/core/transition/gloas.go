@@ -199,6 +199,9 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 func ApplyParentExecutionPayload(ctx context.Context, st state.BeaconState, requests interfaces.ExecutionRequests) error {
 	switch r := requests.(type) {
 	case *enginev1.ExecutionRequestsGloas:
+		if r == nil {
+			return errors.New("nil execution requests")
+		}
 		if st.Version() >= version.Heze {
 			return heze.ApplyParentExecutionPayload(ctx, st, r.Heze())
 		}
