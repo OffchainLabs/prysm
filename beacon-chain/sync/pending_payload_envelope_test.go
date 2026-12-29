@@ -22,6 +22,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/pkg/errors"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestProcessPendingPayloadEnvelope_NoPendingEnvelope(t *testing.T) {
@@ -73,12 +74,12 @@ func TestProcessPendingPayloadEnvelope_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	db := dbtest.SetupDB(t)
 	chainService := &mock.ChainService{
-		Genesis:             time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
+		Genesis:             time.Unix(time.Now().Unix()-int64(2*uint64(params.BeaconConfig().SlotsPerEpoch)*params.BeaconConfig().SecondsPerSlot), 0),
 		FinalizedCheckPoint: &ethpb.Checkpoint{},
 		DB:                  db,
 	}
 	stateGen := stategen.New(db, doublylinkedtree.New())
-	broadcaster := p2ptesting.NewTestP2P(t)
+	broadcaster := &epochRecordingP2P{TestP2P: p2ptesting.NewTestP2P(t)}
 	s := &Service{
 		pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope),
 		seenPayloadEnvelopeCache: lruwrpr.New(10),
@@ -115,8 +116,18 @@ func TestProcessPendingPayloadEnvelope_HappyPath(t *testing.T) {
 	s.processPendingPayloadEnvelope(ctx, root)
 	require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
 	require.Equal(t, true, s.hasSeenPayloadEnvelope(root, builderIdx))
-	require.Equal(t, true, broadcaster.BroadcastCalled.Load())
+	require.DeepEqual(t, []primitives.Epoch{0}, broadcaster.epochs)
 	require.Equal(t, true, chainService.ReceivePayloadEnvelopeCtxHadDeadline)
+}
+
+type epochRecordingP2P struct {
+	*p2ptesting.TestP2P
+	epochs []primitives.Epoch
+}
+
+func (p *epochRecordingP2P) BroadcastForEpoch(ctx context.Context, msg proto.Message, epoch primitives.Epoch) error {
+	p.epochs = append(p.epochs, epoch)
+	return p.TestP2P.BroadcastForEpoch(ctx, msg, epoch)
 }
 
 func TestProcessPendingPayloadEnvelope_DoesNotBroadcastOnReceiveError(t *testing.T) {

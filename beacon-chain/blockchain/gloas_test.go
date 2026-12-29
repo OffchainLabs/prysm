@@ -226,7 +226,8 @@ func TestGetPayloadEnvelopePrestate_UnknownRoot(t *testing.T) {
 	env := &ethpb.ExecutionPayloadEnvelope{
 		BeaconBlockRoot:       unknownRoot[:],
 		ParentBeaconBlockRoot: make([]byte, 32),
-		Payload:               &enginev1.ExecutionPayloadGloas{},
+		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	}
 	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(env)
 	require.NoError(t, err)
@@ -248,7 +249,8 @@ func TestGetPayloadEnvelopePrestate_OK(t *testing.T) {
 	env := &ethpb.ExecutionPayloadEnvelope{
 		BeaconBlockRoot:       blockRoot[:],
 		ParentBeaconBlockRoot: make([]byte, 32),
-		Payload:               &enginev1.ExecutionPayloadGloas{},
+		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	}
 	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(env)
 	require.NoError(t, err)
@@ -272,7 +274,7 @@ func TestNotifyNewEnvelope_Valid(t *testing.T) {
 	env := &ethpb.ExecutionPayloadEnvelope{
 		BeaconBlockRoot:       blockRoot[:],
 		ParentBeaconBlockRoot: make([]byte, 32),
-		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: blockHash[:]},
+		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: blockHash[:], ParentHash: make([]byte, 32)},
 		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	}
 	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(env)
@@ -300,7 +302,7 @@ func TestNotifyNewEnvelope_Syncing(t *testing.T) {
 	env := &ethpb.ExecutionPayloadEnvelope{
 		BeaconBlockRoot:       blockRoot[:],
 		ParentBeaconBlockRoot: make([]byte, 32),
-		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: blockHash[:]},
+		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: blockHash[:], ParentHash: make([]byte, 32)},
 		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	}
 	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(env)
@@ -328,7 +330,7 @@ func TestNotifyNewEnvelope_Invalid(t *testing.T) {
 	env := &ethpb.ExecutionPayloadEnvelope{
 		BeaconBlockRoot:       blockRoot[:],
 		ParentBeaconBlockRoot: make([]byte, 32),
-		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: blockHash[:]},
+		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: blockHash[:], ParentHash: make([]byte, 32)},
 		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	}
 	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(env)
@@ -511,7 +513,8 @@ func TestPostPayloadTasks_NotHead(t *testing.T) {
 	env := &ethpb.ExecutionPayloadEnvelope{
 		BeaconBlockRoot:       root[:],
 		ParentBeaconBlockRoot: make([]byte, 32),
-		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: blockHash[:]},
+		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: blockHash[:], ParentHash: make([]byte, 32)},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	}
 	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(env)
 	require.NoError(t, err)
@@ -543,6 +546,7 @@ func TestPostPayloadTasks_DoesNotMutateHead(t *testing.T) {
 		BeaconBlockRoot:       root[:],
 		ParentBeaconBlockRoot: make([]byte, 32),
 		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: blockHash[:], ParentHash: make([]byte, 32)},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	}
 	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(env)
 	require.NoError(t, err)
@@ -603,7 +607,8 @@ func TestShouldBuildOnFull(t *testing.T) {
 		env := &ethpb.ExecutionPayloadEnvelope{
 			BeaconBlockRoot:       root[:],
 			ParentBeaconBlockRoot: make([]byte, 32),
-			Payload:               &enginev1.ExecutionPayloadGloas{},
+			Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
+			ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 		}
 		envelope, err := blocks.WrappedROExecutionPayloadEnvelope(env)
 		require.NoError(t, err)
@@ -843,6 +848,7 @@ func TestPostPayloadTasks_BetsAgainstLatePayload(t *testing.T) {
 		BeaconBlockRoot:       root[:],
 		ParentBeaconBlockRoot: make([]byte, 32),
 		Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: blockHash[:], ParentHash: make([]byte, 32)},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	}
 	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(env)
 	require.NoError(t, err)

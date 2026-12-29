@@ -167,7 +167,7 @@ func (s signedExecutionPayloadEnvelope) IsNil() bool {
 	if len(s.s.GetSignature()) != field_params.BLSSignatureLength {
 		return true
 	}
-	return s.msg.IsNil() || !hasExecutionRequests(s.msg.p)
+	return s.msg.IsNil()
 }
 
 // SigningRoot computes the signing root for the signed envelope with the provided domain.
@@ -232,6 +232,15 @@ func (p *executionPayloadEnvelope) IsNil() bool {
 		return true
 	}
 	if p.p.GetPayload() == nil {
+		return true
+	}
+	if !hasExecutionRequests(p.p) {
+		return true
+	}
+	if len(p.p.GetPayload().GetBlockHash()) != field_params.RootLength {
+		return true
+	}
+	if len(p.p.GetPayload().GetParentHash()) != field_params.RootLength {
 		return true
 	}
 	if len(p.p.GetBeaconBlockRoot()) != field_params.RootLength {
@@ -355,10 +364,6 @@ func (p *executionPayloadEnvelope) ParentBlockHash() [field_params.RootLength]by
 
 func (s signedBlindedExecutionPayloadEnvelope) Envelope() interfaces.ROBlindedExecutionPayloadEnvelope {
 	return s.msg
-}
-
-func (s signedBlindedExecutionPayloadEnvelope) Signature() [field_params.BLSSignatureLength]byte {
-	return [field_params.BLSSignatureLength]byte(s.s.GetSignature())
 }
 
 // Unblind returns the full envelope for the payload the blinded one commits to.
