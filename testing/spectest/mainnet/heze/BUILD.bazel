@@ -18,9 +18,10 @@ go_test(
     data = ["@consensus_spec_tests//:test_data"],
     tags = ["spectest"],
     deps = [
+        "//runtime/version:go_default_library",
+        "//testing/spectest/shared/gloas/sanity:go_default_library",
         "//testing/spectest/shared/heze/fork:go_default_library",
         "//testing/spectest/shared/heze/operations:go_default_library",
-        "//testing/spectest/shared/heze/sanity:go_default_library",
         "//testing/spectest/shared/heze/ssz_static:go_default_library",
     ],
 )
