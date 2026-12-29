@@ -1,6 +1,7 @@
 package state_native_test
 
 import (
+	"encoding/json"
 	"math/rand"
 	"testing"
 
@@ -175,6 +176,27 @@ func TestBuilderPQRegistrations_SetAndGet(t *testing.T) {
 	require.Equal(t, first, regs[0])
 	require.Equal(t, second, regs[1])
 	require.Equal(t, set, requireContainerRoot(t, st))
+}
+
+func TestPQRegistrations_MarshalJSON(t *testing.T) {
+	st, err := util.NewBeaconStateHeze()
+	require.NoError(t, err)
+	require.NoError(t, st.AppendValidatorPQRegistration(validatorPQRegistration(3, 7)))
+	require.NoError(t, st.SetBuilderPQRegistrations([]*ethpb.BuilderPQRegistration{builderPQRegistration(9)}))
+
+	native, ok := st.(*state_native.BeaconState)
+	require.Equal(t, true, ok)
+	encoded, err := native.MarshalJSON()
+	require.NoError(t, err)
+	var decoded struct {
+		Validators []*ethpb.ValidatorPQRegistration `json:"validator_pq_registrations"`
+		Builders   []*ethpb.BuilderPQRegistration   `json:"builder_pq_registrations"`
+	}
+	require.NoError(t, json.Unmarshal(encoded, &decoded))
+	require.Equal(t, 1, len(decoded.Validators))
+	require.Equal(t, primitives.ValidatorIndex(3), decoded.Validators[0].ValidatorIndex)
+	require.Equal(t, 1, len(decoded.Builders))
+	require.DeepEqual(t, builderPQRegistration(9).BuilderPubkey, decoded.Builders[0].BuilderPubkey)
 }
 
 func TestPQRegistrations_NotSupportedBeforeHeze(t *testing.T) {
