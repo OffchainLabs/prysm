@@ -6,11 +6,8 @@ import (
 	"slices"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
-	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/container/slice"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -22,15 +19,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
-
-// InjectDoubleVoteOnEpoch broadcasts a double vote into the beacon node pool for the slasher to detect.
-var InjectDoubleVoteOnEpoch = func(n primitives.Epoch) e2eTypes.Evaluator {
-	return e2eTypes.Evaluator{
-		Name:       "inject_double_vote_%d",
-		Policy:     policies.OnEpoch(n),
-		Evaluation: insertDoubleAttestationIntoPool,
-	}
-}
 
 // InjectDoubleBlockOnEpoch proposes a double block to the beacon node for the slasher to detect.
 var InjectDoubleBlockOnEpoch = func(n primitives.Epoch) e2eTypes.Evaluator {
@@ -90,83 +78,54 @@ func validatorsSlashed(_ *e2eTypes.EvaluationContext, conns ...*grpc.ClientConn)
 	return nil
 }
 
+// Since Electra the initial penalty is too small to lower the effective balance, so compare the
+// balance of two epochs. A slashed validator only gets penalties.
 func validatorsLoseBalance(_ *e2eTypes.EvaluationContext, conns ...*grpc.ClientConn) error {
-	conn := conns[0]
 	ctx := context.Background()
-	client := eth.NewBeaconChainClient(conn)
+	client := eth.NewBeaconChainClient(conns[0])
 
-	for i, slashedIndex := range slashedIndices {
-		req := &eth.GetValidatorRequest{
-			QueryFilter: &eth.GetValidatorRequest_Index{
-				Index: primitives.ValidatorIndex(slashedIndex),
-			},
-		}
-		valResp, err := client.GetValidator(ctx, req)
-		if err != nil {
-			return err
-		}
-
-		slashedPenalty := params.BeaconConfig().MaxEffectiveBalance / params.BeaconConfig().MinSlashingPenaltyQuotient
-		slashedBal := params.BeaconConfig().MaxEffectiveBalance - slashedPenalty + params.BeaconConfig().EffectiveBalanceIncrement/10
-		if valResp.EffectiveBalance >= slashedBal {
-			return fmt.Errorf(
-				"expected slashed validator %d balance to be less than %d, received %d",
-				i,
-				slashedBal,
-				valResp.EffectiveBalance,
-			)
-		}
-	}
-	return nil
-}
-
-func insertDoubleAttestationIntoPool(_ *e2eTypes.EvaluationContext, conns ...*grpc.ClientConn) error {
-	conn := conns[0]
-	valClient := eth.NewBeaconNodeValidatorClient(conn)
-	beaconClient := eth.NewBeaconChainClient(conn)
-
-	ctx := context.Background()
-
-	h := doubleAttestationHelper{
-		valClient:    valClient,
-		beaconClient: beaconClient,
-	}
-	err := h.setup(ctx)
+	chainHead, err := client.GetChainHead(ctx, &emptypb.Empty{})
 	if err != nil {
-		return errors.Wrap(err, "could not setup doubleAttestationHelper")
+		return errors.Wrap(err, "could not get chain head")
 	}
 
-	valsToSlash := uint64(2)
-	for i := uint64(0); i < valsToSlash; i++ {
-		valIdx := h.validatorIndexAtCommitteeIndex(i)
-
-		if len(slice.IntersectionUint64(slashedIndices, []uint64{uint64(valIdx)})) > 0 {
-			valsToSlash++
-			continue
-		}
-
-		// Need to send proposal to both beacon nodes to avoid flakiness.
-		// See: https://github.com/prysmaticlabs/prysm/issues/12415#issuecomment-1874643269
-		c := eth.NewBeaconNodeValidatorClient(conns[0])
-		att, err := h.getSlashableAttestation(i)
-		if err != nil {
-			return err
-		}
-		if _, err := c.ProposeAttestation(ctx, att); err != nil {
-			return errors.Wrap(err, "could not propose attestation")
-		}
-
-		c1 := eth.NewBeaconNodeValidatorClient(conns[1])
-		att1, err := h.getSlashableAttestation(i)
-		if err != nil {
-			return err
-		}
-		if _, err := c1.ProposeAttestation(ctx, att1); err != nil {
-			return errors.Wrap(err, "could not propose attestation")
-		}
-
-		slashedIndices = append(slashedIndices, uint64(valIdx))
+	indices := make([]primitives.ValidatorIndex, 0, len(slashedIndices))
+	for _, i := range slashedIndices {
+		indices = append(indices, primitives.ValidatorIndex(i))
 	}
+
+	// balances returns a map of validator indices to their balances at the given epoch.
+	balances := func(epoch primitives.Epoch) (map[primitives.ValidatorIndex]uint64, error) {
+		resp, err := client.ListValidatorBalances(ctx, &eth.ListValidatorBalancesRequest{
+			QueryFilter: &eth.ListValidatorBalancesRequest_Epoch{Epoch: epoch},
+			Indices:     indices,
+		})
+		if err != nil {
+			return nil, errors.Wrapf(err, "could not get balances at epoch %d", epoch)
+		}
+		m := make(map[primitives.ValidatorIndex]uint64, len(resp.Balances))
+		for _, b := range resp.Balances {
+			m[b.Index] = b.Balance
+		}
+		return m, nil
+	}
+
+	before, err := balances(chainHead.HeadEpoch - 1)
+	if err != nil {
+		return fmt.Errorf("get balances at epoch %d: %w", chainHead.HeadEpoch-1, err)
+	}
+	after, err := balances(chainHead.HeadEpoch)
+	if err != nil {
+		return fmt.Errorf("get balances at epoch %d: %w", chainHead.HeadEpoch, err)
+	}
+
+	// Check whether the balance of slashed validators has decreased.
+	for _, i := range indices {
+		if before[i] == 0 || after[i] >= before[i] {
+			return fmt.Errorf("expected balance of slashed validator %d to decrease, before %d, after %d", i, before[i], after[i])
+		}
+	}
+
 	return nil
 }
 
@@ -246,27 +205,12 @@ func generateSignedBeaconBlock(
 ) (*eth.GenericSignedBeaconBlock, error) {
 	ctx := context.Background()
 
-	hashLen := 32
-	blk := &eth.BeaconBlock{
-		Slot:          chainHead.HeadSlot - 1,
-		ParentRoot:    chainHead.HeadBlockRoot,
-		StateRoot:     bytesutil.PadTo([]byte(stateRoot), hashLen),
-		ProposerIndex: proposerIndex,
-		Body: &eth.BeaconBlockBody{
-			Eth1Data: &eth.Eth1Data{
-				BlockHash:    bytesutil.PadTo([]byte("bad block hash"), hashLen),
-				DepositRoot:  bytesutil.PadTo([]byte("bad deposit root"), hashLen),
-				DepositCount: 1,
-			},
-			RandaoReveal:      bytesutil.PadTo([]byte("bad randao"), fieldparams.BLSSignatureLength),
-			Graffiti:          bytesutil.PadTo([]byte("teehee"), hashLen),
-			ProposerSlashings: []*eth.ProposerSlashing{},
-			AttesterSlashings: []*eth.AttesterSlashing{},
-			Attestations:      []*eth.Attestation{},
-			Deposits:          []*eth.Deposit{},
-			VoluntaryExits:    []*eth.SignedVoluntaryExit{},
-		},
-	}
+	signedBlk := util.NewBeaconBlockFulu()
+	blk := signedBlk.Block
+	blk.Slot = chainHead.HeadSlot - 1
+	blk.ParentRoot = chainHead.HeadBlockRoot
+	blk.StateRoot = bytesutil.PadTo([]byte(stateRoot), 32)
+	blk.ProposerIndex = proposerIndex
 
 	req := &eth.DomainRequest{
 		Epoch:  chainHead.HeadEpoch,
@@ -280,17 +224,9 @@ func generateSignedBeaconBlock(
 	if err != nil {
 		return nil, errors.Wrap(err, "could not compute signing root")
 	}
-	sig := privKeys[proposerIndex].Sign(signingRoot[:]).Marshal()
-	signedBlk := &eth.SignedBeaconBlock{
-		Block:     blk,
-		Signature: sig,
-	}
+	signedBlk.Signature = privKeys[proposerIndex].Sign(signingRoot[:]).Marshal()
 
-	// We only broadcast to conns[0] here since we can trust that at least 1 node will be online.
-	// Only broadcasting the attestation to one node also helps test slashing propagation.
-	wb, err := blocks.NewSignedBeaconBlock(signedBlk)
-	if err != nil {
-		return nil, err
-	}
-	return wb.PbGenericBlock()
+	return &eth.GenericSignedBeaconBlock{
+		Block: &eth.GenericSignedBeaconBlock_Fulu{Fulu: &eth.SignedBeaconBlockContentsFulu{Block: signedBlk}},
+	}, nil
 }
