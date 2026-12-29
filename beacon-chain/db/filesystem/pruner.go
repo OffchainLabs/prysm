@@ -1,6 +1,7 @@
 package filesystem
 
 import (
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,8 +27,11 @@ type blobPruner struct {
 }
 
 func newBlobPruner(retain primitives.Epoch) *blobPruner {
-	p := &blobPruner{retentionPeriod: retain + retentionBuffer}
-	return p
+	// A wrapped sum would prune blobs that the operator wants to keep.
+	if retain > math.MaxUint64-retentionBuffer {
+		return &blobPruner{retentionPeriod: math.MaxUint64}
+	}
+	return &blobPruner{retentionPeriod: retain + retentionBuffer}
 }
 
 // notify returns a channel that is closed when the pruning operation is complete.
