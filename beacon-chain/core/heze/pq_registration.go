@@ -16,13 +16,10 @@ import (
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 )
 
-const (
-	consolidationMarkerLength = fieldparams.ValidatorPQDataLength - fieldparams.BLSPubkeyLength
-	pqPubkeyLength            = 40
-)
+const consolidationMarkerLength = fieldparams.ValidatorPQDataLength - fieldparams.BLSPubkeyLength
 
 type (
-	pqPubkey      [pqPubkeyLength]byte
+	pqPubkey      [fieldparams.PQPubkeyLength]byte
 	builderPQData [fieldparams.BuilderPQDataLength]byte
 )
 
@@ -77,6 +74,12 @@ func validatorPQRegistrationFromRequest(st state.ReadOnlyBeaconState, req *engin
 	}
 	if len(req.SweepThreshold) != fieldparams.SweepThresholdLength {
 		return nil, fmt.Errorf("invalid sweep threshold length %d", len(req.SweepThreshold))
+	}
+	if len(req.ValidatorPubkey) != fieldparams.BLSPubkeyLength {
+		return nil, fmt.Errorf("invalid validator pubkey length %d", len(req.ValidatorPubkey))
+	}
+	if len(req.SourceAddress) != fieldparams.FeeRecipientLength {
+		return nil, fmt.Errorf("invalid source address length %d", len(req.SourceAddress))
 	}
 
 	idx, ok := st.ValidatorIndexByPubkey(bytesutil.ToBytes48(req.ValidatorPubkey))
@@ -268,6 +271,12 @@ func builderPQRegistrationFromRequest(st state.ReadOnlyBeaconState, req *enginev
 	}
 	if len(req.PqData) != fieldparams.BuilderPQDataLength {
 		return nil, fmt.Errorf("invalid builder pq data length %d", len(req.PqData))
+	}
+	if len(req.BuilderPubkey) != fieldparams.BLSPubkeyLength {
+		return nil, fmt.Errorf("invalid builder pubkey length %d", len(req.BuilderPubkey))
+	}
+	if len(req.SourceAddress) != fieldparams.FeeRecipientLength {
+		return nil, fmt.Errorf("invalid source address length %d", len(req.SourceAddress))
 	}
 
 	idx, ok := st.BuilderIndexByPubkey(bytesutil.ToBytes48(req.BuilderPubkey))
