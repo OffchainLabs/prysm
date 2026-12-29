@@ -191,7 +191,7 @@ func TestValidateDataColumnGloas(t *testing.T) {
 		require.Equal(t, pubsub.ValidationIgnore, result)
 	})
 
-	t.Run("ignores column before the finalized slot", func(t *testing.T) {
+	t.Run("ignores column not after the finalized slot", func(t *testing.T) {
 		params.SetupTestConfigCleanup(t)
 		cfg := params.BeaconConfig()
 		cfg.DenebForkEpoch = 0
@@ -220,7 +220,7 @@ func TestValidateDataColumnGloas(t *testing.T) {
 		service.pruneDataColumnCache()
 
 		result, err = service.validateDataColumn(ctx, "aDummyPID", message)
-		require.ErrorContains(t, "before the finalized slot", err)
+		require.ErrorContains(t, "not after the finalized slot", err)
 		require.Equal(t, pubsub.ValidationIgnore, result)
 	})
 

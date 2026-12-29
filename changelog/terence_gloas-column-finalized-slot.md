@@ -1,3 +1,3 @@
 ### Fixed
 
-- Ignore Gloas data column sidecars from before the finalized slot.
+- Ignore Gloas data column sidecars not newer than the finalized slot.
