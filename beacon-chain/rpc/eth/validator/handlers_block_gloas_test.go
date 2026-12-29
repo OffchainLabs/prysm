@@ -365,6 +365,72 @@ func TestExecutionPayloadEnvelope_SSZ(t *testing.T) {
 	assert.Equal(t, wantHTR, gotHTR)
 }
 
+func TestExecutionPayloadEnvelope_Heze(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	cfg.HezeForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	gloas := testEnvelope()
+	envelope := &eth.ExecutionPayloadEnvelopeHeze{
+		Payload: gloas.Payload,
+		ExecutionRequests: &enginev1.ExecutionRequestsHeze{
+			BuilderPqRegistrations: []*enginev1.BuilderPQRegistrationRequest{{
+				SourceAddress: bytes.Repeat([]byte{1}, 20),
+				BuilderPubkey: bytes.Repeat([]byte{2}, 48),
+				PqData:        bytes.Repeat([]byte{3}, 40),
+			}},
+		},
+		BuilderIndex:          gloas.BuilderIndex,
+		BeaconBlockRoot:       gloas.BeaconBlockRoot,
+		ParentBeaconBlockRoot: gloas.ParentBeaconBlockRoot,
+	}
+	wantHTR, err := envelope.HashTreeRoot()
+	require.NoError(t, err)
+	bbrHex := hexutil.Encode(envelope.BeaconBlockRoot)
+
+	get := func(t *testing.T, accept string) *httptest.ResponseRecorder {
+		v1alpha1Server := mock2.NewMockBeaconNodeValidatorServer(gomock.NewController(t))
+		v1alpha1Server.EXPECT().GetExecutionPayloadEnvelopeV2(gomock.Any(), gomock.Any()).Return(
+			&eth.ExecutionPayloadEnvelopeResponse{EnvelopeHeze: envelope}, nil,
+		)
+		server := &Server{V1Alpha1Server: v1alpha1Server}
+		request := httptest.NewRequest(http.MethodGet, "http://foo.example/eth/v1/validator/execution_payload_envelope/1/"+bbrHex, nil)
+		request.SetPathValue("slot", "1")
+		request.SetPathValue("beacon_block_root", bbrHex)
+		request.Header.Set("Accept", accept)
+		writer := httptest.NewRecorder()
+		writer.Body = &bytes.Buffer{}
+		server.ExecutionPayloadEnvelope(writer, request)
+		require.Equal(t, http.StatusOK, writer.Code)
+		require.Equal(t, version.String(version.Heze), writer.Header().Get("Eth-Consensus-Version"))
+		return writer
+	}
+
+	t.Run("ssz", func(t *testing.T) {
+		decoded := &eth.ExecutionPayloadEnvelopeHeze{}
+		require.NoError(t, decoded.UnmarshalSSZ(get(t, "application/octet-stream").Body.Bytes()))
+		gotHTR, err := decoded.HashTreeRoot()
+		require.NoError(t, err)
+		require.Equal(t, wantHTR, gotHTR)
+	})
+
+	t.Run("json", func(t *testing.T) {
+		resp := &struct {
+			Version string                                `json:"version"`
+			Data    *structs.ExecutionPayloadEnvelopeHeze `json:"data"`
+		}{}
+		require.NoError(t, json.Unmarshal(get(t, "application/json").Body.Bytes(), resp))
+		require.Equal(t, version.String(version.Heze), resp.Version)
+		decoded, err := resp.Data.ToConsensus()
+		require.NoError(t, err)
+		gotHTR, err := decoded.HashTreeRoot()
+		require.NoError(t, err)
+		require.Equal(t, wantHTR, gotHTR)
+	})
+}
+
 func TestExecutionPayloadEnvelope_BeaconBlockRootMismatch(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
 	cfg := params.BeaconConfig().Copy()
