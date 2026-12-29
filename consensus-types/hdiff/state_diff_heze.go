@@ -1,13 +1,13 @@
 package hdiff
 
 import (
+	"bytes"
 	"encoding/binary"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/pkg/errors"
-	"google.golang.org/protobuf/proto"
 )
 
 var (
@@ -39,23 +39,35 @@ func diffHezeFields(diff *stateDiff, source, target state.ReadOnlyBeaconState) e
 			return errors.Wrap(err, "failed to get source builder pq registrations")
 		}
 	}
-	if diff.validatorPQRegistrationDiffs, err = diffIndexed(sourceValidators, targetValidators); err != nil {
+	if diff.validatorPQRegistrationDiffs, err = diffIndexed(sourceValidators, targetValidators, validatorPQRegistrationsEqual); err != nil {
 		return errors.Wrap(err, "validator pq registrations")
 	}
-	diff.builderPQRegistrationDiffs, err = diffIndexed(sourceBuilders, targetBuilders)
+	diff.builderPQRegistrationDiffs, err = diffIndexed(sourceBuilders, targetBuilders, builderPQRegistrationsEqual)
 	return errors.Wrap(err, "builder pq registrations")
 }
 
-func diffIndexed[T interface {
-	comparable
-	proto.Message
-}](source, target []T) ([]indexedDiff[T], error) {
+func validatorPQRegistrationsEqual(a, b *ethpb.ValidatorPQRegistration) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.ValidatorIndex == b.ValidatorIndex && a.TargetIndex == b.TargetIndex && a.Slot == b.Slot &&
+		bytes.Equal(a.PqData, b.PqData) && bytes.Equal(a.SweepThreshold, b.SweepThreshold)
+}
+
+func builderPQRegistrationsEqual(a, b *ethpb.BuilderPQRegistration) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Slot == b.Slot && bytes.Equal(a.BuilderPubkey, b.BuilderPubkey) && bytes.Equal(a.PqData, b.PqData)
+}
+
+func diffIndexed[T comparable](source, target []T, equal func(a, b T) bool) ([]indexedDiff[T], error) {
 	if len(target) < len(source) {
 		return nil, errors.Errorf("target has %d entries, fewer than the %d of the source", len(target), len(source))
 	}
 	var diffs []indexedDiff[T]
 	for i, t := range target {
-		if i < len(source) && (source[i] == t || proto.Equal(source[i], t)) {
+		if i < len(source) && (source[i] == t || equal(source[i], t)) {
 			continue
 		}
 		diffs = append(diffs, indexedDiff[T]{index: uint32(i), item: t}) // #nosec G115 -- bounded by the registry length
@@ -130,12 +142,22 @@ func (ret *stateDiff) readHezeFields(data *[]byte) error {
 }
 
 func applyHezeFields(source state.BeaconState, diff *stateDiff) error {
+	if err := applyValidatorPQRegistrationDiffs(source, diff.validatorPQRegistrationDiffs); err != nil {
+		return err
+	}
+	return applyBuilderPQRegistrationDiffs(source, diff.builderPQRegistrationDiffs)
+}
+
+func applyValidatorPQRegistrationDiffs(source state.BeaconState, diffs []indexedDiff[*ethpb.ValidatorPQRegistration]) error {
+	if len(diffs) == 0 {
+		return nil
+	}
 	validators, err := source.ValidatorPQRegistrations()
 	if err != nil {
 		return errors.Wrap(err, "failed to get validator pq registrations")
 	}
 	count := uint64(len(validators))
-	for _, d := range diff.validatorPQRegistrationDiffs {
+	for _, d := range diffs {
 		switch idx := uint64(d.index); {
 		case idx < count:
 			err = source.UpdateValidatorPQRegistrationAtIndex(idx, d.item)
@@ -149,11 +171,18 @@ func applyHezeFields(source state.BeaconState, diff *stateDiff) error {
 			return errors.Wrap(err, "validator pq registrations")
 		}
 	}
+	return nil
+}
+
+func applyBuilderPQRegistrationDiffs(source state.BeaconState, diffs []indexedDiff[*ethpb.BuilderPQRegistration]) error {
+	if len(diffs) == 0 {
+		return nil
+	}
 	builders, err := source.BuilderPQRegistrations()
 	if err != nil {
 		return errors.Wrap(err, "failed to get builder pq registrations")
 	}
-	for _, d := range diff.builderPQRegistrationDiffs {
+	for _, d := range diffs {
 		switch idx := int(d.index); {
 		case idx < len(builders):
 			builders[idx] = d.item
@@ -162,9 +191,6 @@ func applyHezeFields(source state.BeaconState, diff *stateDiff) error {
 		default:
 			return errors.Errorf("builder pq registrations: diff index %d is beyond the %d entries", idx, len(builders))
 		}
-	}
-	if len(diff.builderPQRegistrationDiffs) == 0 {
-		return nil
 	}
 	return errors.Wrap(source.SetBuilderPQRegistrations(builders), "failed to set builder pq registrations")
 }

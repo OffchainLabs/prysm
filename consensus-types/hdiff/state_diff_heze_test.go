@@ -1,6 +1,7 @@
 package hdiff
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
@@ -10,6 +11,8 @@ import (
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 func testValidatorPQRegistration(idx primitives.ValidatorIndex, b byte) *ethpb.ValidatorPQRegistration {
@@ -136,6 +139,44 @@ func TestHezeDiff(t *testing.T) {
 	})
 }
 
+func TestPQRegistrationsEqual_CoversEveryField(t *testing.T) {
+	check := func(t *testing.T, msg proto.Message, equal func(a, b proto.Message) bool) {
+		require.Equal(t, true, equal(msg, proto.Clone(msg)))
+		fields := msg.ProtoReflect().Descriptor().Fields()
+		for i := range fields.Len() {
+			field := fields.Get(i)
+			changed := proto.Clone(msg)
+			value := changed.ProtoReflect().Get(field)
+			switch field.Kind() {
+			case protoreflect.Uint64Kind:
+				value = protoreflect.ValueOfUint64(value.Uint() + 1)
+			case protoreflect.BytesKind:
+				b := bytes.Clone(value.Bytes())
+				b[len(b)-1]++
+				value = protoreflect.ValueOfBytes(b)
+			default:
+				t.Fatalf("field %s has kind %s, which this test does not change", field.Name(), field.Kind())
+			}
+			changed.ProtoReflect().Set(field, value)
+			require.Equal(t, false, proto.Equal(msg, changed))
+			require.Equal(t, false, equal(msg, changed), "field %s is not compared", field.Name())
+		}
+	}
+	check(t, testValidatorPQRegistration(3, 7), func(a, b proto.Message) bool {
+		return validatorPQRegistrationsEqual(a.(*ethpb.ValidatorPQRegistration), b.(*ethpb.ValidatorPQRegistration))
+	})
+	check(t, &ethpb.BuilderPQRegistration{
+		BuilderPubkey: bytes.Repeat([]byte{1}, fieldparams.BLSPubkeyLength),
+		PqData:        bytes.Repeat([]byte{2}, fieldparams.BuilderPQDataLength),
+		Slot:          9,
+	}, func(a, b proto.Message) bool {
+		return builderPQRegistrationsEqual(a.(*ethpb.BuilderPQRegistration), b.(*ethpb.BuilderPQRegistration))
+	})
+	require.Equal(t, true, validatorPQRegistrationsEqual(nil, nil))
+	require.Equal(t, false, validatorPQRegistrationsEqual(nil, testValidatorPQRegistration(3, 7)))
+	require.Equal(t, false, builderPQRegistrationsEqual(&ethpb.BuilderPQRegistration{}, nil))
+}
+
 func TestDiffIndexed(t *testing.T) {
 	source := []*ethpb.ValidatorPQRegistration{
 		testValidatorPQRegistration(0, 1),
@@ -146,7 +187,7 @@ func TestDiffIndexed(t *testing.T) {
 	appended := testValidatorPQRegistration(5, 10)
 	target := []*ethpb.ValidatorPQRegistration{source[0], replaced, testValidatorPQRegistration(2, 3), appended}
 
-	diffs, err := diffIndexed(source, target)
+	diffs, err := diffIndexed(source, target, validatorPQRegistrationsEqual)
 	require.NoError(t, err)
 	require.Equal(t, 2, len(diffs))
 	require.Equal(t, uint32(1), diffs[0].index)
