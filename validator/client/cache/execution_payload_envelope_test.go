@@ -15,9 +15,10 @@ import (
 func envelopeForSlot(t *testing.T, slot primitives.Slot) interfaces.ROExecutionPayloadEnvelope {
 	t.Helper()
 	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(&ethpb.ExecutionPayloadEnvelope{
-		Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot},
+		Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
 		BeaconBlockRoot:       make([]byte, 32),
 		ParentBeaconBlockRoot: make([]byte, 32),
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 	})
 	require.NoError(t, err)
 	return envelope
