@@ -211,7 +211,6 @@ func TestSignedExecutionPayloadEnvelope_BlindAndUnblind(t *testing.T) {
 	require.Equal(t, env.BuilderIndex(), msg.BuilderIndex())
 	require.Equal(t, env.BeaconBlockRoot(), msg.BeaconBlockRoot())
 	require.Equal(t, env.ParentBeaconBlockRoot(), msg.ParentBeaconBlockRoot())
-	require.Equal(t, full.Signature(), blinded.Signature())
 	require.DeepEqual(t, env.ExecutionRequests(), msg.ExecutionRequests())
 
 	encoded, err := blinded.MarshalSSZ()
@@ -237,6 +236,24 @@ func TestSignedExecutionPayloadEnvelope_BlindAndUnblind(t *testing.T) {
 	other.BlockHash = bytes.Repeat([]byte{0x77}, 32)
 	_, err = restored.Unblind(other)
 	require.ErrorContains(t, "does not match the envelope block hash", err)
+}
+
+func TestWrappedROExecutionPayloadEnvelope_Invalid(t *testing.T) {
+	tests := map[string]func(*ethpb.ExecutionPayloadEnvelope){
+		"payload":                  func(e *ethpb.ExecutionPayloadEnvelope) { e.Payload = nil },
+		"block hash":               func(e *ethpb.ExecutionPayloadEnvelope) { e.Payload.BlockHash = e.Payload.BlockHash[:31] },
+		"parent hash":              func(e *ethpb.ExecutionPayloadEnvelope) { e.Payload.ParentHash = nil },
+		"beacon block root":        func(e *ethpb.ExecutionPayloadEnvelope) { e.BeaconBlockRoot = e.BeaconBlockRoot[:31] },
+		"parent beacon block root": func(e *ethpb.ExecutionPayloadEnvelope) { e.ParentBeaconBlockRoot = nil },
+	}
+	for name, breakIt := range tests {
+		t.Run(name, func(t *testing.T) {
+			e := validExecutionPayloadEnvelope()
+			breakIt(e)
+			_, err := blocks.WrappedROExecutionPayloadEnvelope(e)
+			require.ErrorIs(t, err, consensus_types.ErrNilObjectWrapped)
+		})
+	}
 }
 
 func TestWrappedROSignedBlindedExecutionPayloadEnvelope_Invalid(t *testing.T) {

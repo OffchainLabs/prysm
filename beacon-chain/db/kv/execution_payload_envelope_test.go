@@ -88,7 +88,9 @@ func TestStore_SaveAndRetrieveExecutionPayloadEnvelope(t *testing.T) {
 	assert.Equal(t, primitives.Slot(env.Message.Payload.SlotNumber), msg.Slot())
 	assert.Equal(t, env.Message.BuilderIndex, msg.BuilderIndex())
 	assert.Equal(t, blockRoot, msg.BeaconBlockRoot())
-	assert.Equal(t, bytesutil.ToBytes96(env.Signature), loaded.Signature())
+	full, err := loaded.Unblind(env.Message.Payload)
+	require.NoError(t, err)
+	assert.Equal(t, bytesutil.ToBytes96(env.Signature), full.Signature())
 
 	// BlockHash should be the payload's block hash (not a hash tree root).
 	assert.Equal(t, bytesutil.ToBytes32(env.Message.Payload.BlockHash), msg.BlockHash())

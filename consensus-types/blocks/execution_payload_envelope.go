@@ -123,6 +123,12 @@ func (p *executionPayloadEnvelope) IsNil() bool {
 	if p.p.Payload == nil {
 		return true
 	}
+	if len(p.p.Payload.BlockHash) != field_params.RootLength {
+		return true
+	}
+	if len(p.p.Payload.ParentHash) != field_params.RootLength {
+		return true
+	}
 	if len(p.p.BeaconBlockRoot) != field_params.RootLength {
 		return true
 	}
@@ -194,10 +200,6 @@ func WrappedROSignedBlindedExecutionPayloadEnvelope(s *ethpb.SignedBlindedExecut
 
 func (s signedBlindedExecutionPayloadEnvelope) Envelope() interfaces.ROBlindedExecutionPayloadEnvelope {
 	return &blindedExecutionPayloadEnvelope{p: s.s.Message}
-}
-
-func (s signedBlindedExecutionPayloadEnvelope) Signature() [field_params.BLSSignatureLength]byte {
-	return [field_params.BLSSignatureLength]byte(s.s.Signature)
 }
 
 // Unblind returns the full envelope for the payload the blinded one commits to.
