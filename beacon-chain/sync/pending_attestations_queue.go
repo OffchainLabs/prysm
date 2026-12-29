@@ -283,12 +283,22 @@ func (s *Service) processAttestationBucket(ctx context.Context, bucket *attestat
 		return
 	}
 
+	if res, err := s.validateGloasCommitteeIndexForKnownBlock(ctx, bucket.attestations[0]); res != pubsub.ValidationAccept {
+		log.WithError(err).Debug("Failed committee index check for bucket")
+		return
+	}
+
 	// Collect valid attestations for both single and electra formats.
 	// Broadcast takes single format but attestation pool and batch signature verification take electra format.
 	forBroadcast := make([]ethpb.Att, 0, len(bucket.attestations))
 	forPool := make([]ethpb.Att, 0, len(bucket.attestations))
 
 	for _, att := range bucket.attestations {
+		if _, _, res, err := s.validateCommitteeIndexAndCount(ctx, att, preState); res != pubsub.ValidationAccept {
+			log.WithError(err).Debug("Pending attestation failed committee index validation")
+			continue
+		}
+
 		committee, err := helpers.BeaconCommitteeFromState(ctx, preState, data.Slot, att.GetCommitteeIndex())
 		if err != nil {
 			log.WithError(err).Debug("Failed to get committee from state")

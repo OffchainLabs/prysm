@@ -54,7 +54,7 @@ func TestProcessAttestationBucket(t *testing.T) {
 		require.LogsContain(t, hook, "Failed forkchoice check for bucket")
 	})
 
-	t.Run("CommitteeFailure", func(t *testing.T) {
+	t.Run("CommitteeIndexFailure", func(t *testing.T) {
 		hook := logTest.NewGlobal()
 		beaconState, err := util.NewBeaconState()
 		require.NoError(t, err)
@@ -90,7 +90,7 @@ func TestProcessAttestationBucket(t *testing.T) {
 
 		s.processAttestationBucket(context.Background(), bucket)
 
-		require.LogsContain(t, hook, "Failed to get committee from state")
+		require.LogsContain(t, hook, "Pending attestation failed committee index validation")
 	})
 
 	t.Run("FFGConsistencyFailure", func(t *testing.T) {
