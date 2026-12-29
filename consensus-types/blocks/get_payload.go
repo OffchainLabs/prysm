@@ -106,8 +106,12 @@ func NewGetPayloadResponse(msg proto.Message) (*GetPayloadResponse, error) {
 }
 
 func (r *GetPayloadResponse) ExecutionRequestsRoot() ([32]byte, error) {
-	if r.ExecutionRequestsHeze != nil {
+	switch {
+	case r.ExecutionRequestsHeze != nil:
 		return r.ExecutionRequestsHeze.HashTreeRoot()
+	case r.ExecutionRequestsGloas != nil:
+		return r.ExecutionRequestsGloas.HashTreeRoot()
+	default:
+		return [32]byte{}, errors.New("payload response has no execution requests")
 	}
-	return r.ExecutionRequestsGloas.HashTreeRoot()
 }
