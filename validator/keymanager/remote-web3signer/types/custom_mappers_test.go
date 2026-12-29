@@ -1025,6 +1025,11 @@ func TestMapExecutionPayloadEnvelope_Heze(t *testing.T) {
 	require.NoError(t, err)
 	_, ok = mapped.ExecutionPayloadEnvelope.Data.(*types.ExecutionPayloadEnvelope)
 	require.Equal(t, true, ok)
+	_, err = types.GetExecutionPayloadEnvelopeSignRequest(version.Heze, signRequest, make([]byte, 32))
+	require.ErrorContains(t, "gloas execution payload envelope at a heze signing slot", err)
+	signRequest.Object = &validatorpb.SignRequest_ExecutionPayloadEnvelopeHeze{ExecutionPayloadEnvelopeHeze: heze}
+	_, err = types.GetExecutionPayloadEnvelopeSignRequest(version.Gloas, signRequest, make([]byte, 32))
+	require.ErrorContains(t, "heze execution payload envelope at a gloas signing slot", err)
 
 	heze.ExecutionRequests.ValidatorPqRegistrations[0].SweepThreshold = []byte{1}
 	_, err = types.MapExecutionPayloadEnvelopeHeze(heze)
