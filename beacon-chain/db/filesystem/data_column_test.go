@@ -4,15 +4,127 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/pkg/errors"
 	"github.com/spf13/afero"
 )
+
+var errTestSync = errors.New("test sync error")
+
+type (
+	// syncFs is a filesystem counting the syncs of its files, and optionally making them fail.
+	syncFs struct {
+		afero.Fs
+		syncs atomic.Int64
+		fail  atomic.Bool
+	}
+
+	// syncFile is a file opened from a syncFs.
+	syncFile struct {
+		afero.File
+		fs *syncFs
+	}
+)
+
+// Create implements afero.Fs.
+func (f *syncFs) Create(name string) (afero.File, error) {
+	file, err := f.Fs.Create(name)
+	if err != nil {
+		return nil, err
+	}
+
+	return &syncFile{File: file, fs: f}, nil
+}
+
+// OpenFile implements afero.Fs.
+func (f *syncFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	file, err := f.Fs.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+
+	return &syncFile{File: file, fs: f}, nil
+}
+
+// Sync implements afero.File.
+func (f *syncFile) Sync() error {
+	f.fs.syncs.Add(1)
+	if f.fs.fail.Load() {
+		return errTestSync
+	}
+
+	return f.File.Sync()
+}
+
+// newSyncStorage returns a data column storage on top of an in-memory syncFs.
+func newSyncStorage(t *testing.T) (*syncFs, *DataColumnStorage) {
+	fs := &syncFs{Fs: afero.NewMemMapFs()}
+	storage, err := NewDataColumnStorage(t.Context(), WithDataColumnFs(fs), WithDataColumnRetentionEpochs(10_000))
+	require.NoError(t, err)
+
+	return fs, storage
+}
+
+// testSidecars returns count sidecars of the same block, with indices starting at 0.
+func testSidecars(t *testing.T, count uint64) []blocks.VerifiedRODataColumn {
+	params := make([]util.DataColumnParam, 0, count)
+	for i := range count {
+		params = append(params, util.DataColumnParam{Slot: 1, Index: i, Column: [][]byte{{byte(i)}, {2}, {3}}})
+	}
+
+	_, sidecars := util.CreateTestVerifiedRoDataColumnSidecars(t, params)
+	return sidecars
+}
+
+// saveInOneBatch saves each sidecar in its own goroutine, and returns the result of each save.
+// It holds the file mutex until all the sidecars are pending, which puts them all in the same batch.
+func saveInOneBatch(t *testing.T, storage *DataColumnStorage, sidecars []blocks.VerifiedRODataColumn) []error {
+	root := sidecars[0].BlockRoot()
+	results := make(chan error, len(sidecars))
+
+	fileMu := &storage.fileState(root).mu
+	fileMu.Lock()
+
+	for i := range sidecars {
+		go func() { results <- storage.Save(sidecars[i : i+1]) }()
+	}
+
+	pendingCount := func() int {
+		storage.mu.Lock()
+		defer storage.mu.Unlock()
+
+		pending := storage.fileStates[root].pending
+		if pending == nil {
+			return 0
+		}
+
+		return len(pending.sidecars)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for pendingCount() != len(sidecars) && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+
+	count := pendingCount()
+	fileMu.Unlock()
+	require.Equal(t, len(sidecars), count)
+
+	errs := make([]error, 0, len(sidecars))
+	for range sidecars {
+		errs = append(errs, <-results)
+	}
+
+	return errs
+}
 
 func TestNewDataColumnStorage(t *testing.T) {
 	ctx := t.Context()
@@ -450,6 +562,56 @@ func TestSaveDataColumnsSidecars(t *testing.T) {
 			require.ErrorIs(t, err, os.ErrNotExist)
 		}
 	})
+
+	t.Run("concurrent saves share one sync", func(t *testing.T) {
+		const count = 64
+		fs, storage := newSyncStorage(t)
+		sidecars := testSidecars(t, count)
+
+		// New file, then existing file.
+		for i, batch := range [][]blocks.VerifiedRODataColumn{sidecars[:count/2], sidecars[count/2:]} {
+			for _, err := range saveInOneBatch(t, storage, batch) {
+				require.NoError(t, err)
+			}
+			require.Equal(t, int64(i+1), fs.syncs.Load())
+		}
+
+		stored, err := storage.Get(sidecars[0].BlockRoot(), nil)
+		require.NoError(t, err)
+		require.Equal(t, count, len(stored))
+		for i := range stored {
+			require.DeepSSZEqual(t, sidecars[i].DataColumnSidecar(), stored[i].DataColumnSidecar())
+		}
+	})
+
+	t.Run("already saved sidecars are not synced again", func(t *testing.T) {
+		fs, storage := newSyncStorage(t)
+		sidecars := testSidecars(t, 4)
+
+		require.NoError(t, storage.Save(sidecars))
+		require.NoError(t, storage.Save(sidecars))
+		require.Equal(t, int64(1), fs.syncs.Load())
+	})
+
+	t.Run("a sync failure is returned to all the callers of the batch", func(t *testing.T) {
+		const count = 16
+		fs, storage := newSyncStorage(t)
+		sidecars := testSidecars(t, count)
+		root := sidecars[0].BlockRoot()
+
+		fs.fail.Store(true)
+		for _, err := range saveInOneBatch(t, storage, sidecars) {
+			require.ErrorIs(t, err, errTestSync)
+		}
+		require.Equal(t, int64(1), fs.syncs.Load())
+		require.Equal(t, uint64(0), storage.Summary(root).Count())
+
+		// The sidecars are in the file, but a new save must still sync them.
+		fs.fail.Store(false)
+		require.NoError(t, storage.Save(sidecars))
+		require.Equal(t, int64(2), fs.syncs.Load())
+		require.Equal(t, uint64(count), storage.Summary(root).Count())
+	})
 }
 
 func TestGetDataColumnSidecars(t *testing.T) {
@@ -459,7 +621,7 @@ func TestGetDataColumnSidecars(t *testing.T) {
 		verifiedRODataColumnSidecars, err := dataColumnStorage.Get([fieldparams.RootLength]byte{1}, []uint64{12, 13, 14})
 		require.NoError(t, err)
 		require.Equal(t, 0, len(verifiedRODataColumnSidecars))
-		require.Equal(t, 0, len(dataColumnStorage.muChans))
+		require.Equal(t, 0, len(dataColumnStorage.fileStates))
 	})
 
 	t.Run("indices not found", func(t *testing.T) {
