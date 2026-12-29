@@ -8,8 +8,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/altair"
 	coreblocks "github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/validators"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -47,11 +45,7 @@ func (rs *BlockRewardService) GetBlockRewardsData(ctx context.Context, blk inter
 	}
 
 	if st.Version() >= version.Gloas {
-		processParent := gloas.ProcessParentExecutionPayload
-		if st.Version() >= version.Heze {
-			processParent = heze.ProcessParentExecutionPayload
-		}
-		if err := processParent(ctx, st, blk); err != nil {
+		if err := transition.ProcessParentExecutionPayload(ctx, st, blk); err != nil {
 			return nil, &httputil.DefaultJsonError{
 				Message: "Could not process parent execution payload: " + err.Error(),
 				Code:    http.StatusInternalServerError,
