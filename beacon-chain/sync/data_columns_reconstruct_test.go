@@ -1,9 +1,11 @@
 package sync
 
 import (
-	"fmt"
+	"context"
 	"math/rand"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/kzg"
@@ -12,10 +14,12 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/filesystem"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	logTest "github.com/sirupsen/logrus/hooks/test"
@@ -56,17 +60,8 @@ func TestProcessDataColumnSidecarsFromReconstruction(t *testing.T) {
 	})
 
 	t.Run("should reconstruct", func(t *testing.T) {
-		// Here we setup a cgc of 8, which is not realistic, since there is no
-		// real reason for a node to both:
-		// - store enough data column sidecars to enable reconstruction, and
-		// - custody not enough columns to enable reconstruction.
-		// However, for the needs of this test, this is perfectly fine.
-		const cgc = 8
-
-		require.NoError(t, err)
-
 		chainService := &mockChain.ChainService{}
-		p2p := p2ptest.NewTestP2P(t)
+		p2p := newSupernodeP2P(t)
 		// Enable the partial column broadcaster.
 		p2p.EnablePartialColumnBroadcaster()
 		storage := filesystem.NewEphemeralDataColumnStorage(t)
@@ -100,33 +95,23 @@ func TestProcessDataColumnSidecarsFromReconstruction(t *testing.T) {
 		err = service.processDataColumnSidecarsFromReconstruction(ctx, verifiedRoDataColumns[0])
 		require.NoError(t, err)
 
-		expected := make(map[uint64]bool, minimumCount+cgc)
-		for i := range minimumCount {
-			expected[i] = true
-		}
-
-		// The node should custody these indices.
-		for _, i := range [...]uint64{75, 87, 102, 117} {
-			expected[i] = true
-		}
-
 		block := roBlock.Block()
 		slot := block.Slot()
 		proposerIndex := block.ProposerIndex()
 
-		require.Equal(t, len(expected), len(chainService.DataColumns))
+		// A supernode needs all the columns.
+		require.Equal(t, fieldparams.NumberOfColumns, len(chainService.DataColumns))
 		for _, actual := range chainService.DataColumns {
-			require.Equal(t, true, expected[actual.Index()])
 			require.Equal(t, true, service.hasSeenDataColumnIndex(slot, proposerIndex, actual.Index()))
 		}
 
 		require.Equal(t, true, p2p.BroadcastCalled.Load())
 
-		unseenExpected := map[uint64]bool{75: true, 87: true, 102: true, 117: true}
+		// Only the reconstructed columns are broadcast.
 		broadcastedPartials := p2p.BroadcastedPartialColumns()
-		require.Equal(t, len(unseenExpected), len(broadcastedPartials))
+		require.Equal(t, fieldparams.NumberOfColumns-int(minimumCount), len(broadcastedPartials))
 		for _, partial := range broadcastedPartials {
-			require.Equal(t, true, unseenExpected[partial.Index()])
+			require.Equal(t, true, partial.Index() >= minimumCount)
 		}
 	})
 }
@@ -182,7 +167,7 @@ func TestProcessDataColumnSidecarsFromReconstruction_Gloas(t *testing.T) {
 		}
 
 		chainService := &mockChain.ChainService{}
-		p2p := p2ptest.NewTestP2P(t)
+		p2p := newSupernodeP2P(t)
 		p2p.EnablePartialColumnBroadcaster()
 		storage := filesystem.NewEphemeralDataColumnStorage(t)
 
@@ -235,12 +220,11 @@ func TestProcessDataColumnSidecarsFromReconstruction_Gloas(t *testing.T) {
 	})
 }
 
-func TestComputeRandomDelay(t *testing.T) {
+func TestRandomQuietPeriod(t *testing.T) {
 	const (
 		seed     = 42
-		expected = 746056722 * time.Nanosecond // = 0.746056722 seconds
+		expected = 187302836 * time.Nanosecond // 150 ms + 0.373... * 100 ms
 	)
-	slotStartTime := time.Date(2020, 12, 30, 0, 0, 0, 0, time.UTC)
 
 	service := NewService(
 		t.Context(),
@@ -248,123 +232,230 @@ func TestComputeRandomDelay(t *testing.T) {
 		WithReconstructionRandGen(rand.New(rand.NewSource(seed))),
 	)
 
-	waitingTime := service.computeRandomDelay(slotStartTime)
-	fmt.Print(waitingTime)
-	require.Equal(t, expected, waitingTime)
+	require.Equal(t, expected, service.randomQuietPeriod())
 }
 
-func TestSemiSupernodeReconstruction(t *testing.T) {
+func TestReconstructionDeadline(t *testing.T) {
+	const slot = 10
+
+	genesis := time.Unix(1_000_000, 0)
+	slotStart := genesis.Add(slot * 12 * time.Second)
+	service := &Service{cfg: &config{clock: startup.NewClock(genesis, [32]byte{})}}
+
+	t.Run("before Gloas", func(t *testing.T) {
+		deadline, err := service.reconstructionDeadline(slot, false)
+		require.NoError(t, err)
+		require.Equal(t, 2*time.Second, deadline.Sub(slotStart))
+	})
+
+	t.Run("Gloas", func(t *testing.T) {
+		deadline, err := service.reconstructionDeadline(slot, true)
+		require.NoError(t, err)
+		require.Equal(t, 7*time.Second, deadline.Sub(slotStart))
+	})
+
+	t.Run("short slots", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.SecondsPerSlot = 6
+		cfg.SlotDurationMilliseconds = 6000
+		params.OverrideBeaconConfig(cfg)
+
+		deadline, err := service.reconstructionDeadline(slot, false)
+		require.NoError(t, err)
+		require.Equal(t, time.Second, deadline.Sub(genesis.Add(slot*6*time.Second)))
+	})
+}
+
+func TestWaitForQuietColumns(t *testing.T) {
 	const (
-		blobCount       = 4
-		numberOfColumns = uint64(fieldparams.NumberOfColumns)
+		blobCount      = 1
+		maxQuietPeriod = reconstructionQuietPeriod + reconstructionMaxJitter
 	)
 
-	ctx := t.Context()
+	require.NoError(t, kzg.Start())
+	roBlock, _, sidecars := util.GenerateTestFuluBlockWithSidecars(t, blobCount)
+	root := roBlock.Root()
+	minimumCount := int(peerdas.MinimumColumnCountToReconstruct())
 
-	// Start the trusted setup.
-	err := kzg.Start()
-	require.NoError(t, err)
+	// newStorage must be called outside of the synctest bubble, since the storage starts a long-lived goroutine.
+	newStorage := func(t *testing.T) *filesystem.DataColumnStorage {
+		storage := filesystem.NewEphemeralDataColumnStorage(t)
+		require.NoError(t, storage.Save(sidecars[:minimumCount]))
 
-	roBlock, _, verifiedRoDataColumns := util.GenerateTestFuluBlockWithSidecars(t, blobCount)
-	require.Equal(t, fieldparams.NumberOfColumns, len(verifiedRoDataColumns))
+		return storage
+	}
 
+	// newService must be called in the synctest bubble. The current time is `timeIntoSlot` after the start of the slot 0.
+	newService := func(storage *filesystem.DataColumnStorage, timeIntoSlot time.Duration) *Service {
+		return &Service{
+			cfg: &config{
+				clock:             startup.NewClock(time.Now().Add(-timeIntoSlot), [32]byte{}),
+				dataColumnStorage: storage,
+			},
+			reconstructionRandGen: rand.New(rand.NewSource(42)),
+		}
+	}
+
+	t.Run("no new column", func(t *testing.T) {
+		storage := newStorage(t)
+		synctest.Test(t, func(t *testing.T) {
+			service := newService(storage, time.Second)
+
+			start := time.Now()
+			require.NoError(t, service.waitForQuietColumns(t.Context(), root, 0, false))
+
+			elapsed := time.Since(start)
+			require.Equal(t, true, elapsed >= reconstructionQuietPeriod && elapsed <= maxQuietPeriod)
+		})
+	})
+
+	t.Run("new columns extend the wait", func(t *testing.T) {
+		storage := newStorage(t)
+		synctest.Test(t, func(t *testing.T) {
+			const (
+				newColumnCount = 5
+				interval       = 100 * time.Millisecond
+			)
+
+			service := newService(storage, time.Second)
+
+			start := time.Now()
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				for i := range newColumnCount {
+					time.Sleep(interval)
+					assert.NoError(t, storage.Save(sidecars[minimumCount+i:minimumCount+i+1]))
+				}
+			})
+
+			require.NoError(t, service.waitForQuietColumns(t.Context(), root, 0, false))
+
+			elapsed := time.Since(start)
+			lastColumn := newColumnCount * interval
+			require.Equal(t, true, elapsed >= lastColumn+reconstructionQuietPeriod && elapsed <= lastColumn+2*maxQuietPeriod)
+			wg.Wait()
+		})
+	})
+
+	// In these cases, new columns never stop arriving.
+	deadlineCases := []struct {
+		name         string
+		timeIntoSlot time.Duration
+		isGloas      bool
+		minimum      time.Duration
+		maximum      time.Duration
+	}{
+		{name: "new columns do not extend the wait after the deadline", timeIntoSlot: time.Second, minimum: time.Second, maximum: time.Second},
+		{name: "new columns do not extend the wait after the deadline - Gloas", timeIntoSlot: 6 * time.Second, isGloas: true, minimum: time.Second, maximum: time.Second},
+		{name: "one quiet period if the deadline has already passed", timeIntoSlot: 6 * time.Second, minimum: reconstructionQuietPeriod, maximum: maxQuietPeriod},
+	}
+
+	for _, tc := range deadlineCases {
+		t.Run(tc.name, func(t *testing.T) {
+			storage := newStorage(t)
+			synctest.Test(t, func(t *testing.T) {
+				const interval = 100 * time.Millisecond
+
+				service := newService(storage, tc.timeIntoSlot)
+
+				start := time.Now()
+				var wg sync.WaitGroup
+				wg.Go(func() {
+					for i := range fieldparams.NumberOfColumns - minimumCount {
+						time.Sleep(interval)
+						assert.NoError(t, storage.Save(sidecars[minimumCount+i:minimumCount+i+1]))
+					}
+				})
+
+				require.NoError(t, service.waitForQuietColumns(t.Context(), root, 0, tc.isGloas))
+
+				elapsed := time.Since(start)
+				require.Equal(t, true, elapsed >= tc.minimum && elapsed <= tc.maximum)
+				wg.Wait()
+			})
+		})
+	}
+
+	t.Run("canceled context", func(t *testing.T) {
+		storage := newStorage(t)
+		synctest.Test(t, func(t *testing.T) {
+			service := newService(storage, time.Second)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			require.ErrorIs(t, service.waitForQuietColumns(ctx, root, 0, false), context.Canceled)
+		})
+	})
+}
+
+func TestShouldReconstruct(t *testing.T) {
+	const blobCount = 1
+
+	require.NoError(t, kzg.Start())
+	roBlock, _, sidecars := util.GenerateTestFuluBlockWithSidecars(t, blobCount)
+	root := roBlock.Root()
 	minimumCount := peerdas.MinimumColumnCountToReconstruct()
 
-	t.Run("semi-supernode reconstruction with exactly 64 columns", func(t *testing.T) {
-		// Test that reconstruction works with exactly the minimum number of columns (64).
-		// This simulates semi-supernode mode which custodies exactly 64 columns.
-		require.Equal(t, uint64(64), minimumCount, "Expected minimum column count to be 64")
+	testCases := []struct {
+		name              string
+		custodyGroupCount uint64
+		storedCount       uint64
+		expected          bool
+	}{
+		{name: "supernode, not enough columns", custodyGroupCount: fieldparams.NumberOfColumns, storedCount: minimumCount - 1, expected: false},
+		{name: "supernode, exactly enough columns", custodyGroupCount: fieldparams.NumberOfColumns, storedCount: minimumCount, expected: true},
+		{name: "supernode, all columns", custodyGroupCount: fieldparams.NumberOfColumns, storedCount: fieldparams.NumberOfColumns, expected: false},
+		{name: "semi-supernode, enough columns, but not all the sampled ones", custodyGroupCount: minimumCount, storedCount: minimumCount, expected: true},
+		{name: "all sampled columns, but not all columns", custodyGroupCount: minimumCount + 1, storedCount: fieldparams.NumberOfColumns - 1, expected: false},
+		{name: "one more column than semi-supernode", custodyGroupCount: minimumCount + 1, storedCount: minimumCount, expected: true},
+	}
 
-		chainService := &mockChain.ChainService{}
-		p2p := p2ptest.NewTestP2P(t)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			storage := filesystem.NewEphemeralDataColumnStorage(t)
+			require.NoError(t, storage.Save(sidecars[:tc.storedCount]))
+
+			service := NewService(t.Context(), WithP2P(newCustodyP2P(t, tc.custodyGroupCount)), WithDataColumnStorage(storage))
+
+			actual, err := service.shouldReconstruct(root)
+			require.NoError(t, err)
+			require.Equal(t, tc.expected, actual)
+		})
+	}
+
+	t.Run("semi-supernode, exactly the sampled columns", func(t *testing.T) {
 		storage := filesystem.NewEphemeralDataColumnStorage(t)
+		service := NewService(t.Context(), WithP2P(newCustodyP2P(t, minimumCount)), WithDataColumnStorage(storage))
 
-		service := NewService(
-			ctx,
-			WithP2P(p2p),
-			WithDataColumnStorage(storage),
-			WithChainService(chainService),
-			WithOperationNotifier(chainService.OperationNotifier()),
-		)
-
-		// Use exactly 64 columns (minimum for reconstruction) to simulate semi-supernode mode.
-		// Select the first 64 columns.
-		semiSupernodeColumns := verifiedRoDataColumns[:minimumCount]
-
-		err = service.receiveDataColumnSidecars(ctx, semiSupernodeColumns)
+		columnIndicesToSample, err := service.columnIndicesToSample()
 		require.NoError(t, err)
+		require.Equal(t, minimumCount, uint64(len(columnIndicesToSample)))
 
-		err = storage.Save(semiSupernodeColumns)
-		require.NoError(t, err)
-
-		require.Equal(t, false, p2p.BroadcastCalled.Load())
-
-		// Check received indices before reconstruction.
-		require.Equal(t, minimumCount, uint64(len(chainService.DataColumns)))
-		for i, actual := range chainService.DataColumns {
-			require.Equal(t, uint64(i), actual.Index())
-		}
-
-		// Run the reconstruction.
-		err = service.processDataColumnSidecarsFromReconstruction(ctx, verifiedRoDataColumns[0])
-		require.NoError(t, err)
-
-		// Verify we can reconstruct all columns from just 64.
-		// The node should have received the initial 64 columns.
-		if len(chainService.DataColumns) < int(minimumCount) {
-			t.Fatalf("Expected at least %d columns but got %d", minimumCount, len(chainService.DataColumns))
-		}
-
-		block := roBlock.Block()
-		slot := block.Slot()
-		proposerIndex := block.ProposerIndex()
-
-		// Verify that we have seen at least the minimum number of columns.
-		seenCount := 0
-		for i := range numberOfColumns {
-			if service.hasSeenDataColumnIndex(slot, proposerIndex, i) {
-				seenCount++
+		sampled := make([]blocks.VerifiedRODataColumn, 0, len(columnIndicesToSample))
+		for _, sidecar := range sidecars {
+			if columnIndicesToSample[sidecar.Index()] {
+				sampled = append(sampled, sidecar)
 			}
 		}
-		if seenCount < int(minimumCount) {
-			t.Fatalf("Expected to see at least %d columns but saw %d", minimumCount, seenCount)
-		}
+		require.NoError(t, storage.Save(sampled))
+
+		actual, err := service.shouldReconstruct(root)
+		require.NoError(t, err)
+		require.Equal(t, false, actual)
 	})
+}
 
-	t.Run("semi-supernode reconstruction with random 64 columns", func(t *testing.T) {
-		// Test reconstruction with 64 non-contiguous columns to simulate a real scenario.
-		chainService := &mockChain.ChainService{}
-		p2p := p2ptest.NewTestP2P(t)
-		storage := filesystem.NewEphemeralDataColumnStorage(t)
+// newCustodyP2P returns a test P2P service with the given custody group count.
+func newCustodyP2P(t *testing.T, custodyGroupCount uint64) *p2ptest.TestP2P {
+	p2p := p2ptest.NewTestP2P(t)
+	_, _, err := p2p.UpdateCustodyInfo(0, custodyGroupCount)
+	require.NoError(t, err)
 
-		service := NewService(
-			ctx,
-			WithP2P(p2p),
-			WithDataColumnStorage(storage),
-			WithChainService(chainService),
-			WithOperationNotifier(chainService.OperationNotifier()),
-		)
+	return p2p
+}
 
-		// Select every other column to get 64 non-contiguous columns.
-		semiSupernodeColumns := make([]blocks.VerifiedRODataColumn, 0, minimumCount)
-		for i := uint64(0); i < numberOfColumns && uint64(len(semiSupernodeColumns)) < minimumCount; i += 2 {
-			semiSupernodeColumns = append(semiSupernodeColumns, verifiedRoDataColumns[i])
-		}
-		require.Equal(t, minimumCount, uint64(len(semiSupernodeColumns)))
-
-		err = service.receiveDataColumnSidecars(ctx, semiSupernodeColumns)
-		require.NoError(t, err)
-
-		err = storage.Save(semiSupernodeColumns)
-		require.NoError(t, err)
-
-		// Run the reconstruction.
-		err = service.processDataColumnSidecarsFromReconstruction(ctx, semiSupernodeColumns[0])
-		require.NoError(t, err)
-
-		// Verify we received the columns.
-		if len(chainService.DataColumns) < int(minimumCount) {
-			t.Fatalf("Expected at least %d columns but got %d", minimumCount, len(chainService.DataColumns))
-		}
-	})
+// newSupernodeP2P returns a test P2P service with custody of all the columns.
+func newSupernodeP2P(t *testing.T) *p2ptest.TestP2P {
+	return newCustodyP2P(t, fieldparams.NumberOfColumns)
 }
