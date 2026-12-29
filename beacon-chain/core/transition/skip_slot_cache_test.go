@@ -17,8 +17,7 @@ import (
 )
 
 func TestSkipSlotCache_OK(t *testing.T) {
-	transition.SkipSlotCache.Enable()
-	defer transition.SkipSlotCache.Disable()
+	transition.UseFreshSkipSlotCache(t)
 	bState, privs := util.DeterministicGenesisState(t, params.MinimalSpecConfig().MinGenesisActiveValidatorCount)
 	container, err := state_native.ContainerFrom[*ethpb.BeaconState](bState.ToContainer())
 	require.NoError(t, err)
@@ -42,10 +41,11 @@ func TestSkipSlotCache_OK(t *testing.T) {
 	bState, err = transition.ExecuteStateTransition(t.Context(), bState, wsb)
 	require.NoError(t, err, "Could not process state transition")
 
-	assert.DeepEqual(t, originalState.ToContainer(), bState.ToContainer(), "Skipped slots cache leads to different states")
+	assert.DeepEqual(t, executedState.ToContainer(), bState.ToContainer(), "Skipped slots cache leads to different states")
 }
 
 func TestSkipSlotCache_ConcurrentMixup(t *testing.T) {
+	transition.UseFreshSkipSlotCache(t)
 	bState, privs := util.DeterministicGenesisState(t, params.MinimalSpecConfig().MinGenesisActiveValidatorCount)
 	container, err := state_native.ContainerFrom[*ethpb.BeaconState](bState.ToContainer())
 	require.NoError(t, err)

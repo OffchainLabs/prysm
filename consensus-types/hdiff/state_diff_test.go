@@ -31,6 +31,10 @@ var targetFile = flag.String("target", "", "Path to the target file")
 
 func TestMain(m *testing.M) {
 	flag.Parse()
+
+	// Genesis states of different tests can share the same skip slot cache key.
+	transition.SkipSlotCache.Disable()
+
 	os.Exit(m.Run())
 }
 
@@ -242,7 +246,7 @@ func TestApplyDiff(t *testing.T) {
 	wsb, err := blocks.NewSignedBeaconBlock(blk)
 	require.NoError(t, err)
 	ctx := t.Context()
-	target, err := transition.ExecuteStateTransition(ctx, source, wsb)
+	target, err := transition.ExecuteStateTransition(ctx, source.Copy(), wsb)
 	require.NoError(t, err)
 
 	// Add non-trivial eth1Data, regression check
@@ -264,7 +268,11 @@ func TestApplyDiff(t *testing.T) {
 	require.NoError(t, err)
 	source, err = ApplyDiff(ctx, source, hdiff)
 	require.NoError(t, err)
-	require.DeepEqual(t, source, target)
+	sourceSSZ, err := source.MarshalSSZ()
+	require.NoError(t, err)
+	targetSSZ, err := target.MarshalSSZ()
+	require.NoError(t, err)
+	require.DeepEqual(t, targetSSZ, sourceSSZ)
 }
 
 func getMainnetStates() (state.BeaconState, state.BeaconState, error) {
@@ -418,7 +426,7 @@ func Test_diffInternal(t *testing.T) {
 		wsb, err := blocks.NewSignedBeaconBlock(blk)
 		require.NoError(t, err)
 		ctx := t.Context()
-		target, err := transition.ExecuteStateTransition(ctx, source, wsb)
+		target, err := transition.ExecuteStateTransition(ctx, source.Copy(), wsb)
 		require.NoError(t, err)
 
 		hdiff, err := diffInternal(source, target)

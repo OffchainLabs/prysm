@@ -1,6 +1,7 @@
 package util
 
 import (
+	"os"
 	"testing"
 
 	coreBlock "github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
@@ -15,6 +16,13 @@ import (
 	ethpbalpha "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 )
+
+func TestMain(m *testing.M) {
+	// Genesis states of different tests can share the same skip slot cache key.
+	transition.SkipSlotCache.Disable()
+
+	os.Exit(m.Run())
+}
 
 func TestGenerateFullBlock_PassesStateTransition(t *testing.T) {
 	beaconState, privs := DeterministicGenesisState(t, 128)

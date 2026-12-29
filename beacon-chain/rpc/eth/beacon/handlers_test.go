@@ -2641,12 +2641,12 @@ func TestValidateConsensus(t *testing.T) {
 	parentRoot, err := parentSbb.Block().HashTreeRoot()
 	require.NoError(t, err)
 	mockChainService := &chainMock.ChainService{
-		State: parentState,
+		State: st,
 		Root:  parentRoot[:],
 	}
 	server := &Server{
 		Blocker:     &testutil.MockBlocker{RootBlockMap: map[[32]byte]interfaces.ReadOnlySignedBeaconBlock{parentRoot: parentSbb}},
-		Stater:      &testutil.MockStater{StatesByRoot: map[[32]byte]state.BeaconState{bytesutil.ToBytes32(parentBlock.Block.StateRoot): parentState}},
+		Stater:      &testutil.MockStater{StatesByRoot: map[[32]byte]state.BeaconState{bytesutil.ToBytes32(parentBlock.Block.StateRoot): st}},
 		HeadFetcher: mockChainService,
 	}
 
