@@ -9,6 +9,7 @@ import (
 	mathRand "math/rand"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
@@ -235,6 +236,7 @@ func SendTransaction(client *rpc.Client, key *ecdsa.PrivateKey, gasPrice *big.In
 	if err := g.Wait(); err != nil {
 		return err
 	}
+	var accepted []*types.Transaction
 	// Stop on first failure: any nonce gap trips geth's gapped-queue
 	// allowance=log10(nonce+1), which rejects every subsequent nonce.
 	for i, tx := range txs {
@@ -250,7 +252,9 @@ func SendTransaction(client *rpc.Client, key *ecdsa.PrivateKey, gasPrice *big.In
 			}
 			break
 		}
+		accepted = append(accepted, tx)
 	}
+	sendToOtherNodes(accepted)
 
 	nonce, err = backend.PendingNonceAt(context.Background(), sender)
 	if err != nil {
@@ -332,6 +336,32 @@ func (t *TransactionGenerator) Resume() error {
 func (t *TransactionGenerator) Stop() error {
 	t.cancel()
 	return nil
+}
+
+// sendToOtherNodes sends blob transactions to all execution nodes except the miner. Geth does not
+// reliably get the full blobs from its peers, and it cannot build blocks with blobs that it does not have.
+func sendToOtherNodes(txs []*types.Transaction) {
+	nodes := e2e.TestParams.BeaconNodeCount + e2e.TestParams.LighthouseBeaconNodeCount
+	var wg sync.WaitGroup
+	for i := e2e.MinerComponentOffset + 1; i < nodes; i++ {
+		wg.Go(func() {
+			// A scenario can pause the node.
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			client, err := ethclient.DialContext(ctx, e2e.TestParams.Eth1RPCURL(i).String())
+			if err != nil {
+				logrus.WithError(err).WithField("node", i).Debug("Could not connect to execution node")
+				return
+			}
+			defer client.Close()
+			for _, tx := range txs {
+				if err := client.SendTransaction(ctx, tx); err != nil {
+					logrus.WithError(err).WithField("node", i).WithField("nonce", tx.Nonce()).Debug("Could not send blob tx to execution node")
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func RandomBlobCellTx(rpc *rpc.Client, sender common.Address, nonce uint64, gasPrice, chainID *big.Int, al bool, useLargeBlobs bool) (*types.Transaction, error) {
