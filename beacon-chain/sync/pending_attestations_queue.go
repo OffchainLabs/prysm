@@ -16,6 +16,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
@@ -25,7 +26,6 @@ import (
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 )
 
@@ -33,13 +33,28 @@ import (
 // waiting in the pending queue for their block. Further ones are dropped.
 const pendingAttsLimit = 32768
 
-// aggregatorIndexFilter defines how aggregator index should be handled in equality checks.
-type aggregatorIndexFilter int
+type (
+	aggregatorIndexFilter int // Defines whether the aggregator index is compared.
+
+	// attestationBucket groups attestations with the same AttestationData for batch processing.
+	attestationBucket struct {
+		dataHash     [32]byte
+		data         *ethpb.AttestationData
+		attestations []ethpb.Att
+	}
+
+	// aggregateWithSignatures is a signed aggregate and proof, with the batch of its three signatures:
+	// the selection proof, the aggregator signature and the aggregated attestation signature.
+	aggregateWithSignatures struct {
+		aggregate  ethpb.SignedAggregateAttAndProof
+		signatures *bls.SignatureBatch
+	}
+)
 
 const (
-	// ignoreAggregatorIndex means aggregates differing only by aggregator index are considered equal.
+	// ignoreAggregatorIndex means the aggregator index is not compared.
 	ignoreAggregatorIndex aggregatorIndexFilter = iota
-	// includeAggregatorIndex means aggregator index must also match for aggregates to be considered equal.
+	// includeAggregatorIndex means the aggregator index is also compared.
 	includeAggregatorIndex
 )
 
@@ -58,7 +73,7 @@ func (s *Service) processPendingAttsForBlock(ctx context.Context, bRoot [32]byte
 	// Before a node processes pending attestations queue, it verifies
 	// the attestations in the queue are still valid. Attestations will
 	// be deleted from the queue if invalid (i.e. getting stalled from falling too many slots behind).
-	s.validatePendingAtts(ctx, s.cfg.clock.CurrentSlot())
+	s.pruneOldPendingAtts(ctx, s.cfg.clock.CurrentSlot())
 
 	s.pendingAttsLock.RLock()
 	attestations := s.blkRootToPendingAtts[bRoot]
@@ -128,13 +143,14 @@ func (s *Service) shouldVerifyForUnknownBlock(root [32]byte, target *ethpb.Check
 	s.pendingAttsLock.RLock()
 	verified := s.pendingAttVerifiedRoots[root]
 	s.pendingAttsLock.RUnlock()
-	if verified || s.pendingAttBlockIncoming(root) {
+	if verified || s.isBlockKnownOrIncoming(root) {
 		return false
 	}
 	return s.cfg.chain.InForkchoice(bytesutil.ToBytes32(target.Root))
 }
 
-func (s *Service) pendingAttBlockIncoming(root [32]byte) bool {
+// isBlockKnownOrIncoming returns true if the block is in fork choice, in the pending blocks queue, or being synced.
+func (s *Service) isBlockKnownOrIncoming(root [32]byte) bool {
 	return s.isBlockInQueue(root) || s.cfg.chain.InForkchoice(root) || s.cfg.chain.BlockBeingSynced(root)
 }
 
@@ -152,7 +168,7 @@ func (s *Service) requestBlockForPendingAtt(pid peer.ID, root [32]byte, verified
 	if !s.pendingAttVerifiedRoots[root] || s.pendingAttRequestedRoots[root] || s.pendingAttRequestPeers[pid] || !s.pendingAttSenders[root][pid] {
 		return
 	}
-	if s.pendingAttBlockIncoming(root) {
+	if s.isBlockKnownOrIncoming(root) {
 		return
 	}
 	s.pendingAttRequestedRoots[root] = true
@@ -203,32 +219,23 @@ func (s *Service) processAttestations(ctx context.Context, attestations []any) {
 		return
 	}
 
-	validAggregates := make([]ethpb.SignedAggregateAttAndProof, 0, len(attestations))
 	startAggregate := time.Now()
 	atts := make([]ethpb.Att, 0, len(attestations))
-	aggregateAttAndProofCount := 0
+	aggregates := make([]ethpb.SignedAggregateAttAndProof, 0, len(attestations))
 	for _, att := range attestations {
 		switch v := att.(type) {
 		case ethpb.Att:
 			atts = append(atts, v)
 		case ethpb.SignedAggregateAttAndProof:
-			aggregateAttAndProofCount++
-			// Avoid processing multiple aggregates only differing by aggregator index.
-			if slices.ContainsFunc(validAggregates, func(other ethpb.SignedAggregateAttAndProof) bool {
-				return pendingAggregatesAreEqual(v, other, ignoreAggregatorIndex)
-			}) {
-				continue
-			}
-
-			if err := s.processAggregate(ctx, v); err != nil {
-				log.WithError(err).Debug("Pending aggregate attestation could not be processed")
-				continue
-			}
-
-			validAggregates = append(validAggregates, v)
+			aggregates = append(aggregates, v)
 		default:
 			log.Warnf("Unexpected attestation type %T, skipping", v)
 		}
+	}
+
+	validAggregates := s.verifyAggregates(ctx, aggregates)
+	for _, aggregate := range validAggregates {
+		s.processVerifiedAggregate(ctx, aggregate)
 	}
 	durationAggregateAttAndProof := time.Since(startAggregate)
 
@@ -242,20 +249,13 @@ func (s *Service) processAttestations(ctx context.Context, attestations []any) {
 	log.WithFields(logrus.Fields{
 		"blockRoot":                       bytesutil.ShortRoot(blockRoot),
 		"totalCount":                      len(attestations),
-		"aggregateAttAndProofCount":       aggregateAttAndProofCount,
+		"aggregateAttAndProofCount":       len(aggregates),
 		"uniqueAggregateAttAndProofCount": len(validAggregates),
 		"attCount":                        len(atts),
 		"durationTotal":                   durationAggregateAttAndProof + durationAtts,
 		"durationAggregateAttAndProof":    durationAggregateAttAndProof,
 		"durationAtts":                    durationAtts,
 	}).Debug("Verified and saved pending attestations to pool")
-}
-
-// attestationBucket groups attestations with the same AttestationData for batch processing.
-type attestationBucket struct {
-	dataHash     [32]byte
-	data         *ethpb.AttestationData
-	attestations []ethpb.Att
 }
 
 // processAttestationBucket processes a bucket of attestations with shared AttestationData.
@@ -463,20 +463,85 @@ func (s *Service) processVerifiedAttestation(
 	})
 }
 
-func (s *Service) processAggregate(ctx context.Context, aggregate ethpb.SignedAggregateAttAndProof) error {
-	res, err := s.validateAggregatedAtt(ctx, aggregate)
-	if err != nil {
-		log.WithError(err).Debug("Pending aggregated attestation failed validation")
-		return errors.Wrap(err, "validate aggregated att")
+// verifyAggregates returns the valid aggregates. Among valid aggregates only differing by their aggregator index,
+// it returns a single one.
+func (s *Service) verifyAggregates(ctx context.Context, aggregates []ethpb.SignedAggregateAttAndProof) []ethpb.SignedAggregateAttAndProof {
+	valid := make([]ethpb.SignedAggregateAttAndProof, 0, len(aggregates))
+
+	for len(aggregates) > 0 {
+		candidates := make([]aggregateWithSignatures, 0, len(aggregates))
+		duplicates := make([]ethpb.SignedAggregateAttAndProof, 0, len(aggregates))
+
+		for _, aggregate := range aggregates {
+			isDuplicateOf := func(candidate aggregateWithSignatures) bool {
+				return aggregatesHaveSameAttesters(aggregate, candidate.aggregate, ignoreAggregatorIndex)
+			}
+
+			// Keep the duplicate aside. It is only needed if the candidate has an invalid signature.
+			if slices.ContainsFunc(candidates, isDuplicateOf) {
+				duplicates = append(duplicates, aggregate)
+				continue
+			}
+
+			signatures, result, err := s.validateAggregatedAttExceptSignatures(ctx, aggregate)
+			if result != pubsub.ValidationAccept {
+				log.WithError(err).Debug("Pending aggregated attestation failed validation")
+				continue
+			}
+
+			candidates = append(candidates, aggregateWithSignatures{aggregate: aggregate, signatures: signatures})
+		}
+
+		valid = append(valid, verifyAggregateSignatures(candidates)...)
+
+		// Only retry the duplicates of the candidates with an invalid signature.
+		aggregates = slices.DeleteFunc(duplicates, func(duplicate ethpb.SignedAggregateAttAndProof) bool {
+			return slices.ContainsFunc(valid, func(other ethpb.SignedAggregateAttAndProof) bool {
+				return aggregatesHaveSameAttesters(duplicate, other, ignoreAggregatorIndex)
+			})
+		})
 	}
 
-	if res != pubsub.ValidationAccept {
-		return errors.New("Pending aggregated attestation failed validation")
+	return valid
+}
+
+// verifyAggregateSignatures returns the aggregates with valid signatures. It verifies all the signatures in one batch.
+// If the batch is invalid, it splits the batch in halves until the invalid aggregates are isolated.
+func verifyAggregateSignatures(candidates []aggregateWithSignatures) []ethpb.SignedAggregateAttAndProof {
+	if len(candidates) == 0 {
+		return nil
 	}
 
+	set := bls.NewSet()
+	for _, candidate := range candidates {
+		set.Join(candidate.signatures)
+	}
+
+	ok, err := set.Verify()
+	if err == nil && ok {
+		valid := make([]ethpb.SignedAggregateAttAndProof, 0, len(candidates))
+		for _, candidate := range candidates {
+			valid = append(valid, candidate.aggregate)
+		}
+
+		return valid
+	}
+
+	if len(candidates) == 1 {
+		log.WithError(err).Debug("Pending aggregated attestation has an invalid signature")
+		return nil
+	}
+
+	middle := len(candidates) / 2
+	return append(verifyAggregateSignatures(candidates[:middle]), verifyAggregateSignatures(candidates[middle:])...)
+}
+
+// processVerifiedAggregate saves a verified aggregate to the pool, marks its aggregator as seen and broadcasts it.
+func (s *Service) processVerifiedAggregate(ctx context.Context, aggregate ethpb.SignedAggregateAttAndProof) {
 	att := aggregate.AggregateAttestationAndProof().AggregateVal()
 	if err := s.saveAttestation(att); err != nil {
-		return errors.Wrap(err, "save attestation")
+		log.WithError(err).Debug("Failed to save aggregated attestation")
+		return
 	}
 
 	_ = s.setAggregatorIndexEpochSeen(att.GetData().Target.Epoch, aggregate.AggregateAttestationAndProof().GetAggregatorIndex())
@@ -484,8 +549,6 @@ func (s *Service) processAggregate(ctx context.Context, aggregate ethpb.SignedAg
 	if err := s.cfg.p2p.Broadcast(ctx, aggregate); err != nil {
 		log.WithError(err).Debug("Could not broadcast aggregated attestation")
 	}
-
-	return nil
 }
 
 // This defines how pending aggregates are saved in the map. The key is the
@@ -497,7 +560,7 @@ func (s *Service) savePendingAggregate(pid peer.ID, agg ethpb.SignedAggregateAtt
 
 	s.savePending(root, pid, agg, func(other any) bool {
 		a, ok := other.(ethpb.SignedAggregateAttAndProof)
-		return ok && pendingAggregatesAreEqual(agg, a, includeAggregatorIndex)
+		return ok && aggregatesHaveSameAttesters(agg, a, includeAggregatorIndex)
 	})
 }
 
@@ -515,7 +578,7 @@ func (s *Service) savePendingAtt(pid peer.ID, att ethpb.Att) {
 
 	s.savePending(root, pid, att, func(other any) bool {
 		a, ok := other.(ethpb.Att)
-		return ok && pendingAttsAreEqual(att, a)
+		return ok && attsHaveSameAttesters(att, a)
 	})
 }
 
@@ -553,9 +616,10 @@ func (s *Service) savePending(root [32]byte, pid peer.ID, pending any, isEqual f
 	}
 }
 
-// pendingAggregatesAreEqual checks if two pending aggregate attestations are equal.
-// The filter parameter controls whether aggregator index is considered in the equality check.
-func pendingAggregatesAreEqual(a, b ethpb.SignedAggregateAttAndProof, filter aggregatorIndexFilter) bool {
+// aggregatesHaveSameAttesters returns true if two aggregates have the same version, slot, committee index and aggregation
+// bits. The filter parameter controls whether the aggregator index is also compared.
+// The rest of the attestation data is not compared: aggregates with the same attesters can vote for different blocks.
+func aggregatesHaveSameAttesters(a, b ethpb.SignedAggregateAttAndProof, filter aggregatorIndexFilter) bool {
 	if a.Version() != b.Version() {
 		return false
 	}
@@ -577,7 +641,9 @@ func pendingAggregatesAreEqual(a, b ethpb.SignedAggregateAttAndProof, filter agg
 	return bytes.Equal(aAtt.GetAggregationBits(), bAtt.GetAggregationBits())
 }
 
-func pendingAttsAreEqual(a, b ethpb.Att) bool {
+// attsHaveSameAttesters returns true if two unaggregated attestations have the same version, slot and attester.
+// The rest of the attestation data is not compared: attestations with the same attester can vote for different blocks.
+func attsHaveSameAttesters(a, b ethpb.Att) bool {
 	if a.Version() != b.Version() {
 		return false
 	}
@@ -593,12 +659,10 @@ func pendingAttsAreEqual(a, b ethpb.Att) bool {
 	return bytes.Equal(a.GetAggregationBits(), b.GetAggregationBits())
 }
 
-// This validates the pending attestations in the queue are still valid.
-// If not valid, a node will remove it from the queue in place. The validity
-// check specifies the pending attestation cannot fall one epoch behind
-// the current slot.
-func (s *Service) validatePendingAtts(ctx context.Context, slot primitives.Slot) {
-	_, span := trace.StartSpan(ctx, "validatePendingAtts")
+// pruneOldPendingAtts removes from the queue the pending attestations and aggregates that are at least one epoch older than
+// the given slot.
+func (s *Service) pruneOldPendingAtts(ctx context.Context, slot primitives.Slot) {
+	_, span := trace.StartSpan(ctx, "pruneOldPendingAtts")
 	defer span.End()
 
 	s.pendingAttsLock.Lock()

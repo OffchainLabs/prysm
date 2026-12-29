@@ -303,7 +303,7 @@ func (s *Service) processBlock(ctx context.Context, b interfaces.ReadOnlySignedB
 	}
 
 	if blockEpoch >= denebForkEpoch {
-		request, err := s.pendingBlobsRequestForBlock(blkRoot, b)
+		request, err := s.missingBlobsRequestForBlock(blkRoot, b)
 		if err != nil {
 			return errors.Wrap(err, "pending blobs request for block")
 		}

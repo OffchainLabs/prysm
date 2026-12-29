@@ -157,8 +157,28 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 	return pubsub.ValidationAccept, nil
 }
 
+// validateAggregatedAtt runs all the aggregate checks, including the signatures. The attested block must be known.
 func (s *Service) validateAggregatedAtt(ctx context.Context, signed ethpb.SignedAggregateAttAndProof) (pubsub.ValidationResult, error) {
 	ctx, span := trace.StartSpan(ctx, "sync.validateAggregatedAtt")
+	defer span.End()
+
+	set, result, err := s.validateAggregatedAttExceptSignatures(ctx, signed)
+	if result != pubsub.ValidationAccept {
+		return result, fmt.Errorf("validate aggregated att except signatures: %w", err)
+	}
+
+	result, err = s.validateWithBatchVerifier(ctx, "aggregate", set)
+	if err != nil {
+		return result, fmt.Errorf("validate with batch verifier: %w", err)
+	}
+
+	return result, nil
+}
+
+// validateAggregatedAttExceptSignatures runs all the aggregate checks except the signatures. The attested block must be known.
+// If the result is accept, it returns the signatures left to verify.
+func (s *Service) validateAggregatedAttExceptSignatures(ctx context.Context, signed ethpb.SignedAggregateAttAndProof) (*bls.SignatureBatch, pubsub.ValidationResult, error) {
+	ctx, span := trace.StartSpan(ctx, "sync.validateAggregatedAttExceptSignatures")
 	defer span.End()
 
 	aggregate := signed.AggregateAttestationAndProof().AggregateVal()
@@ -171,27 +191,51 @@ func (s *Service) validateAggregatedAtt(ctx context.Context, signed ethpb.Signed
 	if err := s.cfg.chain.VerifyLmdFfgConsistency(ctx, aggregate); err != nil {
 		tracing.AnnotateError(span, err)
 		attBadLmdConsistencyCount.Inc()
-		return pubsub.ValidationReject, err
+		return nil, pubsub.ValidationReject, fmt.Errorf("verify lmd ffg consistency: %w", err)
 	}
 
 	// Verify current finalized checkpoint is an ancestor of the block defined by the attestation's beacon block root.
 	if !s.cfg.chain.InForkchoice(bytesutil.ToBytes32(data.BeaconBlockRoot)) {
 		tracing.AnnotateError(span, blockchain.ErrNotDescendantOfFinalized)
-		return pubsub.ValidationIgnore, blockchain.ErrNotDescendantOfFinalized
+		return nil, pubsub.ValidationIgnore, fmt.Errorf("block root %#x: %w", data.BeaconBlockRoot, blockchain.ErrNotDescendantOfFinalized)
 	}
 
 	if result, err := s.validateGloasCommitteeIndexForKnownBlock(ctx, aggregate); result != pubsub.ValidationAccept {
 		tracing.AnnotateError(span, err)
-		return result, err
+		return nil, result, fmt.Errorf("validate gloas committee index for known block: %w", err)
 	}
 
-	return s.validateAggregatedAttWithTargetState(ctx, signed)
+	set, result, err := s.validateAggregatedAttWithTargetStateExceptSignatures(ctx, signed)
+	if result != pubsub.ValidationAccept {
+		return nil, result, fmt.Errorf("validate aggregated att with target state except signatures: %w", err)
+	}
+
+	return set, result, nil
 }
 
 // validateAggregatedAttWithTargetState runs the aggregate checks that only depend on the target checkpoint state,
 // including all signatures. It does not require the attested block to be known.
 func (s *Service) validateAggregatedAttWithTargetState(ctx context.Context, signed ethpb.SignedAggregateAttAndProof) (pubsub.ValidationResult, error) {
 	ctx, span := trace.StartSpan(ctx, "sync.validateAggregatedAttWithTargetState")
+	defer span.End()
+
+	set, result, err := s.validateAggregatedAttWithTargetStateExceptSignatures(ctx, signed)
+	if result != pubsub.ValidationAccept {
+		return result, fmt.Errorf("validate aggregated att with target state except signatures: %w", err)
+	}
+
+	result, err = s.validateWithBatchVerifier(ctx, "aggregate", set)
+	if err != nil {
+		return result, fmt.Errorf("validate with batch verifier: %w", err)
+	}
+
+	return result, nil
+}
+
+// validateAggregatedAttWithTargetStateExceptSignatures runs the aggregate checks that only depend on the target checkpoint state,
+// except the signatures. If the result is accept, it returns the signatures left to verify.
+func (s *Service) validateAggregatedAttWithTargetStateExceptSignatures(ctx context.Context, signed ethpb.SignedAggregateAttAndProof) (*bls.SignatureBatch, pubsub.ValidationResult, error) {
+	ctx, span := trace.StartSpan(ctx, "sync.validateAggregatedAttWithTargetStateExceptSignatures")
 	defer span.End()
 
 	aggregateAndProof := signed.AggregateAttestationAndProof()
@@ -202,26 +246,26 @@ func (s *Service) validateAggregatedAttWithTargetState(ctx context.Context, sign
 	bs, err := s.cfg.chain.AttestationTargetState(ctx, data.Target)
 	if err != nil {
 		tracing.AnnotateError(span, err)
-		return pubsub.ValidationIgnore, err
+		return nil, pubsub.ValidationIgnore, fmt.Errorf("attestation target state: %w", err)
 	}
 
 	committeeIndex, _, result, err := s.validateCommitteeIndexAndCount(ctx, aggregate, bs)
 	if result != pubsub.ValidationAccept {
 		wrappedErr := errors.Wrapf(err, "could not validate committee index")
 		tracing.AnnotateError(span, wrappedErr)
-		return result, err
+		return nil, result, wrappedErr
 	}
 
 	committee, err := helpers.BeaconCommitteeFromState(ctx, bs, aggregate.GetData().Slot, committeeIndex)
 	if err != nil {
 		tracing.AnnotateError(span, err)
-		return pubsub.ValidationIgnore, err
+		return nil, pubsub.ValidationIgnore, fmt.Errorf("beacon committee from state: %w", err)
 	}
 
 	// Verify number of aggregation bits matches the committee size.
 	if err = helpers.VerifyBitfieldLength(aggregate.GetAggregationBits(), uint64(len(committee))); err != nil {
 		tracing.AnnotateError(span, err)
-		return pubsub.ValidationReject, err
+		return nil, pubsub.ValidationReject, fmt.Errorf("verify bitfield length: %w", err)
 	}
 
 	// Verify validator index is within the beacon committee.
@@ -229,7 +273,7 @@ func (s *Service) validateAggregatedAttWithTargetState(ctx context.Context, sign
 	if result != pubsub.ValidationAccept {
 		wrappedErr := errors.Wrapf(err, "could not validate index in committee")
 		tracing.AnnotateError(span, wrappedErr)
-		return result, wrappedErr
+		return nil, result, wrappedErr
 	}
 
 	// Verify selection proof reflects to the right validator.
@@ -245,7 +289,7 @@ func (s *Service) validateAggregatedAttWithTargetState(ctx context.Context, sign
 		wrappedErr := errors.Wrapf(err, "could not validate selection for validator %d", aggregateAndProof.GetAggregatorIndex())
 		tracing.AnnotateError(span, wrappedErr)
 		attBadSelectionProofCount.Inc()
-		return pubsub.ValidationReject, wrappedErr
+		return nil, pubsub.ValidationReject, wrappedErr
 	}
 
 	// Verify selection signature, aggregator signature and attestation signature are valid.
@@ -254,18 +298,18 @@ func (s *Service) validateAggregatedAttWithTargetState(ctx context.Context, sign
 	if err != nil {
 		wrappedErr := errors.Wrapf(err, "could not get aggregator sig set %d", aggregatorIndex)
 		tracing.AnnotateError(span, wrappedErr)
-		return pubsub.ValidationIgnore, wrappedErr
+		return nil, pubsub.ValidationIgnore, wrappedErr
 	}
 	attSigSet, err := blocks.AttestationSignatureBatch(ctx, bs, []ethpb.Att{aggregate})
 	if err != nil {
 		wrappedErr := errors.Wrapf(err, "could not verify aggregator signature %d", aggregatorIndex)
 		tracing.AnnotateError(span, wrappedErr)
-		return pubsub.ValidationIgnore, wrappedErr
+		return nil, pubsub.ValidationIgnore, wrappedErr
 	}
 	set := bls.NewSet()
 	set.Join(selectionSigSet).Join(aggregatorSigSet).Join(attSigSet)
 
-	return s.validateWithBatchVerifier(ctx, "aggregate", set)
+	return set, pubsub.ValidationAccept, nil
 }
 
 // Returns true if the node has received aggregate for the aggregator with index and target epoch.
