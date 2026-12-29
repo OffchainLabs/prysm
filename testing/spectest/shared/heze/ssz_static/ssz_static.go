@@ -1,19 +1,33 @@
 package ssz_static
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
+	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/testing/require"
 	common "github.com/OffchainLabs/prysm/v7/testing/spectest/shared/common/ssz_static"
 )
 
 // RunSSZStaticTests executes "ssz_static" tests.
 func RunSSZStaticTests(t *testing.T, config string) {
-	common.RunSSZStaticTests(t, config, "heze", unmarshalledSSZ, nil)
+	common.RunSSZStaticTests(t, config, "heze", unmarshalledSSZ, customHtr)
+}
+
+func customHtr(t *testing.T, htrs []common.HTR, object any) []common.HTR {
+	if _, ok := object.(*ethpb.BeaconStateHeze); !ok {
+		return htrs
+	}
+	return append(htrs, func(s any) ([32]byte, error) {
+		beaconState, err := state_native.NewUnsafe(s.(*ethpb.BeaconStateHeze))
+		require.NoError(t, err)
+		return beaconState.HashTreeRoot(context.Background())
+	})
 }
 
 // unmarshalledSSZ unmarshalls serialized input.

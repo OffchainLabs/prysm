@@ -53,23 +53,25 @@ func TestExecutionRequestsHeze_RoundTrip(t *testing.T) {
 
 func TestDecodeHeze_Rejects(t *testing.T) {
 	good := toRaw(t, testHezeRequests())
+	const order = "invalid execution request type order or duplicate requests"
 	tests := []struct {
 		name string
 		raw  [][]byte
+		want string
 	}{
-		{"wrong record length", [][]byte{append([]byte{5}, make([]byte, 200)...)}},
-		{"builder before validator", [][]byte{good[2], good[1]}},
-		{"no data", [][]byte{{5}}},
-		{"too many validator records", [][]byte{append([]byte{5}, make([]byte, 150*1025)...)}},
-		{"too many builder records", [][]byte{append([]byte{6}, make([]byte, 108*1025)...)}},
-		{"unknown type", [][]byte{append([]byte{7}, make([]byte, 32)...)}},
-		{"duplicate type", [][]byte{good[1], good[1]}},
-		{"deposit after pq", [][]byte{good[1], good[0]}},
+		{"wrong record length", [][]byte{append([]byte{5}, make([]byte, 200)...)}, "data size (200) is not a multiple of item size (150)"},
+		{"builder before validator", [][]byte{good[2], good[1]}, order},
+		{"no data", [][]byte{{5}}, "validator pq registration requests: invalid SSZ size, got 0 expected at least 150"},
+		{"too many validator records", [][]byte{append([]byte{5}, make([]byte, 150*1025)...)}, "validator pq registration requests: invalid SSZ size, got 153750 max 153600"},
+		{"too many builder records", [][]byte{append([]byte{6}, make([]byte, 108*1025)...)}, "builder pq registration requests: invalid SSZ size, got 110700 max 110592"},
+		{"unknown type", [][]byte{append([]byte{7}, make([]byte, 32)...)}, "unsupported request type 7"},
+		{"duplicate type", [][]byte{good[1], good[1]}, order},
+		{"deposit after pq", [][]byte{good[1], good[0]}, "unsupported request type 5"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := decodeExecutionRequestListHeze(tt.raw, hezeTestLimits)
-			require.NotNil(t, err)
+			require.ErrorContains(t, tt.want, err)
 		})
 	}
 }

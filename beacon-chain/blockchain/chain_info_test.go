@@ -775,7 +775,8 @@ func TestParentPayloadReady(t *testing.T) {
 		pe, err := blocks.WrappedROExecutionPayloadEnvelope(&ethpb.ExecutionPayloadEnvelope{
 			BeaconBlockRoot:       parentRoot[:],
 			ParentBeaconBlockRoot: make([]byte, 32),
-			Payload:               &enginev1.ExecutionPayloadGloas{},
+			Payload:               &enginev1.ExecutionPayloadGloas{BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
+			ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 		})
 		require.NoError(t, err)
 		require.NoError(t, fcs.InsertPayload(pe))
