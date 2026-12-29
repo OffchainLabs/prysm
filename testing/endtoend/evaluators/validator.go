@@ -191,6 +191,12 @@ func previousEpochParticipation(v string, data json.RawMessage) ([]string, error
 			return nil, err
 		}
 		return st.PreviousEpochParticipation, nil
+	case version.String(version.Gloas):
+		st := &structs.BeaconStateGloas{}
+		if err := json.Unmarshal(data, st); err != nil {
+			return nil, fmt.Errorf("unmarshal Gloas state: %w", err)
+		}
+		return st.PreviousEpochParticipation, nil
 	default:
 		return nil, fmt.Errorf("unrecognized version %s", v)
 	}
@@ -226,7 +232,7 @@ func validatorsSyncParticipation(_ *types.EvaluationContext, conns ...*grpc.Clie
 			slot := b.Block().Slot()
 			// Skip slots 0-3 at genesis - validators need time to ramp up after chain start
 			// due to doppelganger protection. This is a startup timing issue, not a fork transition issue.
-			if skipStartupSyncParticipationSlot(slot) {
+			if skipStartupSyncParticipationSlot(slot) || isForkTransitionSlot(slot) {
 				continue
 			}
 			syncAgg, err := b.Block().Body().SyncAggregate()
@@ -240,6 +246,13 @@ func validatorsSyncParticipation(_ *types.EvaluationContext, conns ...*grpc.Clie
 		}
 	}
 	return nil
+}
+
+// isForkTransitionSlot reports if the slot is one of the first two slots of Gloas,
+// where the sync participation can drop.
+func isForkTransitionSlot(slot primitives.Slot) bool {
+	epoch := slots.ToEpoch(slot)
+	return epoch == params.BeaconConfig().GloasForkEpoch && slots.SinceEpochStarts(slot) < 2
 }
 
 func skipStartupSyncParticipationSlot(slot primitives.Slot) bool {
