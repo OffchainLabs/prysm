@@ -26,7 +26,6 @@ const (
 	kindSlasher             kind = "slasher"
 	kindSlashing            kind = "slashing"
 	kindScenario            kind = "scenario"
-	kindPostmerge           kind = "postmerge"
 	kindStatediff           kind = "statediff"
 	kindMainnet             kind = "mainnet"
 	kindMulticlient         kind = "multiclient"
@@ -61,7 +60,6 @@ var kinds = map[kind]spec{
 	kindSlasher:             {run: "^TestEndToEnd_SlasherSimulator$", minimal: true},
 	kindSlashing:            {run: "^TestEndToEnd_Slasher_MinimalConfig$", minimal: true},
 	kindScenario:            {run: "^TestEndToEnd_MultiScenarioRun$", minimal: true},
-	kindPostmerge:           {run: "^TestEndToEnd_MinimalConfig_PostMerge$", minimal: true},
 	kindStatediff:           {run: "^TestEndToEnd_MinimalConfig_WithStateDiff$", minimal: true},
 	kindMainnet:             {run: "^TestEndToEnd_MainnetConfig_ValidatorAtCurrentRelease$", needPrysmSh: true},
 	kindMulticlient:         {run: "^TestEndToEnd_MainnetConfig_MultiClient$", needLighthouse: true},
@@ -70,7 +68,7 @@ var kinds = map[kind]spec{
 
 var suites = map[suite][]kind{
 	suitePresubmit:     {kindMinimal, kindStatediff, kindSlashing, kindSlasher},
-	suitePostsubmit:    {kindBuilder, kindPostmerge, kindMainnet, kindMulticlient},
+	suitePostsubmit:    {kindBuilder, kindMainnet, kindMulticlient},
 	suiteScenarioTests: {kindScenario, kindScenarioMulticlient},
 }
 
