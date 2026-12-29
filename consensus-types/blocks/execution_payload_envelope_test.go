@@ -241,6 +241,7 @@ func TestSignedExecutionPayloadEnvelope_BlindAndUnblind(t *testing.T) {
 func TestWrappedROExecutionPayloadEnvelope_Invalid(t *testing.T) {
 	tests := map[string]func(*ethpb.ExecutionPayloadEnvelope){
 		"payload":                  func(e *ethpb.ExecutionPayloadEnvelope) { e.Payload = nil },
+		"execution requests":       func(e *ethpb.ExecutionPayloadEnvelope) { e.ExecutionRequests = nil },
 		"block hash":               func(e *ethpb.ExecutionPayloadEnvelope) { e.Payload.BlockHash = e.Payload.BlockHash[:31] },
 		"parent hash":              func(e *ethpb.ExecutionPayloadEnvelope) { e.Payload.ParentHash = nil },
 		"beacon block root":        func(e *ethpb.ExecutionPayloadEnvelope) { e.BeaconBlockRoot = e.BeaconBlockRoot[:31] },

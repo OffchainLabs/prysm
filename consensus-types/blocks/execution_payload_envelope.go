@@ -58,21 +58,6 @@ func (s signedExecutionPayloadEnvelope) IsNil() bool {
 	if len(s.s.Signature) != field_params.BLSSignatureLength {
 		return true
 	}
-	if s.s.Message == nil {
-		return true
-	}
-	if len(s.s.Message.BeaconBlockRoot) != field_params.RootLength {
-		return true
-	}
-	if len(s.s.Message.ParentBeaconBlockRoot) != field_params.RootLength {
-		return true
-	}
-	if s.s.Message.ExecutionRequests == nil {
-		return true
-	}
-	if s.s.Message.Payload == nil {
-		return true
-	}
 	w := executionPayloadEnvelope{p: s.s.Message}
 	return w.IsNil()
 }
@@ -121,6 +106,9 @@ func (p *executionPayloadEnvelope) IsNil() bool {
 		return true
 	}
 	if p.p.Payload == nil {
+		return true
+	}
+	if p.p.ExecutionRequests == nil {
 		return true
 	}
 	if len(p.p.Payload.BlockHash) != field_params.RootLength {
