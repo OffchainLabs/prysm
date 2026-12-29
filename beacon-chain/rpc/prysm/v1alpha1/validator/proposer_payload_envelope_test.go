@@ -187,7 +187,7 @@ func TestPublishExecutionPayloadEnvelope_StatelessContents_RejectsBadProofs(t *t
 
 	signed := &ethpb.SignedExecutionPayloadEnvelope{
 		Message: &ethpb.ExecutionPayloadEnvelope{
-			Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: 1},
+			Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: 1, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
 			ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 			BeaconBlockRoot:       make([]byte, 32),
 			ParentBeaconBlockRoot: make([]byte, 32),
