@@ -525,8 +525,8 @@ func (r *testRunner) defaultEndToEndRun() error {
 	if err := r.runEvaluators(ec, conns, tickingStartTime); err != nil {
 		return errors.Wrap(err, "one or more evaluators failed")
 	}
-	// Test execution request processing in electra.
-	if r.config.TestDeposits && params.ElectraEnabled() {
+	// Test execution request processing.
+	if r.config.TestDeposits {
 		if err := r.comHandler.txGen.Pause(); err != nil {
 			r.t.Error(err)
 		}

@@ -12,7 +12,7 @@ func TestEndToEnd_MultiScenarioRun(t *testing.T) {
 	cfg := types.InitForkCfg(version.Fulu, version.Fulu, params.E2ETestConfig())
 	runner := e2eMinimal(t, cfg, types.WithEpochs(24))
 	// override for scenario tests
-	runner.config.Evaluators = scenarioEvals(cfg)
+	runner.config.Evaluators = scenarioEvals()
 	runner.config.EvalInterceptor = runner.multiScenario
 	runner.scenarioRunner()
 }

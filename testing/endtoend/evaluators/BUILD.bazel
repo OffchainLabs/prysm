@@ -24,7 +24,6 @@ go_library(
         "//api/client/beacon:go_default_library",
         "//api/server/structs:go_default_library",
         "//beacon-chain/core/altair:go_default_library",
-        "//beacon-chain/core/helpers:go_default_library",
         "//beacon-chain/core/signing:go_default_library",
         "//beacon-chain/p2p:go_default_library",
         "//config/params:go_default_library",

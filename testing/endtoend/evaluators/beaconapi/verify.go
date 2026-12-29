@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
-	"github.com/OffchainLabs/prysm/v7/config/params"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	params2 "github.com/OffchainLabs/prysm/v7/testing/endtoend/params"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/policies"
@@ -133,69 +131,22 @@ func run(nodeIdx int) error {
 		}
 	}
 
-	return postEvaluation(nodeIdx, getRequests, currentEpoch)
+	return postEvaluation(nodeIdx, getRequests)
 }
 
 // postEvaluation performs additional evaluation after all requests have been completed.
 // It is useful for things such as checking if specific fields match between endpoints.
-func postEvaluation(nodeIdx int, requests map[string]endpoint, epoch primitives.Epoch) error {
+func postEvaluation(nodeIdx int, requests map[string]endpoint) error {
 	// verify that block SSZ responses have the correct structure
 	blockData := requests["/beacon/blocks/{param1}"]
 	blindedBlockData := requests["/beacon/blinded_blocks/{param1}"]
-	if epoch < params.BeaconConfig().AltairForkEpoch {
-		b := &ethpb.SignedBeaconBlock{}
-		if err := b.UnmarshalSSZ(blockData.getSszResp()); err != nil {
-			return errors.Wrap(err, msgSSZUnmarshalFailed)
-		}
-		bb := &ethpb.SignedBeaconBlock{}
-		if err := bb.UnmarshalSSZ(blindedBlockData.getSszResp()); err != nil {
-			return errors.Wrap(err, msgSSZUnmarshalFailed)
-		}
-	} else if epoch < params.BeaconConfig().BellatrixForkEpoch {
-		b := &ethpb.SignedBeaconBlockAltair{}
-		if err := b.UnmarshalSSZ(blockData.getSszResp()); err != nil {
-			return errors.Wrap(err, msgSSZUnmarshalFailed)
-		}
-		bb := &ethpb.SignedBeaconBlockAltair{}
-		if err := bb.UnmarshalSSZ(blindedBlockData.getSszResp()); err != nil {
-			return errors.Wrap(err, msgSSZUnmarshalFailed)
-		}
-	} else if epoch < params.BeaconConfig().CapellaForkEpoch {
-		b := &ethpb.SignedBeaconBlockBellatrix{}
-		if err := b.UnmarshalSSZ(blockData.getSszResp()); err != nil {
-			return errors.Wrap(err, msgSSZUnmarshalFailed)
-		}
-		bb := &ethpb.SignedBlindedBeaconBlockBellatrix{}
-		if err := bb.UnmarshalSSZ(blindedBlockData.getSszResp()); err != nil {
-			return errors.Wrap(err, msgSSZUnmarshalFailed)
-		}
-	} else if epoch < params.BeaconConfig().DenebForkEpoch {
-		b := &ethpb.SignedBeaconBlockCapella{}
-		if err := b.UnmarshalSSZ(blockData.getSszResp()); err != nil {
-			return errors.Wrap(err, msgSSZUnmarshalFailed)
-		}
-		bb := &ethpb.SignedBlindedBeaconBlockCapella{}
-		if err := bb.UnmarshalSSZ(blindedBlockData.getSszResp()); err != nil {
-			return errors.Wrap(err, msgSSZUnmarshalFailed)
-		}
-	} else if epoch < params.BeaconConfig().ElectraForkEpoch {
-		b := &ethpb.SignedBeaconBlockDeneb{}
-		if err := b.UnmarshalSSZ(blockData.getSszResp()); err != nil {
-			return errors.Wrap(err, msgSSZUnmarshalFailed)
-		}
-		bb := &ethpb.SignedBlindedBeaconBlockDeneb{}
-		if err := bb.UnmarshalSSZ(blindedBlockData.getSszResp()); err != nil {
-			return errors.Wrap(err, msgSSZUnmarshalFailed)
-		}
-	} else {
-		b := &ethpb.SignedBeaconBlockElectra{}
-		if err := b.UnmarshalSSZ(blockData.getSszResp()); err != nil {
-			return errors.Wrap(err, msgSSZUnmarshalFailed)
-		}
-		bb := &ethpb.SignedBlindedBeaconBlockElectra{}
-		if err := bb.UnmarshalSSZ(blindedBlockData.getSszResp()); err != nil {
-			return errors.Wrap(err, msgSSZUnmarshalFailed)
-		}
+	b := &ethpb.SignedBeaconBlockFulu{}
+	if err := b.UnmarshalSSZ(blockData.getSszResp()); err != nil {
+		return errors.Wrap(err, msgSSZUnmarshalFailed)
+	}
+	bb := &ethpb.SignedBlindedBeaconBlockFulu{}
+	if err := bb.UnmarshalSSZ(blindedBlockData.getSszResp()); err != nil {
+		return errors.Wrap(err, msgSSZUnmarshalFailed)
 	}
 
 	// verify that dependent root of proposer duties matches block header

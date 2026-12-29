@@ -35,6 +35,7 @@ go_library(
         "//proto/prysm/v1alpha1/validator-client:go_default_library",
         "//runtime/interop:go_default_library",
         "//runtime/logging/logrus-prefixed-formatter:go_default_library",
+        "//runtime/version:go_default_library",
         "//testing/endtoend/helpers:go_default_library",
         "//testing/endtoend/params:go_default_library",
         "//testing/endtoend/types:go_default_library",

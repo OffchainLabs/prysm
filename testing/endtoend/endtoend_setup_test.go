@@ -48,29 +48,17 @@ func e2eMinimal(t *testing.T, cfg *params.BeaconChainConfig, cfgo ...types.E2ECo
 		ev.FinalizationOccurs(3),
 		ev.VerifyBlockGraffiti,
 		ev.PeersCheck,
-		// Exit-related evaluators are added after processing options to allow custom exit epoch.
-		ev.ProcessesDepositsInBlocks,
-		ev.ActivatesDepositedValidators,
 		ev.DepositsAreProcessed,
-		ev.DepositedValidatorsAreActive,
+		// Exit-related evaluators are added after processing options to allow custom exit epoch.
 		ev.ValidatorsVoteWithTheMajority,
 		ev.ColdStateCheckpoint,
 		ev.FinishedSyncing,
 		ev.AllNodesHaveSameHead,
 		ev.ValidatorSyncParticipation,
 		ev.FeeRecipientIsPresent,
-		//ev.TransactionsPresent, TODO: Re-enable Transaction evaluator once it tx pool issues are fixed.
+		ev.BlobsIncludedInBlocks,
+		ev.BlobLimitsRespected,
 	}
-	evals = addIfForkSet(evals, cfg.AltairForkEpoch, ev.AltairForkTransition)
-	evals = addIfForkSet(evals, cfg.BellatrixForkEpoch, ev.BellatrixForkTransition)
-	evals = addIfForkSet(evals, cfg.CapellaForkEpoch, ev.CapellaForkTransition)
-	evals = addIfForkSet(evals, cfg.DenebForkEpoch, ev.DenebForkTransition)
-	evals = addIfForkSet(evals, cfg.ElectraForkEpoch, ev.ElectraForkTransition)
-	evals = addIfForkSet(evals, cfg.FuluForkEpoch, ev.FuluForkTransition)
-	// Blob evaluators - run from Deneb onwards
-	evals = addIfForkSet(evals, cfg.DenebForkEpoch, ev.BlobsIncludedInBlocks)
-	// BPO (Blob Parameter Optimization) evaluator - runs from Fulu onwards
-	evals = addIfForkSet(evals, cfg.FuluForkEpoch, ev.BlobLimitsRespected)
 
 	testConfig := &types.E2EConfig{
 		BeaconFlags: []string{
@@ -144,23 +132,13 @@ func e2eMainnet(t *testing.T, usePrysmSh, useMultiClient bool, cfg *params.Beaco
 		ev.ValidatorsHaveExited,
 		ev.SubmitWithdrawal,
 		ev.ValidatorsHaveWithdrawn,
-		ev.DepositedValidatorsAreActive,
 		ev.ColdStateCheckpoint,
 		ev.FinishedSyncing,
 		ev.AllNodesHaveSameHead,
 		ev.FeeRecipientIsPresent,
-		//ev.TransactionsPresent, TODO: Re-enable Transaction evaluator once it tx pool issues are fixed.
+		ev.BlobsIncludedInBlocks,
+		ev.BlobLimitsRespected,
 	}
-	evals = addIfForkSet(evals, cfg.AltairForkEpoch, ev.AltairForkTransition)
-	evals = addIfForkSet(evals, cfg.BellatrixForkEpoch, ev.BellatrixForkTransition)
-	evals = addIfForkSet(evals, cfg.CapellaForkEpoch, ev.CapellaForkTransition)
-	evals = addIfForkSet(evals, cfg.DenebForkEpoch, ev.DenebForkTransition)
-	evals = addIfForkSet(evals, cfg.ElectraForkEpoch, ev.ElectraForkTransition)
-	evals = addIfForkSet(evals, cfg.FuluForkEpoch, ev.FuluForkTransition)
-	// Blob evaluators - run from Deneb onwards
-	evals = addIfForkSet(evals, cfg.DenebForkEpoch, ev.BlobsIncludedInBlocks)
-	// BPO (Blob Parameter Optimization) evaluator - runs from Fulu onwards
-	evals = addIfForkSet(evals, cfg.FuluForkEpoch, ev.BlobLimitsRespected)
 
 	testConfig := &types.E2EConfig{
 		BeaconFlags: []string{
@@ -194,20 +172,8 @@ func e2eMainnet(t *testing.T, usePrysmSh, useMultiClient bool, cfg *params.Beaco
 	return newTestRunner(t, testConfig)
 }
 
-// addIfForkSet appends the specified transition if epoch is valid.
-func addIfForkSet(
-	evals []types.Evaluator,
-	fork primitives.Epoch,
-	transition types.Evaluator,
-) []types.Evaluator {
-	if fork != 0 && fork != params.BeaconConfig().FarFutureEpoch {
-		evals = append(evals, transition)
-	}
-	return evals
-}
-
-func scenarioEvals(cfg *params.BeaconChainConfig) []types.Evaluator {
-	evals := []types.Evaluator{
+func scenarioEvals() []types.Evaluator {
+	return []types.Evaluator{
 		ev.PeersConnect,
 		ev.HealthzCheck,
 		ev.MetricsCheck,
@@ -220,22 +186,13 @@ func scenarioEvals(cfg *params.BeaconChainConfig) []types.Evaluator {
 		ev.FinishedSyncing,
 		ev.AllNodesHaveSameHead,
 		ev.ValidatorSyncParticipation,
+		ev.BlobsIncludedInBlocks,
+		ev.BlobLimitsRespected,
 	}
-	evals = addIfForkSet(evals, cfg.AltairForkEpoch, ev.AltairForkTransition)
-	evals = addIfForkSet(evals, cfg.BellatrixForkEpoch, ev.BellatrixForkTransition)
-	evals = addIfForkSet(evals, cfg.CapellaForkEpoch, ev.CapellaForkTransition)
-	evals = addIfForkSet(evals, cfg.DenebForkEpoch, ev.DenebForkTransition)
-	evals = addIfForkSet(evals, cfg.ElectraForkEpoch, ev.ElectraForkTransition)
-	evals = addIfForkSet(evals, cfg.FuluForkEpoch, ev.FuluForkTransition)
-	// Blob evaluators - run from Deneb onwards
-	evals = addIfForkSet(evals, cfg.DenebForkEpoch, ev.BlobsIncludedInBlocks)
-	// BPO (Blob Parameter Optimization) evaluator - runs from Fulu onwards
-	evals = addIfForkSet(evals, cfg.FuluForkEpoch, ev.BlobLimitsRespected)
-	return evals
 }
 
-func scenarioEvalsMulti(cfg *params.BeaconChainConfig) []types.Evaluator {
-	evals := []types.Evaluator{
+func scenarioEvalsMulti() []types.Evaluator {
+	return []types.Evaluator{
 		ev.PeersConnect,
 		ev.HealthzCheck,
 		ev.MetricsCheck,
@@ -246,16 +203,7 @@ func scenarioEvalsMulti(cfg *params.BeaconChainConfig) []types.Evaluator {
 		ev.ColdStateCheckpoint,
 		ev.FinishedSyncing,
 		ev.AllNodesHaveSameHead,
+		ev.BlobsIncludedInBlocks,
+		ev.BlobLimitsRespected,
 	}
-	evals = addIfForkSet(evals, cfg.AltairForkEpoch, ev.AltairForkTransition)
-	evals = addIfForkSet(evals, cfg.BellatrixForkEpoch, ev.BellatrixForkTransition)
-	evals = addIfForkSet(evals, cfg.CapellaForkEpoch, ev.CapellaForkTransition)
-	evals = addIfForkSet(evals, cfg.DenebForkEpoch, ev.DenebForkTransition)
-	evals = addIfForkSet(evals, cfg.ElectraForkEpoch, ev.ElectraForkTransition)
-	evals = addIfForkSet(evals, cfg.FuluForkEpoch, ev.FuluForkTransition)
-	// Blob evaluators - run from Deneb onwards
-	evals = addIfForkSet(evals, cfg.DenebForkEpoch, ev.BlobsIncludedInBlocks)
-	// BPO (Blob Parameter Optimization) evaluator - runs from Fulu onwards
-	evals = addIfForkSet(evals, cfg.FuluForkEpoch, ev.BlobLimitsRespected)
-	return evals
 }

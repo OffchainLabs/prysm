@@ -5,9 +5,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
-	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/policies"
 	e2etypes "github.com/OffchainLabs/prysm/v7/testing/endtoend/types"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -25,24 +23,19 @@ const minBlobUtilizationPercent = 50
 // does not exceed the maximum allowed for the epoch (respecting BPO schedule).
 var BlobsIncludedInBlocks = e2etypes.Evaluator{
 	Name: "blobs_included_in_blocks_epoch_%d",
-	Policy: func(currentEpoch primitives.Epoch) bool {
-		// The transaction generator starts late, after the post-genesis deposits.
-		return policies.AfterNthEpoch(params.BeaconConfig().FuluForkEpoch + 2)(currentEpoch)
-	},
+	// The transaction generator starts late, after the post-genesis deposits.
+	Policy:     policies.AfterNthEpoch(2),
 	Evaluation: blobsIncludedInBlocks,
 }
 
 // BlobLimitsRespected verifies that the BPO (Blob Parameter Optimization) limits
-// are correctly enforced after Fulu fork, checking that:
+// are correctly enforced, checking that:
 // 1. Blocks don't exceed MaxBlobsPerBlock for their respective epoch
 // 2. We're utilizing the increased capacity (at least 50% utilization)
 // 3. When BPO activates (limit increases), blocks actually use the new higher limit
 var BlobLimitsRespected = e2etypes.Evaluator{
-	Name: "blob_limits_respected_epoch_%d",
-	Policy: func(currentEpoch primitives.Epoch) bool {
-		// Only run from Fulu onwards where BPO is active
-		return policies.OnwardsNthEpoch(params.BeaconConfig().FuluForkEpoch)(currentEpoch)
-	},
+	Name:       "blob_limits_respected_epoch_%d",
+	Policy:     policies.AllEpochs,
 	Evaluation: blobLimitsRespected,
 }
 
@@ -61,11 +54,6 @@ func blobsIncludedInBlocks(_ *e2etypes.EvaluationContext, conns ...*grpc.ClientC
 		epoch = epoch - 1
 	}
 
-	// Skip if we're before Fulu
-	if epoch < params.BeaconConfig().FuluForkEpoch {
-		return nil
-	}
-
 	req := &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: epoch}}
 	blks, err := client.ListBeaconBlocks(context.Background(), req)
 	if err != nil {
@@ -80,11 +68,6 @@ func blobsIncludedInBlocks(_ *e2etypes.EvaluationContext, conns ...*grpc.ClientC
 		}
 
 		if blk == nil || blk.IsNil() {
-			continue
-		}
-
-		// Skip blocks before Deneb
-		if blk.Version() < version.Deneb {
 			continue
 		}
 
@@ -125,11 +108,6 @@ func blobLimitsRespected(_ *e2etypes.EvaluationContext, conns ...*grpc.ClientCon
 		epochToCheck = epochToCheck - 1
 	}
 
-	// Skip if we're before Fulu
-	if epochToCheck < params.BeaconConfig().FuluForkEpoch {
-		return nil
-	}
-
 	req := &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: epochToCheck}}
 	blks, err := beaconClient.ListBeaconBlocks(context.Background(), req)
 	if err != nil {
@@ -159,11 +137,6 @@ func blobLimitsRespected(_ *e2etypes.EvaluationContext, conns ...*grpc.ClientCon
 		}
 
 		if blk == nil || blk.IsNil() {
-			continue
-		}
-
-		// Skip blocks before Deneb (shouldn't happen if we're checking post-Fulu epochs)
-		if blk.Version() < version.Deneb {
 			continue
 		}
 
