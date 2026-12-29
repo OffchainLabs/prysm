@@ -19,10 +19,11 @@ func TestLightClientUtils(t *testing.T) {
 	cfg.ElectraForkEpoch = 5
 	cfg.FuluForkEpoch = 6
 	cfg.GloasForkEpoch = 7
+	cfg.HezeForkEpoch = 8
 	params.OverrideBeaconConfig(cfg)
 
 	t.Run("WithNoFinalizedBlock", func(t *testing.T) {
-		for i := version.Altair; i <= version.Gloas; i++ {
+		for i := version.Altair; i <= version.Heze; i++ {
 			t.Run(version.String(i), func(t *testing.T) {
 				l := util.NewTestLightClient(t, i, util.WithNoFinalizedCheckpoint())
 				require.IsNil(t, l.FinalizedBlock)
@@ -31,7 +32,7 @@ func TestLightClientUtils(t *testing.T) {
 	})
 
 	t.Run("WithFinalizedBlockInPrevFork", func(t *testing.T) {
-		for i := version.Bellatrix; i <= version.Gloas; i++ {
+		for i := version.Bellatrix; i <= version.Heze; i++ {
 			t.Run(version.String(i), func(t *testing.T) {
 				l := util.NewTestLightClient(t, i, util.WithFinalizedCheckpointInPrevFork())
 				require.Equal(t, l.FinalizedBlock.Version(), i-1)
@@ -40,7 +41,7 @@ func TestLightClientUtils(t *testing.T) {
 	})
 
 	t.Run("WithIncreasedAttestedSlot", func(t *testing.T) {
-		for i := version.Altair; i <= version.Gloas; i++ {
+		for i := version.Altair; i <= version.Heze; i++ {
 			t.Run(version.String(i), func(t *testing.T) {
 				l1 := util.NewTestLightClient(t, i)
 				l2 := util.NewTestLightClient(t, i, util.WithIncreasedAttestedSlot(1))
@@ -50,7 +51,7 @@ func TestLightClientUtils(t *testing.T) {
 	})
 
 	t.Run("WithIncreasedFinalizedSlot", func(t *testing.T) {
-		for i := version.Altair; i <= version.Gloas; i++ {
+		for i := version.Altair; i <= version.Heze; i++ {
 			t.Run(version.String(i), func(t *testing.T) {
 				l1 := util.NewTestLightClient(t, i)
 				l2 := util.NewTestLightClient(t, i, util.WithIncreasedFinalizedSlot(1))
@@ -60,7 +61,7 @@ func TestLightClientUtils(t *testing.T) {
 	})
 
 	t.Run("WithSupermajority", func(t *testing.T) {
-		for i := version.Altair; i <= version.Gloas; i++ {
+		for i := version.Altair; i <= version.Heze; i++ {
 			t.Run(version.String(i), func(t *testing.T) {
 				l1 := util.NewTestLightClient(t, i)
 				l2 := util.NewTestLightClient(t, i, util.WithSupermajority(0))
