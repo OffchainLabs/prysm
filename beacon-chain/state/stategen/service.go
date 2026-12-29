@@ -255,7 +255,7 @@ func fillPubkeyCache(ctx context.Context, st state.ReadOnlyBeaconState, epoch pr
 	submit(batch)
 
 	if err := g.Wait(); err != nil {
-		return fmt.Errorf("validate public keys: %w", err)
+		return fmt.Errorf("wait for workers: %w", err)
 	}
 
 	// The loop can stop early without any worker noticing the cancellation.
