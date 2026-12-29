@@ -118,6 +118,32 @@ func TestSubmitSignedProposerPreferences_SplitsBatchByFork(t *testing.T) {
 	require.NoError(t, client.submitSignedProposerPreferences(t.Context(), prefs))
 }
 
+func TestSubmitSignedProposerPreferences_PostsLaterForkAfterFailure(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.HezeForkEpoch = 1
+	params.SetGenesisFork(t, cfg, version.Gloas)
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	gloasPref := testSignedProposerPreferences()
+	gloasPref.Message.ProposalSlot = 31
+	hezePref := testSignedProposerPreferences()
+
+	handler := mock.NewMockHandler(ctrl)
+	expectPostSSZWithFallback(handler)
+	gomock.InOrder(
+		handler.EXPECT().PostSSZ(gomock.Any(), proposerPreferencesEndpoint, map[string]string{"Eth-Consensus-Version": "gloas"}, gomock.Any()).
+			Return(errors.New("gloas rejected")),
+		handler.EXPECT().PostSSZ(gomock.Any(), proposerPreferencesEndpoint, map[string]string{"Eth-Consensus-Version": "heze"}, gomock.Any()).
+			Return(nil),
+	)
+
+	client := &beaconApiValidatorClient{handler: handler}
+	err := client.submitSignedProposerPreferences(t.Context(), []*ethpb.SignedProposerPreferences{hezePref, gloasPref})
+	require.ErrorContains(t, "gloas rejected", err)
+}
+
 func TestSubmitSignedProposerPreferences_FallsBackToJSONOn415(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
 	params.SetGenesisFork(t, params.BeaconConfig().Copy(), version.Gloas)
