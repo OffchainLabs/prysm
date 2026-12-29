@@ -658,19 +658,12 @@ func (r *testRunner) executeProvidedEvaluators(ec *e2etypes.EvaluationContext, c
 // will test this with our optimistic sync evaluator to ensure everything works
 // as expected.
 func (r *testRunner) multiScenarioMulticlient(ec *e2etypes.EvaluationContext, epoch uint64, conns []*grpc.ClientConn) bool {
-	type ForkchoiceUpdatedResponse struct {
-		Status    *enginev1.PayloadStatus  `json:"payloadStatus"`
-		PayloadId *enginev1.PayloadIDBytes `json:"payloadId"`
-	}
 	freezeStartEpoch := scenarioBaseEpoch + 1
 	freezeEndEpoch := scenarioBaseEpoch + 2
 	optimisticStartEpoch := scenarioBaseEpoch + 6
 	optimisticEndEpoch := scenarioBaseEpoch + 7
 	recoveryEpochStart, recoveryEpochEnd := scenarioBaseEpoch+3, scenarioBaseEpoch+4
 	secondRecoveryEpochStart, secondRecoveryEpochEnd := scenarioBaseEpoch+8, scenarioBaseEpoch+9
-
-	newPayloadMethod := "engine_newPayloadV4"
-	forkChoiceUpdatedMethod := "engine_forkchoiceUpdatedV3"
 
 	switch primitives.Epoch(epoch) {
 	case freezeStartEpoch:
@@ -682,61 +675,15 @@ func (r *testRunner) multiScenarioMulticlient(ec *e2etypes.EvaluationContext, ep
 		require.NoError(r.t, r.comHandler.validatorNodes.ResumeAtIndex(0))
 		return true
 	case optimisticStartEpoch:
-		// Set it for prysm beacon node.
-		component, err := r.comHandler.eth1Proxy.ComponentAtIndex(0)
-		require.NoError(r.t, err)
-		component.(e2etypes.EngineProxy).AddRequestInterceptor(newPayloadMethod, func() any {
-			return &enginev1.PayloadStatus{
-				Status:          enginev1.PayloadStatus_SYNCING,
-				LatestValidHash: make([]byte, 32),
-			}
-		}, func() bool {
-			return true
-		})
-		// Set it for lighthouse beacon node.
-		component, err = r.comHandler.eth1Proxy.ComponentAtIndex(2)
-		require.NoError(r.t, err)
-		component.(e2etypes.EngineProxy).AddRequestInterceptor(newPayloadMethod, func() any {
-			return &enginev1.PayloadStatus{
-				Status:          enginev1.PayloadStatus_SYNCING,
-				LatestValidHash: make([]byte, 32),
-			}
-		}, func() bool {
-			return true
-		})
-
-		component.(e2etypes.EngineProxy).AddRequestInterceptor(forkChoiceUpdatedMethod, func() any {
-			return &ForkchoiceUpdatedResponse{
-				Status: &enginev1.PayloadStatus{
-					Status:          enginev1.PayloadStatus_SYNCING,
-					LatestValidHash: nil,
-				},
-				PayloadId: nil,
-			}
-		}, func() bool {
-			return true
-		})
+		// Prysm node 0 and Lighthouse node 0.
+		r.startSyncingResponses(0)
+		r.startSyncingResponses(2)
 		return true
 	case optimisticEndEpoch:
 		evs := []e2etypes.Evaluator{ev.OptimisticSyncEnabled}
 		r.executeProvidedEvaluators(ec, epoch, []*grpc.ClientConn{conns[0]}, evs)
-		// Disable Interceptor
-		component, err := r.comHandler.eth1Proxy.ComponentAtIndex(0)
-		require.NoError(r.t, err)
-		engineProxy, ok := component.(e2etypes.EngineProxy)
-		require.Equal(r.t, true, ok)
-		engineProxy.RemoveRequestInterceptor(newPayloadMethod)
-		engineProxy.ReleaseBackedUpRequests(newPayloadMethod)
-
-		// Remove for lighthouse too
-		component, err = r.comHandler.eth1Proxy.ComponentAtIndex(2)
-		require.NoError(r.t, err)
-		engineProxy, ok = component.(e2etypes.EngineProxy)
-		require.Equal(r.t, true, ok)
-		engineProxy.RemoveRequestInterceptor(newPayloadMethod)
-		engineProxy.RemoveRequestInterceptor(forkChoiceUpdatedMethod)
-		engineProxy.ReleaseBackedUpRequests(newPayloadMethod)
-
+		r.stopSyncingResponses(0)
+		r.stopSyncingResponses(2)
 		return true
 	case recoveryEpochStart, recoveryEpochEnd,
 		secondRecoveryEpochStart, secondRecoveryEpochEnd:
@@ -769,7 +716,6 @@ func (r *testRunner) multiScenario(ec *e2etypes.EvaluationContext, epoch uint64,
 	secondRecoveryEpochStart, secondRecoveryEpochEnd := scenarioBaseEpoch+8, scenarioBaseEpoch+9
 	thirdRecoveryEpochStart, thirdRecoveryEpochEnd := scenarioBaseEpoch+13, scenarioBaseEpoch+14
 
-	newPayloadMethod := "engine_newPayloadV4"
 	switch primitives.Epoch(epoch) {
 	case freezeStartEpoch:
 		require.NoError(r.t, r.comHandler.beaconNodes.PauseAtIndex(0))
@@ -788,28 +734,12 @@ func (r *testRunner) multiScenario(ec *e2etypes.EvaluationContext, epoch uint64,
 		require.NoError(r.t, r.comHandler.validatorNodes.ResumeAtIndex(1))
 		return true
 	case optimisticStartEpoch:
-		component, err := r.comHandler.eth1Proxy.ComponentAtIndex(0)
-		require.NoError(r.t, err)
-		component.(e2etypes.EngineProxy).AddRequestInterceptor(newPayloadMethod, func() any {
-			return &enginev1.PayloadStatus{
-				Status:          enginev1.PayloadStatus_SYNCING,
-				LatestValidHash: make([]byte, 32),
-			}
-		}, func() bool {
-			return true
-		})
+		r.startSyncingResponses(0)
 		return true
 	case optimisticEndEpoch:
 		evs := []e2etypes.Evaluator{ev.OptimisticSyncEnabled}
 		r.executeProvidedEvaluators(ec, epoch, []*grpc.ClientConn{conns[0]}, evs)
-		// Disable Interceptor
-		component, err := r.comHandler.eth1Proxy.ComponentAtIndex(0)
-		require.NoError(r.t, err)
-		engineProxy, ok := component.(e2etypes.EngineProxy)
-		require.Equal(r.t, true, ok)
-		engineProxy.RemoveRequestInterceptor(newPayloadMethod)
-		engineProxy.ReleaseBackedUpRequests(newPayloadMethod)
-
+		r.stopSyncingResponses(0)
 		return true
 	case recoveryEpochStart, recoveryEpochEnd,
 		secondRecoveryEpochStart, secondRecoveryEpochEnd,
@@ -818,6 +748,49 @@ func (r *testRunner) multiScenario(ec *e2etypes.EvaluationContext, epoch uint64,
 		return true
 	}
 	return false
+}
+
+const (
+	newPayloadMethod        = "engine_newPayloadV4"
+	forkchoiceUpdatedMethod = "engine_forkchoiceUpdatedV3"
+)
+
+// startSyncingResponses makes the engine proxy at the index answer SYNCING.
+// It includes forkchoiceUpdated, because geth can get the block from its peers and then answer VALID.
+func (r *testRunner) startSyncingResponses(index int) {
+	type forkchoiceUpdatedResponse struct {
+		Status    *enginev1.PayloadStatus  `json:"payloadStatus"`
+		PayloadId *enginev1.PayloadIDBytes `json:"payloadId"`
+	}
+	always := func() bool { return true }
+
+	proxy := r.engineProxy(index)
+	proxy.AddRequestInterceptor(newPayloadMethod, func() any {
+		return &enginev1.PayloadStatus{
+			Status:          enginev1.PayloadStatus_SYNCING,
+			LatestValidHash: make([]byte, 32),
+		}
+	}, always)
+	proxy.AddRequestInterceptor(forkchoiceUpdatedMethod, func() any {
+		return &forkchoiceUpdatedResponse{
+			Status: &enginev1.PayloadStatus{Status: enginev1.PayloadStatus_SYNCING},
+		}
+	}, always)
+}
+
+func (r *testRunner) stopSyncingResponses(index int) {
+	proxy := r.engineProxy(index)
+	proxy.RemoveRequestInterceptor(newPayloadMethod)
+	proxy.RemoveRequestInterceptor(forkchoiceUpdatedMethod)
+	proxy.ReleaseBackedUpRequests(newPayloadMethod)
+}
+
+func (r *testRunner) engineProxy(index int) e2etypes.EngineProxy {
+	component, err := r.comHandler.eth1Proxy.ComponentAtIndex(index)
+	require.NoError(r.t, err)
+	proxy, ok := component.(e2etypes.EngineProxy)
+	require.Equal(r.t, true, ok)
+	return proxy
 }
 
 // All Epochs are valid.
