@@ -26,6 +26,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/pkg/errors"
@@ -580,6 +581,96 @@ func waitForEnvelopeImport(t *testing.T, m *mockExecutionPayloadEnvelopeReceiver
 	case <-m.done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for background envelope import")
+	}
+}
+
+func TestExecutionPayloadEnvelope_Heze(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	cfg.HezeForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+	hezeSlot := params.BeaconConfig().SlotsPerEpoch
+
+	requests := &enginev1.ExecutionRequestsHeze{
+		BuilderPqRegistrations: []*enginev1.BuilderPQRegistrationRequest{{
+			SourceAddress: bytes.Repeat([]byte{1}, 20),
+			BuilderPubkey: bytes.Repeat([]byte{2}, 48),
+			PqData:        bytes.Repeat([]byte{3}, 40),
+		}},
+	}
+	hezeEnvelope := func(slot primitives.Slot) *ethpb.ExecutionPayloadEnvelopeHeze {
+		gloas := testEnvelope(slot)
+		return &ethpb.ExecutionPayloadEnvelopeHeze{
+			Payload:               gloas.Payload,
+			ExecutionRequests:     requests,
+			BeaconBlockRoot:       gloas.BeaconBlockRoot,
+			ParentBeaconBlockRoot: gloas.ParentBeaconBlockRoot,
+		}
+	}
+	publish := func(vs *Server, envelope any) error {
+		req := &ethpb.GenericSignedExecutionPayloadEnvelope{}
+		switch e := envelope.(type) {
+		case *ethpb.ExecutionPayloadEnvelope:
+			req.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelope{
+				SignedEnvelope: &ethpb.SignedExecutionPayloadEnvelope{Message: e, Signature: make([]byte, 96)},
+			}
+		case *ethpb.ExecutionPayloadEnvelopeHeze:
+			req.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelopeHeze{
+				SignedEnvelopeHeze: &ethpb.SignedExecutionPayloadEnvelopeHeze{Message: e, Signature: make([]byte, 96)},
+			}
+		}
+		_, err := vs.PublishExecutionPayloadEnvelopeV2(t.Context(), req)
+		return err
+	}
+
+	t.Run("stored, served and published as heze", func(t *testing.T) {
+		ed, err := consensusblocks.WrappedExecutionPayloadGloas(testEnvelope(hezeSlot).Payload)
+		require.NoError(t, err)
+		local := &consensusblocks.GetPayloadResponse{ExecutionData: ed, Bid: big.NewInt(0), ExecutionRequestsHeze: requests}
+		blk := util.NewBeaconBlockHeze()
+		blk.Block.Slot = hezeSlot
+		sBlk, err := consensusblocks.NewSignedBeaconBlock(blk)
+		require.NoError(t, err)
+
+		broadcaster := &mockp2p.MockBroadcaster{}
+		receiver := &mockExecutionPayloadEnvelopeReceiver{done: make(chan struct{})}
+		vs := &Server{
+			Ctx:                              t.Context(),
+			P2P:                              broadcaster,
+			ExecutionPayloadEnvelopeReceiver: receiver,
+			ExecutionPayloadEnvelopeCache:    cache.NewExecutionPayloadEnvelopeCache(),
+			OperationNotifier:                &mockChain.MockOperationNotifier{},
+		}
+		stored, err := vs.storeExecutionPayloadEnvelope(sBlk, local)
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, stored.Version())
+
+		resp, err := vs.GetExecutionPayloadEnvelopeV2(t.Context(), &ethpb.ExecutionPayloadEnvelopeRequest{Slot: hezeSlot})
+		require.NoError(t, err)
+		require.Equal(t, true, resp.Envelope == nil)
+		require.NotNil(t, resp.EnvelopeHeze)
+		require.DeepEqual(t, requests, resp.EnvelopeHeze.ExecutionRequests)
+
+		require.NoError(t, publish(vs, resp.EnvelopeHeze))
+		require.Equal(t, 1, len(broadcaster.BroadcastMessages))
+		_, ok := broadcaster.BroadcastMessages[0].(*ethpb.SignedExecutionPayloadEnvelopeHeze)
+		require.Equal(t, true, ok)
+		require.DeepEqual(t, []primitives.Epoch{1}, broadcaster.BroadcastEpochs)
+		waitForEnvelopeImport(t, receiver)
+	})
+
+	for name, envelope := range map[string]any{
+		"gloas envelope at a heze slot": testEnvelope(hezeSlot),
+		"heze envelope at a gloas slot": hezeEnvelope(1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			vs := &Server{ExecutionPayloadEnvelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+			vs.ExecutionPayloadEnvelopeCache.Set(&cache.ExecutionPayloadContents{Envelope: wrapTestEnvelope(t, envelope)})
+			err := publish(vs, envelope)
+			require.ErrorContains(t, "execution payload envelope at slot", err)
+			require.Equal(t, codes.InvalidArgument, status.Code(err))
+		})
 	}
 }
 
