@@ -15,6 +15,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/golang/protobuf/ptypes/empty"
 	"github.com/pkg/errors"
@@ -40,7 +41,7 @@ func (c *beaconApiValidatorClient) getExecutionPayloadEnvelope(
 		return nil, errors.Wrap(err, "could not get execution payload envelope")
 	}
 	if strings.Contains(header.Get("Content-Type"), api.OctetStreamMediaType) {
-		v, err := version.FromString(header.Get(api.VersionHeader))
+		v, err := envelopeVersion(header.Get(api.VersionHeader), slot)
 		if err != nil {
 			return nil, errors.Wrap(err, "could not read the version of the execution payload envelope")
 		}
@@ -60,7 +61,7 @@ func (c *beaconApiValidatorClient) getExecutionPayloadEnvelope(
 	if len(resp.Data) == 0 {
 		return nil, errors.New("execution payload envelope data is nil")
 	}
-	v, err := version.FromString(resp.Version)
+	v, err := envelopeVersion(resp.Version, slot)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not read the version of the execution payload envelope")
 	}
@@ -69,6 +70,13 @@ func (c *beaconApiValidatorClient) getExecutionPayloadEnvelope(
 		return nil, errors.Wrap(err, "could not convert envelope")
 	}
 	return blocks.WrappedROExecutionPayloadEnvelope(envelope)
+}
+
+func envelopeVersion(label string, slot primitives.Slot) (int, error) {
+	if label == "" {
+		return slots.ToForkVersion(slot), nil
+	}
+	return version.FromString(label)
 }
 
 // publishExecutionPayloadEnvelope posts contents (stateless) when blobs/proofs are cached locally,

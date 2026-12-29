@@ -9,6 +9,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -339,13 +340,36 @@ func TestGetExecutionPayloadEnvelope_Heze(t *testing.T) {
 		require.DeepEqual(t, envelope, got.Proto())
 	})
 
-	t.Run("ssz without a version", func(t *testing.T) {
+	t.Run("ssz without a version uses the fork of the slot", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.GloasForkEpoch = 0
+		cfg.HezeForkEpoch = 0
+		params.OverrideBeaconConfig(cfg)
+
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
 		body, err := envelope.MarshalSSZ()
 		require.NoError(t, err)
 		header := http.Header{}
 		header.Set("Content-Type", api.OctetStreamMediaType)
+		handler := mock.NewMockHandler(ctrl)
+		handler.EXPECT().GetSSZ(gomock.Any(), endpoint).Return(body, header, nil)
+
+		client := &beaconApiValidatorClient{handler: handler, envelopeCache: cache.NewExecutionPayloadEnvelopeCache()}
+		got, err := client.getExecutionPayloadEnvelope(t.Context(), 100, root)
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, got.Version())
+	})
+
+	t.Run("ssz with an unknown version", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		body, err := envelope.MarshalSSZ()
+		require.NoError(t, err)
+		header := http.Header{}
+		header.Set("Content-Type", api.OctetStreamMediaType)
+		header.Set(api.VersionHeader, "nope")
 		handler := mock.NewMockHandler(ctrl)
 		handler.EXPECT().GetSSZ(gomock.Any(), endpoint).Return(body, header, nil)
 
