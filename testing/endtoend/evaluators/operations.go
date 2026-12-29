@@ -94,6 +94,14 @@ var DepositedValidatorsAreActive = e2etypes.Evaluator{
 	Evaluation: depositedValidatorsAreActive,
 }
 
+// DepositsAreProcessed ensures that deposits sent after genesis create active validators.
+var DepositsAreProcessed = e2etypes.Evaluator{
+	Name: "deposits_are_processed_epoch_%d",
+	// Pending deposits wait for finality, and then the validators wait for finality and MaxSeedLookahead.
+	Policy:     policies.AfterNthEpoch(8),
+	Evaluation: depositsAreProcessed,
+}
+
 // ProposeVoluntaryExit submits voluntary exits for eligible validators in the genesis set.
 // Uses the default exit submission epoch (7).
 var ProposeVoluntaryExit = ProposeVoluntaryExitAtEpoch(defaultExitSubmissionEpoch)
@@ -345,6 +353,38 @@ func activatesDepositedValidators(ec *e2etypes.EvaluationContext, conns ...*grpc
 		return fmt.Errorf("%d validators did not have an exit epoch of far future epoch", wrongExit)
 	} else if wrongWithdraw > 0 {
 		return fmt.Errorf("%d validators did not have a withdrawable epoch of far future epoch", wrongWithdraw)
+	}
+	return nil
+}
+
+func depositsAreProcessed(ec *e2etypes.EvaluationContext, conns ...*grpc.ClientConn) error {
+	expected := ec.Balances(e2etypes.PostGenesisDepositBatch)
+	client := ethpb.NewBeaconChainClient(conns[0])
+	active := 0
+	for pageToken := "0"; pageToken != ""; {
+		resp, err := client.ListValidators(context.Background(), &ethpb.ListValidatorsRequest{
+			Active:    true,
+			PageSize:  100,
+			PageToken: pageToken,
+		})
+		if err != nil {
+			return errors.Wrap(err, "failed to get validators")
+		}
+		for _, v := range resp.ValidatorList {
+			amount, ok := expected[bytesutil.ToBytes48(v.Validator.PublicKey)]
+			if !ok {
+				continue
+			}
+			if v.Validator.EffectiveBalance != amount {
+				return fmt.Errorf("validator %d has effective balance %d, expected the deposit amount %d", v.Index, v.Validator.EffectiveBalance, amount)
+			}
+			active++
+		}
+		pageToken = resp.NextPageToken
+	}
+	// The churn limit activates only a few validators in each epoch.
+	if active == 0 {
+		return fmt.Errorf("none of the %d deposits sent after genesis created an active validator", len(expected))
 	}
 	return nil
 }
