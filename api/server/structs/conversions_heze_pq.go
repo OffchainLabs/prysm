@@ -1,7 +1,7 @@
 package structs
 
 import (
-	"fmt"
+	"strconv"
 
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -26,11 +26,11 @@ func ValidatorPQRegistrationsFromConsensus(regs []*eth.ValidatorPQRegistration) 
 	out := make([]*ValidatorPQRegistration, len(regs))
 	for i, r := range regs {
 		out[i] = &ValidatorPQRegistration{
-			ValidatorIndex: fmt.Sprintf("%d", r.ValidatorIndex),
+			ValidatorIndex: strconv.FormatUint(uint64(r.ValidatorIndex), 10),
 			PQData:         hexutil.Encode(r.PqData),
-			TargetIndex:    fmt.Sprintf("%d", r.TargetIndex),
-			SweepThreshold: fmt.Sprintf("%d", bytesutil.FromBytes2(r.SweepThreshold)),
-			Slot:           fmt.Sprintf("%d", r.Slot),
+			TargetIndex:    strconv.FormatUint(uint64(r.TargetIndex), 10),
+			SweepThreshold: strconv.FormatUint(uint64(bytesutil.FromBytes2(r.SweepThreshold)), 10),
+			Slot:           strconv.FormatUint(uint64(r.Slot), 10),
 		}
 	}
 	return out
@@ -39,7 +39,7 @@ func ValidatorPQRegistrationsFromConsensus(regs []*eth.ValidatorPQRegistration) 
 func BuilderPQRegistrationsFromConsensus(regs []*eth.BuilderPQRegistration) []*BuilderPQRegistration {
 	out := make([]*BuilderPQRegistration, len(regs))
 	for i, r := range regs {
-		out[i] = &BuilderPQRegistration{BuilderPubkey: hexutil.Encode(r.BuilderPubkey), PQData: hexutil.Encode(r.PqData), Slot: fmt.Sprintf("%d", r.Slot)}
+		out[i] = &BuilderPQRegistration{BuilderPubkey: hexutil.Encode(r.BuilderPubkey), PQData: hexutil.Encode(r.PqData), Slot: strconv.FormatUint(uint64(r.Slot), 10)}
 	}
 	return out
 }
