@@ -9,7 +9,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	pb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
-	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -95,7 +94,7 @@ func (u *finalityUpdateGloas) Proto() proto.Message {
 }
 
 func (u *finalityUpdateGloas) Version() int {
-	return max(version.Gloas, slots.ToForkVersion(u.attestedHeader.Beacon().Slot))
+	return gloasVersion(u.attestedHeader)
 }
 
 func (u *finalityUpdateGloas) AttestedHeader() interfaces.LightClientHeader {

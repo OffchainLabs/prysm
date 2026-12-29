@@ -46,6 +46,11 @@ func TestNewGetPayloadResponse_ExecutionRequestsByFork(t *testing.T) {
 		require.Equal(t, want, got)
 	})
 
+	t.Run("no requests", func(t *testing.T) {
+		_, err := (&blocks.GetPayloadResponse{}).ExecutionRequestsRoot()
+		require.ErrorContains(t, "payload response has no execution requests", err)
+	})
+
 	t.Run("gloas bundle with a heze request type", func(t *testing.T) {
 		_, err := blocks.NewGetPayloadResponse(&enginev1.ExecutionBundleGloas{Payload: payload, ExecutionRequests: raw})
 		require.ErrorContains(t, "unsupported request type 6", err)
