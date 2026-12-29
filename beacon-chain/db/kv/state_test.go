@@ -164,47 +164,45 @@ func TestState_CanSaveRetrieve(t *testing.T) {
 		},
 	}
 
-	db := setupDB(t)
+	for _, migrated := range []bool{true, false} {
+		t.Run("state validators migrated is "+strconv.FormatBool(migrated), func(t *testing.T) {
+			db := setupDB(t)
+			if migrated {
+				markStateValidatorsMigrated(t, db)
+			}
 
-	for _, enableFlag := range []bool{true, false} {
-		reset := features.InitWithReset(&features.Flags{EnableHistoricalSpaceRepresentation: enableFlag})
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					root := bytesutil.ToBytes32([]byte{tc.rootSeed})
+					require.Equal(t, false, db.HasState(t.Context(), root))
+					st := tc.s()
 
-		for _, tc := range cases {
-			t.Run(tc.name+" - EnableHistoricalSpaceRepresentation is "+strconv.FormatBool(enableFlag), func(t *testing.T) {
-				rootNonce := byte('0')
-				if enableFlag {
-					rootNonce = '1'
-				}
-				root := bytesutil.ToBytes32([]byte{tc.rootSeed, rootNonce})
-				require.Equal(t, false, db.HasState(t.Context(), root))
-				st := tc.s()
+					require.NoError(t, db.SaveState(t.Context(), st, root))
+					assert.Equal(t, true, db.HasState(t.Context(), root))
 
-				require.NoError(t, db.SaveState(t.Context(), st, root))
-				assert.Equal(t, true, db.HasState(t.Context(), root))
+					savedSt, err := db.State(t.Context(), root)
+					require.NoError(t, err)
 
-				savedSt, err := db.State(t.Context(), root)
-				require.NoError(t, err)
-
-				assert.DeepSSZEqual(t, st.ToContainerUnsafe(), savedSt.ToContainerUnsafe())
-			})
-		}
-
-		reset()
+					assert.DeepSSZEqual(t, st.ToContainerUnsafe(), savedSt.ToContainerUnsafe())
+				})
+			}
+		})
 	}
+}
+
+func markStateValidatorsMigrated(t *testing.T, db *Store) {
+	require.NoError(t, db.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(migrationsBucket).Put(migrationStateValidatorsKey, migrationCompleted)
+	}))
 }
 
 // TestSaveStatesEfficient_AllVersions exercises the efficient state save path for every
 // fork version, so that a fork added to version.All() is covered automatically.
 func TestSaveStatesEfficient_AllVersions(t *testing.T) {
-	// enable historical state representation flag to test this
-	resetCfg := features.InitWithReset(&features.Flags{
-		EnableHistoricalSpaceRepresentation: true,
-	})
-	defer resetCfg()
-
 	for _, v := range version.All() {
 		t.Run(version.String(v), func(t *testing.T) {
 			db := setupDB(t)
+			markStateValidatorsMigrated(t, db)
 			st, _ := createState(t, 100, v)
 			require.NoError(t, st.SetValidators(validators(10)))
 
@@ -230,12 +228,7 @@ func TestSaveStatesEfficient_AllVersions(t *testing.T) {
 
 func TestState_CanSaveRetrieveValidatorEntries(t *testing.T) {
 	db := setupDB(t)
-
-	// enable historical state representation flag to test this
-	resetCfg := features.InitWithReset(&features.Flags{
-		EnableHistoricalSpaceRepresentation: true,
-	})
-	defer resetCfg()
+	markStateValidatorsMigrated(t, db)
 
 	r := [32]byte{'A'}
 
@@ -283,12 +276,7 @@ func TestState_CanSaveRetrieveValidatorEntries(t *testing.T) {
 
 func TestStateAltair_CanSaveRetrieveValidatorEntries(t *testing.T) {
 	db := setupDB(t)
-
-	// enable historical state representation flag to test this
-	resetCfg := features.InitWithReset(&features.Flags{
-		EnableHistoricalSpaceRepresentation: true,
-	})
-	defer resetCfg()
+	markStateValidatorsMigrated(t, db)
 
 	r := [32]byte{'A'}
 
@@ -335,12 +323,7 @@ func TestStateAltair_CanSaveRetrieveValidatorEntries(t *testing.T) {
 
 func TestState_CanSaveRetrieveValidatorEntriesFromCache(t *testing.T) {
 	db := setupDB(t)
-
-	// enable historical state representation flag to test this
-	resetCfg := features.InitWithReset(&features.Flags{
-		EnableHistoricalSpaceRepresentation: true,
-	})
-	defer resetCfg()
+	markStateValidatorsMigrated(t, db)
 
 	r := [32]byte{'A'}
 
@@ -387,12 +370,7 @@ func TestState_CanSaveRetrieveValidatorEntriesFromCache(t *testing.T) {
 
 func TestState_CanSaveRetrieveValidatorEntriesWithoutCache(t *testing.T) {
 	db := setupDB(t)
-
-	// enable historical state representation flag to test this
-	resetCfg := features.InitWithReset(&features.Flags{
-		EnableHistoricalSpaceRepresentation: true,
-	})
-	defer resetCfg()
+	markStateValidatorsMigrated(t, db)
 
 	r := [32]byte{'A'}
 
@@ -442,12 +420,7 @@ func TestState_CanSaveRetrieveValidatorEntriesWithoutCache(t *testing.T) {
 
 func TestState_DeleteState(t *testing.T) {
 	db := setupDB(t)
-
-	// enable historical state representation flag to test this
-	resetCfg := features.InitWithReset(&features.Flags{
-		EnableHistoricalSpaceRepresentation: true,
-	})
-	defer resetCfg()
+	markStateValidatorsMigrated(t, db)
 
 	r1 := [32]byte{'A'}
 	r2 := [32]byte{'B'}
@@ -1011,12 +984,7 @@ func checkStateReadTime(b *testing.B, saveCount int) {
 
 func TestStateBellatrix_CanSaveRetrieveValidatorEntries(t *testing.T) {
 	db := setupDB(t)
-
-	// enable historical state representation flag to test this
-	resetCfg := features.InitWithReset(&features.Flags{
-		EnableHistoricalSpaceRepresentation: true,
-	})
-	defer resetCfg()
+	markStateValidatorsMigrated(t, db)
 
 	r := [32]byte{'A'}
 
@@ -1172,12 +1140,7 @@ func TestDenebState_CanDelete(t *testing.T) {
 
 func TestStateDeneb_CanSaveRetrieveValidatorEntries(t *testing.T) {
 	db := setupDB(t)
-
-	// enable historical state representation flag to test this
-	resetCfg := features.InitWithReset(&features.Flags{
-		EnableHistoricalSpaceRepresentation: true,
-	})
-	defer resetCfg()
+	markStateValidatorsMigrated(t, db)
 
 	r := [32]byte{'A'}
 
@@ -1266,12 +1229,7 @@ func TestElectraState_CanDelete(t *testing.T) {
 
 func TestStateElectra_CanSaveRetrieveValidatorEntries(t *testing.T) {
 	db := setupDB(t)
-
-	// enable historical state representation flag to test this
-	resetCfg := features.InitWithReset(&features.Flags{
-		EnableHistoricalSpaceRepresentation: true,
-	})
-	defer resetCfg()
+	markStateValidatorsMigrated(t, db)
 
 	r := [32]byte{'A'}
 
