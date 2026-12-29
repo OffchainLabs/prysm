@@ -43,14 +43,14 @@ var proposerBoostTests3s = []string{
 // reads the wall clock, so the block import after the tick can otherwise land past the deadline.
 func proposerBoostTick(fork int, tick int64) int64 {
 	cfg := params.BeaconConfig()
-	intoSlot := uint64(tick) % cfg.SecondsPerSlot
 	if fork >= version.Gloas {
-		if time.Duration(intoSlot)*time.Second < cfg.SlotComponentDuration(cfg.AttestationDueBPSGloas) {
-			return tick - int64(intoSlot) // #nosec G115 -- less than the seconds in a slot
+		intoSlot := time.Duration(tick) * time.Second % cfg.SlotDuration()
+		if intoSlot < cfg.SlotComponentDuration(cfg.AttestationDueBPSGloas) {
+			return tick - int64(intoSlot/time.Second)
 		}
 		return tick
 	}
-	if intoSlot == cfg.SecondsPerSlot/cfg.IntervalsPerSlot-1 {
+	if uint64(tick)%cfg.SecondsPerSlot == cfg.SecondsPerSlot/cfg.IntervalsPerSlot-1 {
 		return tick - 1
 	}
 	return tick
