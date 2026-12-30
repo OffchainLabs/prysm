@@ -2,10 +2,12 @@ package evaluators
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/OffchainLabs/prysm/v7/api/client/beacon"
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	e2e "github.com/OffchainLabs/prysm/v7/testing/endtoend/params"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/policies"
 	e2etypes "github.com/OffchainLabs/prysm/v7/testing/endtoend/types"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -54,23 +56,18 @@ func blobsIncludedInBlocks(_ *e2etypes.EvaluationContext, conns ...*grpc.ClientC
 		epoch = epoch - 1
 	}
 
-	req := &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: epoch}}
-	blks, err := client.ListBeaconBlocks(context.Background(), req)
+	beaconAPIClient, err := beacon.NewClient(fmt.Sprintf("http://localhost:%d", e2e.TestParams.Ports.PrysmBeaconNodeHTTPPort))
+	if err != nil {
+		return fmt.Errorf("create beacon API client: %w", err)
+	}
+
+	blks, err := getBlocksForEpoch(context.Background(), beaconAPIClient, epoch)
 	if err != nil {
 		return errors.Wrap(err, "failed to get blocks from beacon-chain")
 	}
 
 	blocksWithBlobs := 0
-	for _, ctr := range blks.BlockContainers {
-		blk, err := blocks.BeaconBlockContainerToSignedBeaconBlock(ctr)
-		if err != nil {
-			return errors.Wrap(err, "failed to convert block container to signed beacon block")
-		}
-
-		if blk == nil || blk.IsNil() {
-			continue
-		}
-
+	for _, blk := range blks {
 		commitments, err := blk.Block().Body().BlobKzgCommitments()
 		if err != nil {
 			return errors.Wrap(err, "failed to get blob kzg commitments")
@@ -92,7 +89,6 @@ func blobsIncludedInBlocks(_ *e2etypes.EvaluationContext, conns ...*grpc.ClientC
 func blobLimitsRespected(_ *e2etypes.EvaluationContext, conns ...*grpc.ClientConn) error {
 	conn := conns[0]
 	nodeClient := ethpb.NewNodeClient(conn)
-	beaconClient := ethpb.NewBeaconChainClient(conn)
 
 	genesis, err := nodeClient.GetGenesis(context.Background(), &emptypb.Empty{})
 	if err != nil {
@@ -108,8 +104,12 @@ func blobLimitsRespected(_ *e2etypes.EvaluationContext, conns ...*grpc.ClientCon
 		epochToCheck = epochToCheck - 1
 	}
 
-	req := &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: epochToCheck}}
-	blks, err := beaconClient.ListBeaconBlocks(context.Background(), req)
+	beaconAPIClient, err := beacon.NewClient(fmt.Sprintf("http://localhost:%d", e2e.TestParams.Ports.PrysmBeaconNodeHTTPPort))
+	if err != nil {
+		return fmt.Errorf("create beacon API client: %w", err)
+	}
+
+	blks, err := getBlocksForEpoch(context.Background(), beaconAPIClient, epochToCheck)
 	if err != nil {
 		return errors.Wrap(err, "failed to get blocks from beacon-chain")
 	}
@@ -130,16 +130,7 @@ func blobLimitsRespected(_ *e2etypes.EvaluationContext, conns ...*grpc.ClientCon
 	var maxBlobsInBlock int
 	var blockCount int
 
-	for _, ctr := range blks.BlockContainers {
-		blk, err := blocks.BeaconBlockContainerToSignedBeaconBlock(ctr)
-		if err != nil {
-			return errors.Wrap(err, "failed to convert block container to signed beacon block")
-		}
-
-		if blk == nil || blk.IsNil() {
-			continue
-		}
-
+	for _, blk := range blks {
 		slot := blk.Block().Slot()
 		blockEpoch := slots.ToEpoch(slot)
 

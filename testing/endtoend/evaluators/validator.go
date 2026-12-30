@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/OffchainLabs/prysm/v7/api/client/beacon"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/altair"
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
@@ -201,7 +201,6 @@ func previousEpochParticipation(v string, data json.RawMessage) ([]string, error
 func validatorsSyncParticipation(_ *types.EvaluationContext, conns ...*grpc.ClientConn) error {
 	conn := conns[0]
 	client := ethpb.NewNodeClient(conn)
-	beaconClient := ethpb.NewBeaconChainClient(conn)
 	genesis, err := client.GetGenesis(context.Background(), &emptypb.Empty{})
 	if err != nil {
 		return errors.Wrap(err, "failed to get genesis data")
@@ -213,16 +212,17 @@ func validatorsSyncParticipation(_ *types.EvaluationContext, conns ...*grpc.Clie
 		lowestBound = currEpoch - 1
 	}
 
+	beaconAPIClient, err := beacon.NewClient(fmt.Sprintf("http://localhost:%d", e2eparams.TestParams.Ports.PrysmBeaconNodeHTTPPort))
+	if err != nil {
+		return fmt.Errorf("create beacon API client: %w", err)
+	}
+
 	for epoch := lowestBound; epoch <= currEpoch; epoch++ {
-		blockCtrs, err := beaconClient.ListBeaconBlocks(context.Background(), &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: epoch}})
+		blks, err := getBlocksForEpoch(context.Background(), beaconAPIClient, epoch)
 		if err != nil {
 			return errors.Wrap(err, "failed to get beacon blocks")
 		}
-		for _, ctr := range blockCtrs.BlockContainers {
-			b, err := blocks.BeaconBlockContainerToSignedBeaconBlock(ctr)
-			if err != nil {
-				return errors.Wrapf(err, "failed to convert block at epoch %d", epoch)
-			}
+		for _, b := range blks {
 			slot := b.Block().Slot()
 			// Skip slots 0-3 at genesis - validators need time to ramp up after chain start
 			// due to doppelganger protection. This is a startup timing issue, not a fork transition issue.

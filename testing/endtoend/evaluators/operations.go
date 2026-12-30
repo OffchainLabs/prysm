@@ -2,18 +2,14 @@ package evaluators
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/OffchainLabs/prysm/v7/api/client/beacon"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/altair"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/encoding/ssz/detect"
@@ -132,16 +128,18 @@ func verifyGraffitiInBlocks(_ *e2etypes.EvaluationContext, conns ...*grpc.Client
 	if begin > 0 {
 		begin = begin.Sub(1)
 	}
-	req := &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: begin}}
-	blks, err := client.ListBeaconBlocks(context.Background(), req)
+
+	beaconAPIClient, err := beacon.NewClient(fmt.Sprintf("http://localhost:%d", e2e.TestParams.Ports.PrysmBeaconNodeHTTPPort))
+	if err != nil {
+		return fmt.Errorf("create beacon API client: %w", err)
+	}
+
+	blks, err := getBlocksForEpoch(context.Background(), beaconAPIClient, begin)
 	if err != nil {
 		return errors.Wrap(err, "failed to get blocks from beacon-chain")
 	}
-	for _, ctr := range blks.BlockContainers {
-		blk, err := blocks.BeaconBlockContainerToSignedBeaconBlock(ctr)
-		if err != nil {
-			return err
-		}
+
+	for _, blk := range blks {
 		var found bool
 		slot := blk.Block().Slot()
 		graffitiInBlock := blk.Block().Body().Graffiti()
@@ -366,10 +364,7 @@ func validatorsHaveExited(ec *e2etypes.EvaluationContext, conns ...*grpc.ClientC
 }
 
 func validatorsVoteWithTheMajority(ec *e2etypes.EvaluationContext, conns ...*grpc.ClientConn) error {
-	return validatorsVoteWithTheMajorityForClient(ec, ethpb.NewBeaconChainClient(conns[0]))
-}
-
-func validatorsVoteWithTheMajorityForClient(ec *e2etypes.EvaluationContext, client ethpb.BeaconChainClient) error {
+	client := ethpb.NewBeaconChainClient(conns[0])
 	chainHead, err := client.GetChainHead(context.Background(), &emptypb.Empty{})
 	if err != nil {
 		return errors.Wrap(err, "failed to get chain head")
@@ -380,21 +375,16 @@ func validatorsVoteWithTheMajorityForClient(ec *e2etypes.EvaluationContext, clie
 	if begin > 0 {
 		begin = begin.Sub(1)
 	}
-	req := &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: begin}}
-	resp, err := client.ListBeaconBlocks(context.Background(), req)
+
+	beaconAPIClient, err := beacon.NewClient(fmt.Sprintf("http://localhost:%d", e2e.TestParams.Ports.PrysmBeaconNodeHTTPPort))
+	if err != nil {
+		return fmt.Errorf("create beacon API client: %w", err)
+	}
+
+	blks, err := getBlocksForEpoch(context.Background(), beaconAPIClient, begin)
 	if err != nil {
 		return errors.Wrap(err, "failed to get blocks from beacon-chain")
 	}
-	blks := make([]interfaces.ReadOnlySignedBeaconBlock, len(resp.BlockContainers))
-	for i, ctr := range resp.BlockContainers {
-		blks[i], err = blocks.BeaconBlockContainerToSignedBeaconBlock(ctr)
-		if err != nil {
-			return err
-		}
-	}
-	slices.SortFunc(blks, func(a, b interfaces.ReadOnlySignedBeaconBlock) int {
-		return cmp.Compare(a.Block().Slot(), b.Block().Slot())
-	})
 
 	slotsPerVotingPeriod := params.E2ETestConfig().SlotsPerEpoch.Mul(uint64(params.E2ETestConfig().EpochsPerEth1VotingPeriod))
 	for _, blk := range blks {
