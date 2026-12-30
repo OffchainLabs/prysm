@@ -36,7 +36,7 @@ network_params:
 
   # Forking & BPO parameters
   electra_fork_epoch: 0
-  fulu_fork_epoch: 2
+  fulu_fork_epoch: 0
   gloas_fork_epoch: 18446744073709551615
 
   # Time parameters

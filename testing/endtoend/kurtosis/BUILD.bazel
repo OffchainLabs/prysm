@@ -16,7 +16,6 @@ go_library(
         "playbooks/block-graffiti.yaml",
         "playbooks/deposits.yaml",
         "playbooks/fee-recipient.yaml",
-        "playbooks/fork-transition-fulu.yaml",
         "playbooks/fork-transition-gloas.yaml",
         "playbooks/metrics.yaml",
         "playbooks/network-health-monitor.yaml",
