@@ -25,7 +25,7 @@ func (b *BeaconState) AppendValidatorPQRegistration(reg *ethpb.ValidatorPQRegist
 
 	regs := b.validatorPQRegistrations
 	if ref := b.sharedFieldReferences[types.ValidatorPQRegistrations]; ref.Refs() > 1 {
-		regs = slices.Clip(regs)
+		regs = slices.Grow(slices.Clip(regs), 1)
 		ref.MinusRef()
 		b.sharedFieldReferences[types.ValidatorPQRegistrations] = stateutil.NewRef(1)
 	}
