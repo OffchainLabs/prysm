@@ -97,7 +97,10 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 		s.recordPayloadArrival(root, envelope.Slot(), start)
 		return nil
 	})
+	var daWaitedTime time.Duration
 	availGroup.Go(func() error {
+		daStart := time.Now()
+		defer func() { daWaitedTime = time.Since(daStart) }()
 		bid, err := blockState.LatestExecutionPayloadBid()
 		if err != nil {
 			return errors.Wrap(err, "could not get latest execution payload bid")
@@ -162,6 +165,7 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 		}
 		return err
 	}
+	dataAvailWaitedTime.Observe(float64(daWaitedTime.Milliseconds()))
 
 	if err := s.InsertPayload(envelope); err != nil {
 		return errors.Wrap(err, "could not insert payload into forkchoice")
@@ -204,6 +208,12 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 
 	payloadGasLimit.Set(gasLimit)
 	payloadGasUsed.Set(gasUsed)
+	consolidationRequestCount.Add(float64(len(envelope.ExecutionRequests().GetConsolidations())))
+	if txs, err := execution.Transactions(); err != nil {
+		log.WithError(err).Error("Could not get transactions from envelope for metrics")
+	} else {
+		txsPerSlotCount.Set(float64(len(txs)))
+	}
 
 	fields := logrus.Fields{
 		"slot":       envelope.Slot(),
@@ -467,17 +477,20 @@ func (s *Service) notifyForkchoiceUpdateGloas(ctx context.Context, blockHash [32
 
 	payloadID, lastValidHash, err := s.cfg.ExecutionEngineCaller.ForkchoiceUpdated(ctx, fcs, attributes)
 	if err == nil {
+		forkchoiceUpdatedValidNodeCount.Inc()
 		return payloadID, fcs, nil
 	}
 
 	switch {
 	case errors.Is(err, execution.ErrAcceptedSyncingPayloadStatus):
+		forkchoiceUpdatedOptimisticNodeCount.Inc()
 		log.WithFields(logrus.Fields{
 			"headBlockHash":             bytesutil.ShortRoot(blockHash[:]),
 			"finalizedPayloadBlockHash": bytesutil.ShortRoot(finalizedHash[:]),
 		}).Info("Called forkchoice updated with optimistic block (Gloas)")
 		return payloadID, fcs, nil
 	case errors.Is(err, execution.ErrInvalidPayloadStatus):
+		forkchoiceUpdatedInvalidNodeCount.Inc()
 		if len(lastValidHash) == 0 {
 			lastValidHash = defaultLatestValidHash
 		}
