@@ -113,6 +113,50 @@ func TestValidatorPQRegistrations_CopyIsIndependent(t *testing.T) {
 	require.Equal(t, 4, len(roots))
 }
 
+func TestValidatorPQRegistrations_AppendOnCopyWhileOriginalUpdates(t *testing.T) {
+	const count = 262144
+	const pos = 3 * count / 4
+	st, err := util.NewBeaconStateHeze(func(seed *ethpb.BeaconStateHeze) error {
+		seed.ValidatorPqRegistrations = make([]*ethpb.ValidatorPQRegistration, count)
+		for i := range seed.ValidatorPqRegistrations {
+			seed.ValidatorPqRegistrations[i] = validatorPQRegistration(primitives.ValidatorIndex(i), 1)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	_, err = st.HashTreeRoot(t.Context())
+	require.NoError(t, err)
+
+	for i := range 5 {
+		cp := st.Copy()
+		appended := make(chan error, 1)
+		go func() {
+			appended <- cp.AppendValidatorPQRegistration(validatorPQRegistration(count, 9))
+		}()
+		var appendErr error
+		returned := false
+		for !returned && st.FieldReferencesCount()["validatorPQRegistrations"] > 1 {
+			select {
+			case appendErr = <-appended:
+				returned = true
+			default:
+			}
+		}
+		require.NoError(t, st.UpdateValidatorPQRegistrationAtIndex(pos, validatorPQRegistration(pos, uint64(i+2))))
+		if !returned {
+			appendErr = <-appended
+		}
+		require.NoError(t, appendErr)
+
+		regs, err := cp.ValidatorPQRegistrations()
+		require.NoError(t, err)
+		require.Equal(t, count+1, len(regs))
+		require.Equal(t, primitives.Slot(i+1), regs[pos].Slot)
+		requireContainerRoot(t, cp)
+		requireContainerRoot(t, st)
+	}
+}
+
 func TestValidatorPQRegistrations_IncrementalRoot(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	st, err := util.NewBeaconStateHeze()
