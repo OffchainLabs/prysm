@@ -88,6 +88,11 @@ func (s *Service) getAttPreState(ctx context.Context, c *ethpb.Checkpoint) (stat
 	if st := s.getRecentPreState(ctx, c); st != nil {
 		return st, nil
 	}
+
+	defer func(start time.Time) {
+		attPreStateWaitTime.Observe(float64(time.Since(start).Milliseconds()))
+	}(time.Now())
+
 	// Use a multilock to allow scoped holding of a mutex by a checkpoint root + epoch
 	// allowing us to behave smarter in terms of how this function is used concurrently.
 	epochKey := strconv.FormatUint(uint64(c.Epoch), 10 /* base 10 */)
@@ -139,6 +144,8 @@ func (s *Service) getAttPreState(ctx context.Context, c *ethpb.Checkpoint) (stat
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
+	attPreStateRegenerations.Inc()
 	log.WithFields(logrus.Fields{"epoch": c.Epoch, "root": bytesutil.ShortRoot(c.Root)}).Debug("Regenerating attestation pre-state")
 	baseState, err := s.cfg.StateGen.StateByRoot(ctx, bytesutil.ToBytes32(c.Root))
 	if err != nil {

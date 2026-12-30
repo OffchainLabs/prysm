@@ -201,6 +201,15 @@ var (
 			Buckets: []float64{1, 5, 20, 100, 500, 1000},
 		},
 	)
+	attPreStateRegenerations = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "attestation_pre_state_regenerations_total",
+		Help: "Number of attestation target states rebuilt because neither the head state nor a cache could be used.",
+	})
+	attPreStateWaitTime = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "attestation_pre_state_wait_milliseconds",
+		Help:    "Time a caller waited for an attestation target state when the head state could not be used, including failed and cancelled calls.",
+		Buckets: blockProcessingMillisecondsBuckets,
+	})
 	newAttHeadElapsedTime = promauto.NewHistogram(
 		prometheus.HistogramOpts{
 			Name:    "new_att_head_milliseconds",

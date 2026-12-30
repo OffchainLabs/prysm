@@ -21,6 +21,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
+	dto "github.com/prometheus/client_model/go"
 	logTest "github.com/sirupsen/logrus/hooks/test"
 )
 
@@ -600,6 +601,7 @@ func TestService_GetAttPreState_RegenSerialized(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, service.cfg.ForkChoiceStore.InsertNode(ctx, st, root))
 
+	regensBefore, waitsBefore := attPreStateMetrics(t)
 	logHook := logTest.NewGlobal()
 	service.attPreStateRegenSem <- struct{}{}
 
@@ -653,14 +655,17 @@ func TestService_GetAttPreState_RegenSerialized(t *testing.T) {
 	assert.Equal(t, perTarget, slotCount[params.BeaconConfig().SlotsPerEpoch])
 	assert.Equal(t, perTarget, slotCount[2*params.BeaconConfig().SlotsPerEpoch])
 
-	regens := 0
-	for _, e := range logHook.AllEntries() {
-		if e.Message == "Regenerating attestation pre-state" {
-			regens++
-		}
-	}
-	assert.Equal(t, 2, regens, "expected exactly one regeneration per target")
+	regens, waits := attPreStateMetrics(t)
+	assert.Equal(t, float64(2), regens-regensBefore, "expected exactly one regeneration per target")
+	assert.Equal(t, uint64(21+2*perTarget), waits-waitsBefore, "expected cancelled and completed calls to be observed")
 	require.Equal(t, 0, len(service.attPreStateRegenSem))
+}
+
+func attPreStateMetrics(t *testing.T) (regens float64, waits uint64) {
+	var counter, histogram dto.Metric
+	require.NoError(t, attPreStateRegenerations.Write(&counter))
+	require.NoError(t, attPreStateWaitTime.Write(&histogram))
+	return counter.GetCounter().GetValue(), histogram.GetHistogram().GetSampleCount()
 }
 
 func TestStore_SaveCheckpointState(t *testing.T) {
