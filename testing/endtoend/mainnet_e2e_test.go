@@ -15,23 +15,12 @@ func TestEndToEnd_MainnetConfig_ValidatorAtCurrentRelease(t *testing.T) {
 }
 
 func TestEndToEnd_MainnetConfig_MultiClient(t *testing.T) {
-	const (
-		electraForkEpoch = 0
-		fuluForkEpoch    = 2
-
-		BPO1ForkEpoch        = fuluForkEpoch + 2
-		BPO1MaxBlobsPerBlock = 15
-
-		BPO2ForkEpoch        = fuluForkEpoch + 4
-		BPO2MaxBlobsPerBlock = 21
-	)
-
-	cfg := types.InitForkCfg(version.Electra, version.Fulu, params.E2EMainnetTestConfig())
-	cfg.FuluForkEpoch = fuluForkEpoch
+	cfg := types.InitForkCfg(version.Fulu, version.Fulu, params.E2EMainnetTestConfig())
+	// BPO (Blob Parameter Optimization) schedule
 	cfg.BlobSchedule = []params.BlobScheduleEntry{
-		{Epoch: electraForkEpoch, MaxBlobsPerBlock: uint64(cfg.DeprecatedMaxBlobsPerBlockElectra)},
-		{Epoch: BPO1ForkEpoch, MaxBlobsPerBlock: BPO1MaxBlobsPerBlock},
-		{Epoch: BPO2ForkEpoch, MaxBlobsPerBlock: BPO2MaxBlobsPerBlock},
+		{Epoch: cfg.ElectraForkEpoch, MaxBlobsPerBlock: uint64(cfg.DeprecatedMaxBlobsPerBlockElectra)},
+		{Epoch: 4, MaxBlobsPerBlock: 15},
+		{Epoch: 6, MaxBlobsPerBlock: 21},
 	}
 	cfg.InitializeForkSchedule()
 
