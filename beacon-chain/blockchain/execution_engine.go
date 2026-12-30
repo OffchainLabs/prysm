@@ -314,7 +314,7 @@ func (s *Service) pruneInvalidBlock(ctx context.Context, root, parentRoot, paren
 
 // getPayloadAttributes returns the payload attributes for the given state and slot.
 // The attribute is required to initiate a payload build process in the context of an `engine_forkchoiceUpdated` call.
-func (s *Service) getPayloadAttribute(ctx context.Context, st state.BeaconState, slot primitives.Slot, headRoot []byte, headFull bool) payloadattribute.Attributer {
+func (s *Service) getPayloadAttribute(ctx context.Context, st state.ReadOnlyBeaconState, slot primitives.Slot, headRoot []byte, headFull bool) payloadattribute.Attributer {
 	emptyAttri := payloadattribute.EmptyWithVersion(st.Version())
 
 	if !s.inRegularSync() {
@@ -342,9 +342,8 @@ func (s *Service) getPayloadAttribute(ctx context.Context, st state.BeaconState,
 	if slot > st.Slot() {
 		// At this point either we know we are proposing on a future slot or we need to still compute the
 		// right proposer index pre-Fulu, either way we need to copy the state to process it.
-		st = st.Copy()
 		var err error
-		st, err = transition.ProcessSlotsUsingNextSlotCache(ctx, st, headRoot, slot)
+		st, err = transition.ProcessSlotsUsingNextSlotCache(ctx, st.Copy(), headRoot, slot)
 		if err != nil {
 			log.WithError(err).Error("Could not process slots to get payload attribute")
 			return emptyAttri
@@ -416,7 +415,7 @@ func payloadAttributesGloas(timestamp uint64, prevRandao, feeRecipient, parentBe
 	return attr
 }
 
-func payloadAttributesDeneb(st state.BeaconState, timestamp uint64, prevRandao, feeRecipient, parentBeaconBlockRoot []byte) payloadattribute.Attributer {
+func payloadAttributesDeneb(st state.ReadOnlyBeaconState, timestamp uint64, prevRandao, feeRecipient, parentBeaconBlockRoot []byte) payloadattribute.Attributer {
 	withdrawals, _, err := st.ExpectedWithdrawals()
 	if err != nil {
 		log.WithError(err).Error("Could not get expected withdrawals to get payload attribute")
@@ -436,7 +435,7 @@ func payloadAttributesDeneb(st state.BeaconState, timestamp uint64, prevRandao, 
 	return attr
 }
 
-func payloadAttributesCapella(st state.BeaconState, timestamp uint64, prevRandao, feeRecipient []byte) payloadattribute.Attributer {
+func payloadAttributesCapella(st state.ReadOnlyBeaconState, timestamp uint64, prevRandao, feeRecipient []byte) payloadattribute.Attributer {
 	withdrawals, _, err := st.ExpectedWithdrawals()
 	if err != nil {
 		log.WithError(err).Error("Could not get expected withdrawals to get payload attribute")
