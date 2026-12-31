@@ -72,6 +72,13 @@
     ATTESTATION_SUBNET_COUNT: Uint64 = 64
     </spec>
 
+- name: ATTESTATION_SUBNET_COUNT_IZAR#izar
+  sources: []
+  spec: |
+    <spec config_var="ATTESTATION_SUBNET_COUNT_IZAR" fork="izar" hash="40524793">
+    ATTESTATION_SUBNET_COUNT_IZAR: Uint64 = 1
+    </spec>
+
 - name: ATTESTATION_SUBNET_EXTRA_BITS#phase0
   sources:
     - file: config/params/config.go
@@ -219,6 +226,13 @@
     CONTRIBUTION_DUE_BPS_GLOAS: Uint64 = 5000
     </spec>
 
+- name: CORE_SIZE#izar
+  sources: []
+  spec: |
+    <spec config_var="CORE_SIZE" fork="izar" hash="a58f5525">
+    CORE_SIZE: Uint64 = 7168
+    </spec>
+
 - name: CUSTODY_REQUIREMENT#fulu
   sources:
     - file: config/params/config.go
@@ -362,8 +376,12 @@
 - name: GAS_LIMIT_SCHEDULE#gloas
   sources: []
   spec: |
-    <spec config_var="GAS_LIMIT_SCHEDULE" fork="gloas" hash="28e945d9">
+    <spec config_var="GAS_LIMIT_SCHEDULE" fork="gloas" hash="e1d67070">
     GAS_LIMIT_SCHEDULE: tuple[frozendict[str, Any], ...] = (
+        frozendict({
+            "EPOCH": 505600,
+            "GAS_LIMIT": 200000000,
+        }),
     )
     </spec>
 
@@ -390,8 +408,8 @@
 - name: GLOAS_FORK_EPOCH#gloas
   sources: []
   spec: |
-    <spec config_var="GLOAS_FORK_EPOCH" fork="gloas" hash="c25152cf">
-    GLOAS_FORK_EPOCH: Epoch = 18446744073709551615
+    <spec config_var="GLOAS_FORK_EPOCH" fork="gloas" hash="42006b7e">
+    GLOAS_FORK_EPOCH: Epoch = 505600
     </spec>
 
 - name: GLOAS_FORK_VERSION#gloas
@@ -435,11 +453,18 @@
     INACTIVITY_SCORE_RECOVERY_RATE: Uint64 = 16
     </spec>
 
-- name: INCLUSION_LIST_DUE_BPS#heze
+- name: IZAR_FORK_EPOCH#izar
   sources: []
   spec: |
-    <spec config_var="INCLUSION_LIST_DUE_BPS" fork="heze" hash="2b6a4401">
-    INCLUSION_LIST_DUE_BPS: Uint64 = 6667
+    <spec config_var="IZAR_FORK_EPOCH" fork="izar" hash="388a8022">
+    IZAR_FORK_EPOCH: Epoch = 18446744073709551615
+    </spec>
+
+- name: IZAR_FORK_VERSION#izar
+  sources: []
+  spec: |
+    <spec config_var="IZAR_FORK_VERSION" fork="izar" hash="4911c8cc">
+    IZAR_FORK_VERSION: Version = "0x09000000"
     </spec>
 
 - name: MAXIMUM_GOSSIP_CLOCK_DISPARITY#phase0
@@ -527,13 +552,6 @@
   spec: |
     <spec config_var="MAX_REQUEST_BLOCKS_DENEB" fork="deneb" hash="0a5779c5">
     MAX_REQUEST_BLOCKS_DENEB: Uint64 = 128
-    </spec>
-
-- name: MAX_REQUEST_INCLUSION_LIST#heze
-  sources: []
-  spec: |
-    <spec config_var="MAX_REQUEST_INCLUSION_LIST" fork="heze" hash="b64ddfd1">
-    MAX_REQUEST_INCLUSION_LIST: Uint64 = 16
     </spec>
 
 - name: MAX_REQUEST_PAYLOADS#gloas
@@ -635,11 +653,14 @@
     MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA: Gwei = 128000000000
     </spec>
 
-- name: MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS#heze
-  sources: []
+- name: MIN_TRANSACTION_GAS#gloas
+  sources:
+    - file: config/params/config.go
+      search: MinTransactionGas\s+uint64
+      regex: true
   spec: |
-    <spec config_var="MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS" fork="heze" hash="4bab088f">
-    MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS: Slot = 1
+    <spec config_var="MIN_TRANSACTION_GAS" fork="gloas" hash="7aee0cb2">
+    MIN_TRANSACTION_GAS: Uint64 = 4096
     </spec>
 
 - name: MIN_VALIDATOR_WITHDRAWABILITY_DELAY#phase0
@@ -660,6 +681,13 @@
   spec: |
     <spec config_var="NUMBER_OF_CUSTODY_GROUPS" fork="fulu" hash="3b8dd1d5">
     NUMBER_OF_CUSTODY_GROUPS: Uint64 = 128
+    </spec>
+
+- name: ORBIT_SIZE#izar
+  sources: []
+  spec: |
+    <spec config_var="ORBIT_SIZE" fork="izar" hash="d706ab43">
+    ORBIT_SIZE: Uint64 = 1024
     </spec>
 
 - name: PAYLOAD_ATTESTATION_DUE_BPS#gloas
@@ -782,6 +810,13 @@
     SUBNETS_PER_NODE: Uint64 = 2
     </spec>
 
+- name: SUBNETS_PER_NODE_IZAR#izar
+  sources: []
+  spec: |
+    <spec config_var="SUBNETS_PER_NODE_IZAR" fork="izar" hash="cad772c4">
+    SUBNETS_PER_NODE_IZAR: Uint64 = 1
+    </spec>
+
 - name: SYNC_MESSAGE_DUE_BPS#altair
   sources:
     - file: config/params/config.go
@@ -827,6 +862,13 @@
   spec: |
     <spec config_var="TERMINAL_TOTAL_DIFFICULTY" fork="bellatrix" hash="7fb79a4e">
     TERMINAL_TOTAL_DIFFICULTY: Uint256 = 58750000000000000000000
+    </spec>
+
+- name: UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY#izar
+  sources: []
+  spec: |
+    <spec config_var="UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY" fork="izar" hash="e4f82b0a">
+    UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: Epoch = 16384
     </spec>
 
 - name: VALIDATOR_CUSTODY_REQUIREMENT#fulu

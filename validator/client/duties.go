@@ -173,9 +173,9 @@ func dropIfDivergent[T interface{ GetDependentRoot() []byte }](resp T, attRoot [
 	}
 	log.WithFields(logrus.Fields{
 		"dutyType":              dutyType,
-		"dependentRoot":         fmt.Sprintf("%#x", bytesutil.Trunc(root)),
-		"attesterDependentRoot": fmt.Sprintf("%#x", bytesutil.Trunc(attRoot)),
-	}).Warn("Duties have divergent dependent root, treating them as missing")
+		"dependentRoot":         bytesutil.ShortRoot(root),
+		"attesterDependentRoot": bytesutil.ShortRoot(attRoot),
+	}).Warning("Duties have divergent dependent root, treating them as missing")
 	var zero T
 	return zero
 }

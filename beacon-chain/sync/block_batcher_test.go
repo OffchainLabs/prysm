@@ -1,14 +1,20 @@
 package sync
 
 import (
+	"context"
 	"math/rand"
 	"testing"
+	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
+	mockp2p "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
+	"github.com/libp2p/go-libp2p/core/network"
+	"github.com/libp2p/go-libp2p/core/protocol"
 )
 
 func TestSortedObj_SortBlocksRoots(t *testing.T) {
@@ -71,6 +77,29 @@ func TestSortedObj_NoDuplicates(t *testing.T) {
 		}
 		roots[b.Root()] = i
 	}
+}
+
+func TestBlockRangeBatcherNext(t *testing.T) {
+	t.Run("context done between batches", func(t *testing.T) {
+		p1 := mockp2p.NewTestP2P(t)
+		p2 := mockp2p.NewTestP2P(t)
+		p1.Connect(p2)
+		topic := protocol.ID(p2p.RPCBlocksByRangeTopicV1 + p1.Encoding().ProtocolSuffix())
+		p2.BHost.SetStreamHandler(topic, func(network.Stream) {})
+		stream, err := p1.BHost.NewStream(t.Context(), p2.PeerID(), topic)
+		require.NoError(t, err)
+
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		bb := &blockRangeBatcher{end: 127, size: 64, limiter: newRateLimiter(p1), ticker: ticker, current: &blockBatch{end: 63}}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		batch, more := bb.next(ctx, stream)
+		require.Equal(t, false, more)
+		require.NoError(t, batch.error())
+	})
 }
 
 func TestBlockBatchNext(t *testing.T) {

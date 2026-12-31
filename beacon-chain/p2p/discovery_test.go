@@ -151,7 +151,7 @@ func TestCreateListener(t *testing.T) {
 		custodyInfo:           &custodyInfo{},
 		custodyInfoSet:        custodyInfoSet,
 	}
-	listener, err := s.createListener(ipAddr, pkey)
+	listener, err := s.createListener(ipAddr, pkey, nil)
 	require.NoError(t, err)
 	defer listener.Close()
 
@@ -184,7 +184,7 @@ func TestStartDiscV5_DiscoverAllPeers(t *testing.T) {
 		custodyInfo:           &custodyInfo{},
 		custodyInfoSet:        custodyInfoSet,
 	}
-	bootListener, err := s.createListener(ipAddr, pkey)
+	bootListener, err := s.createListener(ipAddr, pkey, nil)
 	require.NoError(t, err)
 	defer bootListener.Close()
 	bootNode := bootListener.Self()
@@ -377,43 +377,96 @@ func TestCreateLocalNode(t *testing.T) {
 	}
 }
 
+func freeUDPPort(t *testing.T) uint {
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{})
+	require.NoError(t, err)
+	port := conn.LocalAddr().(*net.UDPAddr).Port
+	require.NoError(t, conn.Close())
+	return uint(port)
+}
+
 func TestRebootDiscoveryListener(t *testing.T) {
 	ipAddr, pkey := createAddrAndPrivKey(t)
-
-	db := testDB.SetupDB(t)
 	custodyInfoSet := make(chan struct{})
 	close(custodyInfoSet)
 
 	s := &Service{
-		ctx:                   t.Context(),
-		genesisTime:           time.Now(),
-		genesisValidatorsRoot: bytesutil.PadTo([]byte{'A'}, 32),
-		cfg:                   &Config{UDPPort: 0, DB: db}, // Use 0 to let OS assign an available port
-		custodyInfo:           &custodyInfo{},
-		custodyInfoSet:        custodyInfoSet,
+		ctx:            t.Context(),
+		genesisTime:    time.Now(),
+		cfg:            &Config{UDPPort: freeUDPPort(t), DiscoveryDir: t.TempDir()},
+		custodyInfo:    &custodyInfo{},
+		custodyInfoSet: custodyInfoSet,
 	}
 
-	createListener := func() (*discover.UDPv5, error) {
-		return s.createListener(ipAddr, pkey)
-	}
-	listener, err := newListener(createListener)
+	listener, err := s.startDiscoveryV5(ipAddr, pkey)
 	require.NoError(t, err)
-	currentPubkey := listener.Self().Pubkey()
-	currentID := listener.Self().ID()
-	currentPort := listener.Self().UDP()
-	currentAddr := listener.Self().IP()
+	db := listener.LocalNode().Database()
+	t.Cleanup(db.Close)
+	t.Cleanup(listener.Close)
+	initial := listener.Self()
 
-	assert.NoError(t, listener.RebootListener())
+	for range 2 {
+		require.NoError(t, listener.RebootListener())
+		assert.DeepEqual(t, initial.Record(), listener.Self().Record())
+	}
 
-	newPubkey := listener.Self().Pubkey()
-	newID := listener.Self().ID()
-	newPort := listener.Self().UDP()
-	newAddr := listener.Self().IP()
+	// A failed reboot must not lose ENR updates or let the seq go backwards.
+	s.cfg.Discv5BootStrapAddrs = []string{"invalid"}
+	require.ErrorContains(t, "could not bootstrap addr", listener.RebootListener())
+	listener.LocalNode().Set(enr.WithEntry(syncCommsSubnetEnrKey, []byte{1}))
+	updated := listener.Self()
+	require.Equal(t, initial.Seq()+1, updated.Seq())
 
-	assert.Equal(t, true, currentPubkey.Equal(newPubkey))
-	assert.Equal(t, currentID, newID)
-	assert.Equal(t, currentPort, newPort)
-	assert.Equal(t, currentAddr.String(), newAddr.String())
+	s.cfg.Discv5BootStrapAddrs = nil
+	require.NoError(t, listener.RebootListener())
+	assert.DeepEqual(t, updated.Record(), listener.Self().Record())
+
+	listener.Close()
+	require.ErrorContains(t, "listener is closed", listener.RebootListener())
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: int(s.cfg.UDPPort)})
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	db.Close()
+	db, err = enode.OpenDB(s.cfg.DiscoveryDir)
+	require.NoError(t, err)
+	defer db.Close()
+	require.Equal(t, updated.Seq(), enode.NewLocalNode(db, pkey).Seq())
+}
+
+func TestCreateListener_ReleasesPortAndDBOnError(t *testing.T) {
+	ipAddr, pkey := createAddrAndPrivKey(t)
+	custodyInfoSet := make(chan struct{})
+	close(custodyInfoSet)
+
+	for _, tc := range []struct {
+		name     string
+		breakCfg func(*Config)
+		errMsg   string
+	}{
+		{"invalid bootnode", func(c *Config) { c.Discv5BootStrapAddrs = []string{"invalid"} }, "could not bootstrap addr"},
+		{"invalid host address", func(c *Config) { c.HostAddress = "invalid" }, "invalid host address"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{UDPPort: freeUDPPort(t), DiscoveryDir: t.TempDir()}
+			s := &Service{
+				ctx:            t.Context(),
+				genesisTime:    time.Now(),
+				cfg:            cfg,
+				custodyInfo:    &custodyInfo{},
+				custodyInfoSet: custodyInfoSet,
+			}
+
+			tc.breakCfg(cfg)
+			_, err := s.createListener(ipAddr, pkey, nil)
+			require.ErrorContains(t, tc.errMsg, err)
+
+			cfg.Discv5BootStrapAddrs, cfg.HostAddress = nil, ""
+			listener, err := s.startDiscoveryV5(ipAddr, pkey)
+			require.NoError(t, err)
+			listener.Close()
+			listener.LocalNode().Database().Close()
+		})
+	}
 }
 
 func TestMultiAddrsConversion_InvalidIPAddr(t *testing.T) {
@@ -458,7 +511,7 @@ func TestMultiAddrConversion_OK(t *testing.T) {
 		custodyInfo:           &custodyInfo{},
 		custodyInfoSet:        custodyInfoSet,
 	}
-	listener, err := s.createListener(ipAddr, pkey)
+	listener, err := s.createListener(ipAddr, pkey, nil)
 	require.NoError(t, err)
 	defer listener.Close()
 
@@ -559,7 +612,7 @@ func TestHostIsResolved(t *testing.T) {
 		custodyInfoSet:        custodyInfoSet,
 	}
 	ip, key := createAddrAndPrivKey(t)
-	list, err := s.createListener(ip, key)
+	list, err := s.createListener(ip, key, nil)
 	require.NoError(t, err)
 
 	newIP := list.Self().IP()
@@ -635,8 +688,8 @@ func TestUDPMultiAddress(t *testing.T) {
 		custodyInfoSet:        custodyInfoSet,
 	}
 
-	createListener := func() (*discover.UDPv5, error) {
-		return s.createListener(ipAddr, pkey)
+	createListener := func(localNode *enode.LocalNode) (*discover.UDPv5, error) {
+		return s.createListener(ipAddr, pkey, localNode)
 	}
 	listener, err := newListener(createListener)
 	require.NoError(t, err)
@@ -1008,8 +1061,8 @@ func TestRefreshPersistentSubnets(t *testing.T) {
 			close(service.custodyInfoSet)
 
 			// Set the listener and the metadata.
-			createListener := func() (*discover.UDPv5, error) {
-				return service.createListener(nil, privateKey)
+			createListener := func(localNode *enode.LocalNode) (*discover.UDPv5, error) {
+				return service.createListener(nil, privateKey, localNode)
 			}
 
 			listener, err := newListener(createListener)

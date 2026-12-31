@@ -77,6 +77,8 @@ func (s *Server) AttestationRewards(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// attRewardsBalancesAndVals applies epoch updates to the state.
+	st = st.Copy()
 	bal, vals, valIndices, ok := attRewardsBalancesAndVals(w, r, st)
 	if !ok {
 		return
@@ -260,6 +262,14 @@ func attRewardsBalancesAndVals(
 	allVals, bal, err = altair.ProcessEpochParticipation(r.Context(), st, bal, allVals)
 	if err != nil {
 		httputil.HandleError(w, "Could not process epoch participation: "+err.Error(), http.StatusBadRequest)
+		return nil, nil, nil, false
+	}
+	if _, err = precompute.ProcessJustificationAndFinalizationPreCompute(st, bal); err != nil {
+		httputil.HandleError(w, "Could not process justification and finalization: "+err.Error(), http.StatusInternalServerError)
+		return nil, nil, nil, false
+	}
+	if _, allVals, err = altair.ProcessInactivityScores(r.Context(), st, allVals); err != nil {
+		httputil.HandleError(w, "Could not process inactivity scores: "+err.Error(), http.StatusInternalServerError)
 		return nil, nil, nil, false
 	}
 	valIndices, ok := requestedValIndices(w, r, st, allVals)

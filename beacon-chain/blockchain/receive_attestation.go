@@ -195,7 +195,7 @@ func (s *Service) UpdateHead(ctx context.Context, proposingSlot primitives.Slot)
 	if !attr.IsEmpty() && s.shouldOverrideFCU(newHeadRoot, proposingSlot) {
 		return
 	}
-	fields := logrus.Fields{"newHeadRoot": fmt.Sprintf("%#x", newHeadRoot), "full": full}
+	fields := logrus.Fields{"newHeadRoot": bytesutil.ShortRoot(newHeadRoot[:]), "full": full}
 	if reason != "" {
 		fields["reason"] = reason
 	}
@@ -262,20 +262,20 @@ func (s *Service) processAttestations(ctx context.Context, disparity time.Durati
 					"slot":             a.GetData().Slot,
 					"committeeCount":   a.CommitteeBitsVal().Count(),
 					"committeeIndices": a.CommitteeBitsVal().BitIndices(),
-					"beaconBlockRoot":  fmt.Sprintf("%#x", bytesutil.Trunc(a.GetData().BeaconBlockRoot)),
-					"targetRoot":       fmt.Sprintf("%#x", bytesutil.Trunc(a.GetData().Target.Root)),
+					"beaconBlockRoot":  bytesutil.ShortRoot(a.GetData().BeaconBlockRoot),
+					"targetRoot":       bytesutil.ShortRoot(a.GetData().Target.Root),
 					"aggregatedCount":  a.GetAggregationBits().Count(),
 				}
 			} else {
 				fields = logrus.Fields{
 					"slot":            a.GetData().Slot,
 					"committeeIndex":  a.GetData().CommitteeIndex,
-					"beaconBlockRoot": fmt.Sprintf("%#x", bytesutil.Trunc(a.GetData().BeaconBlockRoot)),
-					"targetRoot":      fmt.Sprintf("%#x", bytesutil.Trunc(a.GetData().Target.Root)),
+					"beaconBlockRoot": bytesutil.ShortRoot(a.GetData().BeaconBlockRoot),
+					"targetRoot":      bytesutil.ShortRoot(a.GetData().Target.Root),
 					"aggregatedCount": a.GetAggregationBits().Count(),
 				}
 			}
-			log.WithFields(fields).WithError(err).Warn("Could not process attestation for fork choice")
+			log.WithFields(fields).WithError(err).Warning("Could not process attestation for fork choice")
 		}
 	}
 }

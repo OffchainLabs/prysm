@@ -159,30 +159,36 @@ func (s *Service) verifyDepositSignatures(ctx context.Context, deposits []*ethpb
 }
 
 // The candidate set is per public key, not per deposit: is_pending_validator also verifies the
-// non-builder-credential deposits sharing a queried public key.
+// non-builder-credential deposits sharing a queried public key. It is not queried for the
+// public key of an existing validator.
 func pendingBuilderDepositCandidates(st state.ReadOnlyBeaconState) ([]*ethpb.Deposit_Data, error) {
-	pubkeys := make(map[[fieldparams.BLSPubkeyLength]byte]bool)
+	// Keyed by the public keys of builder deposits.
+	isValidatorByPubkey := make(map[[fieldparams.BLSPubkeyLength]byte]bool)
 	if err := st.ForEachPendingDeposit(func(deposit *ethpb.PendingDeposit) error {
 		if deposit == nil || !helpers.IsBuilderWithdrawalCredential(deposit.WithdrawalCredentials) {
 			return nil
 		}
-		pubkeys[bytesutil.ToBytes48(deposit.PublicKey)] = true
+		isValidatorByPubkey[bytesutil.ToBytes48(deposit.PublicKey)] = false
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	for pubkey := range pubkeys {
-		if _, ok := st.ValidatorIndexByPubkey(pubkey); ok {
-			delete(pubkeys, pubkey)
-		}
-	}
-	if len(pubkeys) == 0 {
+	if len(isValidatorByPubkey) == 0 {
 		return nil, nil
+	}
+	for pubkey := range isValidatorByPubkey {
+		if _, ok := st.ValidatorIndexByPubkey(pubkey); ok {
+			isValidatorByPubkey[pubkey] = true
+		}
 	}
 
 	var candidates []*ethpb.Deposit_Data
 	if err := st.ForEachPendingDeposit(func(deposit *ethpb.PendingDeposit) error {
-		if deposit == nil || !pubkeys[bytesutil.ToBytes48(deposit.PublicKey)] {
+		if deposit == nil {
+			return nil
+		}
+		isValidator, ok := isValidatorByPubkey[bytesutil.ToBytes48(deposit.PublicKey)]
+		if !ok || (isValidator && !helpers.IsBuilderWithdrawalCredential(deposit.WithdrawalCredentials)) {
 			return nil
 		}
 		candidates = append(candidates, &ethpb.Deposit_Data{

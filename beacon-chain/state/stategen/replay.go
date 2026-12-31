@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/pkg/errors"
@@ -117,7 +118,7 @@ func executeStateTransitionStateGen(
 	}
 	fields := logrus.Fields{
 		"blockSlot":    signed.Block().Slot(),
-		"parentRoot":   fmt.Sprintf("%#x", signed.Block().ParentRoot()),
+		"parentRoot":   bytesutil.ShortRoot(signed.Block().ParentRoot()),
 		"blockVersion": signed.Block().Version(),
 	}
 	if st != nil && !st.IsNil() {
@@ -125,13 +126,13 @@ func executeStateTransitionStateGen(
 		if st.Version() >= version.Gloas {
 			latestHash, hashErr := st.LatestBlockHash()
 			if hashErr == nil {
-				fields["stateLatestBlockHash"] = fmt.Sprintf("%#x", latestHash)
+				fields["stateLatestBlockHash"] = bytesutil.ShortRoot(latestHash[:])
 			}
 		}
 	}
 	if signed.Block().Version() >= version.Gloas {
 		if bid, bidErr := signed.Block().Body().ExecutionPayloadBid(); bidErr == nil {
-			fields["bidParentBlockHash"] = fmt.Sprintf("%#x", bid.ParentBlockHash())
+			fields["bidParentBlockHash"] = bytesutil.ShortRoot(bid.ParentBlockHash())
 		}
 	}
 	log.WithError(err).WithFields(fields).Debug("Failed to process block during stategen replay")

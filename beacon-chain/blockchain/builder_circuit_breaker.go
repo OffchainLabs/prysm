@@ -1,7 +1,6 @@
 package blockchain
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
@@ -9,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/io/logs"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -59,7 +59,7 @@ func (s *Service) recordBuilderPayloadFailure(
 	// is always "this builder clearly failed at slot N, why was it not charged".
 	entry := log.WithFields(logrus.Fields{
 		"slot":       blk.Slot(),
-		"parentRoot": fmt.Sprintf("%#x", parentRoot),
+		"parentRoot": bytesutil.ShortRoot(parentRoot[:]),
 	})
 	parentSlot, err := fc.Slot(parentRoot)
 	if err != nil {
@@ -93,7 +93,7 @@ func (s *Service) recordBuilderPayloadFailure(
 	builderPayloadFailuresTotal.Inc()
 	fields := logrus.Fields{
 		"builderIndex": builderIndex,
-		"parentRoot":   fmt.Sprintf("%#x", parentRoot),
+		"parentRoot":   bytesutil.ShortRoot(parentRoot[:]),
 		"parentSlot":   parentSlot,
 	}
 	if len(outcome.BannedRelays) > 0 {
@@ -104,6 +104,6 @@ func (s *Service) recordBuilderPayloadFailure(
 		fields["bannedRelays"] = strings.Join(masked, ",")
 		fields["collateralBuilders"] = outcome.Collateral
 	}
-	log.WithFields(fields).Warn("Builder failed to reveal payload, blacklisting it")
+	log.WithFields(fields).Warning("Builder failed to reveal payload, blacklisting it")
 	return true
 }

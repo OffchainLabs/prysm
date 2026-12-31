@@ -156,3 +156,16 @@ func TestAllAvailable(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsure_EpochMismatch(t *testing.T) {
+	de := params.BeaconConfig().DenebForkEpoch
+	ee := params.BeaconConfig().ElectraForkEpoch
+	idx := uint64(params.BeaconConfig().MaxBlobsPerBlockAtEpoch(de))
+	require.Equal(t, true, idx < uint64(params.BeaconConfig().MaxBlobsPerBlockAtEpoch(ee)))
+
+	sc := newBlobStorageCache()
+	root := [32]byte{'a'}
+	require.NoError(t, sc.ensure(blobIdent{root: root, epoch: de, index: 0}))
+	require.ErrorIs(t, sc.ensure(blobIdent{root: root, epoch: ee, index: idx}), errEpochMismatch)
+	require.Equal(t, de, sc.Summary(root).epoch)
+}

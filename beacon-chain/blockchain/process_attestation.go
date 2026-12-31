@@ -112,7 +112,7 @@ func (s *Service) OnAttestation(ctx context.Context, a ethpb.Att, disparity time
 			if blockSlot, err := s.cfg.ForkChoiceStore.Slot(blockRoot); err == nil && blockSlot == attData.Slot {
 				log.WithFields(logrus.Fields{
 					"slot":            attData.Slot,
-					"beaconBlockRoot": fmt.Sprintf("%#x", bytesutil.Trunc(blockRoot[:])),
+					"beaconBlockRoot": bytesutil.ShortRoot(blockRoot[:]),
 				}).Debug("Skipping same-slot payload-present attestation")
 				return nil
 			}

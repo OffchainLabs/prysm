@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"time"
 
@@ -99,7 +98,7 @@ func (s *Service) blobSidecarByRootRPCHandler(ctx context.Context, msg any, stre
 		sc, err := s.cfg.blobStorage.Get(root, idx)
 		if err != nil {
 			log := log.WithFields(logrus.Fields{
-				"root":  fmt.Sprintf("%#x", root),
+				"root":  bytesutil.ShortRoot(root[:]),
 				"index": idx,
 				"peer":  remotePeer.String(),
 			})

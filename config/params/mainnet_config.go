@@ -33,9 +33,11 @@ const (
 	// Fulu Fork Epoch for mainnet config
 	mainnetFuluForkEpoch = 411392 // December 3, 2025, 09:49:11pm UTC
 	// Gloas Fork Epoch for mainnet config
-	mainnetGloasForkEpoch = math.MaxUint64
+	mainnetGloasForkEpoch = 505600 // January 26, 2027, 02:40:23pm UTC
 	// Heze Fork Epoch for mainnet config
 	mainnetHezeForkEpoch = math.MaxUint64
+	// Attester Slashings Disabled Epoch for mainnet config
+	mainnetAttesterSlashingsDisabledEpoch = 501248 // January 7, 2027, 06:27:35am UTC
 )
 
 var mainnetNetworkConfig = &NetworkConfig{
@@ -204,7 +206,6 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	DomainProposerPreferences:         bytesutil.Uint32ToBytes4(0x0D000000),
 	DomainBuilderRequestAuth:          bytesutil.Uint32ToBytes4(0x0B000001),
 	DomainBuilderDeposit:              bytesutil.Uint32ToBytes4(0x0E000000),
-	DomainInclusionListCommittee:      bytesutil.Uint32ToBytes4(0x10000000),
 
 	// Prysm constants.
 	GenesisValidatorsRoot:          [32]byte{75, 54, 61, 185, 78, 40, 97, 32, 215, 110, 185, 5, 52, 15, 221, 78, 84, 191, 233, 240, 107, 243, 63, 246, 207, 90, 210, 127, 81, 27, 254, 149},
@@ -230,7 +231,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	BeaconStateElectraFieldCount:   37,
 	BeaconStateFuluFieldCount:      38,
 	BeaconStateGloasFieldCount:     46,
-	BeaconStateHezeFieldCount:      46,
+	BeaconStateHezeFieldCount:      42,
 
 	// Slasher related values.
 	WeakSubjectivityPeriod:          54000,
@@ -259,6 +260,8 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	GloasForkEpoch:       mainnetGloasForkEpoch,
 	HezeForkVersion:      []byte{8, 0, 0, 0},
 	HezeForkEpoch:        mainnetHezeForkEpoch,
+
+	AttesterSlashingsDisabledEpoch: mainnetAttesterSlashingsDisabledEpoch,
 
 	// New values introduced in Altair hard fork 1.
 	// Participation flag indices.
@@ -378,17 +381,12 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	BuilderPaymentThresholdNumerator:     6,
 	BuilderPaymentThresholdDenominator:   10,
 	MaxRequestPayloads:                   128,
+	MinTransactionGas:                    4096,
 	ChurnLimitQuotientGloas:              32_768,
 	ConsolidationChurnLimitQuotient:      65_536,
 	MaxPerEpochActivationChurnLimitGloas: 256_000_000_000,
 	MaxBuilderDepositRequestsPerPayload:  64, // 2**6 (= 64)
 	MaxBuilderExitRequestsPerPayload:     16, // 2**4 (= 16)
-
-	// Values related to heze
-	InclusionListDueBPS:                  primitives.BP(6667),
-	MaxRequestInclusionList:              16,
-	MinSlotsForInclusionListsRequests:    1,
-	MaxTransactionsBytesPerInclusionList: 8192,
 
 	// Values related to networking parameters.
 	MaxPayloadSize:                  10 * 1 << 20, // 10 MiB
@@ -418,6 +416,12 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 		{
 			Epoch:            419072, // January 7, 2026, 01:01:11am UTC
 			MaxBlobsPerBlock: 21,
+		},
+	},
+	GasLimitSchedule: []GasLimitScheduleEntry{
+		{
+			Epoch:    mainnetGloasForkEpoch,
+			GasLimit: 200_000_000,
 		},
 	},
 }

@@ -89,13 +89,22 @@ func (f *ForkChoice) ProcessAttestation(ctx context.Context, validatorIndices []
 	_, span := trace.StartSpan(ctx, "doublyLinkedForkchoice.ProcessAttestation")
 	defer span.End()
 
-	// Same-slot attestations cannot vote payload present (validate_on_attestation).
 	if payloadStatus && slots.ToEpoch(slot) >= params.BeaconConfig().GloasForkEpoch {
+		// Same-slot attestations cannot vote payload present (validate_on_attestation).
 		if en, ok := f.store.emptyNodeByRoot[blockRoot]; ok && en.node != nil && en.node.slot == slot {
 			log.WithFields(logrus.Fields{
 				"slot":            slot,
-				"beaconBlockRoot": fmt.Sprintf("%#x", bytesutil.Trunc(blockRoot[:])),
+				"beaconBlockRoot": bytesutil.ShortRoot(blockRoot[:]),
 			}).Debug("Skipping same-slot payload-present attestation")
+			return
+		}
+
+		// Payload-present votes require a known payload (validate_on_attestation).
+		if _, ok := f.store.fullNodeByRoot[blockRoot]; !ok {
+			log.WithFields(logrus.Fields{
+				"slot":            slot,
+				"beaconBlockRoot": fmt.Sprintf("%#x", bytesutil.Trunc(blockRoot[:])),
+			}).Debug("Skipping payload-present attestation for unknown payload")
 			return
 		}
 	}
@@ -359,18 +368,18 @@ func (f *ForkChoice) updateBalances() error {
 				if pending {
 					if pn.node.balance < oldBalance {
 						if pn.node.slot == 0 {
-							log.WithField("nodeRoot", fmt.Sprintf("%#x", bytesutil.Trunc(vote.currentRoot[:]))).
+							log.WithField("nodeRoot", bytesutil.ShortRoot(vote.currentRoot[:])).
 								Debug("Genesis node pending balance underflow, clamping to zero")
 						} else {
 							log.WithFields(logrus.Fields{
-								"nodeRoot":                   fmt.Sprintf("%#x", bytesutil.Trunc(vote.currentRoot[:])),
+								"nodeRoot":                   bytesutil.ShortRoot(vote.currentRoot[:]),
 								"oldBalance":                 oldBalance,
 								"nodeBalance":                pn.node.balance,
 								"nodeWeight":                 pn.node.weight,
-								"proposerBoostRoot":          fmt.Sprintf("%#x", bytesutil.Trunc(f.store.proposerBoostRoot[:])),
-								"previousProposerBoostRoot":  fmt.Sprintf("%#x", bytesutil.Trunc(f.store.previousProposerBoostRoot[:])),
+								"proposerBoostRoot":          bytesutil.ShortRoot(f.store.proposerBoostRoot[:]),
+								"previousProposerBoostRoot":  bytesutil.ShortRoot(f.store.previousProposerBoostRoot[:]),
 								"previousProposerBoostScore": f.store.previousProposerBoostScore,
-							}).Warning("node with invalid balance, setting it to zero")
+							}).Warning("Node with invalid balance, setting it to zero")
 						}
 						pn.node.balance = 0
 					} else {
@@ -379,14 +388,14 @@ func (f *ForkChoice) updateBalances() error {
 				} else {
 					if pn.balance < oldBalance {
 						log.WithFields(logrus.Fields{
-							"nodeRoot":                   fmt.Sprintf("%#x", bytesutil.Trunc(vote.currentRoot[:])),
+							"nodeRoot":                   bytesutil.ShortRoot(vote.currentRoot[:]),
 							"oldBalance":                 oldBalance,
 							"nodeBalance":                pn.balance,
 							"nodeWeight":                 pn.weight,
-							"proposerBoostRoot":          fmt.Sprintf("%#x", bytesutil.Trunc(f.store.proposerBoostRoot[:])),
-							"previousProposerBoostRoot":  fmt.Sprintf("%#x", bytesutil.Trunc(f.store.previousProposerBoostRoot[:])),
+							"proposerBoostRoot":          bytesutil.ShortRoot(f.store.proposerBoostRoot[:]),
+							"previousProposerBoostRoot":  bytesutil.ShortRoot(f.store.previousProposerBoostRoot[:]),
 							"previousProposerBoostScore": f.store.previousProposerBoostScore,
-						}).Warning("node with invalid balance, setting it to zero")
+						}).Warning("Node with invalid balance, setting it to zero")
 						pn.balance = 0
 					} else {
 						pn.balance -= oldBalance
@@ -420,7 +429,7 @@ func (f *ForkChoice) SetOptimisticToValid(ctx context.Context, root [fieldparams
 	if fn == nil {
 		fn = f.store.emptyNodeByRoot[root]
 		if fn == nil {
-			return errors.Wrapf(ErrNilNode, "could not set node to valid, no node found for root: %#x", bytesutil.Trunc(root[:]))
+			return fmt.Errorf("could not set node to valid, no node found for root: %s: %w", bytesutil.FullRoot(root[:]), ErrNilNode)
 		}
 	}
 	return f.store.setNodeAndParentValidated(ctx, fn)
@@ -512,7 +521,7 @@ func (f *ForkChoice) UpdateFinalizedCheckpoint(fc *forkchoicetypes.Checkpoint) e
 		return errInvalidNilCheckpoint
 	}
 	f.store.finalizedCheckpoint = fc
-	f.store.finalizedPayloadBlockHash = f.store.checkpointPayloadHashForRoot(fc.Root)
+	f.store.finalizedPayloadBlockHash = f.store.checkpointPayloadHashForRoot(f.store.clampCheckpointRoot(fc.Epoch, fc.Root))
 	finalizedSlot, err := slots.EpochStart(fc.Epoch)
 	if err == nil {
 		for key := range f.store.blockRootsBySlotProposer {
@@ -660,12 +669,14 @@ func (f *ForkChoice) FinalizedPayloadBlockHash() [32]byte {
 
 // JustifiedPayloadBlockHash returns the hash of the payload at the justified checkpoint
 func (f *ForkChoice) JustifiedPayloadBlockHash() [32]byte {
-	return f.store.checkpointPayloadHashForRoot(f.JustifiedCheckpoint().Root)
+	jc := f.JustifiedCheckpoint()
+	return f.store.checkpointPayloadHashForRoot(f.store.clampCheckpointRoot(jc.Epoch, jc.Root))
 }
 
 // UnrealizedJustifiedPayloadBlockHash returns the hash of the payload at the unrealized justified checkpoint
 func (f *ForkChoice) UnrealizedJustifiedPayloadBlockHash() [32]byte {
-	return f.store.checkpointPayloadHashForRoot(f.store.unrealizedJustifiedCheckpoint.Root)
+	ujc := f.store.unrealizedJustifiedCheckpoint
+	return f.store.checkpointPayloadHashForRoot(f.store.clampCheckpointRoot(ujc.Epoch, ujc.Root))
 }
 
 // ForkChoiceDump returns a full dump of forkchoice.
@@ -799,7 +810,7 @@ func (f *ForkChoice) updateJustifiedBalances(ctx context.Context, root [32]byte)
 		if f.store.treeRootNode == nil || f.store.treeRootNode.root == root {
 			return errors.Wrap(err, "could not get justified balances")
 		}
-		log.WithError(err).WithField("root", fmt.Sprintf("%#x", root)).Warn("Falling back to forkchoice root for justified balances")
+		log.WithError(err).WithField("root", bytesutil.ShortRoot(root[:])).Warning("Falling back to forkchoice root for justified balances")
 		balances, err = f.balancesByRoot(ctx, f.store.treeRootNode.root)
 		if err != nil {
 			return errors.Wrap(err, "could not get justified balances")
@@ -846,6 +857,18 @@ func (s *Store) dependentRoot(epoch primitives.Epoch) ([32]byte, error) {
 		headRoot = s.headNode.root
 	}
 	return s.dependentRootForEpoch(headRoot, epoch)
+}
+
+func (s *Store) sharesHeadShuffling(root [32]byte, epoch primitives.Epoch) (bool, error) {
+	depRoot, err := s.dependentRootForEpoch(root, epoch)
+	if err != nil {
+		return false, errors.Wrap(err, "could not get block dependent root")
+	}
+	headDepRoot, err := s.dependentRoot(epoch)
+	if err != nil {
+		return false, errors.Wrap(err, "could not get head dependent root")
+	}
+	return depRoot == headDepRoot, nil
 }
 
 func (s *Store) dependentRootForEpoch(root [32]byte, epoch primitives.Epoch) ([32]byte, error) {

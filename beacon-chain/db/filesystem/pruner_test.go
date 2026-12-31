@@ -99,6 +99,18 @@ func TestPrunerNotify(t *testing.T) {
 	}
 }
 
+func TestPrunerNotify_PruneError(t *testing.T) {
+	called := false
+	// The layouts return a nil summary together with an error.
+	l := &mockLayout{pruneBeforeFunc: func(primitives.Epoch) (*pruneSummary, error) {
+		called = true
+		return nil, errPruneFailed
+	}}
+	pruner := &blobPruner{retentionPeriod: 1}
+	<-pruner.notify(2, l)
+	require.Equal(t, true, called)
+}
+
 func testSetupBlobIdentPaths(t *testing.T, fs afero.Fs, bs *BlobStorage, idents []testIdent) []blobIdent {
 	created := make([]blobIdent, len(idents))
 	for i, id := range idents {
@@ -239,6 +251,20 @@ func TestLayoutByEpochPruneBefore(t *testing.T) {
 				_, err := fs.Stat(bs.layout.sszPath(id))
 				require.NoError(t, err)
 			}
+		})
+	}
+}
+
+func TestBlobStorage_PruneExpired(t *testing.T) {
+	deneb := params.BeaconConfig().DenebForkEpoch
+	for _, layout := range LayoutNames {
+		t.Run(layout, func(t *testing.T) {
+			fs, bs := NewEphemeralBlobStorageAndFs(t, WithLayout(layout))
+			pruned := testSetupBlobIdentPaths(t, fs, bs, []testIdent{{blobIdent: blobIdent{epoch: deneb}}})
+			remain := testSetupBlobIdentPaths(t, fs, bs, []testIdent{{blobIdent: blobIdent{epoch: deneb + 1}}})
+
+			<-bs.PruneExpired(deneb + 1 + bs.pruner.retentionPeriod)
+			testAssertBlobsPruned(t, fs, bs, pruned, remain)
 		})
 	}
 }

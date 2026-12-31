@@ -22,6 +22,7 @@ import (
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	p2ptypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	lruwrpr "github.com/OffchainLabs/prysm/v7/cache/lru"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -324,7 +325,8 @@ func TestProcessPendingAtts_SkipsDisconnectedSender(t *testing.T) {
 
 		r.pendingAttsLock.RLock()
 		defer r.pendingAttsLock.RUnlock()
-		require.Equal(t, false, r.pendingAttSenders[rootB][gone.PeerID()])
+		_, known := r.pendingAttSenders[rootB][gone.PeerID()]
+		require.Equal(t, false, known)
 	})
 }
 
@@ -347,8 +349,9 @@ func TestProcessPendingAtts_DownscoresSenderNotServingBlock(t *testing.T) {
 	t.Run("block not served", func(t *testing.T) {
 		r, p1, sender, rootA := setup(t)
 		senderRoots := blocksByRootRecorder(sender)
-		r.savePendingAtt(sender.PeerID(), pendingAttFor([32]byte{'B'}, 1))
-		r.savePendingAtt(sender.PeerID(), pendingAttFor([32]byte{'C'}, 1))
+		rootB, rootC := [32]byte{'B'}, [32]byte{'C'}
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 1))
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootC, 1))
 
 		require.NoError(t, r.processPendingAttsForBlock(r.ctx, rootA))
 		<-senderRoots
@@ -362,7 +365,41 @@ func TestProcessPendingAtts_DownscoresSenderNotServingBlock(t *testing.T) {
 		// The sender is no longer asked for the blocks it did not serve.
 		r.pendingAttsLock.RLock()
 		defer r.pendingAttsLock.RUnlock()
-		require.Equal(t, 0, len(r.pendingAttSenders))
+		require.DeepEqual(t, map[peer.ID]bool{sender.PeerID(): false}, r.pendingAttSenders[rootB])
+		require.DeepEqual(t, map[peer.ID]bool{sender.PeerID(): false}, r.pendingAttSenders[rootC])
+	})
+
+	t.Run("failing sender is not asked again for the same root", func(t *testing.T) {
+		r, p1, sender, rootA := setup(t)
+		senderRoots := blocksByRootRecorder(sender)
+		rootB := [32]byte{'B'}
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 1))
+		r.requestBlockForPendingAtt(sender.PeerID(), rootB, true)
+		<-senderRoots
+		waitRequestDone(t, r)
+
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 2))
+		r.requestBlockForPendingAtt(sender.PeerID(), rootB, true)
+		require.NoError(t, r.processPendingAttsForBlock(r.ctx, rootA))
+		select {
+		case got := <-senderRoots:
+			t.Fatalf("block %#x was requested again from the sender that did not serve it", got)
+		case <-time.After(200 * time.Millisecond):
+		}
+
+		count, err := p1.Peers().Scorers().BadResponsesScorer().Count(sender.PeerID())
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+
+		rootC := [32]byte{'C'}
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootC, 1))
+		r.requestBlockForPendingAtt(sender.PeerID(), rootC, true)
+		select {
+		case got := <-senderRoots:
+			require.Equal(t, rootC, got)
+		case <-time.After(5 * time.Second):
+			t.Fatal("another root was not requested from the sender")
+		}
 	})
 
 	t.Run("other sender asked next", func(t *testing.T) {
@@ -419,6 +456,143 @@ func TestProcessPendingAtts_DownscoresSenderNotServingBlock(t *testing.T) {
 		r.pendingAttsLock.RLock()
 		defer r.pendingAttsLock.RUnlock()
 		require.DeepEqual(t, map[peer.ID]bool{sender.PeerID(): true}, r.pendingAttSenders[rootB])
+	})
+}
+
+func TestShouldVerifyForUnknownBlock(t *testing.T) {
+	rootB := [32]byte{'B'}
+	tests := []struct {
+		name          string
+		setup         func(r *Service)
+		unknownTarget bool
+		want          bool
+	}{
+		{name: "known target", want: true},
+		{name: "unknown target", unknownTarget: true},
+		{name: "root already verified", setup: func(r *Service) { r.pendingAttVerifiedRoots[rootB] = true }},
+		{name: "block in the pending queue", setup: func(r *Service) { r.seenPendingBlocks[rootB] = parentLink{} }},
+		{name: "block being synced", setup: func(r *Service) { r.cfg.chain.(*mock.ChainService).SyncingRoot = rootB }},
+		{name: "block in forkchoice", setup: func(r *Service) { r.cfg.chain.(*mock.ChainService).ForkchoiceRoots[rootB] = true }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, rootA := pendingAttService(t, p2ptest.NewTestP2P(t))
+			if tt.setup != nil {
+				tt.setup(r)
+			}
+			target := &ethpb.Checkpoint{Root: rootA[:]}
+			if tt.unknownTarget {
+				target.Root = bytesutil.PadTo([]byte{'T'}, 32)
+			}
+			require.Equal(t, tt.want, r.shouldVerifyForUnknownBlock(rootB, target))
+		})
+	}
+}
+
+func TestRequestBlockForPendingAtt(t *testing.T) {
+	rootB := [32]byte{'B'}
+	setup := func(t *testing.T) (*Service, *p2ptest.TestP2P, <-chan [32]byte) {
+		p1 := p2ptest.NewTestP2P(t)
+		sender := p2ptest.NewTestP2P(t)
+		p1.Connect(sender)
+		r, _ := pendingAttService(t, p1)
+		return r, sender, blocksByRootRecorder(sender)
+	}
+	requireNoRequest := func(t *testing.T, roots <-chan [32]byte) {
+		select {
+		case got := <-roots:
+			t.Fatalf("unexpected request for block %#x", got)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	requireRequest := func(t *testing.T, roots <-chan [32]byte) {
+		select {
+		case got := <-roots:
+			require.Equal(t, rootB, got)
+		case <-time.After(5 * time.Second):
+			t.Fatal("block was not requested")
+		}
+	}
+	isVerified := func(r *Service) bool {
+		r.pendingAttsLock.RLock()
+		defer r.pendingAttsLock.RUnlock()
+		return r.pendingAttVerifiedRoots[rootB]
+	}
+
+	t.Run("verified root is requested from the sender", func(t *testing.T) {
+		r, sender, roots := setup(t)
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 1))
+		r.requestBlockForPendingAtt(sender.PeerID(), rootB, true)
+		requireRequest(t, roots)
+		require.Equal(t, true, isVerified(r))
+	})
+
+	t.Run("unverified root is not requested", func(t *testing.T) {
+		r, sender, roots := setup(t)
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 1))
+		r.requestBlockForPendingAtt(sender.PeerID(), rootB, false)
+		requireNoRequest(t, roots)
+		require.Equal(t, false, isVerified(r))
+	})
+
+	t.Run("root without pending attestations is not marked", func(t *testing.T) {
+		r, sender, roots := setup(t)
+		r.requestBlockForPendingAtt(sender.PeerID(), rootB, true)
+		requireNoRequest(t, roots)
+		require.Equal(t, false, isVerified(r))
+	})
+
+	t.Run("incoming block is marked verified without a request", func(t *testing.T) {
+		r, sender, roots := setup(t)
+		r.cfg.chain.(*mock.ChainService).SyncingRoot = rootB
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 1))
+		r.requestBlockForPendingAtt(sender.PeerID(), rootB, true)
+		requireNoRequest(t, roots)
+		require.Equal(t, true, isVerified(r))
+	})
+
+	t.Run("root with a request in flight is not requested again", func(t *testing.T) {
+		r, sender, roots := setup(t)
+		r.pendingAttVerifiedRoots[rootB] = true
+		r.pendingAttRequestedRoots[rootB] = true
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 1))
+		r.requestBlockForPendingAtt(sender.PeerID(), rootB, false)
+		requireNoRequest(t, roots)
+	})
+
+	t.Run("busy sender marks the root verified and the next sender is asked unverified", func(t *testing.T) {
+		r, busy, busyRoots := setup(t)
+		idle := p2ptest.NewTestP2P(t)
+		r.cfg.p2p.(*p2ptest.TestP2P).Connect(idle)
+		idleRoots := blocksByRootRecorder(idle)
+
+		r.pendingAttRequestPeers[busy.PeerID()] = true
+		r.savePendingAtt(busy.PeerID(), pendingAttFor(rootB, 1))
+		r.requestBlockForPendingAtt(busy.PeerID(), rootB, true)
+		requireNoRequest(t, busyRoots)
+		require.Equal(t, true, isVerified(r))
+
+		r.savePendingAtt(idle.PeerID(), pendingAttFor(rootB, 2))
+		r.requestBlockForPendingAtt(idle.PeerID(), rootB, false)
+		requireRequest(t, idleRoots)
+		requireNoRequest(t, busyRoots)
+	})
+
+	t.Run("failed request keeps the root verified and allows a new request", func(t *testing.T) {
+		r, sender, roots := setup(t)
+		r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 1))
+		r.requestBlockForPendingAtt(sender.PeerID(), rootB, true)
+		requireRequest(t, roots)
+		require.Eventually(t, func() bool {
+			r.pendingAttsLock.RLock()
+			defer r.pendingAttsLock.RUnlock()
+			return len(r.pendingAttRequestPeers) == 0
+		}, 5*time.Second, 10*time.Millisecond, "in-flight request was not released")
+
+		r.pendingAttsLock.RLock()
+		defer r.pendingAttsLock.RUnlock()
+		require.Equal(t, true, r.pendingAttVerifiedRoots[rootB])
+		require.Equal(t, false, r.pendingAttRequestedRoots[rootB])
 	})
 }
 
@@ -640,7 +814,6 @@ func TestProcessPendingAtts_HasBlockSaveUnAggregatedAttElectra_VerifyAlreadySeen
 
 	// Build a new attestation and its aggregate proof.
 	att := &ethpb.SingleAttestation{
-		CommitteeId: 8, // choose a non 0
 		Data: &ethpb.AttestationData{
 			Slot:            clock.CurrentSlot(),
 			BeaconBlockRoot: root[:],
@@ -759,6 +932,122 @@ func TestProcessPendingAtts_HasBlockSaveUnAggregatedAttElectra_VerifyAlreadySeen
 	// Wait for the event to complete.
 	wg.Wait()
 	cancel()
+}
+
+func TestProcessPendingAtts_ChecksCommitteeIndex(t *testing.T) {
+	tests := []struct {
+		name        string
+		attSlot     primitives.Slot
+		blockSlot   primitives.Slot
+		dataIndex   primitives.CommitteeIndex
+		committeeID primitives.CommitteeIndex
+		gloas       bool
+		hasPayload  bool
+		saved       bool
+	}{
+		{name: "electra index 0", saved: true},
+		{name: "electra index 1", dataIndex: 1},
+		{name: "electra committee out of range", committeeID: 8},
+		{name: "gloas index 0", gloas: true, attSlot: 1, blockSlot: 1, saved: true},
+		{name: "gloas index 1 for an earlier block", gloas: true, attSlot: 1, hasPayload: true, dataIndex: 1, saved: true},
+		{name: "gloas index 1 for a same slot block", gloas: true, attSlot: 1, blockSlot: 1, hasPayload: true, dataIndex: 1},
+		{name: "gloas index 1 without payload", gloas: true, attSlot: 1, dataIndex: 1},
+		{name: "gloas index 2", gloas: true, attSlot: 1, hasPayload: true, dataIndex: 2},
+		{name: "gloas committee out of range", gloas: true, attSlot: 1, blockSlot: 1, committeeID: 8},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				st       state.BeaconState
+				privKeys []bls.SecretKey
+				blk      any
+			)
+			if tt.gloas {
+				params.SetupTestConfigCleanup(t)
+				cfg := params.BeaconConfig().Copy()
+				cfg.FuluForkEpoch = 0
+				cfg.GloasForkEpoch = 0
+				params.OverrideBeaconConfig(cfg)
+				params.BeaconConfig().InitializeForkSchedule()
+
+				st, privKeys = util.DeterministicGenesisStateGloas(t, 256)
+				b := util.NewBeaconBlockGloas()
+				b.Block.Slot = tt.blockSlot
+				blk = b
+			} else {
+				st, privKeys = util.DeterministicGenesisStateElectra(t, 256)
+				b := util.NewBeaconBlockElectra()
+				b.Block.Slot = tt.blockSlot
+				blk = b
+			}
+			require.NoError(t, st.SetGenesisTime(time.Now()))
+
+			db := dbtest.SetupDB(t)
+			root, err := util.SaveBlock(t, t.Context(), db, blk).Block().HashTreeRoot()
+			require.NoError(t, err)
+			require.NoError(t, db.SaveState(t.Context(), st, root))
+
+			committee, err := helpers.BeaconCommitteeFromState(t.Context(), st, tt.attSlot, tt.committeeID)
+			require.NoError(t, err)
+			att := &ethpb.SingleAttestation{
+				CommitteeId:   tt.committeeID,
+				AttesterIndex: committee[0],
+				Data: &ethpb.AttestationData{
+					Slot:            tt.attSlot,
+					CommitteeIndex:  tt.dataIndex,
+					BeaconBlockRoot: root[:],
+					Source:          &ethpb.Checkpoint{Epoch: 0, Root: bytesutil.PadTo([]byte("hello-world"), 32)},
+					Target:          &ethpb.Checkpoint{Epoch: 0, Root: root[:]},
+				},
+			}
+			domain, err := signing.Domain(st.Fork(), 0, params.BeaconConfig().DomainBeaconAttester, st.GenesisValidatorsRoot())
+			require.NoError(t, err)
+			signingRoot, err := signing.ComputeSigningRoot(att.Data, domain)
+			require.NoError(t, err)
+			att.Signature = privKeys[att.AttesterIndex].Sign(signingRoot[:]).Marshal()
+
+			chain := &mock.ChainService{
+				Genesis:             time.Now(),
+				State:               st,
+				BlockSlot:           tt.blockSlot,
+				FinalizedCheckPoint: &ethpb.Checkpoint{Root: root[:], Epoch: 0},
+			}
+			if tt.hasPayload {
+				chain.ForkchoiceRoots = map[[32]byte]bool{root: true}
+			}
+
+			p1 := p2ptest.NewTestP2P(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			r := &Service{
+				ctx: ctx,
+				cfg: &config{
+					p2p:                 p1,
+					beaconDB:            db,
+					chain:               chain,
+					clock:               startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
+					attPool:             attestations.NewPool(),
+					attestationNotifier: &mock.SimpleNotifier{Feed: mock.NewEventFeedWrapper()},
+				},
+				blkRootToPendingAtts:             make(map[[32]byte][]any),
+				seenUnAggregatedAttestationCache: lruwrpr.New(10),
+				badPayloadCache:                  lruwrpr.New(10),
+				signatureChan:                    make(chan *signatureVerifier, verifierLimit),
+			}
+			go r.verifierRoutine()
+
+			r.blkRootToPendingAtts[root] = []any{att}
+			require.NoError(t, r.processPendingAttsForBlock(t.Context(), root))
+
+			saved := 0
+			if tt.saved {
+				saved = 1
+			}
+			require.Equal(t, saved, len(r.cfg.attPool.UnaggregatedAttestations()))
+			require.Equal(t, tt.saved, p1.BroadcastCalled.Load())
+		})
+	}
 }
 
 func TestProcessPendingAtts_NoBroadcastWithBadSignature(t *testing.T) {

@@ -247,6 +247,9 @@ func (s *Service) onBlockBatch(ctx context.Context, blks []consensusblocks.ROBlo
 		if features.BlacklistedBlock(b.Root()) {
 			return errBlacklistedRoot
 		}
+		if features.RejectAttesterSlashings(slots.ToEpoch(b.Block().Slot())) && len(b.Block().Body().AttesterSlashings()) > 0 {
+			return invalidBlock{error: errAttesterSlashingsRejected, root: b.Root()}
+		}
 		v, h, err := getStateVersionAndPayload(preState)
 		if err != nil {
 			return err
@@ -1099,7 +1102,7 @@ func (s *Service) areDataColumnsAvailable(
 			if len(missing) > 0 {
 				log.WithFields(logrus.Fields{
 					"slot":            slot,
-					"root":            fmt.Sprintf("%#x", root),
+					"root":            bytesutil.ShortRoot(root[:]),
 					"columnsExpected": slice.SortedPrettySliceFromMap(peerInfo.CustodyColumns),
 					"columnsWaiting":  slice.SortedPrettySliceFromMap(missing),
 				}).Warning("Data columns still missing at slot end")
@@ -1185,10 +1188,10 @@ func (s *Service) areBlobsAvailable(ctx context.Context, root [fieldparams.RootL
 			if len(missing) > 0 {
 				log.WithFields(logrus.Fields{
 					"slot":          blockSlot,
-					"root":          fmt.Sprintf("%#x", root),
+					"root":          bytesutil.ShortRoot(root[:]),
 					"blobsExpected": expected,
 					"blobsWaiting":  len(missing),
-				}).Error("Still waiting for blobs DA check at slot end.")
+				}).Warning("Still waiting for blobs DA check at slot end")
 			}
 			slotEnd = nil
 		case <-ctx.Done():
@@ -1247,7 +1250,7 @@ func (s *Service) lateBlockTasks(ctx context.Context) {
 		if id != nil {
 			s.cfg.PayloadIDCache.Set(currentSlot+1, headRoot, full, [8]byte(*id))
 			log.WithFields(logrus.Fields{
-				"blockRoot": fmt.Sprintf("%#x", bytesutil.Trunc(headRoot[:])),
+				"blockRoot": bytesutil.ShortRoot(headRoot[:]),
 				"headSlot":  s.HeadSlot(),
 				"nextSlot":  currentSlot + 1,
 				"payloadID": fmt.Sprintf("%#x", bytesutil.Trunc(id[:])),
@@ -1300,11 +1303,11 @@ func (s *Service) handleInvalidExecutionError(ctx context.Context, err error, bl
 // In the event of an issue processing a block we rollback changes done to the db and our caches
 // to always ensure that the node's internal state is consistent.
 func (s *Service) rollbackBlock(ctx context.Context, blockRoot [32]byte) {
-	log.Warnf("Rolling back insertion of block with root %#x due to processing error", blockRoot)
+	log.WithField("blockRoot", bytesutil.ShortRoot(blockRoot)).Warning("Rolling back insertion of block due to processing error")
 	if err := s.cfg.StateGen.DeleteStateFromCaches(ctx, blockRoot); err != nil {
-		log.WithError(err).Errorf("Could not delete state from caches with block root %#x", blockRoot)
+		log.WithError(err).WithField("blockRoot", bytesutil.ShortRoot(blockRoot)).Error("Could not delete state from caches")
 	}
 	if err := s.cfg.BeaconDB.DeleteBlock(ctx, blockRoot); err != nil {
-		log.WithError(err).Errorf("Could not delete block with block root %#x", blockRoot)
+		log.WithError(err).WithField("blockRoot", bytesutil.ShortRoot(blockRoot)).Error("Could not delete block")
 	}
 }

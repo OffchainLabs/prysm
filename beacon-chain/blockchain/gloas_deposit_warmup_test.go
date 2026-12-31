@@ -63,8 +63,8 @@ func TestPendingBuilderDepositCandidates(t *testing.T) {
 		keys[i] = sk
 	}
 
-	// keys[0] builder+validator creds, keys[1] validator creds only, keys[2] builder creds but
-	// already a validator, keys[3] builder creds.
+	// keys[0] builder+validator creds, keys[1] validator creds only, keys[2] builder+validator creds
+	// and already a validator, keys[3] builder creds.
 	deposits := []*ethpb.PendingDeposit{
 		warmupDeposit(t, keys[0], valCreds, 1, false),
 		warmupDeposit(t, keys[1], valCreds, 2, true),
@@ -73,6 +73,7 @@ func TestPendingBuilderDepositCandidates(t *testing.T) {
 		warmupDeposit(t, keys[1], valCreds, 5, true),
 		warmupDeposit(t, keys[3], builderCreds, 6, true),
 		warmupDeposit(t, keys[0], valCreds, 7, true),
+		warmupDeposit(t, keys[2], valCreds, 8, true),
 	}
 
 	st, err := util.NewBeaconStateGloas(func(s *ethpb.BeaconStateGloas) error {
@@ -92,7 +93,8 @@ func TestPendingBuilderDepositCandidates(t *testing.T) {
 	candidates, err := pendingBuilderDepositCandidates(st)
 	require.NoError(t, err)
 
-	wantAmounts := []uint64{1, 3, 6, 7}
+	// The existing validator keys[2] needs only its builder deposit verified.
+	wantAmounts := []uint64{1, 3, 4, 6, 7}
 	require.Equal(t, len(wantAmounts), len(candidates))
 	for i, amount := range wantAmounts {
 		require.Equal(t, amount, candidates[i].Amount)

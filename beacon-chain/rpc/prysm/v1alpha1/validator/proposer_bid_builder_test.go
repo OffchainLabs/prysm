@@ -31,12 +31,13 @@ import (
 // configurable errors and captures the parent-linkage closures for assertion.
 type fakeBidVerifier struct {
 	slotErr, activeErr, versionErr, coverErr, blobErr, randaoErr, sigErr error
-	rootSeenErr, parentHashErr, feeErr, gasErr, exitingErr               error
+	rootSeenErr, parentHashErr, feeErr, gasErr, exitingErr, dueErr       error
 	rootSeenFn                                                           func([32]byte) bool
 	hasPayloadFn                                                         func([32]byte, [32]byte) bool
 }
 
 func (v *fakeBidVerifier) VerifyCurrentOrNextSlot() error             { return nil }
+func (v *fakeBidVerifier) VerifyAfterPayloadAttestationDue() error    { return v.dueErr }
 func (v *fakeBidVerifier) VerifyBidSlotMatches(primitives.Slot) error { return v.slotErr }
 func (v *fakeBidVerifier) VerifyBuilderActive(state.ReadOnlyBeaconState) error {
 	return v.activeErr

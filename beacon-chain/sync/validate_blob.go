@@ -159,7 +159,7 @@ func blobFields(b blocks.ROBlob) logrus.Fields {
 	return logrus.Fields{
 		"slot":          b.Slot(),
 		"proposerIndex": b.ProposerIndex(),
-		"blockRoot":     fmt.Sprintf("%#x", b.BlockRoot()),
+		"blockRoot":     bytesutil.ShortRoot(b.BlockRoot()),
 		"kzgCommitment": fmt.Sprintf("%#x", b.KzgCommitment),
 		"index":         b.Index,
 	}

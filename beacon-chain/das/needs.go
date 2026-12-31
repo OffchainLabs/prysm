@@ -36,10 +36,11 @@ type SyncNeeds struct {
 	fulu    primitives.Slot
 	gloas   primitives.Slot
 
-	oldestSlotFlagPtr  *primitives.Slot
-	validOldestSlotPtr *primitives.Slot
-	archiveOriginSlot  *primitives.Slot
-	blockRetention     primitives.Epoch
+	oldestSlotFlagPtr   *primitives.Slot
+	validOldestSlotPtr  *primitives.Slot
+	archiveOriginSlot   *primitives.Slot
+	blockRetention      primitives.Epoch
+	blockRetentionGloas primitives.Epoch
 
 	blobRetentionFlag primitives.Epoch
 	blobRetention     primitives.Epoch
@@ -72,13 +73,16 @@ func NewSyncNeeds(current CurrentSlotter, oldestSlotFlagPtr, archiveOriginSlot *
 
 	// Override spec minimum block retention with user-provided flag only if it is lower than the spec minimum.
 	sn.blockRetention = primitives.Epoch(params.BeaconConfig().MinEpochsForBlockRequests)
+	sn.blockRetentionGloas = params.BeaconConfig().MinEpochsForBlockRequestsGloas()
 
 	if oldestSlotFlagPtr != nil {
-		if *oldestSlotFlagPtr <= syncEpochOffset(current(), sn.blockRetention) {
+		now := current()
+		specMinSlot := syncEpochOffset(now, sn.blockRetentionAt(now))
+		if *oldestSlotFlagPtr <= specMinSlot {
 			sn.validOldestSlotPtr = oldestSlotFlagPtr
 		} else {
 			log.WithField("backfill-oldest-slot", *oldestSlotFlagPtr).
-				WithField("specMinSlot", syncEpochOffset(current(), sn.blockRetention)).
+				WithField("specMinSlot", specMinSlot).
 				Warn("Ignoring user-specified slot > MIN_EPOCHS_FOR_BLOCK_REQUESTS.")
 		}
 	}
@@ -97,7 +101,7 @@ func (n SyncNeeds) Currently() CurrentNeeds {
 		Col:   NeedSpan{Begin: syncEpochOffset(current, n.colRetention), End: current},
 		// Env intentionally uses the spec minimum block retention rather than blockSpan,
 		// so it never inherits the --backfill-oldest-slot archival flag.
-		Env: NeedSpan{Begin: syncEpochOffset(current, n.blockRetention), End: current},
+		Env: NeedSpan{Begin: syncEpochOffset(current, n.blockRetentionAt(current)), End: current},
 	}
 	// Adjust the minimums forward to the slots where the sidecar types were introduced
 	c.Blob.Begin = max(c.Blob.Begin, n.deneb)
@@ -115,7 +119,14 @@ func (n SyncNeeds) blockSpan(current primitives.Slot) NeedSpan {
 	if n.validOldestSlotPtr != nil { // assumes validation done in initialize()
 		return NeedSpan{Begin: *n.validOldestSlotPtr, End: current}
 	}
-	return NeedSpan{Begin: syncEpochOffset(current, n.blockRetention), End: current}
+	return NeedSpan{Begin: syncEpochOffset(current, n.blockRetentionAt(current)), End: current}
+}
+
+func (n SyncNeeds) blockRetentionAt(current primitives.Slot) primitives.Epoch {
+	if current < n.gloas {
+		return n.blockRetention
+	}
+	return n.blockRetentionGloas
 }
 
 func (n SyncNeeds) BlobRetentionChecker() RetentionChecker {

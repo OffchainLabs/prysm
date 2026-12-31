@@ -88,9 +88,8 @@ func (s *Service) dataColumnSidecarsByRangeRPCHandler(ctx context.Context, msg a
 		return errors.Wrap(err, "new block range batcher")
 	}
 
-	// Derive the wanted columns for the request.
-	wantedColumns := make([]uint64, len(request.Columns))
-	copy(wantedColumns, request.Columns)
+	// Derive the wanted columns for the request, once per distinct index.
+	wantedColumns := slice.SetUint64(request.Columns)
 
 	// Sort the wanted columns.
 	slices.Sort(wantedColumns)
@@ -214,6 +213,10 @@ func validateDataColumnsByRange(request *pb.DataColumnSidecarsByRangeRequest, cu
 
 	if count == 0 {
 		return nil, errors.Wrap(p2ptypes.ErrInvalidRequest, "invalid request count parameter")
+	}
+
+	if err := validateColumnIndices(request.Columns); err != nil {
+		return nil, err
 	}
 
 	endSlot, err := request.StartSlot.SafeAdd(count - 1)

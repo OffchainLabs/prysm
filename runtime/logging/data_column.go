@@ -1,9 +1,8 @@
 package logging
 
 import (
-	"fmt"
-
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/sirupsen/logrus"
 )
 
@@ -12,7 +11,7 @@ import (
 func DataColumnFields(column blocks.RODataColumn) logrus.Fields {
 	fields := logrus.Fields{
 		"slot":      column.Slot(),
-		"blockRoot": fmt.Sprintf("%#x", column.BlockRoot())[:8],
+		"blockRoot": bytesutil.ShortRoot(column.BlockRoot()),
 		"colIdx":    column.Index(),
 	}
 
@@ -22,7 +21,7 @@ func DataColumnFields(column blocks.RODataColumn) logrus.Fields {
 		propIdx, _ := column.ProposerIndex()
 		fields["propIdx"] = propIdx
 		parentRoot, _ := column.ParentRoot()
-		fields["parentRoot"] = fmt.Sprintf("%#x", parentRoot)[:8]
+		fields["parentRoot"] = bytesutil.ShortRoot(parentRoot)
 		kzgCommitments, _ := column.KzgCommitments()
 		fields["kzgCommitmentCount"] = len(kzgCommitments)
 	}

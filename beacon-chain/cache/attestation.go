@@ -207,6 +207,9 @@ func (c *AttestationCache) AggregateIsRedundant(att ethpb.Att) (bool, error) {
 	}
 
 	for _, a := range group.atts {
+		if a.GetAggregationBits().Len() != att.GetAggregationBits().Len() {
+			continue
+		}
 		if redundant, err := a.GetAggregationBits().Contains(att.GetAggregationBits()); err != nil {
 			return true, err
 		} else if redundant {

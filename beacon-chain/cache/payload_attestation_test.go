@@ -17,16 +17,17 @@ func TestPayloadAttestationCache_SeenAndAdd(t *testing.T) {
 
 	require.False(t, c.Seen(slot1, idx1))
 
-	require.NoError(t, c.Add(slot1, idx1))
+	require.True(t, c.Add(slot1, idx1))
+	require.False(t, c.Add(slot1, idx1))
 	require.True(t, c.Seen(slot1, idx1))
 	require.False(t, c.Seen(slot1, idx2))
 	require.False(t, c.Seen(slot2, idx1))
 
-	require.NoError(t, c.Add(slot1, idx2))
+	require.True(t, c.Add(slot1, idx2))
 	require.True(t, c.Seen(slot1, idx1))
 	require.True(t, c.Seen(slot1, idx2))
 
-	require.NoError(t, c.Add(slot2, idx1))
+	require.True(t, c.Add(slot2, idx1))
 	require.True(t, c.Seen(slot2, idx1))
 	require.False(t, c.Seen(slot1, idx1))
 	require.False(t, c.Seen(slot1, idx2))
@@ -37,12 +38,12 @@ func TestPayloadAttestationCache_Clear(t *testing.T) {
 	slot := primitives.Slot(10)
 	idx := primitives.ValidatorIndex(42)
 
-	require.NoError(t, c.Add(slot, idx))
+	require.True(t, c.Add(slot, idx))
 	require.True(t, c.Seen(slot, idx))
 
 	c.Clear()
 	require.False(t, c.Seen(slot, idx))
 
-	require.NoError(t, c.Add(slot, idx))
+	require.True(t, c.Add(slot, idx))
 	require.True(t, c.Seen(slot, idx))
 }

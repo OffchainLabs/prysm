@@ -2,7 +2,6 @@ package execution
 
 import (
 	"context"
-	"fmt"
 	"math/big"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/types"
@@ -88,7 +87,7 @@ func (s *Service) GetTerminalBlockHash(ctx context.Context, transitionTime uint6
 
 				log.WithFields(logrus.Fields{
 					"number":   blk.Number,
-					"hash":     fmt.Sprintf("%#x", bytesutil.Trunc(blk.Hash[:])),
+					"hash":     bytesutil.ShortRoot(blk.Hash[:]),
 					"td":       blk.TotalDifficulty,
 					"parentTd": parentBlk.TotalDifficulty,
 					"ttd":      terminalTotalDifficulty,

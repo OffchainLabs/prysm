@@ -65,10 +65,12 @@ type Getter interface {
 	FastGetter
 	AncestorRoot(ctx context.Context, root [32]byte, slot primitives.Slot) ([32]byte, error)
 	AncestorRoots(root [32]byte, terminalRoot [32]byte) ([][32]byte, error)
+	ArrivedLate(root [32]byte) bool
 	CommonAncestor(ctx context.Context, root1 [32]byte, root2 [32]byte) ([32]byte, primitives.Slot, error)
 	ForkChoiceDump(context.Context) (*forkchoice2.Dump, error)
 	ForkChoiceDumpV2(context.Context) (*forkchoice2.DumpV2, error)
 	IsAncestor(root [32]byte, ancestorRoot [32]byte) (bool, error)
+	IsProposerEquivocation(root [32]byte) bool
 	SlashedIndices() map[primitives.ValidatorIndex]bool
 	Tips() ([][32]byte, []primitives.Slot)
 	UnrealizedJustification(root [32]byte) (*forkchoicetypes.Checkpoint, error)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OffchainLabs/go-bitfield"
 	mockChain "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
@@ -17,6 +18,8 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/validator"
+	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
@@ -676,4 +679,47 @@ func TestBuildPayloadAttestationData_NonCanonicalShuffling(t *testing.T) {
 	_, rpcErr := s.buildPayloadAttestationData(t.Context(), slot)
 	require.NotNil(t, rpcErr)
 	require.StringContains(t, "no canonical shuffling block", rpcErr.Err.Error())
+}
+
+type syncIndicesByValidator struct {
+	*mockChain.ChainService
+	indices map[primitives.ValidatorIndex][]primitives.CommitteeIndex
+}
+
+func (f *syncIndicesByValidator) HeadSyncCommitteeIndices(_ context.Context, index primitives.ValidatorIndex, _ primitives.Slot) ([]primitives.CommitteeIndex, error) {
+	return f.indices[index], nil
+}
+
+func TestAggregatedSigAndAggregationBits_CancellingSignatures(t *testing.T) {
+	sk, err := bls.RandKey()
+	require.NoError(t, err)
+	honest, err := bls.RandKey()
+	require.NoError(t, err)
+	negKey := util.NegateSecretKey(t, sk)
+	root := bytesutil.PadTo([]byte("root"), 32)
+	msg := func(index primitives.ValidatorIndex, key bls.SecretKey) *ethpb.SyncCommitteeMessage {
+		return &ethpb.SyncCommitteeMessage{Slot: 1, ValidatorIndex: index, BlockRoot: root, Signature: key.Sign(root).Marshal()}
+	}
+	s := &Service{HeadFetcher: &syncIndicesByValidator{
+		ChainService: &mockChain.ChainService{},
+		indices:      map[primitives.ValidatorIndex][]primitives.CommitteeIndex{0: {0}, 1: {1}, 2: {2}},
+	}}
+
+	sig, bits, err := s.AggregatedSigAndAggregationBits(t.Context(), &ethpb.AggregatedSigAndAggregationBitsRequest{
+		Msgs:      []*ethpb.SyncCommitteeMessage{msg(0, sk), msg(1, negKey)},
+		Slot:      1,
+		BlockRoot: root,
+	})
+	require.NoError(t, err)
+	require.DeepEqual(t, common.InfiniteSignature[:], sig)
+	require.Equal(t, uint64(0), bitfield.Bitvector8(bits).Count())
+
+	sig, bits, err = s.AggregatedSigAndAggregationBits(t.Context(), &ethpb.AggregatedSigAndAggregationBitsRequest{
+		Msgs:      []*ethpb.SyncCommitteeMessage{msg(0, sk), msg(1, negKey), msg(2, honest)},
+		Slot:      1,
+		BlockRoot: root,
+	})
+	require.NoError(t, err)
+	require.DeepEqual(t, honest.Sign(root).Marshal(), sig)
+	require.Equal(t, uint64(3), bitfield.Bitvector8(bits).Count())
 }

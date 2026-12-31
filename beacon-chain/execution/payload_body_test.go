@@ -283,7 +283,7 @@ func TestReconstructBlindedBlockBatchFallbackToRange(t *testing.T) {
 			fx.emptyDenebBlock.blinded.block,
 		}
 		_, err := reconstructBlindedBlockBatch(ctx, cli, toUnblind)
-		require.ErrorIs(t, err, errNilPayloadBody)
+		require.ErrorIs(t, err, ErrNilPayloadBody)
 		require.Equal(t, 1, srv.callCount(GetPayloadBodiesByHashV1))
 		require.Equal(t, 1, srv.callCount(GetPayloadBodiesByRangeV1))
 	})

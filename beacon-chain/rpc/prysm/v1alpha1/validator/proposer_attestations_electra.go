@@ -1,6 +1,7 @@
 package validator
 
 import (
+	"bytes"
 	"cmp"
 	"container/heap"
 	"context"
@@ -14,6 +15,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/attestation"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -28,7 +30,7 @@ import (
 //
 // Spec definition:
 //
-//	def compute_on_chain_aggregate(network_aggregates: Sequence[Attestation]) -> Attestation:
+//	def compute_on_chain_aggregate(network_aggregates: Sequence[Attestation]) -> Attestation | None:
 //		aggregates = sorted(network_aggregates, key=lambda a: get_committee_indices(a.committee_bits)[0])
 //
 //		data = aggregates[0].data
@@ -37,7 +39,9 @@ import (
 //			for b in a.aggregation_bits:
 //				aggregation_bits.append(b)
 //
-//		signature = bls.Aggregate([a.signature for a in aggregates])
+//		signature = bls_aggregate_signatures([a.signature for a in aggregates])
+//		if signature is None:
+//			return None
 //
 //		committee_indices = [get_committee_indices(a.committee_bits)[0] for a in aggregates]
 //		committee_flags = [(index in committee_indices) for index in range(0, MAX_COMMITTEES_PER_SLOT)]
@@ -94,11 +98,15 @@ func computeOnChainAggregate(aggregates []ethpb.Att) ([]ethpb.Att, error) {
 			aggregationBits.SetBitAt(bi, true)
 		}
 
+		sig := bls.AggregateSignatures(sigs).Marshal()
+		if bytes.Equal(sig, common.InfiniteSignature[:]) {
+			continue
+		}
 		att := &ethpb.AttestationElectra{
 			AggregationBits: aggregationBits,
 			Data:            aggs[0].GetData(),
 			CommitteeBits:   cb,
-			Signature:       bls.AggregateSignatures(sigs).Marshal(),
+			Signature:       sig,
 		}
 		result = append(result, att)
 	}

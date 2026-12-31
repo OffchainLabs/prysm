@@ -58,6 +58,31 @@ func TestConfig_DataRace(t *testing.T) {
 	wg.Wait()
 }
 
+func TestConfig_MinEpochsForBlockRequestsGloas(t *testing.T) {
+	require.Equal(t, primitives.Epoch(14299), params.MainnetConfig().MinEpochsForBlockRequestsGloas())
+	require.Equal(t, primitives.Epoch(262), params.MinimalSpecConfig().MinEpochsForBlockRequestsGloas())
+
+	cfg := params.MainnetConfig().Copy()
+	cfg.ChurnLimitQuotientGloas = 0
+	cfg.ConsolidationChurnLimitQuotient = 0
+	require.Equal(t, primitives.Epoch(cfg.MinEpochsForBlockRequests), cfg.MinEpochsForBlockRequestsGloas())
+}
+
+func TestConfig_AttesterSlashingsDisabledEpoch(t *testing.T) {
+	require.Equal(t, primitives.Epoch(501248), params.MainnetConfig().AttesterSlashingsDisabledEpoch)
+	require.Equal(t, primitives.Epoch(373880), params.SepoliaConfig().AttesterSlashingsDisabledEpoch)
+	require.Equal(t, primitives.Epoch(148672), params.HoodiConfig().AttesterSlashingsDisabledEpoch)
+
+	for _, cfg := range []*params.BeaconChainConfig{
+		params.HoleskyConfig(),
+		params.MinimalSpecConfig(),
+		params.E2ETestConfig(),
+		params.E2EMainnetTestConfig(),
+	} {
+		require.Equal(t, cfg.FarFutureEpoch, cfg.AttesterSlashingsDisabledEpoch, cfg.ConfigName)
+	}
+}
+
 func TestConfig_WithinDAPeriod(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -329,10 +354,22 @@ func TestBeaconChainConfigSlotComponentDuration(t *testing.T) {
 			want: 3 * time.Second,
 		},
 		{
-			name: "fractional slot rounds down",
+			name: "fractional slot rounds up from half",
 			cfg:  params.BeaconChainConfig{SlotDurationMilliseconds: 1_001},
 			bp:   params.BasisPoints / 3,
-			want: 333 * time.Millisecond,
+			want: 334 * time.Millisecond,
+		},
+		{
+			name: "fractional slot rounds down below half",
+			cfg:  params.BeaconChainConfig{SlotDurationMilliseconds: 1_001},
+			bp:   params.BasisPoints / 5,
+			want: 200 * time.Millisecond,
+		},
+		{
+			name: "attestation due is a third of a mainnet slot",
+			cfg:  params.BeaconChainConfig{SlotDurationMilliseconds: 12_000},
+			bp:   3333,
+			want: 4 * time.Second,
 		},
 		{
 			name: "uses seconds per slot fallback",
@@ -424,6 +461,7 @@ func testConfigForSchedule(gvr [32]byte) *params.BeaconChainConfig {
 func TestFilterFarFuture(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
 	params.BeaconConfig().FuluForkEpoch = params.BeaconConfig().FarFutureEpoch
+	params.BeaconConfig().GloasForkEpoch = params.BeaconConfig().FarFutureEpoch
 	params.BeaconConfig().InitializeForkSchedule()
 	last := params.LastNetworkScheduleEntry()
 	require.Equal(t, [4]byte(params.BeaconConfig().ElectraForkVersion), last.ForkVersion)

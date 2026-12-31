@@ -282,16 +282,16 @@ filegroup(
     url = "https://github.com/ethereum/EIPs/archive/5480440fe51742ed23342b68cf106cefd427e39d.tar.gz",
 )
 
-consensus_spec_version = "v1.7.0-beta.4"
+consensus_spec_version = "v1.7.2"
 
 load("@prysm//tools:download_spectests.bzl", "consensus_spec_tests")
 
 consensus_spec_tests(
     name = "consensus_spec_tests",
     flavors = {
-        "general": "sha256-xPOV9x9gbCgJNQDjIGeZDkMMxzoid75vO/UJCtzOP2c=",
-        "minimal": "sha256-JtCa6nDGLtI1oSCpUILVRKscLm/ja9Neob1dpi87e2g=",
-        "mainnet": "sha256-Z3YphlcjcqCNOxglNap2BDPIbhdOFOC711bzUN0ZOYw=",
+        "general": "sha256-O7NqSyYaEX72k2fc5FtfFDEl5UkbmDF9jORco2QCbwI=",
+        "minimal": "sha256-Nt0GYKW+s9MhbcBT3TE/Xb648omRlSU0GS9xPv2LUic=",
+        "mainnet": "sha256-ZQBCiEL7EO+yEXmdt6zNLl+VUQv6lvpRFm1W7a3GqUc=",
     },
     version = consensus_spec_version,
 )
@@ -307,7 +307,7 @@ filegroup(
     visibility = ["//visibility:public"],
 )
     """,
-    integrity = "sha256-0RD2Xb+NllOi2Usc9ZR/wtAMtXfjUYW0xwucSTIixKc=",
+    integrity = "sha256-FKkrmY5a1Q+wq/coHJlm3iwe98mOP8m73Kwc7CfCdXo=",
     strip_prefix = "consensus-specs-" + consensus_spec_version[1:],
     url = "https://github.com/ethereum/consensus-specs/archive/refs/tags/%s.tar.gz" % consensus_spec_version,
 )
@@ -373,9 +373,9 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 """,
-    integrity = "sha256-+mqMXyboedVw8Yp0v+U9GDz98QoC1SZET8mjaKPX+AI=",
-    strip_prefix = "mainnet-980aee8893a2291d473c38f63797d5bc370fa381",
-    url = "https://github.com/eth-clients/mainnet/archive/980aee8893a2291d473c38f63797d5bc370fa381.tar.gz",
+    integrity = "sha256-X94XswQmi//mTYp7ma/vwDv7rcorUbojwZF04wo3gB4=",
+    strip_prefix = "mainnet-3a84741ff96881da10c59bc120a3636a3a6a5ecc",
+    url = "https://github.com/eth-clients/mainnet/archive/3a84741ff96881da10c59bc120a3636a3a6a5ecc.tar.gz",
 )
 
 http_archive(

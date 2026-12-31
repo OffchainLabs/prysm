@@ -110,6 +110,7 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.FuluForkEpoch = math.MaxUint64
 	minimalConfig.GloasForkVersion = []byte{7, 0, 0, 1}
 	minimalConfig.GloasForkEpoch = minimalConfig.FarFutureEpoch
+	minimalConfig.AttesterSlashingsDisabledEpoch = minimalConfig.FarFutureEpoch
 	minimalConfig.HezeForkVersion = []byte{8, 0, 0, 1}
 	minimalConfig.HezeForkEpoch = minimalConfig.FarFutureEpoch
 
@@ -147,6 +148,7 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.PresetBase = "minimal"
 
 	minimalConfig.BlobSchedule = make([]BlobScheduleEntry, 0)
+	minimalConfig.GasLimitSchedule = make([]GasLimitScheduleEntry, 0)
 
 	minimalConfig.InitializeForkSchedule()
 	return minimalConfig

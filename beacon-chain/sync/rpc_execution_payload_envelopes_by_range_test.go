@@ -293,6 +293,46 @@ func TestExecutionPayloadEnvelopesByRangeRPCHandler(t *testing.T) {
 		}
 	})
 
+	t.Run("admitted request is charged for the requested count", func(t *testing.T) {
+		slot := primitives.Slot(200)
+		localP2P, remoteP2P := p2ptest.NewTestP2P(t), p2ptest.NewTestP2P(t)
+		protocolID := protocol.ID(topicFmt)
+
+		clock := startup.NewClock(time.Now(), params.BeaconConfig().GenesisValidatorsRoot, startup.WithSlotAsNow(slot))
+		svc := &Service{
+			cfg: &config{
+				p2p:   localP2P,
+				chain: &chainMock.ChainService{Slot: &slot},
+				clock: clock,
+			},
+			availableBlocker: mockBlocker{avail: false},
+			rateLimiter:      newRateLimiter(localP2P),
+		}
+		collector := leakybucket.NewCollector(0.000001, 64, time.Second, false)
+		svc.rateLimiter.limiterMap[topicFmt] = collector
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		remoteP2P.BHost.SetStreamHandler(protocolID, func(stream network.Stream) {
+			defer wg.Done()
+			code, _, readErr := readStatusCodeNoDeadline(stream, localP2P.Encoding())
+			assert.NoError(t, readErr)
+			assert.Equal(t, responseCodeResourceUnavailable, code)
+		})
+
+		localP2P.Connect(remoteP2P)
+		stream, streamErr := localP2P.BHost.NewStream(ctx, remoteP2P.BHost.ID(), protocolID)
+		require.NoError(t, streamErr)
+
+		msg := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: 10, Count: 64}
+		require.NoError(t, svc.executionPayloadEnvelopesByRangeRPCHandler(ctx, msg, stream))
+		assert.Equal(t, int64(0), collector.Remaining(remoteP2P.BHost.ID().String()))
+
+		if util.WaitTimeout(&wg, 2*time.Second) {
+			t.Fatal("timed out waiting for remote stream handler")
+		}
+	})
+
 	t.Run("nominal sends chunks for saved envelopes", func(t *testing.T) {
 		beaconDB := testDB.SetupDB(t)
 		localP2P, remoteP2P := p2ptest.NewTestP2P(t), p2ptest.NewTestP2P(t)

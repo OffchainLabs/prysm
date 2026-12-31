@@ -67,6 +67,12 @@ func NewDASPeerCache(p2pSvc p2p.P2P) *DASPeerCache {
 // eg a value of time.Second would allow 1 request per second to the peer, or a value of 500 * time.Millisecond would allow
 // 2 req/sec.
 func (c *DASPeerCache) NewPicker(pids []peer.ID, toCustody peerdas.ColumnIndices, reqInterval time.Duration) (*PeerPicker, error) {
+	// Busy peers are absent from pids but stay cached so their lastAssigned keeps the request interval.
+	for pid := range c.peers {
+		if !c.p2pSvc.Peers().IsActive(pid) {
+			delete(c.peers, pid)
+		}
+	}
 	// For each of the given peers, refresh the cache's view of their currently custodied columns.
 	// Also populate 'custodians', which stores the set of peers that custody each column index.
 	custodians := make(map[uint64][]*dasPeer, len(toCustody))

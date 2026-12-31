@@ -69,6 +69,10 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 		return pubsub.ValidationIgnore, err
 	}
 
+	// [REJECT] block passes validation.
+	if err := v.VerifyBlockRootValid(s.hasBadBlock); err != nil {
+		return pubsub.ValidationReject, err
+	}
 	// [IGNORE] The envelope's block root envelope.block_root has been seen (via gossip or non-gossip sources)
 	// (a client MAY queue payload for processing once the block is retrieved).
 	if err := v.VerifyBlockRootSeen(func(root [32]byte) bool { return s.cfg.chain.HasBlock(ctx, root) }); err != nil {
@@ -87,10 +91,6 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	// i.e. validate that envelope.slot >= compute_start_slot_at_epoch(store.finalized_checkpoint.epoch).
 	if err := v.VerifySlotAboveFinalized(finalized.Epoch); err != nil {
 		return pubsub.ValidationIgnore, err
-	}
-	// [REJECT] block passes validation.
-	if err := v.VerifyBlockRootValid(s.hasBadBlock); err != nil {
-		return pubsub.ValidationReject, err
 	}
 
 	// Let block be the block with envelope.beacon_block_root.
@@ -113,6 +113,12 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	if err != nil {
 		return pubsub.ValidationIgnore, err
 	}
+	// [REJECT] envelope.parent_beacon_block_root == block.parent_root, payload.prev_randao == bid.prev_randao,
+	// payload.gas_limit == bid.gas_limit, payload.parent_hash == state.latest_block_hash and
+	// payload.timestamp == compute_time_at_slot(state.genesis_time, block.slot).
+	if err := v.VerifyPayloadMatchesBlock(block.Block(), bid, s.cfg.clock.GenesisTime()); err != nil {
+		return pubsub.ValidationReject, err
+	}
 	// [REJECT] envelope.builder_index == bid.builder_index.
 	if err := v.VerifyBuilderValid(bid); err != nil {
 		return pubsub.ValidationReject, err
@@ -133,6 +139,16 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	if err := v.VerifyWithdrawalsLimit(); err != nil {
 		return pubsub.ValidationReject, err
 	}
+	// [REJECT] The number of transactions is within the limit implied by the parent payload's gas limit.
+	parentGasLimit, err := s.cfg.chain.GasLimit(block.Block().ParentRoot(), bid.ParentBlockHash())
+	if err := v.VerifyTransactionsLimit(bid, parentGasLimit, err == nil); err != nil {
+		return pubsub.ValidationReject, err
+	}
+	// [REJECT] The payload contains no empty transactions.
+	if err := v.VerifyNoEmptyTransactions(); err != nil {
+		return pubsub.ValidationReject, err
+	}
+
 	var pubkey [fieldparams.BLSPubkeyLength]byte
 	if env.BuilderIndex() == params.BeaconConfig().BuilderIndexSelfBuild {
 		pubkey, err = s.cfg.chain.HeadValidatorIndexToPublicKey(ctx, block.Block().ProposerIndex())

@@ -459,15 +459,7 @@ func TestGetValidators_FilterByStatus(t *testing.T) {
 			WithdrawableEpoch: 40,
 			Slashed:           false,
 		},
-		// Withdrawable (at epoch 45).
-		{
-			ActivationEpoch:   3,
-			ExitEpoch:         30,
-			WithdrawableEpoch: 40,
-			EffectiveBalance:  params.BeaconConfig().MaxEffectiveBalance,
-			Slashed:           false,
-		},
-		// Withdrawal done (at epoch 45).
+		// Withdrawable (at epoch 45), balance below one increment so the effective balance is 0.
 		{
 			ActivationEpoch:   3,
 			ExitEpoch:         30,
@@ -475,10 +467,25 @@ func TestGetValidators_FilterByStatus(t *testing.T) {
 			EffectiveBalance:  0,
 			Slashed:           false,
 		},
+		// Withdrawal done (at epoch 45), effective balance not yet updated after a full withdrawal.
+		{
+			ActivationEpoch:   3,
+			ExitEpoch:         30,
+			WithdrawableEpoch: 40,
+			EffectiveBalance:  params.BeaconConfig().MaxEffectiveBalance,
+			Slashed:           false,
+		},
 	}
-	for _, val := range validators {
+	for i, val := range validators {
 		require.NoError(t, st.AppendValidator(val))
-		require.NoError(t, st.AppendBalance(params.BeaconConfig().MaxEffectiveBalance))
+		balance := params.BeaconConfig().MaxEffectiveBalance
+		switch i {
+		case len(validators) - 2:
+			balance = params.BeaconConfig().EffectiveBalanceIncrement / 2
+		case len(validators) - 1:
+			balance = 0
+		}
+		require.NoError(t, st.AppendBalance(balance))
 	}
 
 	t.Run("active", func(t *testing.T) {
@@ -636,6 +643,67 @@ func TestGetValidators_FilterByStatus(t *testing.T) {
 				vc.Status == "pending_initialized" || vc.Status == "exited_slashed",
 			)
 		}
+	})
+	require.NoError(t, st.SetSlot(params.BeaconConfig().SlotsPerEpoch*45))
+	assertStatuses := func(t *testing.T, url string, want map[string]string) map[string]*structs.ValidatorContainer {
+		chainService := &chainMock.ChainService{}
+		s := Server{
+			Stater: &lookup.BeaconDbStater{
+				ChainInfoFetcher: &chainMock.ChainService{State: st},
+			},
+			HeadFetcher:           chainService,
+			OptimisticModeFetcher: chainService,
+			FinalizationFetcher:   chainService,
+		}
+		request := httptest.NewRequest(http.MethodGet, url, nil)
+		request.SetPathValue("state_id", "head")
+		writer := httptest.NewRecorder()
+		writer.Body = &bytes.Buffer{}
+
+		s.GetValidators(writer, request)
+		require.Equal(t, http.StatusOK, writer.Code)
+		resp := &structs.GetValidatorsResponse{}
+		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), resp))
+		require.Equal(t, len(want), len(resp.Data))
+		byIndex := make(map[string]*structs.ValidatorContainer, len(resp.Data))
+		for _, vc := range resp.Data {
+			assert.Equal(t, want[vc.Index], vc.Status, "validator %s", vc.Index)
+			byIndex[vc.Index] = vc
+		}
+		return byIndex
+	}
+	t.Run("no status filter", func(t *testing.T) {
+		got := assertStatuses(t, "http://example.com/eth/v1/beacon/states/{state_id}/validators", map[string]string{
+			"0": "active_ongoing",
+			"1": "pending_initialized",
+			"2": "withdrawal_possible",
+			"3": "active_ongoing",
+			"4": "withdrawal_possible",
+			"5": "withdrawal_possible",
+			"6": "withdrawal_possible",
+			"7": "withdrawal_possible",
+			"8": "withdrawal_possible",
+			"9": "withdrawal_done",
+		})
+		assert.Equal(t, "500000000", got["8"].Balance)
+		assert.Equal(t, "0", got["9"].Balance)
+	})
+	t.Run("withdrawal", func(t *testing.T) {
+		assertStatuses(t, "http://example.com/eth/v1/beacon/states/{state_id}/validators?status=withdrawal", map[string]string{
+			"2": "withdrawal_possible",
+			"4": "withdrawal_possible",
+			"5": "withdrawal_possible",
+			"6": "withdrawal_possible",
+			"7": "withdrawal_possible",
+			"8": "withdrawal_possible",
+			"9": "withdrawal_done",
+		})
+	})
+	t.Run("withdrawal by index", func(t *testing.T) {
+		assertStatuses(t, "http://example.com/eth/v1/beacon/states/{state_id}/validators?id=8&id=9&status=withdrawal", map[string]string{
+			"8": "withdrawal_possible",
+			"9": "withdrawal_done",
+		})
 	})
 }
 

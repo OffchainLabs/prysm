@@ -82,12 +82,14 @@ func (v *validator) SubmitAttestation(ctx context.Context, slot primitives.Slot,
 	}
 
 	// The slashing protection database records the source and target epochs of the attestation.
-	// Refuse to sign attestation data for another slot or target epoch.
-	if data.Slot != slot || data.Target == nil || data.Target.Epoch != slots.ToEpoch(slot) {
+	// Refuse to sign data for another slot or target epoch, or with a source epoch after the target epoch.
+	if data.Slot != slot || data.Target == nil || data.Target.Epoch != slots.ToEpoch(slot) ||
+		data.Source == nil || data.Source.Epoch > data.Target.Epoch {
 		log.WithFields(logrus.Fields{
 			"dataSlot":    data.Slot,
+			"sourceEpoch": data.GetSource().GetEpoch(),
 			"targetEpoch": data.GetTarget().GetEpoch(),
-		}).Error("Beacon node returned attestation data for another slot, refusing to sign it")
+		}).Error("Beacon node returned unexpected attestation data, refusing to sign it")
 
 		if v.emitAccountMetrics {
 			ValidatorAttestFailVec.WithLabelValues(fmtKey).Inc()
@@ -328,10 +330,10 @@ func attestationLogFields(pubKey [fieldparams.BLSPubkeyLength]byte, indexedAtt e
 		"pubkey":         fmt.Sprintf("%#x", pubKey),
 		"slot":           indexedAtt.GetData().Slot,
 		"committeeIndex": indexedAtt.GetData().CommitteeIndex,
-		"blockRoot":      fmt.Sprintf("%#x", indexedAtt.GetData().BeaconBlockRoot),
+		"blockRoot":      bytesutil.ShortRoot(indexedAtt.GetData().BeaconBlockRoot),
 		"sourceEpoch":    indexedAtt.GetData().Source.Epoch,
-		"sourceRoot":     fmt.Sprintf("%#x", indexedAtt.GetData().Source.Root),
+		"sourceRoot":     bytesutil.ShortRoot(indexedAtt.GetData().Source.Root),
 		"targetEpoch":    indexedAtt.GetData().Target.Epoch,
-		"targetRoot":     fmt.Sprintf("%#x", indexedAtt.GetData().Target.Root),
+		"targetRoot":     bytesutil.ShortRoot(indexedAtt.GetData().Target.Root),
 	}
 }

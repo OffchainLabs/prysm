@@ -2281,7 +2281,7 @@ func TestReconstructBlindedBlockBatch(t *testing.T) {
 		service := &Service{}
 		service.rpcClient = cli
 		_, err = service.ReconstructFullBlock(ctx, blinded)
-		require.ErrorIs(t, err, errNilPayloadBody)
+		require.ErrorIs(t, err, ErrNilPayloadBody)
 	})
 }
 

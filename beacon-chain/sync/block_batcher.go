@@ -84,7 +84,12 @@ func (bb *blockRangeBatcher) next(ctx context.Context, stream libp2pcore.Stream)
 
 	// Wait for the ticker before doing anything expensive, unless this is the first batch.
 	if bb.ticker != nil && bb.current != nil {
-		<-bb.ticker.C
+		select {
+		case <-bb.ticker.C:
+		case <-ctx.Done():
+			// No error: the batches already sent are a valid partial response.
+			return blockBatch{}, false
+		}
 	}
 	filter := filters.NewFilter().SetStartSlot(nb.start).SetEndSlot(nb.end)
 	blks, roots, err := bb.db.Blocks(ctx, filter)

@@ -521,9 +521,13 @@ func SendDataColumnSidecarsByRangeRequest(
 		isSidecarSizeValid(),
 	}, vfs...)
 
-	// Read the data column sidecars from the stream.
-	roDataColumns := make([]blocks.RODataColumn, 0, totalCount)
-	for range totalCount {
+	return readDataColumnSidecars(p, stream, pid, totalCount, vfs...)
+}
+
+// readDataColumnSidecars reads at most count sidecars from the stream, then expects EOF.
+func readDataColumnSidecars(p DataColumnSidecarsParams, stream network.Stream, pid peer.ID, count uint64, vfs ...DataColumnResponseValidation) ([]blocks.RODataColumn, error) {
+	roDataColumns := make([]blocks.RODataColumn, 0, count)
+	for range count {
 		// Avoid reading extra chunks if the context is done.
 		if err := p.Ctx.Err(); err != nil {
 			return nil, err
@@ -558,7 +562,7 @@ func SendDataColumnSidecarsByRangeRequest(
 			downscorePeer(p.P2P, pid, "tooManyResponseDataColumnSidecars")
 		}
 
-		return nil, errors.Wrapf(errMaxResponseDataColumnSidecarsExceeded, "requestedCount=%d", totalCount)
+		return nil, errors.Wrapf(errMaxResponseDataColumnSidecarsExceeded, "requestedCount=%d", count)
 	}
 
 	return roDataColumns, nil
@@ -590,20 +594,21 @@ func isSidecarSlotRequested(request *ethpb.DataColumnSidecarsByRangeRequest) (Da
 // via https://github.com/ethereum/consensus-specs/blob/master/specs/fulu/p2p-interface.md#datacolumnsidecarsbyrange-v1
 func areSidecarsOrdered() DataColumnResponseValidation {
 	var prevSlot primitives.Slot
-	var prevIdx uint64
+	var minIdx uint64
 
 	return func(sidecar blocks.RODataColumn) error {
 		if sidecar.Slot() < prevSlot {
 			return errors.Wrapf(errSidecarSlotsUnordered, "got=%d, want>=%d", sidecar.Slot(), prevSlot)
 		}
 		if sidecar.Slot() > prevSlot {
-			prevIdx = 0               // reset index tracking for new slot
+			minIdx = 0                // reset index tracking for new slot
 			prevSlot = sidecar.Slot() // move slot tracking to new slot
 		}
-		if sidecar.Index() < prevIdx {
-			return errors.Wrapf(errSidecarIndicesUnordered, "got=%d, want>=%d", sidecar.Index(), prevIdx)
+		if sidecar.Index() < minIdx {
+			return errors.Wrapf(errSidecarIndicesUnordered, "got=%d, want>=%d", sidecar.Index(), minIdx)
 		}
-		prevIdx = sidecar.Index()
+		// The next index in this slot must be higher, so a repeated index is rejected.
+		minIdx = sidecar.Index() + 1
 		return nil
 	}
 }
@@ -685,44 +690,7 @@ func SendDataColumnSidecarsByRootRequest(p DataColumnSidecarsParams, peer goPeer
 	}
 	defer closeStream(stream, log)
 
-	// Read the data column sidecars from the stream.
-	roDataColumns := make([]blocks.RODataColumn, 0, count)
-
-	// Read the data column sidecars from the stream.
-	for range count {
-		roDataColumn, err := readChunkedDataColumnSidecar(stream, p.P2P, p.CtxMap, isSidecarIndexRootRequested(identifiers), isSidecarSizeValid())
-		if errors.Is(err, io.EOF) {
-			if p.DownscorePeerOnRPCFault && len(roDataColumns) == 0 {
-				downscorePeer(p.P2P, peer, "noReturnedSidecar")
-			}
-
-			return roDataColumns, nil
-		}
-		if err != nil {
-			if p.DownscorePeerOnRPCFault {
-				downscorePeer(p.P2P, peer, "readChunkedDataColumnSidecarError")
-			}
-
-			return nil, errors.Wrap(err, "read chunked data column sidecar")
-		}
-
-		if roDataColumn == nil {
-			return nil, errors.Wrap(err, "nil data column sidecar, should never happen")
-		}
-
-		roDataColumns = append(roDataColumns, *roDataColumn)
-	}
-
-	// All requested sidecars were delivered by the peer. Expecting EOF.
-	if _, err := readChunkedDataColumnSidecar(stream, p.P2P, p.CtxMap); !errors.Is(err, io.EOF) {
-		if p.DownscorePeerOnRPCFault {
-			downscorePeer(p.P2P, peer, "tooManyResponseDataColumnSidecars")
-		}
-
-		return nil, errors.Wrapf(errMaxResponseDataColumnSidecarsExceeded, "requestedCount=%d", count)
-	}
-
-	return roDataColumns, nil
+	return readDataColumnSidecars(p, stream, peer, count, isSidecarIndexRootRequested(identifiers), isSidecarSizeValid())
 }
 
 func isSidecarIndexRootRequested(request p2ptypes.DataColumnsByRootIdentifiers) DataColumnResponseValidation {

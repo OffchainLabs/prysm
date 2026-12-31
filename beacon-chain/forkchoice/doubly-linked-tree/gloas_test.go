@@ -20,6 +20,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
 func setupGloas(t testing.TB, justified, finalized primitives.Epoch) *ForkChoice {
@@ -2413,11 +2414,71 @@ func TestProcessAttestation_SameSlotPayloadVote(t *testing.T) {
 	require.Equal(t, rootA, f.votes[0].nextRoot)
 	require.Equal(t, false, f.votes[0].nextPayloadStatus)
 
-	// Later-slot payload-present vote is recorded.
+	// Later-slot payload-present vote is recorded once the payload is known.
+	pe, err := prepareGloasForkchoicePayload(rootA)
+	require.NoError(t, err)
+	require.NoError(t, f.InsertPayload(pe))
 	f.ProcessAttestation(ctx, []uint64{1}, rootA, slotA+1, true)
 	require.Equal(t, 2, len(f.votes))
 	require.Equal(t, rootA, f.votes[1].nextRoot)
 	require.Equal(t, true, f.votes[1].nextPayloadStatus)
+}
+
+func TestProcessAttestation_UnknownPayloadVote(t *testing.T) {
+	ctx := t.Context()
+	zeroHash := params.BeaconConfig().ZeroHash
+	validatorBalance := uint64(32000000000)
+	slotA := primitives.Slot(32)
+	rootA := indexToHash(1)
+
+	// setupA returns a forkchoice with block A inserted as an empty node only.
+	setupA := func(t *testing.T) *ForkChoice {
+		f := setupGloas(t, 1, 1)
+		driftGenesisTime(f, slotA, 0)
+		st, blk, err := prepareGloasForkchoiceState(ctx, slotA, rootA, zeroHash, indexToHash(100), zeroHash, 1, 1)
+		require.NoError(t, err)
+		require.NoError(t, f.InsertNode(ctx, st, blk))
+		f.justifiedBalances = []uint64{validatorBalance, validatorBalance}
+		return f
+	}
+
+	t.Run("no full node drops the vote", func(t *testing.T) {
+		f := setupA(t)
+		// Validator 0 first votes payload-absent for A.
+		f.ProcessAttestation(ctx, []uint64{0}, rootA, slotA+1, false)
+		require.Equal(t, 1, len(f.votes))
+		before := f.votes[0]
+
+		// A later-epoch payload-present vote for A, whose payload is unknown, is not recorded.
+		f.ProcessAttestation(ctx, []uint64{0, 1}, rootA, slotA+params.BeaconConfig().SlotsPerEpoch, true)
+		require.Equal(t, 1, len(f.votes))
+		assert.DeepEqual(t, before, f.votes[0])
+		require.NoError(t, f.updateBalances())
+
+		// The envelope arriving later must not credit the dropped vote to the full node.
+		pe, err := prepareGloasForkchoicePayload(rootA)
+		require.NoError(t, err)
+		require.NoError(t, f.InsertPayload(pe))
+		fn := f.store.fullNodeByRoot[rootA]
+		require.NotNil(t, fn)
+		assert.Equal(t, uint64(0), fn.balance)
+		assert.Equal(t, uint64(0), fn.weight)
+		assert.Equal(t, validatorBalance, f.store.emptyNodeByRoot[rootA].balance)
+	})
+
+	t.Run("full node present counts the vote", func(t *testing.T) {
+		f := setupA(t)
+		pe, err := prepareGloasForkchoicePayload(rootA)
+		require.NoError(t, err)
+		require.NoError(t, f.InsertPayload(pe))
+
+		f.ProcessAttestation(ctx, []uint64{0}, rootA, slotA+1, true)
+		require.Equal(t, 1, len(f.votes))
+		assert.Equal(t, rootA, f.votes[0].nextRoot)
+		assert.Equal(t, true, f.votes[0].nextPayloadStatus)
+		require.NoError(t, f.updateBalances())
+		assert.Equal(t, validatorBalance, f.store.fullNodeByRoot[rootA].balance)
+	})
 }
 
 // BenchmarkConsensusChildrenLen compares the older length-only use of
@@ -2477,7 +2538,10 @@ func TestUpdateNewFullNodeWeight_SkipsSlashed(t *testing.T) {
 		st, blk, err := prepareGloasForkchoiceState(ctx, 1, root, zeroHash, indexToHash(100), zeroHash, 0, 0)
 		require.NoError(t, err)
 		require.NoError(t, f.InsertNode(ctx, st, blk))
-		f.ProcessAttestation(ctx, []uint64{0, 1}, root, 2, true)
+		f.votes = []Vote{
+			{nextRoot: root, nextSlot: 2, nextPayloadStatus: true},
+			{nextRoot: root, nextSlot: 2, nextPayloadStatus: true},
+		}
 		f.justifiedBalances = []uint64{100, 200}
 		require.NoError(t, f.updateBalances())
 		require.Equal(t, true, f.votes[0].currentPayloadStatus)
@@ -2617,4 +2681,84 @@ func TestInsertChain_SetsBuilderPubkey(t *testing.T) {
 	pk, err = f.BuilderPubkey(fullRoot)
 	require.NoError(t, err)
 	require.IsNil(t, pk)
+}
+
+func TestArrivedLate(t *testing.T) {
+	f := New()
+	f.store.genesisTime = time.Now().Truncate(time.Second).Add(-time.Hour)
+	slot := primitives.Slot(3)
+	slotStart, err := slots.StartTime(f.store.genesisTime, slot)
+	require.NoError(t, err)
+	due := params.BeaconConfig().SlotComponentDuration(params.BeaconConfig().AttestationDueBPSAtSlot(slot))
+	timely, late := [32]byte{'t'}, [32]byte{'l'}
+	f.store.emptyNodeByRoot[timely] = &PayloadNode{node: &Node{slot: slot}, timestamp: slotStart.Add(due - time.Second)}
+	f.store.emptyNodeByRoot[late] = &PayloadNode{node: &Node{slot: slot}, timestamp: slotStart.Add(due)}
+
+	require.Equal(t, false, f.ArrivedLate(timely))
+	require.Equal(t, true, f.ArrivedLate(late))
+	require.Equal(t, false, f.ArrivedLate([32]byte{'u'}))
+}
+
+func TestIsProposerEquivocation(t *testing.T) {
+	newStore := func(second *Node) *ForkChoice {
+		f := New()
+		f.store.emptyNodeByRoot[[32]byte{'a'}] = &PayloadNode{node: &Node{slot: 5, proposerIndex: 7}}
+		f.store.emptyNodeByRoot[[32]byte{'p'}] = &PayloadNode{node: &Node{slot: 4, proposerIndex: 7}}
+		if second != nil {
+			f.store.emptyNodeByRoot[[32]byte{'b'}] = &PayloadNode{node: second}
+		}
+		return f
+	}
+
+	require.Equal(t, false, newStore(nil).IsProposerEquivocation([32]byte{'a'}))
+	require.Equal(t, true, newStore(&Node{slot: 5, proposerIndex: 7}).IsProposerEquivocation([32]byte{'a'}))
+	require.Equal(t, false, newStore(&Node{slot: 5, proposerIndex: 8}).IsProposerEquivocation([32]byte{'a'}))
+	require.Equal(t, false, newStore(&Node{slot: 6, proposerIndex: 7}).IsProposerEquivocation([32]byte{'a'}))
+	require.Equal(t, false, newStore(nil).IsProposerEquivocation([32]byte{'u'}))
+}
+
+func TestForkChoice_ZeroRootCheckpointPayloadHash_Genesis(t *testing.T) {
+	elGenesis := [32]byte{'E'}
+	tests := []struct {
+		name           string
+		gloasForkEpoch primitives.Epoch
+		prepare        func(ctx context.Context) (state.BeaconState, blocks.ROBlock, error)
+	}{
+		{
+			name:           "gloas",
+			gloasForkEpoch: 0,
+			prepare: func(ctx context.Context) (state.BeaconState, blocks.ROBlock, error) {
+				return prepareGloasForkchoiceState(ctx, 0, [32]byte{'g'}, params.BeaconConfig().ZeroHash, params.BeaconConfig().ZeroHash, elGenesis, 0, 0)
+			},
+		},
+		{
+			name:           "pre-gloas",
+			gloasForkEpoch: 100,
+			prepare: func(ctx context.Context) (state.BeaconState, blocks.ROBlock, error) {
+				return prepareForkchoiceState(ctx, 0, [32]byte{'g'}, params.BeaconConfig().ZeroHash, elGenesis, 0, 0)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			params.SetupTestConfigCleanup(t)
+			cfg := params.BeaconConfig()
+			cfg.GloasForkEpoch = tt.gloasForkEpoch
+			params.OverrideBeaconConfig(cfg)
+			ctx := t.Context()
+			f := New()
+
+			st, blk, err := tt.prepare(ctx)
+			require.NoError(t, err)
+			require.NoError(t, f.InsertNode(ctx, st, blk))
+			require.Equal(t, [32]byte{'g'}, f.store.treeRootNode.root)
+			require.Equal(t, [32]byte{}, f.store.justifiedCheckpoint.Root)
+			require.Equal(t, [32]byte{}, f.store.unrealizedJustifiedCheckpoint.Root)
+			require.NoError(t, f.UpdateFinalizedCheckpoint(&forkchoicetypes.Checkpoint{}))
+
+			require.Equal(t, elGenesis, f.JustifiedPayloadBlockHash())
+			require.Equal(t, elGenesis, f.UnrealizedJustifiedPayloadBlockHash())
+			require.Equal(t, elGenesis, f.FinalizedPayloadBlockHash())
+		})
+	}
 }

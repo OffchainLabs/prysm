@@ -212,7 +212,7 @@ func NewService(ctx context.Context, cfg *Config) *Service {
 		BlobStorage:        s.cfg.BlobStorage,
 		DataColumnStorage:  s.cfg.DataColumnStorage,
 	}
-	rewardFetcher := &rewards.BlockRewardService{Replayer: ch, DB: s.cfg.BeaconDB}
+	rewardFetcher := &rewards.BlockRewardService{StateGen: s.cfg.StateGen}
 	coreService := &core.Service{
 		BeaconDB:              s.cfg.BeaconDB,
 		ChainInfoFetcher:      s.cfg.ChainInfoFetcher,

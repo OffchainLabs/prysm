@@ -126,7 +126,7 @@ var (
 	// execution payload bids before giving up and using the P2P bid or a self-built payload.
 	BuilderBidTimeout = &cli.DurationFlag{
 		Name:  "builder-bid-timeout",
-		Usage: "Timeout to use when fetching execution payload bids from the builder API, as a duration (e.g. 600ms, 1s). Must be greater than 0. Only effective from the Gloas fork onward.",
+		Usage: "Timeout to use when fetching execution payload bids from the builder API, as a duration (e.g. 500ms, 1s). Must be greater than 0. Only effective from the Gloas fork onward.",
 		Value: params.BeaconConfig().BuilderBidTimeout,
 	}
 	// ExecutionEngineEndpoint provides an HTTP access endpoint to connect to an execution client on the execution layer

@@ -11,7 +11,10 @@ go_library(
         "pool.go",
     ],
     importpath = "github.com/OffchainLabs/prysm/v7/beacon-chain/operations/synccommittee",
-    visibility = ["//beacon-chain:__subpackages__"],
+    visibility = [
+        "//beacon-chain:__subpackages__",
+        "//testing/spectest:__subpackages__",
+    ],
     deps = [
         "//consensus-types/primitives:go_default_library",
         "//container/queue:go_default_library",

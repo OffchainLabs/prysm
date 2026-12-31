@@ -2,6 +2,7 @@ package bytesutil_test
 
 import (
 	"encoding/hex"
+	"strings"
 	"testing"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -136,4 +137,41 @@ func TestDecodeHex48(t *testing.T) {
 			assert.Equal(t, tt.input, "0x"+hex.EncodeToString(out[:]))
 		})
 	}
+}
+
+func TestShortRoot(t *testing.T) {
+	t.Run("nil", func(t *testing.T) {
+		assert.Equal(t, "", bytesutil.ShortRoot([]byte(nil)))
+	})
+
+	t.Run("6 bytes or fewer", func(t *testing.T) {
+		assert.Equal(t, "0x34c0e0", bytesutil.ShortRoot([]byte{0x34, 0xc0, 0xe0}))
+		assert.Equal(t, "0x34c0e0a6b7c8", bytesutil.ShortRoot([]byte{0x34, 0xc0, 0xe0, 0xa6, 0xb7, 0xc8}))
+	})
+
+	t.Run("32-byte slice", func(t *testing.T) {
+		root := [32]byte{0x34, 0xc0, 0xe0, 0xa6, 0xb7, 0xc8, 0xd9, 0xea}
+		assert.Equal(t, "0x34c0e0a6b7c8...", bytesutil.ShortRoot(root[:]))
+	})
+
+	t.Run("32-byte array", func(t *testing.T) {
+		root := [32]byte{0x34, 0xc0, 0xe0, 0xa6, 0xb7, 0xc8, 0xd9, 0xea}
+		assert.Equal(t, "0x34c0e0a6b7c8...", bytesutil.ShortRoot(root))
+	})
+}
+
+func TestFullRoot(t *testing.T) {
+	t.Run("nil", func(t *testing.T) {
+		assert.Equal(t, "", bytesutil.FullRoot([]byte(nil)))
+	})
+
+	t.Run("32-byte slice", func(t *testing.T) {
+		root := [32]byte{0x34, 0xc0}
+		assert.Equal(t, "0x34c0"+strings.Repeat("00", 30), bytesutil.FullRoot(root[:]))
+	})
+
+	t.Run("32-byte array", func(t *testing.T) {
+		root := [32]byte{0x34, 0xc0}
+		assert.Equal(t, "0x34c0"+strings.Repeat("00", 30), bytesutil.FullRoot(root))
+	})
 }

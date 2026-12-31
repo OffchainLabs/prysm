@@ -18,6 +18,7 @@ import (
 // ExecutionPayloadBidGossipRequirements defines the list of requirements for gossip execution payload bids.
 var ExecutionPayloadBidGossipRequirements = []Requirement{
 	RequireBidCurrentOrNextSlot,
+	RequireBidAfterPayloadAttestationDue,
 	RequireBidBuilderActive,
 	RequireBidBuilderVersionValid,
 	RequireBidExecutionPaymentZero,
@@ -54,21 +55,22 @@ var ExecutionPayloadBidBuilderAPIRequirements = []Requirement{
 var BuilderAPIBidRequirements = requirementList(ExecutionPayloadBidBuilderAPIRequirements)
 
 var (
-	ErrBidSlotNotCurrentOrNext      = errors.New("bid slot is not current or next")
-	ErrBidSlotMismatch              = errors.New("bid slot does not match expected slot")
-	ErrBidBuilderNotActive          = errors.New("builder is not active")
-	ErrBidBuilderVersionInvalid     = errors.New("builder is not a payload builder")
-	ErrBidExecutionPaymentNonZero   = errors.New("execution payment is non-zero")
-	ErrBidFeeRecipientMismatch      = errors.New("fee recipient does not match proposer preferences")
-	ErrBidTooManyBlobKzgCommitments = errors.New("bid has too many blob KZG commitments")
-	ErrBidPrevRandaoMismatch        = errors.New("bid prev randao does not match state randao mix")
-	ErrBidGasLimitIncompatible      = errors.New("bid gas limit is incompatible with parent and target")
-	ErrBidParentBlockRootNotSeen    = errors.New("parent block root not seen")
-	ErrBidNotCompatibleWithHead     = errors.New("bid is not compatible with the head branch")
-	ErrBidSlotNotHigherThanParent   = errors.New("bid slot is not higher than parent block slot")
-	ErrBidParentBlockHashMismatch   = errors.New("parent block hash does not match forkchoice")
-	ErrBidBuilderCannotCover        = errors.New("builder cannot cover bid")
-	ErrBidBuilderExitedByParent     = errors.New("parent payload exits the bid builder")
+	ErrBidSlotNotCurrentOrNext        = errors.New("bid slot is not current or next")
+	ErrBidBeforePayloadAttestationDue = errors.New("bid received before the payload attestation deadline of the previous slot")
+	ErrBidSlotMismatch                = errors.New("bid slot does not match expected slot")
+	ErrBidBuilderNotActive            = errors.New("builder is not active")
+	ErrBidBuilderVersionInvalid       = errors.New("builder is not a payload builder")
+	ErrBidExecutionPaymentNonZero     = errors.New("execution payment is non-zero")
+	ErrBidFeeRecipientMismatch        = errors.New("fee recipient does not match proposer preferences")
+	ErrBidTooManyBlobKzgCommitments   = errors.New("bid has too many blob KZG commitments")
+	ErrBidPrevRandaoMismatch          = errors.New("bid prev randao does not match state randao mix")
+	ErrBidGasLimitIncompatible        = errors.New("bid gas limit is incompatible with parent and target")
+	ErrBidParentBlockRootNotSeen      = errors.New("parent block root not seen")
+	ErrBidNotCompatibleWithHead       = errors.New("bid is not compatible with the head branch")
+	ErrBidSlotNotHigherThanParent     = errors.New("bid slot is not higher than parent block slot")
+	ErrBidParentBlockHashMismatch     = errors.New("parent block hash does not match forkchoice")
+	ErrBidBuilderCannotCover          = errors.New("builder cannot cover bid")
+	ErrBidBuilderExitedByParent       = errors.New("parent payload exits the bid builder")
 )
 
 // payloadBuilderVersion is PAYLOAD_BUILDER_VERSION: the builder version byte
@@ -100,6 +102,25 @@ func (v *BidVerifier) VerifyCurrentOrNextSlot() (err error) {
 	if !ok {
 		currentSlot := v.clock.CurrentSlot()
 		return fmt.Errorf("%w: got %d want %d or %d", ErrBidSlotNotCurrentOrNext, bid.Slot(), currentSlot, currentSlot+1)
+	}
+	return nil
+}
+
+func (v *BidVerifier) VerifyAfterPayloadAttestationDue() (err error) {
+	defer v.record(RequireBidAfterPayloadAttestationDue, &err)
+
+	slot := v.b.Bid().Slot()
+	if slot == 0 {
+		return fmt.Errorf("%w: bid slot 0 has no previous slot", ErrBidBeforePayloadAttestationDue)
+	}
+	previousSlotStart, err := v.clock.SlotStart(slot - 1)
+	if err != nil {
+		return fmt.Errorf("previous slot start for bid slot %d: %w", slot, err)
+	}
+	cfg := params.BeaconConfig()
+	due := previousSlotStart.Add(cfg.SlotComponentDuration(cfg.PayloadAttestationDueBPS))
+	if v.clock.Now().Before(due) {
+		return fmt.Errorf("%w: bid slot %d, due %s", ErrBidBeforePayloadAttestationDue, slot, due)
 	}
 	return nil
 }

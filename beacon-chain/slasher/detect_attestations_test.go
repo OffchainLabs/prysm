@@ -8,6 +8,7 @@ import (
 	"time"
 
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	slashingsmock "github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings/mock"
@@ -154,8 +155,8 @@ func Test_processAttestations(t *testing.T) {
 						expectedSlashingsInfo: []*slashingInfo{
 							{
 								ver:               v,
-								attestationInfo_1: &attestationInfo{ver: v, source: 1, target: 2, indices: []uint64{0, 1}, beaconBlockRoot: nil},
-								attestationInfo_2: &attestationInfo{ver: v, source: 0, target: 3, indices: []uint64{0, 1}, beaconBlockRoot: nil},
+								attestationInfo_1: &attestationInfo{ver: v, source: 0, target: 3, indices: []uint64{0, 1}, beaconBlockRoot: nil},
+								attestationInfo_2: &attestationInfo{ver: v, source: 1, target: 2, indices: []uint64{0, 1}, beaconBlockRoot: nil},
 							},
 						},
 					},
@@ -180,8 +181,8 @@ func Test_processAttestations(t *testing.T) {
 						expectedSlashingsInfo: []*slashingInfo{
 							{
 								ver:               v,
-								attestationInfo_1: &attestationInfo{ver: v, source: 1, target: 2, indices: []uint64{0, 1}, beaconBlockRoot: nil},
-								attestationInfo_2: &attestationInfo{ver: v, source: 0, target: 3, indices: []uint64{0, 1}, beaconBlockRoot: nil},
+								attestationInfo_1: &attestationInfo{ver: v, source: 0, target: 3, indices: []uint64{0, 1}, beaconBlockRoot: nil},
+								attestationInfo_2: &attestationInfo{ver: v, source: 1, target: 2, indices: []uint64{0, 1}, beaconBlockRoot: nil},
 							},
 						},
 					},
@@ -246,8 +247,8 @@ func Test_processAttestations(t *testing.T) {
 						expectedSlashingsInfo: []*slashingInfo{
 							{
 								ver:               v,
-								attestationInfo_1: &attestationInfo{ver: v, source: 1, target: 2, indices: []uint64{0, 1}, beaconBlockRoot: nil},
-								attestationInfo_2: &attestationInfo{ver: v, source: 0, target: 3, indices: []uint64{0, 1}, beaconBlockRoot: nil},
+								attestationInfo_1: &attestationInfo{ver: v, source: 0, target: 3, indices: []uint64{0, 1}, beaconBlockRoot: nil},
+								attestationInfo_2: &attestationInfo{ver: v, source: 1, target: 2, indices: []uint64{0, 1}, beaconBlockRoot: nil},
 							},
 						},
 					},
@@ -272,8 +273,8 @@ func Test_processAttestations(t *testing.T) {
 						expectedSlashingsInfo: []*slashingInfo{
 							{
 								ver:               v,
-								attestationInfo_1: &attestationInfo{ver: v, source: 1, target: 2, indices: []uint64{0, 1}, beaconBlockRoot: nil},
-								attestationInfo_2: &attestationInfo{ver: v, source: 0, target: 3, indices: []uint64{0, 1}, beaconBlockRoot: nil},
+								attestationInfo_1: &attestationInfo{ver: v, source: 0, target: 3, indices: []uint64{0, 1}, beaconBlockRoot: nil},
+								attestationInfo_2: &attestationInfo{ver: v, source: 1, target: 2, indices: []uint64{0, 1}, beaconBlockRoot: nil},
 							},
 						},
 					},
@@ -769,6 +770,12 @@ func Test_processAttestations(t *testing.T) {
 
 					// Check the processed slashings correspond to the expected slashings.
 					require.Equal(t, len(expectedSlashings), len(processedSlashings), "processed slashings count not equal to expected")
+
+					// Every processed slashing must pass the check the slashing pool applies.
+					for _, processedSlashing := range processedSlashings {
+						first, second := processedSlashing.FirstAttestation(), processedSlashing.SecondAttestation()
+						require.Equal(t, true, blocks.IsSlashableAttestationData(first.GetData(), second.GetData()), "processed slashing is not slashable")
+					}
 
 					for root := range expectedSlashings {
 						// Check the expected slashing is in the processed slashings.

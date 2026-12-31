@@ -402,8 +402,8 @@ func (dv *RODataColumnsVerifier) getVerifyingState(ctx context.Context, dataColu
 	}
 	logrus.WithFields(logrus.Fields{
 		"slot":       dataColumnSlot,
-		"parentRoot": fmt.Sprintf("%#x", parentRoot),
-		"headRoot":   fmt.Sprintf("%#x", headRoot),
+		"parentRoot": bytesutil.ShortRoot(parentRoot[:]),
+		"headRoot":   bytesutil.ShortRoot(headRoot),
 		"duration":   time.Since(startTime),
 	}).Debug("Replayed state for data column verification")
 

@@ -6,8 +6,6 @@ import (
 	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
 	gethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/core/types/bal"
-	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/pkg/errors"
 )
 
@@ -29,10 +27,6 @@ func executionBlockHashGloas(p *enginev1.ExecutionPayloadGloas, requests *engine
 	versionedHashes := make([]common.Hash, 0)
 	for _, tx := range txs {
 		versionedHashes = append(versionedHashes, tx.BlobHashes()...)
-	}
-	accessList := &bal.BlockAccessList{}
-	if err := rlp.DecodeBytes(p.BlockAccessList, accessList); err != nil {
-		return [32]byte{}, errors.Wrap(err, "decode block access list")
 	}
 	withdrawals := make([]*gethtypes.Withdrawal, 0, len(p.Withdrawals))
 	for _, w := range p.Withdrawals {
@@ -73,7 +67,7 @@ func executionBlockHashGloas(p *enginev1.ExecutionPayloadGloas, requests *engine
 		BlobGasUsed:     &blobGasUsed,
 		ExcessBlobGas:   &excessBlobGas,
 		SlotNumber:      &slotNumber,
-		BlockAccessList: accessList,
+		BlockAccessList: p.BlockAccessList,
 	}
 	blk, err := engine.ExecutableDataToBlockNoHash(ed, versionedHashes, &pbr, encodedRequests)
 	if err != nil {

@@ -3,6 +3,7 @@ package doublylinkedtree
 import (
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 )
 
 // applyProposerBoostScore applies the current proposer boost scores to the
@@ -25,7 +26,7 @@ func (s *Store) removePreviousProposerBoost() {
 	}
 	previousNode, ok := s.emptyNodeByRoot[s.previousProposerBoostRoot]
 	if !ok || previousNode == nil {
-		log.WithError(errInvalidProposerBoostRoot).Errorf("invalid prev root %#x", s.previousProposerBoostRoot)
+		log.WithError(errInvalidProposerBoostRoot).WithField("root", bytesutil.ShortRoot(s.previousProposerBoostRoot)).Error("Invalid previous proposer boost root")
 		return
 	}
 	n := previousNode.node
@@ -44,7 +45,7 @@ func (s *Store) applyNewProposerBoost() uint64 {
 	}
 	currentNode, ok := s.emptyNodeByRoot[s.proposerBoostRoot]
 	if !ok || currentNode == nil {
-		log.WithError(errInvalidProposerBoostRoot).Errorf("invalid current root %#x", s.proposerBoostRoot)
+		log.WithError(errInvalidProposerBoostRoot).WithField("root", bytesutil.ShortRoot(s.proposerBoostRoot)).Error("Invalid current proposer boost root")
 		return 0
 	}
 	proposerScore := (s.committeeWeight * params.BeaconConfig().ProposerScoreBoost) / 100

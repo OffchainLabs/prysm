@@ -219,7 +219,7 @@ func (s *Service) processPendingGloasColumns(ctx context.Context, root [fieldpar
 
 	commitments, err := blk.Block().Body().BlobKzgCommitments()
 	if err != nil {
-		log.WithError(err).WithField("root", fmt.Sprintf("%#x", root)).Warn("Failed to get bid commitments for pending Gloas columns")
+		log.WithError(err).WithField("root", bytesutil.ShortRoot(root[:])).Warning("Failed to get bid commitments for pending Gloas columns")
 		return
 	}
 
@@ -239,7 +239,7 @@ func (s *Service) processPendingGloasColumns(ctx context.Context, root [fieldpar
 		}
 		roCol, err := blocks.NewRODataColumnGloasWithRoot(pe.sidecar, root)
 		if err != nil {
-			log.WithError(err).WithField("root", fmt.Sprintf("%#x", root)).Error("Failed to wrap pending Gloas column")
+			log.WithError(err).WithField("root", bytesutil.ShortRoot(root[:])).Error("Failed to wrap pending Gloas column")
 			skipped++
 			continue
 		}
@@ -269,7 +269,7 @@ func (s *Service) processPendingGloasColumns(ctx context.Context, root [fieldpar
 
 		v, err := verifier.VerifiedRODataColumn()
 		if err != nil {
-			log.WithError(err).WithField("root", fmt.Sprintf("%#x", root)).Error("Failed to get verified pending Gloas column")
+			log.WithError(err).WithField("root", bytesutil.ShortRoot(root[:])).Error("Failed to get verified pending Gloas column")
 			skipped++
 			continue
 		}
@@ -281,7 +281,7 @@ func (s *Service) processPendingGloasColumns(ctx context.Context, root [fieldpar
 
 	if len(verified) > 0 {
 		if err := s.cfg.dataColumnStorage.Save(verified); err != nil {
-			log.WithError(err).WithField("root", fmt.Sprintf("%#x", root)).Warn("Failed to save pending Gloas columns")
+			log.WithError(err).WithField("root", bytesutil.ShortRoot(root[:])).Warning("Failed to save pending Gloas columns")
 			return
 		}
 
@@ -292,7 +292,7 @@ func (s *Service) processPendingGloasColumns(ctx context.Context, root [fieldpar
 			for _, v := range verified {
 				pc, err := blocks.NewPartialDataColumnFromVerifiedRODataColumn(v)
 				if err != nil {
-					log.WithError(err).WithField("root", fmt.Sprintf("%#x", root)).Warn("Failed to build pending Gloas partial column")
+					log.WithError(err).WithField("root", bytesutil.ShortRoot(root[:])).Warning("Failed to build pending Gloas partial column")
 					continue
 				}
 				partials = append(partials, pc)
@@ -300,11 +300,11 @@ func (s *Service) processPendingGloasColumns(ctx context.Context, root [fieldpar
 		}
 
 		if err := s.cfg.p2p.BroadcastDataColumnSidecars(ctx, verified, partials); err != nil {
-			log.WithError(err).WithField("root", fmt.Sprintf("%#x", root)).Warn("Failed to broadcast pending Gloas columns")
+			log.WithError(err).WithField("root", bytesutil.ShortRoot(root[:])).Warning("Failed to broadcast pending Gloas columns")
 		}
 
 		log.WithFields(logrus.Fields{
-			"root":    fmt.Sprintf("%#x", root),
+			"root":    bytesutil.ShortRoot(root[:]),
 			"count":   len(verified),
 			"skipped": skipped,
 			"slot":    entry.slot,

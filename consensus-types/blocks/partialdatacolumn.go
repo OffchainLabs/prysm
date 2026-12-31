@@ -20,6 +20,8 @@ const (
 	partialColumnGroupIDVersionGloas byte = 0x01
 )
 
+var ErrUnknownPartialColumnGroupIDVersion = errors.New("unknown partial column group id version")
+
 // CellProofBundle contains a cell, its proof, and the corresponding
 // commitment/index information.
 type CellProofBundle struct {
@@ -130,7 +132,7 @@ func ParsePartialColumnGroupID(b []byte) (isGloas bool, slot primitives.Slot, ro
 		copy(root[:], id.BeaconBlockRoot)
 		return true, id.Slot, root, nil
 	default:
-		return false, 0, root, errors.Errorf("unknown partial column group id version: %d", b[0])
+		return false, 0, root, errors.Wrapf(ErrUnknownPartialColumnGroupIDVersion, "version %d", b[0])
 	}
 }
 

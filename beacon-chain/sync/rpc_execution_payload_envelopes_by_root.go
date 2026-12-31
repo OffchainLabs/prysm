@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db"
@@ -95,7 +94,7 @@ func (s *Service) executionPayloadEnvelopesByRootRPCHandler(ctx context.Context,
 			blindedEnvelope, err := s.cfg.beaconDB.ExecutionPayloadEnvelope(ctx, root)
 			if err != nil {
 				if errors.Is(err, db.ErrNotFound) {
-					log.WithField("root", fmt.Sprintf("%#x", root)).Trace("Peer requested execution payload envelope by root not found")
+					log.WithField("root", bytesutil.ShortRoot(root[:])).Trace("Peer requested execution payload envelope by root not found")
 					continue
 				}
 				log.WithError(err).Debug("Could not fetch blinded execution payload envelope")
@@ -132,7 +131,7 @@ func (s *Service) executionPayloadEnvelopesByRootRPCHandler(ctx context.Context,
 
 			payload := payloadByHash[blockHash]
 			if payload == nil {
-				log.WithField("root", fmt.Sprintf("%#x", req.root)).Debug("Missing reconstructed payload after successful batch call")
+				log.WithField("root", bytesutil.ShortRoot(req.root[:])).Debug("Missing reconstructed payload after successful batch call")
 				continue
 			}
 			envelope := &ethpb.SignedExecutionPayloadEnvelope{

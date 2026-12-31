@@ -120,7 +120,7 @@ func (s *Service) processPendingBlocks(ctx context.Context) error {
 
 			// Skip blocks that are already being processed.
 			if s.cfg.chain.BlockBeingSynced(blkRoot) {
-				log.WithField("blockRoot", fmt.Sprintf("%#x", blkRoot)).Info("Skipping pending block already being processed")
+				log.WithField("blockRoot", bytesutil.ShortRoot(blkRoot[:])).Info("Skipping pending block already being processed")
 				continue
 			}
 
@@ -191,7 +191,7 @@ func (s *Service) processPendingBlocks(ctx context.Context) error {
 			log.WithFields(logrus.Fields{
 				"slotIndex":     fmt.Sprintf("%d/%d", i+1, len(sortedSlots)),
 				"slot":          slot,
-				"root":          fmt.Sprintf("%#x", blkRoot),
+				"root":          bytesutil.ShortRoot(blkRoot[:]),
 				"duration":      duration,
 				"totalDuration": totalDuration,
 			}).Debug("Processed pending block and cleared it in cache")

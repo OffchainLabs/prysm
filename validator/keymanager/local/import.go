@@ -1,6 +1,7 @@
 package local
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -147,20 +148,20 @@ func (*Keymanager) attemptDecryptKeystore(
 	if err != nil && !strings.Contains(err.Error(), keymanager.IncorrectPasswordErrMsg) {
 		return nil, nil, "", errors.Wrap(err, "could not decrypt keystore")
 	}
-	var pubKeyBytes []byte
-	// Attempt to use the pubkey present in the keystore itself as a field. If unavailable,
-	// then utilize the public key directly from the private key.
+	privKey, err := bls.SecretKeyFromBytes(privKeyBytes)
+	if err != nil {
+		return nil, nil, "", errors.Wrap(err, "could not initialize private key from bytes")
+	}
+	pubKeyBytes := privKey.PublicKey().Marshal()
+	// The pubkey field is not covered by the keystore checksum, so it must match the decrypted key.
 	if keystore.Pubkey != "" {
-		pubKeyBytes, err = hex.DecodeString(keystore.Pubkey)
+		fieldPubKey, err := hex.DecodeString(keystore.Pubkey)
 		if err != nil {
 			return nil, nil, "", errors.Wrap(err, "could not decode pubkey from keystore")
 		}
-	} else {
-		privKey, err := bls.SecretKeyFromBytes(privKeyBytes)
-		if err != nil {
-			return nil, nil, "", errors.Wrap(err, "could not initialize private key from bytes")
+		if !bytes.Equal(fieldPubKey, pubKeyBytes) {
+			return nil, nil, "", fmt.Errorf("pubkey 0x%s in keystore does not match its secret key", keystore.Pubkey)
 		}
-		pubKeyBytes = privKey.PublicKey().Marshal()
 	}
 	return privKeyBytes, pubKeyBytes, password, nil
 }

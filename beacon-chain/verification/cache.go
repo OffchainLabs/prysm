@@ -12,6 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -58,8 +59,8 @@ func (d signatureData) concat() string {
 
 func (d signatureData) logFields() logrus.Fields {
 	return logrus.Fields{
-		"root":       fmt.Sprintf("%#x", d.Root),
-		"parentRoot": fmt.Sprintf("%#x", d.Parent),
+		"root":       bytesutil.ShortRoot(d.Root[:]),
+		"parentRoot": bytesutil.ShortRoot(d.Parent[:]),
 		"signature":  fmt.Sprintf("%#x", d.Signature),
 		"proposer":   d.Proposer,
 		"slot":       d.Slot,

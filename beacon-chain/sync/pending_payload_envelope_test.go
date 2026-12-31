@@ -163,6 +163,50 @@ func TestProcessPendingPayloadEnvelope_DoesNotBroadcastOnReceiveError(t *testing
 	require.Equal(t, false, s.hasSeenPayloadEnvelope(root, builderIdx))
 }
 
+func TestProcessPendingPayloadEnvelope_SkipsImportedPayload(t *testing.T) {
+	ctx := context.Background()
+	db := dbtest.SetupDB(t)
+	chainService := &mock.ChainService{
+		Genesis:             time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
+		FinalizedCheckPoint: &ethpb.Checkpoint{},
+		DB:                  db,
+	}
+	broadcaster := p2ptesting.NewTestP2P(t)
+	s := &Service{
+		pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope),
+		seenPayloadEnvelopeCache: lruwrpr.New(10),
+		badBlockCache:            lruwrpr.New(10),
+		cfg: &config{
+			chain:    chainService,
+			beaconDB: db,
+			stateGen: stategen.New(db, doublylinkedtree.New()),
+			clock:    startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot),
+			p2p:      broadcaster,
+		},
+	}
+
+	bid := util.GenerateTestSignedExecutionPayloadBid(1)
+	sb := util.NewBeaconBlockGloas()
+	sb.Block.Slot = 1
+	sb.Block.Body.SignedExecutionPayloadBid = bid
+	signedBlock, err := blocks.NewSignedBeaconBlock(sb)
+	require.NoError(t, err)
+	root, err := signedBlock.Block().HashTreeRoot()
+	require.NoError(t, err)
+	// The payload for root is already imported.
+	chainService.ForkchoiceRoots = map[[32]byte]bool{root: true}
+
+	builderIdx := primitives.BuilderIndex(bid.Message.BuilderIndex)
+	blockHash := bytesutil.ToBytes32(bid.Message.BlockHash)
+	env := testSignedExecutionPayloadEnvelope(t, 1, builderIdx, root, blockHash)
+	s.pendingPayloadEnvelopes[root] = map[uint64]*ethpb.SignedExecutionPayloadEnvelope{uint64(builderIdx): env}
+
+	s.processPendingPayloadEnvelope(ctx, root)
+	require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
+	require.Equal(t, false, chainService.ReceivePayloadEnvelopeCtxHadDeadline)
+	require.Equal(t, false, broadcaster.BroadcastCalled.Load())
+}
+
 func TestProcessPendingPayloadEnvelopes_Sweep(t *testing.T) {
 	ctx := context.Background()
 	db := dbtest.SetupDB(t)

@@ -15,7 +15,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-var errNilPayloadBody = errors.New("nil payload body for block")
+// ErrNilPayloadBody is returned when the execution client has no payload body for a requested block hash.
+var ErrNilPayloadBody = errors.New("nil payload body for block")
 
 type blockWithHeader struct {
 	block  interfaces.ReadOnlySignedBeaconBlock
@@ -165,7 +166,7 @@ func (r *blindedBlockReconstructor) requestBodiesByRange(ctx context.Context, cl
 	}
 	for i := range result {
 		if result[i] == nil {
-			return errors.Wrapf(errNilPayloadBody, "from %s, hash=%#x", method, req.hbns[i].h)
+			return errors.Wrapf(ErrNilPayloadBody, "from %s, hash=%#x", method, req.hbns[i].h)
 		}
 		r.bodies[req.hbns[i].h] = result[i]
 	}
@@ -213,7 +214,7 @@ func (r *blindedBlockReconstructor) payloadForHeader(header interfaces.Execution
 	}
 	body, ok := r.bodies[bodyKey]
 	if !ok {
-		return nil, errors.Wrapf(errNilPayloadBody, "hash %#x", bodyKey)
+		return nil, errors.Wrapf(ErrNilPayloadBody, "hash %#x", bodyKey)
 	}
 	ed, err := fullPayloadFromPayloadBody(header, body, v)
 	if err != nil {

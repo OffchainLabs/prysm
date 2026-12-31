@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -32,21 +31,8 @@ func genSSZ() error {
 		return fmt.Errorf("load methodical targets: %w", err)
 	}
 
-	// Progressive merkleization is ON by default: gloas (EIP-7688) mandates it
-	// and the consensus-spec fixtures expect the progressive hash_tree_root
-	// values. Set SSZ_PROGRESSIVE=0 to generate the bounded form.
-	progressive := true
-	if v, ok := os.LookupEnv("SSZ_PROGRESSIVE"); ok {
-		if parsed, err := strconv.ParseBool(v); err == nil {
-			progressive = parsed
-		}
-	}
-	if !progressive {
-		fmt.Println("SSZ_PROGRESSIVE=0: generating with progressive merkleization OFF")
-	}
-
 	for _, t := range targets {
-		if err := genMethodical(t, !progressive); err != nil {
+		if err := genMethodical(t); err != nil {
 			return fmt.Errorf("gen methodical %s/%s: %w", t.pkg, t.out, err)
 		}
 	}
@@ -58,13 +44,11 @@ func genSSZ() error {
 // build-tagged mainnet/minimal pair.
 //
 // We deliberately do not collapse to one untagged file when the two outputs
-// match. Whether a target differs across networks depends on the progressive
-// flag (progressive collections merkleize size-independently, so a target that
-// differs under bounded merkleization can become identical under progressive)
-// and on the bounded sizes themselves. A compare-and-collapse would make the
-// .minimal.ssz.go twins appear and disappear as those inputs change; we accept
+// match. Whether a target differs across networks depends on the bounded sizes.
+// A compare-and-collapse would make the .minimal.ssz.go twins appear and
+// disappear as those sizes change; we accept
 // the duplication of an identical twin to keep the generated file set stable.
-func genMethodical(t methodicalTarget, disableProgressive bool) error {
+func genMethodical(t methodicalTarget) error {
 	out := filepath.Join(t.pkg, t.out)
 	fmt.Printf("generating %s\n", out)
 
@@ -73,12 +57,12 @@ func genMethodical(t methodicalTarget, disableProgressive bool) error {
 	// files. The mainnet variant loads the default sources and is constrained to
 	// !minimal; the minimal variant loads -tags minimal sources and is
 	// constrained to minimal.
-	mainnet, err := methodicalOne(t, disableProgressive, nil, "!minimal")
+	mainnet, err := methodicalOne(t, nil, "!minimal")
 	if err != nil {
 		return fmt.Errorf("mainnet: %w", err)
 	}
 
-	minimal, err := methodicalOne(t, disableProgressive, []string{"minimal"}, "minimal")
+	minimal, err := methodicalOne(t, []string{"minimal"}, "minimal")
 	if err != nil {
 		return fmt.Errorf("minimal: %w", err)
 	}
@@ -99,7 +83,7 @@ func genMethodical(t methodicalTarget, disableProgressive bool) error {
 // source. buildTags selects which tag-gated .pb.go variant methodical's package
 // loader sees (nil for the default/mainnet build); buildConstraint is the
 // //go:build header methodical stamps on the output ("" for none).
-func methodicalOne(t methodicalTarget, disableProgressive bool, buildTags []string, buildConstraint string) (string, error) {
+func methodicalOne(t methodicalTarget, buildTags []string, buildConstraint string) (string, error) {
 	tmp, err := os.CreateTemp("", "methodical-*.go")
 	if err != nil {
 		return "", fmt.Errorf("createTemp: %w", err)
@@ -119,9 +103,6 @@ func methodicalOne(t methodicalTarget, disableProgressive bool, buildTags []stri
 	}
 	if t.overridePkg != "" {
 		args = append(args, "--override-package-name="+t.overridePkg)
-	}
-	if disableProgressive {
-		args = append(args, "--disable-progressive")
 	}
 	if len(buildTags) > 0 {
 		args = append(args, "--build-tags="+strings.Join(buildTags, ","))

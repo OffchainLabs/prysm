@@ -182,7 +182,7 @@ func (s *Service) ReconstructFullGloasExecutionPayloadsByHash(
 	for i, h := range requestHashes {
 		// Peers may ask for envelopes of orphaned blocks the execution client has already unwound.
 		if execBlocks[i] == nil || bodiesV2[i] == nil {
-			log.WithField("blockHash", fmt.Sprintf("%#x", h)).Debug("Execution client does not have block, skipping payload reconstruction")
+			log.WithField("blockHash", bytesutil.ShortRoot(h[:])).Debug("Execution client does not have block, skipping payload reconstruction")
 			continue
 		}
 		payload, err := gloasPayloadFromBlockAndBody(h, execBlocks[i], bodiesV2[i])
@@ -407,7 +407,7 @@ func (s *Service) ConstructDataColumnSidecars(ctx context.Context, populator pee
 			}
 			log.WithFields(logrus.Fields{
 				"haveAllBlobs": haveAllBlobs,
-				"blockRoot":    fmt.Sprintf("%#x", root),
+				"blockRoot":    bytesutil.ShortRoot(root[:]),
 				"slot":         slot,
 			}).Debug("Constructed partial data column sidecars")
 		}
@@ -422,7 +422,7 @@ func (s *Service) ConstructDataColumnSidecars(ctx context.Context, populator pee
 		}
 		log.WithFields(logrus.Fields{
 			"haveAllBlobs": haveAllBlobs,
-			"blockRoot":    fmt.Sprintf("%#x", root),
+			"blockRoot":    bytesutil.ShortRoot(root[:]),
 			"slot":         slot,
 		}).Debug("Constructed partial data column sidecars")
 	}
@@ -476,7 +476,7 @@ func (s *Service) ConstructPartialDataColumnSidecarsFromHasBlobs(ctx context.Con
 	if requests.Count() == 0 {
 		// EL has all blobs; GetBlobsV3 will succeed immediately, no need for an early publish.
 		log.WithFields(logrus.Fields{
-			"blockRoot":   fmt.Sprintf("%#x", root),
+			"blockRoot":   bytesutil.ShortRoot(root[:]),
 			"slot":        populator.Slot(),
 			"commitments": len(commitments),
 		}).Debug("Execution client has all blobs, skipping partial column construction with Has Blobs")
@@ -495,7 +495,7 @@ func (s *Service) ConstructPartialDataColumnSidecarsFromHasBlobs(ctx context.Con
 		}
 	}
 	log.WithFields(logrus.Fields{
-		"blockRoot":      fmt.Sprintf("%#x", root),
+		"blockRoot":      bytesutil.ShortRoot(root[:]),
 		"slot":           populator.Slot(),
 		"commitments":    len(commitments),
 		"missingBlobs":   requests.Count(),

@@ -30,7 +30,11 @@ func (vs *Server) GetAttesterDuties(ctx context.Context, req *ethpb.AttesterDuti
 		return nil, status.Errorf(codes.InvalidArgument, "Request epoch %d can not be greater than next epoch %d", req.Epoch, currentEpoch+1)
 	}
 
-	s, err := vs.stateForEpoch(ctx, req.Epoch)
+	stateEpoch := req.Epoch
+	if req.Epoch == currentEpoch+1 {
+		stateEpoch = currentEpoch
+	}
+	s, err := vs.stateForEpoch(ctx, stateEpoch)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get state for epoch: %v", err)
 	}
@@ -84,7 +88,11 @@ func (vs *Server) GetProposerDutiesV2(ctx context.Context, req *ethpb.ProposerDu
 		return nil, status.Errorf(codes.InvalidArgument, "Request epoch %d can not be greater than next epoch %d", req.Epoch, currentEpoch+1)
 	}
 
-	s, err := vs.stateForEpoch(ctx, req.Epoch)
+	stateEpoch := req.Epoch
+	if req.Epoch == currentEpoch+1 && currentEpoch >= params.BeaconConfig().FuluForkEpoch {
+		stateEpoch = currentEpoch
+	}
+	s, err := vs.stateForEpoch(ctx, stateEpoch)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get state for epoch: %v", err)
 	}
@@ -135,12 +143,16 @@ func (vs *Server) GetSyncCommitteeDuties(ctx context.Context, req *ethpb.SyncCom
 		return nil, status.Errorf(codes.InvalidArgument, "Request epoch %d can not be greater than last valid epoch %d for sync committee duties", req.Epoch, lastValidEpoch)
 	}
 
-	s, err := vs.stateForEpoch(ctx, req.Epoch)
+	stateEpoch := req.Epoch
+	if req.Epoch > currentEpoch {
+		stateEpoch = currentEpoch
+	}
+	s, err := vs.stateForEpoch(ctx, stateEpoch)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get state for epoch: %v", err)
 	}
 
-	duties, rpcErr := vs.CoreService.SyncCommitteeDuties(ctx, s, req.Epoch, currentEpoch, req.ValidatorIndices)
+	duties, rpcErr := vs.CoreService.SyncCommitteeDuties(ctx, s, req.Epoch, req.ValidatorIndices)
 	if rpcErr != nil {
 		return nil, status.Errorf(core.ErrorReasonToGRPC(rpcErr.Reason), "%v", rpcErr.Err)
 	}
@@ -191,7 +203,12 @@ func (vs *Server) GetPTCDuties(ctx context.Context, req *ethpb.PTCDutiesRequest)
 		}
 	}
 
-	s, err := vs.stateForEpoch(ctx, req.Epoch)
+	// The fork epoch PTC comes from initialize_ptc_window, which needs the post-upgrade state.
+	stateEpoch := req.Epoch
+	if req.Epoch == currentEpoch+1 && req.Epoch != params.BeaconConfig().GloasForkEpoch {
+		stateEpoch = currentEpoch
+	}
+	s, err := vs.stateForEpoch(ctx, stateEpoch)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not get state for epoch: %v", err)
 	}

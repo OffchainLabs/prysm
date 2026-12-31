@@ -134,6 +134,82 @@ func TestStateByRoot_ColdState(t *testing.T) {
 	require.Equal(t, uint64(0), bal[0])
 }
 
+func TestActiveNonSlashedBalancesByRoot(t *testing.T) {
+	const validatorCount = 32
+
+	ctx := t.Context()
+	beaconDB := testDB.SetupDB(t)
+
+	// Save a parent state, and a justified block without its state, so that loading the state needs a replay.
+	parentState, _ := util.DeterministicGenesisState(t, validatorCount)
+	parentState, err := ReplayProcessSlots(ctx, parentState, 9)
+	require.NoError(t, err)
+	parentRoot, err := parentState.LatestBlockHeader().HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, beaconDB.SaveState(ctx, parentState, parentRoot))
+
+	justified := util.NewBeaconBlock()
+	justified.Block.Slot = 10
+	justified.Block.ParentRoot = parentRoot[:]
+	justified.Block.ProposerIndex, err = helpers.BeaconProposerIndexAtSlot(ctx, parentState.Copy(), justified.Block.Slot)
+	require.NoError(t, err)
+	util.SaveBlock(t, ctx, beaconDB, justified)
+	justifiedRoot, err := justified.Block.HashTreeRoot()
+	require.NoError(t, err)
+
+	replayCount := func() uint64 {
+		return readStateGenMetric(t, stategenLoadStateMilliseconds.WithLabelValues(loadStateSourceReplay)).Histogram.GetSampleCount()
+	}
+
+	t.Run("replays the justified state only once", func(t *testing.T) {
+		service := New(beaconDB, doublylinkedtree.New())
+		replaysBefore, blocksBefore := replayCount(), readStateGenMetric(t, replayBlockCount).Histogram.GetSampleCount()
+
+		balances, err := service.ActiveNonSlashedBalancesByRoot(ctx, justifiedRoot)
+		require.NoError(t, err)
+		require.Equal(t, validatorCount, len(balances))
+		require.Equal(t, params.BeaconConfig().MaxEffectiveBalance, balances[0])
+
+		// The two other users of this state at startup: the head, then the first block to import.
+		headState, err := service.StateByRoot(ctx, justifiedRoot)
+		require.NoError(t, err)
+		require.Equal(t, justified.Block.Slot, headState.Slot())
+
+		preState, err := service.StateByRootInitialSync(ctx, justifiedRoot)
+		require.NoError(t, err)
+		require.Equal(t, justified.Block.Slot, preState.Slot())
+
+		_, err = service.ActiveNonSlashedBalancesByRoot(ctx, justifiedRoot)
+		require.NoError(t, err)
+
+		require.Equal(t, replaysBefore+1, replayCount())
+		require.Equal(t, blocksBefore+1, readStateGenMetric(t, replayBlockCount).Histogram.GetSampleCount())
+	})
+
+	t.Run("mutating the initial sync pre-state does not change the cached state", func(t *testing.T) {
+		service := New(beaconDB, doublylinkedtree.New())
+		_, err := service.ActiveNonSlashedBalancesByRoot(ctx, justifiedRoot)
+		require.NoError(t, err)
+
+		preState, err := service.StateByRootInitialSync(ctx, justifiedRoot)
+		require.NoError(t, err)
+		require.NoError(t, preState.SetSlot(justified.Block.Slot+1))
+
+		cached := service.StateByRootIfCachedNoCopy(justifiedRoot)
+		require.NotNil(t, cached)
+		require.Equal(t, justified.Block.Slot, cached.Slot())
+	})
+
+	t.Run("zero hash", func(t *testing.T) {
+		service := New(beaconDB, doublylinkedtree.New())
+		require.NoError(t, beaconDB.SaveGenesisBlockRoot(ctx, justifiedRoot))
+
+		_, err := service.ActiveNonSlashedBalancesByRoot(ctx, params.BeaconConfig().ZeroHash)
+		require.NoError(t, err)
+		require.Equal(t, true, service.StateByRootIfCachedNoCopy(params.BeaconConfig().ZeroHash) == nil)
+	})
+}
+
 func TestStateByRootIfCachedNoCopy_HotState(t *testing.T) {
 	ctx := t.Context()
 	beaconDB := testDB.SetupDB(t)

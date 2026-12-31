@@ -357,7 +357,7 @@ func (s *Service) processDataColumnLogs() {
 
 					log.WithFields(logrus.Fields{
 						"slot":           columns[0].slot,
-						"root":           fmt.Sprintf("%#x", root),
+						"root":           bytesutil.ShortRoot(root[:]),
 						"count":          totalReceived,
 						"indices":        slice.PrettySlice(indices),
 						"validationTime": prettyMinMaxAverage(minValidationTime, maxValidationTime, avgValidationTime),

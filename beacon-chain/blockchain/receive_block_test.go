@@ -1,6 +1,7 @@
 package blockchain
 
 import (
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/das"
 	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
 	lightClient "github.com/OffchainLabs/prysm/v7/beacon-chain/light-client"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/voluntaryexits"
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -182,6 +184,100 @@ func TestService_ReceiveBlock(t *testing.T) {
 	}
 	wg.Wait()
 }
+func TestService_ReceiveBlock_RejectAttesterSlashings(t *testing.T) {
+	resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
+	defer resetCfg()
+
+	t.Run("gloas", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.AttesterSlashingsDisabledEpoch = 0
+		params.OverrideBeaconConfig(cfg)
+		s, tr := minimalTestService(t)
+		ctx, beaconDB := tr.ctx, tr.db
+		genesis, keys := util.DeterministicGenesisStateGloas(t, 64)
+		slashing, err := util.GenerateAttesterSlashingForValidator(genesis, keys[5], 5)
+		require.NoError(t, err)
+		gloasSlashing, ok := ethpb.AttesterSlashingGloasFromAttSlashing(slashing)
+		require.Equal(t, true, ok)
+		b := util.NewBeaconBlockGloas()
+		b.Block.Slot = 1
+		b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashingGloas{gloasSlashing}
+		root, err := b.Block.HashTreeRoot()
+		require.NoError(t, err)
+		wsb, err := blocks.NewSignedBeaconBlock(b)
+		require.NoError(t, err)
+
+		err = s.ReceiveBlock(ctx, wsb, root, nil)
+		require.ErrorIs(t, err, errAttesterSlashingsRejected)
+		require.Equal(t, true, IsInvalidBlock(err))
+		require.Equal(t, root, InvalidBlockRoot(err))
+		require.Equal(t, false, s.InForkchoice(root))
+		require.Equal(t, false, beaconDB.HasBlock(ctx, root))
+	})
+
+	t.Run("pre-gloas from the disabled epoch", func(t *testing.T) {
+		disabledEpoch := params.BeaconConfig().AttesterSlashingsDisabledEpoch
+		require.Equal(t, true, disabledEpoch < params.BeaconConfig().GloasForkEpoch)
+		start, err := slots.EpochStart(disabledEpoch)
+		require.NoError(t, err)
+		for _, tt := range []struct {
+			name     string
+			slot     primitives.Slot
+			rejected bool
+		}{
+			{name: "at the epoch", slot: start, rejected: true},
+			{name: "before the epoch", slot: start - 1},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				s, tr := minimalTestService(t)
+				att := util.HydrateIndexedAttestationElectra(&ethpb.IndexedAttestationElectra{AttestingIndices: []uint64{5}})
+				b := util.NewBeaconBlockFulu()
+				b.Block.Slot = tt.slot
+				b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashingElectra{{Attestation_1: att, Attestation_2: att}}
+				root, err := b.Block.HashTreeRoot()
+				require.NoError(t, err)
+				wsb, err := blocks.NewSignedBeaconBlock(b)
+				require.NoError(t, err)
+
+				err = s.ReceiveBlock(tr.ctx, wsb, root, nil)
+				require.NotNil(t, err)
+				require.Equal(t, tt.rejected, errors.Is(err, errAttesterSlashingsRejected))
+				require.Equal(t, false, s.InForkchoice(root))
+			})
+		}
+	})
+
+	t.Run("pre-gloas", func(t *testing.T) {
+		genesis, keys := util.DeterministicGenesisState(t, 64)
+		s, tr := minimalTestService(t,
+			WithFinalizedStateAtStartUp(genesis),
+			WithExitPool(voluntaryexits.NewPool()),
+			WithSlashingPool(slashings.NewPool()),
+			WithStateNotifier(&blockchainTesting.MockStateNotifier{RecordEvents: true}),
+			WithProposerPreferencesCache(cache.NewProposerPreferencesCache()),
+			WithSubscribedValidatorsCache(cache.NewSubscribedValidatorsCache()),
+		)
+		ctx, beaconDB := tr.ctx, tr.db
+		require.NoError(t, beaconDB.SaveState(ctx, genesis, bytesutil.ToBytes32(nil)))
+		_ = s.cfg.StateNotifier.StateFeed()
+		require.NoError(t, s.saveGenesisData(ctx, genesis))
+
+		conf := util.DefaultBlockGenConfig()
+		conf.NumAttesterSlashings = 1
+		b, err := util.GenerateFullBlock(genesis.Copy(), keys, conf, 1)
+		require.NoError(t, err)
+		require.Equal(t, 1, len(b.Block.Body.AttesterSlashings))
+		root, err := b.Block.HashTreeRoot()
+		require.NoError(t, err)
+		wsb, err := blocks.NewSignedBeaconBlock(b)
+		require.NoError(t, err)
+
+		require.NoError(t, s.ReceiveBlock(ctx, wsb, root, nil))
+		require.Equal(t, true, s.InForkchoice(root))
+	})
+}
+
 func TestHandleDA(t *testing.T) {
 	signedBeaconBlock, err := blocks.NewSignedBeaconBlock(&ethpb.SignedBeaconBlock{
 		Block: &ethpb.BeaconBlock{

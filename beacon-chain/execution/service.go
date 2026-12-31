@@ -378,7 +378,7 @@ func (s *Service) processBlockHeader(header *types.HeaderInfo) {
 	s.latestEth1DataLock.Unlock()
 	log.WithFields(logrus.Fields{
 		"blockNumber": s.latestEth1Data.BlockHeight,
-		"blockHash":   hexutil.Encode(s.latestEth1Data.BlockHash),
+		"blockHash":   bytesutil.ShortRoot(s.latestEth1Data.BlockHash),
 	}).Debug("Latest eth1 chain event")
 }
 

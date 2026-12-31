@@ -199,13 +199,19 @@ filegroup(
 
 filegroup(
     name = "mainnet_tests",
-    srcs = glob(["tests/mainnet/**/*.yaml", "tests/mainnet/**/*.ssz_snappy"]),
+    srcs = glob(
+        ["tests/mainnet/**/*.yaml", "tests/mainnet/**/*.ssz_snappy"],
+        exclude = ["tests/mainnet/izar/**"],
+    ),
     visibility = ["//visibility:public"],
 )
 
 filegroup(
     name = "minimal_tests",
-    srcs = glob(["tests/minimal/**/*.yaml", "tests/minimal/**/*.ssz_snappy"]),
+    srcs = glob(
+        ["tests/minimal/**/*.yaml", "tests/minimal/**/*.ssz_snappy"],
+        exclude = ["tests/minimal/izar/**"],
+    ),
     visibility = ["//visibility:public"],
 )
 

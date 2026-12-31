@@ -186,6 +186,10 @@ var (
 		Name:  "enable-fast-confirmation",
 		Usage: "Enables the fast confirmation rule (FCR) for rapid block confirmation under synchrony assumptions.",
 	}
+	enableDataColumnCacheSnapshot = &cli.BoolFlag{
+		Name:  "enable-data-column-cache-snapshot",
+		Usage: "Writes the data column filesystem cache to disk at graceful shutdown, and loads it at the next startup instead of walking the whole data column storage.",
+	}
 	EnableStateDiff = &cli.BoolFlag{
 		Name:  "enable-state-diff",
 		Usage: "Enables the state diff feature.",
@@ -251,6 +255,12 @@ var (
 		Name:  "disable-builder-relay-circuit-breaker",
 		Usage: "Stops the builder circuit breaker from tracking which builders each direct connection endpoint serves, so a failing builder no longer bans the endpoints serving it.",
 	}
+	rejectAttesterSlashings = &cli.BoolFlag{
+		Name:   "reject-attester-slashings",
+		Usage:  "Treats any block from ATTESTER_SLASHINGS_DISABLED_EPOCH onwards containing attester slashings as invalid: rejects it over gossip, never imports it and never packs attester slashings in proposed blocks. Attester slashings received over gossip are also ignored from that epoch onwards. The epoch is 501248 on mainnet, 373880 on Sepolia and 148672 on Hoodi. A network that does not set it never applies this.",
+		Value:  true,
+		Hidden: true,
+	}
 )
 
 // devModeFlags holds list of flags that are set when development mode is on.
@@ -313,6 +323,7 @@ var BeaconChainFlags = combinedFlags([]cli.Flag{
 	EnableDiscoveryReboot,
 	enableExperimentalAttestationPool,
 	enableFastConfirmation,
+	enableDataColumnCacheSnapshot,
 	EnableStateDiff,
 	EnableArchive,
 	reorgLatePayloads,
@@ -321,6 +332,7 @@ var BeaconChainFlags = combinedFlags([]cli.Flag{
 	enableHashtree,
 	submitBlacklistedBuilderBids,
 	disableBuilderRelayCircuitBreaker,
+	rejectAttesterSlashings,
 }, deprecatedBeaconFlags, deprecatedFlags, upcomingDeprecation)
 
 func combinedFlags(flags ...[]cli.Flag) []cli.Flag {

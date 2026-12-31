@@ -2,8 +2,10 @@ package sync
 
 import (
 	"context"
+	"fmt"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution"
 	p2ptypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/cmd/beacon-chain/flags"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -91,6 +93,14 @@ func (s *Service) beaconBlocksByRangeRPCHandler(ctx context.Context, msg any, st
 	for batch, more = batcher.next(ctx, stream); more; batch, more = batcher.next(ctx, stream) {
 		batchStart := time.Now()
 		if err := s.writeBlockBatchToStream(ctx, batch, stream); err != nil {
+			if errors.Is(err, execution.ErrNilPayloadBody) {
+				log.WithError(err).WithField("peer", remotePeer).Debug("Could not serve blocks by range: execution client is missing a payload body")
+				s.writeErrorResponseToStream(responseCodeResourceUnavailable, p2ptypes.ErrResourceUnavailable.Error(), stream)
+				tracing.AnnotateError(span, err)
+				return nil
+			}
+
+			log.WithError(err).WithField("peer", remotePeer).Error("Could not serve blocks by range")
 			s.writeErrorResponseToStream(responseCodeServerError, p2ptypes.ErrGeneric.Error(), stream)
 			return err
 		}
@@ -180,8 +190,7 @@ func (s *Service) writeBlockBatchToStream(ctx context.Context, batch blockBatch,
 	if len(blinded) > 0 {
 		reconstructed, err := s.cfg.executionReconstructor.ReconstructFullBellatrixBlockBatch(ctx, blinded)
 		if err != nil {
-			log.WithError(err).Error("Could not reconstruct full bellatrix block batch from blinded bodies")
-			return err
+			return fmt.Errorf("reconstruct full bellatrix block batch from blinded bodies: %w", err)
 		}
 		for _, b := range reconstructed {
 			if b.IsBlinded() {

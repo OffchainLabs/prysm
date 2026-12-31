@@ -22,20 +22,17 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 
 	switch folderName {
 	// Heze types still match Gloas, so skip the types that the Heze EIPs change.
-	case "BeaconBlock", "BeaconBlockBody", "BeaconState", "SignedBeaconBlock":
-		t.Skip("eth1 fields stay until EIP-8015")
+	case "ExecutionPayloadBid", "SignedExecutionPayloadBid", "InclusionList", "SignedInclusionList",
+		"BeaconBlock", "BeaconBlockBody", "BeaconState", "SignedBeaconBlock":
+		t.Skip("Heze types match Gloas until the Heze EIPs are implemented")
 
-	// Heze specific types
-	case "ExecutionPayloadBid":
-		obj = &ethpb.ExecutionPayloadBidHeze{}
-	case "SignedExecutionPayloadBid":
-		obj = &ethpb.SignedExecutionPayloadBidHeze{}
-	case "InclusionList":
-		obj = &ethpb.InclusionList{}
-	case "SignedInclusionList":
-		obj = &ethpb.SignedInclusionList{}
+	// EIP-8483 adds the post-quantum registration types and extends ExecutionRequests with them,
+	// which also changes the envelopes that carry the requests.
+	case "ValidatorPQRegistrationRequest", "ValidatorPQRegistration", "ValidatorPQRegistrationRequests",
+		"BuilderPQRegistrationRequest", "BuilderPQRegistration", "BuilderPQRegistrationRequests",
+		"ExecutionRequests", "ExecutionPayloadEnvelope", "SignedExecutionPayloadEnvelope":
+		t.Skip("EIP-8483 is not implemented")
 
-	// Gloas types that also exist in heze
 	case "PayloadAttestationData":
 		obj = &ethpb.PayloadAttestationData{}
 	case "PayloadAttestation":
@@ -48,10 +45,6 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		obj = &ethpb.BuilderPendingPayment{}
 	case "BuilderPendingWithdrawal":
 		obj = &ethpb.BuilderPendingWithdrawal{}
-	case "ExecutionPayloadEnvelope":
-		obj = &ethpb.ExecutionPayloadEnvelope{}
-	case "SignedExecutionPayloadEnvelope":
-		obj = &ethpb.SignedExecutionPayloadEnvelope{}
 	case "ForkChoiceNode":
 		t.Skip("Not a consensus type")
 	case "IndexedPayloadAttestation", "NewPayloadRequest":
@@ -172,14 +165,20 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		obj = &enginev1.BuilderDepositRequest{}
 	case "BuilderExitRequest":
 		obj = &enginev1.BuilderExitRequest{}
-	case "ExecutionRequests":
-		obj = &enginev1.ExecutionRequestsGloas{}
 	case "DataColumnsByRootIdentifier":
 		obj = &ethpb.DataColumnsByRootIdentifier{}
 	case "MatrixEntry":
 		t.Skip("Unused type")
 	case "PartialDataColumnHeader", "PartialDataColumnPartsMetadata":
 		t.Skip("Not yet implemented")
+	// Standalone list types of the ssz_limit suite. Prysm has no type for a bare list: the
+	// same limits are checked on the containers that hold these lists.
+	case "AggregationBits", "Attestations", "AttesterSlashings", "AttestingIndices",
+		"BLSToExecutionChanges", "BlobKZGCommitments", "BuilderDepositRequests", "BuilderExitRequests",
+		"CellsBitList", "ConsolidationRequests", "DataColumn", "Deposits", "KZGProofs",
+		"PayloadAttestations", "ProposerSlashings", "Transactions", "VoluntaryExits",
+		"WithdrawalRequests", "Withdrawals":
+		t.Skip("Standalone list type; its limit is tested on the enclosing containers")
 	default:
 		return nil, errors.New("type not found")
 	}

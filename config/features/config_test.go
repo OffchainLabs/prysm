@@ -6,6 +6,7 @@ import (
 
 	validatorflags "github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/sirupsen/logrus/hooks/test"
@@ -109,6 +110,56 @@ func TestConfigureBeaconConfig_ReorgLatePayloads(t *testing.T) {
 	context = cli.NewContext(&app, set, nil)
 	require.NoError(t, ConfigureBeaconChain(context))
 	assert.Equal(t, true, Get().ReorgLatePayloads)
+}
+
+func TestConfigureBeaconConfig_RejectAttesterSlashings(t *testing.T) {
+	app := cli.App{}
+	set := flag.NewFlagSet("test", 0)
+	context := cli.NewContext(&app, set, nil)
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, true, Get().RejectAttesterSlashings)
+	assert.Equal(t, true, rejectAttesterSlashings.Value)
+	assert.Equal(t, true, rejectAttesterSlashings.Hidden)
+
+	set = flag.NewFlagSet("test", 0)
+	require.NoError(t, rejectAttesterSlashings.Apply(set))
+	context = cli.NewContext(&app, set, nil)
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, true, Get().RejectAttesterSlashings)
+
+	require.NoError(t, context.Set(rejectAttesterSlashings.Name, "false"))
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, false, Get().RejectAttesterSlashings)
+
+	require.NoError(t, context.Set(rejectAttesterSlashings.Name, "true"))
+	require.NoError(t, ConfigureBeaconChain(context))
+	assert.Equal(t, true, Get().RejectAttesterSlashings)
+}
+
+func TestRejectAttesterSlashings(t *testing.T) {
+	tests := []struct {
+		name     string
+		epoch    primitives.Epoch
+		disabled bool
+		want     bool
+	}{
+		{name: "before the epoch", epoch: 9},
+		{name: "at the epoch", epoch: 10, want: true},
+		{name: "after the epoch", epoch: 11, want: true},
+		{name: "at the epoch with the feature disabled", disabled: true, epoch: 10},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetCfg := InitWithReset(&Flags{RejectAttesterSlashings: !tt.disabled})
+			defer resetCfg()
+			params.SetupTestConfigCleanup(t)
+			cfg := params.BeaconConfig().Copy()
+			cfg.AttesterSlashingsDisabledEpoch = 10
+			params.OverrideBeaconConfig(cfg)
+
+			require.Equal(t, tt.want, RejectAttesterSlashings(tt.epoch))
+		})
+	}
 }
 
 func TestValidateNetworkFlags(t *testing.T) {

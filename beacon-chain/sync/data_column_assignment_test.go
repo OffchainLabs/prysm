@@ -6,6 +6,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/peerdas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -134,6 +135,30 @@ func TestNewPicker(t *testing.T) {
 		require.NotNil(t, picker)
 		// With empty toCustody, peers are still added to scores but have no custodied columns
 		require.Equal(t, 2, len(picker.scores))
+	})
+
+	t.Run("evicts disconnected peers and keeps busy ones", func(t *testing.T) {
+		setup := setupDASTest(t, 3, custodyReq)
+		toCustody := setup.getActualCustodyColumns()
+		status := setup.p2pService.Peers()
+		for _, pid := range setup.peerIDs {
+			status.SetConnectionState(pid, peers.Connected)
+		}
+		_, err := setup.cache.NewPicker(setup.peerIDs, toCustody, time.Millisecond)
+		require.NoError(t, err)
+		require.Equal(t, 3, len(setup.cache.peers))
+
+		// Peer 0 disconnects. Peer 1 is still connected but busy, so it is left out of pids.
+		status.SetConnectionState(setup.peerIDs[0], peers.Disconnected)
+		_, err = setup.cache.NewPicker(setup.peerIDs[2:], toCustody, time.Millisecond)
+		require.NoError(t, err)
+		require.Equal(t, 2, len(setup.cache.peers))
+		_, ok := setup.cache.peers[setup.peerIDs[0]]
+		require.Equal(t, false, ok)
+		_, ok = setup.cache.peers[setup.peerIDs[1]]
+		require.Equal(t, true, ok)
+		_, ok = setup.cache.peers[setup.peerIDs[2]]
+		require.Equal(t, true, ok)
 	})
 }
 

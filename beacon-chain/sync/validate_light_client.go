@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -80,7 +81,7 @@ func (s *Service) validateLightClientOptimisticUpdate(ctx context.Context, pid p
 		log.WithFields(logrus.Fields{
 			"attestedSlot":       fmt.Sprintf("%d", newUpdate.AttestedHeader().Beacon().Slot),
 			"signatureSlot":      fmt.Sprintf("%d", newUpdate.SignatureSlot()),
-			"attestedHeaderRoot": fmt.Sprintf("%x", attestedHeaderRoot),
+			"attestedHeaderRoot": bytesutil.ShortRoot(attestedHeaderRoot),
 		}).Debug("Received light client optimistic update is different from the local one. Ignoring.")
 		return pubsub.ValidationIgnore, nil
 	}
@@ -88,7 +89,7 @@ func (s *Service) validateLightClientOptimisticUpdate(ctx context.Context, pid p
 	log.WithFields(logrus.Fields{
 		"attestedSlot":       fmt.Sprintf("%d", newUpdate.AttestedHeader().Beacon().Slot),
 		"signatureSlot":      fmt.Sprintf("%d", newUpdate.SignatureSlot()),
-		"attestedHeaderRoot": fmt.Sprintf("%x", attestedHeaderRoot),
+		"attestedHeaderRoot": bytesutil.ShortRoot(attestedHeaderRoot),
 	}).Debug("New gossiped light client optimistic update validated.")
 
 	msg.ValidatorData = newUpdate.Proto()
@@ -158,7 +159,7 @@ func (s *Service) validateLightClientFinalityUpdate(ctx context.Context, pid pee
 		log.WithFields(logrus.Fields{
 			"attestedSlot":       fmt.Sprintf("%d", newUpdate.AttestedHeader().Beacon().Slot),
 			"signatureSlot":      fmt.Sprintf("%d", newUpdate.SignatureSlot()),
-			"attestedHeaderRoot": fmt.Sprintf("%x", attestedHeaderRoot),
+			"attestedHeaderRoot": bytesutil.ShortRoot(attestedHeaderRoot),
 		}).Debug("Received light client finality update is different from the local one. ignoring.")
 		return pubsub.ValidationIgnore, nil
 	}
@@ -166,7 +167,7 @@ func (s *Service) validateLightClientFinalityUpdate(ctx context.Context, pid pee
 	log.WithFields(logrus.Fields{
 		"attestedSlot":       fmt.Sprintf("%d", newUpdate.AttestedHeader().Beacon().Slot),
 		"signatureSlot":      fmt.Sprintf("%d", newUpdate.SignatureSlot()),
-		"attestedHeaderRoot": fmt.Sprintf("%x", attestedHeaderRoot),
+		"attestedHeaderRoot": bytesutil.ShortRoot(attestedHeaderRoot),
 	}).Debug("New gossiped light client finality update validated.")
 
 	msg.ValidatorData = newUpdate.Proto()

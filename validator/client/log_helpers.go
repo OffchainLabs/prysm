@@ -229,11 +229,11 @@ func (v *validator) logSubmittedAtts(slot primitives.Slot) {
 			"sinceSlotStartTime": sinceSlotStartTime,
 			"committeeIndices":   committees,
 			"pubkeys":            pubkeys,
-			"blockRoot":          fmt.Sprintf("%#x", bytesutil.Trunc(attLog.data.beaconBlockRoot)),
+			"blockRoot":          bytesutil.ShortRoot(attLog.data.beaconBlockRoot),
 			"sourceEpoch":        attLog.data.source.Epoch,
-			"sourceRoot":         fmt.Sprintf("%#x", bytesutil.Trunc(attLog.data.source.Root)),
+			"sourceRoot":         bytesutil.ShortRoot(attLog.data.source.Root),
 			"targetEpoch":        attLog.data.target.Epoch,
-			"targetRoot":         fmt.Sprintf("%#x", bytesutil.Trunc(attLog.data.target.Root)),
+			"targetRoot":         bytesutil.ShortRoot(attLog.data.target.Root),
 		}).Info("Submitted new attestations")
 	}
 	for _, attLog := range v.submittedAggregates {
@@ -249,11 +249,11 @@ func (v *validator) logSubmittedAtts(slot primitives.Slot) {
 			"slot":             slot,
 			"committeeIndices": committees,
 			"pubkeys":          pubkeys,
-			"blockRoot":        fmt.Sprintf("%#x", bytesutil.Trunc(attLog.data.beaconBlockRoot)),
+			"blockRoot":        bytesutil.ShortRoot(attLog.data.beaconBlockRoot),
 			"sourceEpoch":      attLog.data.source.Epoch,
-			"sourceRoot":       fmt.Sprintf("%#x", bytesutil.Trunc(attLog.data.source.Root)),
+			"sourceRoot":       bytesutil.ShortRoot(attLog.data.source.Root),
 			"targetEpoch":      attLog.data.target.Epoch,
-			"targetRoot":       fmt.Sprintf("%#x", bytesutil.Trunc(attLog.data.target.Root)),
+			"targetRoot":       bytesutil.ShortRoot(attLog.data.target.Root),
 		}).Info("Submitted new aggregate attestations")
 	}
 
@@ -268,7 +268,7 @@ func (v *validator) logSubmittedPayloadAttestations(slot primitives.Slot) {
 		log.WithFields(logrus.Fields{
 			"slot":              slot,
 			"dataSlot":          key.slot,
-			"blockRoot":         fmt.Sprintf("%#x", bytesutil.Trunc(key.blockRoot[:])),
+			"blockRoot":         bytesutil.ShortRoot(key.blockRoot[:]),
 			"payloadPresent":    key.payloadPresent,
 			"blobDataAvailable": key.blobDataAvailable,
 			"validatorIndices":  slice.PrettySlice(indices),
@@ -286,7 +286,7 @@ func (v *validator) logSubmittedSyncCommitteeMessages(slot primitives.Slot) {
 		log.WithFields(logrus.Fields{
 			"slot":             slot,
 			"dataSlot":         key.slot,
-			"blockRoot":        fmt.Sprintf("%#x", bytesutil.Trunc(key.blockRoot[:])),
+			"blockRoot":        bytesutil.ShortRoot(key.blockRoot[:]),
 			"validatorIndices": slice.PrettySlice(indices),
 			"messages":         len(indices),
 		}).Info("Submitted sync committee messages")
@@ -309,7 +309,7 @@ func (v *validator) logSubmittedSyncCommitteeContributions(slot primitives.Slot)
 		log.WithFields(logrus.Fields{
 			"slot":              slot,
 			"dataSlot":          key.slot,
-			"blockRoot":         fmt.Sprintf("%#x", bytesutil.Trunc(key.blockRoot[:])),
+			"blockRoot":         bytesutil.ShortRoot(key.blockRoot[:]),
 			"subcommittees":     slice.PrettySlice(subcommittees),
 			"totalBits":         totalBits,
 			"aggregatorIndices": slice.PrettySlice(entry.aggregatorIndices),
