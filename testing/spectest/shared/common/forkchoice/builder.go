@@ -44,7 +44,7 @@ type Builder struct {
 
 // NewFCRBuilder creates a Builder with fast confirmation rule enabled.
 func NewFCRBuilder(t testing.TB, initialState state.BeaconState, initialBlock interfaces.ReadOnlySignedBeaconBlock) *Builder {
-	resetFeatures := features.InitWithReset(&features.Flags{EnableFastConfirmation: true})
+	resetFeatures := features.InitWithReset(&features.Flags{EnableFastConfirmation: true, RejectAttesterSlashings: true})
 
 	b := NewBuilder(t, initialState, initialBlock)
 	b.fcr = true

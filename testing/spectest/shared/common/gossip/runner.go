@@ -42,6 +42,7 @@ import (
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	"github.com/OffchainLabs/prysm/v7/build/bazel"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -164,6 +165,8 @@ var results = map[pubsub.ValidationResult]string{
 // Run executes every networking gossip handler of fork.
 func Run(t *testing.T, config string, fork int) {
 	require.NoError(t, utils.SetConfig(t, config))
+	resetFeatures := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
+	defer resetFeatures()
 	params.SetGenesisFork(t, params.BeaconConfig(), fork)
 	base := params.BeaconConfig().Copy()
 	handlers, _ := utils.TestFolders(t, config, version.String(fork), "networking")
@@ -226,6 +229,7 @@ func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string)
 	}
 
 	cfg.GenesisValidatorsRoot = gvr
+	cfg.AttesterSlashingsDisabledEpoch = cfg.GloasForkEpoch
 	cfg.InitializeForkSchedule()
 	params.OverrideBeaconConfig(cfg)
 	types.InitializeDataMaps()
