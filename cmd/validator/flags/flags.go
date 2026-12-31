@@ -453,17 +453,21 @@ var (
 	}
 	XMSSLeavesFlag = &cli.StringFlag{
 		Name:  "xmss-leaves",
-		Usage: "PQ fork only. Leaves the leanXMSS keys of the network are built over, as first:last or full. Must match the genesis tool.",
+		Usage: "PQ fork only. Leaves the leanXMSS keys of --pq-mnemonic-file are built over, as 0:last with last one below a power of two, or full. Keystores name their own.",
 		Value: "full",
 	}
 	VRFSlotsFlag = &cli.StringFlag{
 		Name:  "vrf-slots",
-		Usage: "PQ fork only. Slots the VRF keys of the network are built over, as first:last or full. Must match the genesis tool.",
+		Usage: "PQ fork only. Slots the VRF keys of --pq-mnemonic-file are built over, as first:last or full. Keystores name their own.",
 		Value: "full",
 	}
 	XMSSCacheURLFlag = &cli.StringFlag{
 		Name:  "xmss-cache-url",
-		Usage: "PQ fork only. Published leanXMSS tree caches of the keys of the network, one record per ERC-8517 account: an HTTP(S) URL, a file URI or a path. The keystores of --xmss-keys-dir load their trees from it in place of building them.",
+		Usage: "PQ fork only. Published leanXMSS tree caches of the keys of the network, one ERC-8519 level 13 cache file per ERC-8517 account: an HTTP(S) URL, a file URI or a path. A keystore of --xmss-keys-dir without an .xmsscache file next to it loads its tree from it in place of building it.",
+	}
+	PQAllowPrunedKeysFlag = &cli.BoolFlag{
+		Name:  "pq-allow-pruned-keys",
+		Usage: "PQ fork only. Loads ERC-8519 keystores whose keys cover less than the full tree. Only for development networks.",
 	}
 	InitSigningProtectionFlag = &cli.BoolFlag{
 		Name:  "init-signing-protection",

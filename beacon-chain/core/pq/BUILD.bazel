@@ -32,7 +32,7 @@ go_library(
         "@com_github_pkg_errors//:go_default_library",
         "@com_github_prometheus_client_golang//prometheus:go_default_library",
         "@com_github_prometheus_client_golang//prometheus/promauto:go_default_library",
-        "@org_leanvm_go//:go_default_library",
+        "@io_github_ethereum_eth_xmss_vrf_go//:go_default_library",
     ],
 )
 
@@ -42,6 +42,6 @@ go_test(
     embed = [":go_default_library"],
     deps = [
         "//testing/require:go_default_library",
-        "@org_leanvm_go//:go_default_library",
+        "@io_github_ethereum_eth_xmss_vrf_go//:go_default_library",
     ],
 )

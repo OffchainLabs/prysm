@@ -4,22 +4,22 @@ import (
 	"encoding/binary"
 	"testing"
 
+	ethxmssvrf "ethereum.github.io/eth-xmss-vrf/go"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
-	leanpq "leanvm.org/go"
 )
 
 func TestVerifyXMSS(t *testing.T) {
 	const leafIndex = uint32(700)
 
-	key, err := leanpq.XmssSecretKeyFromSeedPruned([32]byte{0x01}, 0, 1023)
+	key, err := ethxmssvrf.XmssSecretKeyFromSeed([32]byte{0x01}, 10)
 	require.NoError(t, err)
-	defer key.Close()
+	defer func() { require.NoError(t, key.Close()) }()
 
 	pubkey, err := key.PublicKey()
 	require.NoError(t, err)
 
 	message := [32]byte{0x02}
-	var padded [40]byte
+	var padded ethxmssvrf.XmssMessage
 	copy(padded[:], message[:])
 	signature, err := key.Sign(padded, leafIndex)
 	require.NoError(t, err)

@@ -10,36 +10,53 @@ the ethPandaOps genesis tool do.
                  BIP-39 seed of the mnemonic (empty passphrase)
                                    │
          hardened HMAC-SHA512, master key domain "Ethereum PQ seed",
-                  path m/5326/3600/<chain_id>/0/<account>
+           path m/5326/3600/<chain_id>/<role>/<account>/<generation>
                                    │
                          account seed (32 bytes)
               ┌────────────────────┴────────────────────┐
 HKDF-Expand(seed, "leanXMSS key", 32)        HKDF-Expand(seed, "VRF key", 32)
               │                                         │
-leanpq.XmssSecretKeyFromSeedPruned          leanpq.VrfKeyFromSeedPruned
+ethxmssvrf.XmssSecretKeyFromSeed            ethxmssvrf.VrfSecretKeyFromSeed
               │                                         │
        XMSS public key                               VRF root
 ```
 
-- `chain_id` is the `DEPOSIT_CHAIN_ID` of the network.
+- `chain_id` is the `DEPOSIT_CHAIN_ID` of the network, `role` is 0 for a
+  validator and `generation` is 0.
 - `--pq-mnemonic-file` gives the mnemonic and `--pq-accounts` the accounts.
-- `--xmss-leaves` and `--vrf-slots` give the ranges the keys are built over.
-  They are parameters of the network: a key over another range is another key,
-  with another public key or root. They must be those of the genesis tool.
+- `--xmss-leaves` and `--vrf-slots` give the ranges the keys of the mnemonic
+  are built over. They are parameters of the network: a key over another range
+  is another key, with another public key or root. They must be those of the
+  genesis tool. The leaves are `0:last`, with `last` one below a power of two.
 
 ## Keystores
 
 `--xmss-keys-dir` and `--xmss-secrets-dir` replace the mnemonic. The keys
 directory holds one ERC-8519 keystore per validator, `0x<xmss_pubkey>.json`, and
 the secrets directory its password, `0x<xmss_pubkey>.txt`. A keystore encrypts
-the account seed, so the keys are built from it as above, over the same ranges.
+the account seed, so the keys are built from it as above. Its ranges are its
+own: leaves `0:2^xmss_log_lifetime-1` and slots `0:2^vrf_log_lifetime-1`.
 
 - Only the top level of the keys directory is read. Subdirectories, hidden
   files and files not ending in `.json` are ignored.
 - A keystore must be named after its `pubkey`, 80 hexadecimal characters.
-- Its `path`, if it has one, must be `m/5326/3600/<chain_id>/0/<account>`.
-- The key built over `--xmss-leaves` must have the `pubkey` of the keystore.
+- It must be version 5, with the `chain_id` of the network and the validator
+  `role`.
+- Its `path`, if it has one, must be
+  `m/5326/3600/<chain_id>/0/<account>/<generation>`.
+- A keystore with a lifetime below 32 is pruned and needs
+  `--pq-allow-pruned-keys`. Only development networks use them.
+- The keys built must have the `pubkey` and the `vrf_root` of the keystore.
 - A final newline in the password is ignored.
+
+### Cache files
+
+`0x<xmss_pubkey>.xmsscache` and `0x<xmss_pubkey>.vrfcache`, next to a keystore,
+are its ERC-8519 tree caches: level 13 for XMSS and half the lifetime, rounded
+up, for the VRF. A key loads its tree from them in place of building it. They
+hold no secret and are checked against the `pubkey` and the `vrf_root` of the
+keystore. A file that is missing or does not match is skipped and the tree is
+built.
 
 Any error stops the validator client. Nothing is written to these directories.
 
@@ -160,15 +177,15 @@ The layouts below are for two validators.
 
 ## Published tree caches
 
-Building a leanXMSS key over leaves `0:1048575` takes about 26 s on one core.
 `--xmss-cache-url` gives the file of tree caches the genesis tool publishes, as
 an HTTP(S) URL, a file URI or a path: one record per ERC-8517 account, each the
-`CacheBytes` of leanVM 0.24 for the key over `--xmss-leaves`, 20488 bytes for
-leaves `0:1048575`. A record is read alone, with a range request over HTTP.
+ERC-8519 level 13 XMSS cache file of that account. A record is read alone, with
+a range request over HTTP.
 
-- Only keystores use it. The record of a keystore is the one of the account of
-  its `path`, and is checked against the public key the keystore names. A
-  keystore without a `path` and an account of the mnemonic build their keys.
+- Only keystores use it, and only without an `.xmsscache` file next to them.
+  The record of a keystore is the one of the account of its `path`, and is
+  checked against the public key the keystore names. A keystore without a
+  `path` and an account of the mnemonic build their keys.
 - A record holds no secret, but the public key must be the right one: a tree
   over another root would sign again at used leaves. It comes from the
   keystore, never from the file.
@@ -177,9 +194,9 @@ leaves `0:1048575`. A record is read alone, with a range request over HTTP.
 
 ## Cache
 
-A key over leaves `0:65535` takes about 1.4 s to build, a VRF key over slots
-`0:1048575` about 0.3 s. Keys built or loaded from the published tree caches
-are kept on disk, so only the first start reads the published file. The keys of each account are cached in
+Keys built or loaded from cache files are kept on disk, so only the first start
+builds them or reads the published file. The keys of each account are cached in
 `<datadir>/pq-key-cache/<chain_id>-<account>.cache`, or `0x<xmss_pubkey>.cache`
-for a keystore, about 60 KiB over these ranges, holding no secret. The file is authenticated with a key derived from the account seed and
-names the ranges, so a file of another key or of other ranges is ignored.
+for a keystore, holding no secret. The file is authenticated with a key derived
+from the account seed and names the ranges, so a file of another key or of
+other ranges is ignored.

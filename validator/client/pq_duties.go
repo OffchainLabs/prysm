@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
-
 	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -210,9 +208,9 @@ func (v *validator) proposeBlockPQ(ctx context.Context, slot primitives.Slot, pu
 		return fmt.Errorf("slot %d is beyond the last VRF slot", slot)
 	}
 
-	proof, err := keys.VRF.Proof(uint32(slot)) // #nosec G115 -- Checked above.
+	proof, err := keys.VRF.Prove(uint32(slot)) // #nosec G115 -- Checked above.
 	if err != nil {
-		return fmt.Errorf("VRF proof, check --%s: %w", flags.VRFSlotsFlag.Name, err)
+		return fmt.Errorf("VRF proof: %w", err)
 	}
 
 	randaoReveal := proof[:]

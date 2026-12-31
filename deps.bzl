@@ -4419,6 +4419,15 @@ def prysm_deps():
         version = "v1.0.0",
     )
     go_repository(
+        name = "io_github_ethereum_eth_xmss_vrf_go",
+        build_file_generation = "off",
+        importpath = "ethereum.github.io/eth-xmss-vrf/go",
+        patch_args = ["-p1"],
+        patches = ["//third_party:io_github_ethereum_eth_xmss_vrf_go.patch"],
+        sum = "h1:skQqIqXP5ZeC0JSEhtnu2nLmrFB6gyLhdZ20mJAMxc8=",
+        version = "v0.7.0",
+    )
+    go_repository(
         name = "io_k8s_api",
         build_file_proto_mode = "disable_global",
         importpath = "k8s.io/api",
@@ -4794,15 +4803,6 @@ def prysm_deps():
         importpath = "gonum.org/v1/gonum",
         sum = "h1:VbpOemQlsSMrYmn7T2OUvQ4dqxQXU+ouZFQsZOx50z4=",
         version = "v0.17.0",
-    )
-    go_repository(
-        name = "org_leanvm_go",
-        build_file_generation = "off",
-        importpath = "leanvm.org/go",
-        patch_args = ["-p1"],
-        patches = ["//third_party:org_leanvm_go.patch"],
-        sum = "h1:Ai/zq146cKeu2yXJ6MC6uINbd9iKp5pU7tErWPH6TUs=",
-        version = "v0.25.0",
     )
     go_repository(
         name = "org_uber_go_atomic",

@@ -8,7 +8,7 @@ go_library(
     deps = [
         "//consensus-types/primitives:go_default_library",
         "//validator/db/signingprotection:go_default_library",
-        "@org_leanvm_go//:go_default_library",
+        "@io_github_ethereum_eth_xmss_vrf_go//:go_default_library",
     ],
 )
 
@@ -19,6 +19,6 @@ go_test(
     deps = [
         "//testing/require:go_default_library",
         "//validator/db/signingprotection:go_default_library",
-        "@org_leanvm_go//:go_default_library",
+        "@io_github_ethereum_eth_xmss_vrf_go//:go_default_library",
     ],
 )

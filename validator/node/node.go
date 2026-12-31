@@ -512,6 +512,7 @@ func (c *ValidatorClient) registerValidatorService(cliCtx *cli.Context) error {
 		DataDir:                 cliCtx.String(cmd.DataDirFlag.Name),
 		XMSSLeaves:              cliCtx.String(flags.XMSSLeavesFlag.Name),
 		XMSSCacheURL:            cliCtx.String(flags.XMSSCacheURLFlag.Name),
+		PQAllowPrunedKeys:       cliCtx.Bool(flags.PQAllowPrunedKeysFlag.Name),
 		VRFSlots:                cliCtx.String(flags.VRFSlotsFlag.Name),
 		CloseClientFunc:         c.Close,
 		MaxHealthChecks:         cliCtx.Int(flags.MaxHealthChecksFlag.Name),

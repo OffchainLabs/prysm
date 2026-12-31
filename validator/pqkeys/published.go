@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	leanpq "leanvm.org/go"
+	ethxmssvrf "ethereum.github.io/eth-xmss-vrf/go"
 )
 
 const publishedCacheTimeout = 30 * time.Second
@@ -47,18 +47,17 @@ func NewPublishedCache(location string) (*PublishedCache, error) {
 	return nil, fmt.Errorf("scheme %q is neither http, https nor file", parsed.Scheme)
 }
 
-// leanVM 0.24 caches a key as its range then the 20 byte nodes of level 10 of its tree.
-func xmssRecordSize(leaves Range) int64 {
-	return 8 + 20*(int64(leaves.Last>>10)-int64(leaves.First>>10)+1) // lint:ignore uintcast -- A uint32 always fits in an int64.
-}
-
-// A record holds no secret and is checked against the public key, which must come from the keystore and never from the file.
-func (p *PublishedCache) xmss(ctx context.Context, src source, seed [32]byte, leaves Range) *leanpq.XmssSecretKey {
+// A record is the ERC-8519 XMSS cache file of the account, it holds no secret and the library checks it against the public key of the keystore.
+func (p *PublishedCache) xmss(ctx context.Context, src source, seed [32]byte) *ethxmssvrf.XmssSecretKey {
 	if p == nil || src.pubkey == nil || src.account == nil || p.down.Load() {
 		return nil
 	}
+	lifetime, err := src.leaves.logLifetime()
+	if err != nil {
+		return nil
+	}
 
-	record, err := p.record(ctx, *src.account, xmssRecordSize(leaves))
+	record, err := p.record(ctx, *src.account, cacheFileSize(xmssNodeLength, xmssCacheLevel, lifetime))
 	if err != nil {
 		var unreachable *url.Error
 		var unreadable *fs.PathError
@@ -72,7 +71,12 @@ func (p *PublishedCache) xmss(ctx context.Context, src source, seed [32]byte, le
 		return nil
 	}
 
-	key, err := leanpq.XmssSecretKeyFromCacheBytes(seed, *src.pubkey, record)
+	body, err := cacheFileBody(record, xmssNodeLength, xmssCacheLevel, src.leaves)
+	if err != nil {
+		log.WithError(err).WithField("validator", src.name).Warn("The published XMSS tree cache is not usable, building the key")
+		return nil
+	}
+	key, err := ethxmssvrf.XmssSecretKeyFromCacheBytes(seed, ethxmssvrf.XmssPublicKey(*src.pubkey), body)
 	if err != nil {
 		log.WithError(err).WithField("validator", src.name).Warn("The published XMSS tree cache does not match the key, building it")
 		return nil

@@ -10,18 +10,18 @@ import (
 	"os"
 	"path/filepath"
 
+	ethxmssvrf "ethereum.github.io/eth-xmss-vrf/go"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/io/file"
-	leanpq "leanvm.org/go"
 )
 
 const (
 	CacheDirName = "pq-key-cache"
-	cacheMagic   = "PRYPQ\x00\x02"
+	cacheMagic   = "PRYPQ\x00\x03"
 	cacheHeader  = len(cacheMagic) + 16 + fieldparams.XMSSPubkeyLength + fieldparams.VRFNodeLength + 4
 )
 
-var cacheMACDomain = []byte("Prysm PQ key cache v2")
+var cacheMACDomain = []byte("Prysm PQ key cache v3")
 
 // The tag is keyed by the account seed, so a file another key or another party wrote cannot pass for this one.
 type diskCache struct {
@@ -97,13 +97,13 @@ func (c *diskCache) load(xmssSeed, vrfSeed [32]byte, leaves, slots Range) (*Keys
 		return nil, errors.New("truncated")
 	}
 
-	xmss, err := leanpq.XmssSecretKeyFromCacheBytes(xmssSeed, pubkey, payload[:xmssLen])
+	xmss, err := ethxmssvrf.XmssSecretKeyFromCacheBytes(xmssSeed, ethxmssvrf.XmssPublicKey(pubkey), payload[:xmssLen])
 	if err != nil {
 		return nil, fmt.Errorf("XMSS cache: %w", err)
 	}
-	vrf, err := leanpq.VrfKeyFromCacheBytes(vrfSeed, root, payload[xmssLen:])
+	vrf, err := ethxmssvrf.VrfSecretKeyFromCacheBytes(vrfSeed, ethxmssvrf.VrfPublicKey(root), payload[xmssLen:])
 	if err != nil {
-		xmss.Close()
+		closeKeys(&Keys{XMSS: xmss})
 		return nil, fmt.Errorf("VRF cache: %w", err)
 	}
 	return &Keys{XMSS: xmss, VRF: vrf, VRFRoot: root}, nil
@@ -117,11 +117,11 @@ func (c *diskCache) write(keys *Keys, leaves, slots Range) error {
 	if err != nil {
 		return err
 	}
-	xmssCache, err := keys.XMSS.CacheBytes()
+	xmssCache, err := keys.XMSS.CacheToBytes()
 	if err != nil {
 		return err
 	}
-	vrfCache, err := keys.VRF.CacheBytes()
+	vrfCache, err := keys.VRF.CacheToBytes()
 	if err != nil {
 		return err
 	}

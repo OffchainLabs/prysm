@@ -88,6 +88,7 @@ type Config struct {
 	DisableDutiesPolling    bool
 	Stateless               bool
 	InitSigningProtection   bool
+	PQAllowPrunedKeys       bool
 	DataDir                 string
 	PQMnemonicFile          string
 	PQAccounts              string
@@ -120,7 +121,7 @@ func NewValidatorService(ctx context.Context, cfg *Config) (*ValidatorService, e
 		distributed:             cfg.Distributed,
 		disableDutiesPolling:    cfg.DisableDutiesPolling,
 		stateless:               cfg.Stateless,
-		pqKeys:                  pqKeysConfig{mnemonicFile: cfg.PQMnemonicFile, accounts: cfg.PQAccounts, keysDir: cfg.XMSSKeysDir, secretsDir: cfg.XMSSSecretsDir, initSigningProtection: cfg.InitSigningProtection, dataDir: cfg.DataDir, xmssLeaves: cfg.XMSSLeaves, xmssCacheURL: cfg.XMSSCacheURL, vrfSlots: cfg.VRFSlots},
+		pqKeys:                  pqKeysConfig{mnemonicFile: cfg.PQMnemonicFile, accounts: cfg.PQAccounts, keysDir: cfg.XMSSKeysDir, secretsDir: cfg.XMSSSecretsDir, initSigningProtection: cfg.InitSigningProtection, dataDir: cfg.DataDir, xmssLeaves: cfg.XMSSLeaves, xmssCacheURL: cfg.XMSSCacheURL, vrfSlots: cfg.VRFSlots, allowPruned: cfg.PQAllowPrunedKeys},
 		closeClientFunc:         cfg.CloseClientFunc,
 		maxHealthChecks:         cfg.MaxHealthChecks,
 		dutyAwareShutdown:       newDutyAwareShutdownTracker(),

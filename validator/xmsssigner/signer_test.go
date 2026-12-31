@@ -1,13 +1,12 @@
 package xmsssigner
 
 import (
-	"encoding/binary"
 	"math"
 	"testing"
 
+	ethxmssvrf "ethereum.github.io/eth-xmss-vrf/go"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
-	leanpq "leanvm.org/go"
 )
 
 // fakeKey is a private key recording the leaves it signs at, without computing real signatures.
@@ -23,7 +22,7 @@ func newFakeKey(_ *testing.T, b byte) *fakeKey {
 }
 
 // PublicKey returns the public key of the fake key.
-func (k *fakeKey) PublicKey() ([signingprotection.PubkeyLength]byte, error) {
+func (k *fakeKey) PublicKey() (ethxmssvrf.XmssPublicKey, error) {
 	return k.pubkey, nil
 }
 
@@ -32,9 +31,9 @@ func (k *fakeKey) LeafIndices() (uint32, uint32, error) {
 }
 
 // Sign records `leafIndex` and returns an empty signature.
-func (k *fakeKey) Sign(_ [40]byte, leafIndex uint32) (leanpq.XmssSignature, error) {
+func (k *fakeKey) Sign(_ ethxmssvrf.XmssMessage, leafIndex uint32) (ethxmssvrf.XmssSignature, error) {
 	k.leaves = append(k.leaves, leafIndex)
-	return leanpq.XmssSignature{}, nil
+	return ethxmssvrf.XmssSignature{}, nil
 }
 
 // pubkeyArray returns the public key of the fake key.
@@ -247,9 +246,9 @@ func TestSign(t *testing.T) {
 }
 
 func TestRealKey(t *testing.T) {
-	key, err := leanpq.XmssSecretKeyFromSeedPruned([32]byte{0x01}, 1, 1)
+	key, err := ethxmssvrf.XmssSecretKeyFromSeed([32]byte{0x01}, 1)
 	require.NoError(t, err)
-	defer key.Close()
+	defer func() { require.NoError(t, key.Close()) }()
 
 	signer, _ := newSigner(t, key)
 
@@ -260,6 +259,6 @@ func TestRealKey(t *testing.T) {
 	signature, err := signer.SignBlock(pubkey, 38450, signingRoot)
 	require.NoError(t, err)
 
-	require.Equal(t, uint32(1), binary.LittleEndian.Uint32(signature[:4]))
-	require.NoError(t, leanpq.XmssVerify(pubkey, paddedSigningRoot(signingRoot), signature))
+	require.Equal(t, uint32(1), signature.LeafIndex())
+	require.NoError(t, ethxmssvrf.XmssVerify(pubkey, paddedSigningRoot(signingRoot), signature))
 }

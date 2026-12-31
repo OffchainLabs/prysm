@@ -7,27 +7,27 @@ diff -urN a/BUILD.bazel b/BUILD.bazel
 +
 +cc_import(
 +    name = "native_linux_amd64",
-+    static_library = "internal/native/linux_amd64/liblean_pq_native.a",
++    static_library = "internal/native/linux_amd64/libeth_xmss_vrf_native.a",
 +)
 +
 +cc_import(
 +    name = "native_linux_arm64",
-+    static_library = "internal/native/linux_arm64/liblean_pq_native.a",
++    static_library = "internal/native/linux_arm64/libeth_xmss_vrf_native.a",
 +)
 +
 +cc_import(
 +    name = "native_darwin",
-+    static_library = "internal/native/darwin_universal/liblean_pq_native.a",
++    static_library = "internal/native/darwin_universal/libeth_xmss_vrf_native.a",
 +)
 +
 +cc_import(
 +    name = "native_windows_amd64",
-+    static_library = "internal/native/windows_amd64/liblean_pq_native.a",
++    static_library = "internal/native/windows_amd64/libeth_xmss_vrf_native.a",
 +)
 +
 +cc_library(
-+    name = "lean_pq_native",
-+    hdrs = ["internal/native/include/lean_pq_native.h"],
++    name = "eth_xmss_vrf_native",
++    hdrs = ["internal/native/include/eth_xmss_vrf_native.h"],
 +    linkopts = select({
 +        "@platforms//os:linux": [
 +            "-ldl",
@@ -62,8 +62,8 @@ diff -urN a/BUILD.bazel b/BUILD.bazel
 +        "native_linux_arm64.go",
 +        "native_windows_amd64.go",
 +    ],
-+    cdeps = [":lean_pq_native"],
++    cdeps = [":eth_xmss_vrf_native"],
 +    cgo = True,
-+    importpath = "leanvm.org/go",
++    importpath = "ethereum.github.io/eth-xmss-vrf/go",
 +    visibility = ["//visibility:public"],
 +)

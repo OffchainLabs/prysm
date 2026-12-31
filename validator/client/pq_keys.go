@@ -34,6 +34,7 @@ type pqKeysConfig struct {
 	secretsDir   string
 
 	initSigningProtection bool
+	allowPruned           bool
 	dataDir               string
 	xmssLeaves            string
 	xmssCacheURL          string
@@ -66,7 +67,7 @@ func newPQKeys(cfg pqKeysConfig) (*pqkeys.Registry, error) {
 		return nil, fmt.Errorf("--%s: %w", flags.VRFSlotsFlag.Name, err)
 	}
 
-	keys := pqkeys.Config{ChainID: config.DepositChainID, XMSSLeaves: xmssLeaves, VRFSlots: vrfSlots}
+	keys := pqkeys.Config{ChainID: config.DepositChainID, XMSSLeaves: xmssLeaves, VRFSlots: vrfSlots, AllowPruned: cfg.allowPruned}
 	if cfg.dataDir != "" {
 		keys.CacheDir = filepath.Join(cfg.dataDir, pqkeys.CacheDirName)
 	}

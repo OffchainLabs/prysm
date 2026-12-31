@@ -3,11 +3,12 @@
 package pqkeys
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
+	ethxmssvrf "ethereum.github.io/eth-xmss-vrf/go"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
-	leanpq "leanvm.org/go"
 )
 
 type (
@@ -18,8 +19,8 @@ type (
 
 type Keys struct {
 	Name    string // "account N" of the mnemonic, or the keystore name.
-	XMSS    *leanpq.XmssSecretKey
-	VRF     *leanpq.VrfKey
+	XMSS    *ethxmssvrf.XmssSecretKey
+	VRF     *ethxmssvrf.VrfSecretKey
 	VRFRoot vrfRoot
 }
 
@@ -35,13 +36,20 @@ type source struct {
 	name      string
 	cacheName string
 	seed      func() ([32]byte, error)
+	leaves    Range       // XMSS leaves, always 0 to 2^b-1.
+	slots     Range       // VRF slots.
 	pubkey    *xmssPubkey // Public key the keystore names, nil for the mnemonic.
+	vrfRoot   *vrfRoot    // VRF root the keystore names, nil for the mnemonic.
 	account   *uint32     // ERC-8517 account of the keystore, nil without a path.
+	cachePath string      // Keystore path without its extension, the ERC-8519 cache files sit next to it.
 }
 
 func (c Config) sources() ([]source, error) {
 	if c.KeysDir != "" {
-		return keystoreSources(c.KeysDir, c.SecretsDir, c.ChainID)
+		return keystoreSources(c.KeysDir, c.SecretsDir, c.ChainID, c.AllowPruned)
+	}
+	if _, err := c.XMSSLeaves.logLifetime(); err != nil {
+		return nil, fmt.Errorf("XMSS leaves: %w", err)
 	}
 
 	sources := make([]source, 0, uint64(c.Accounts.Last-c.Accounts.First)+1)
@@ -50,6 +58,8 @@ func (c Config) sources() ([]source, error) {
 			name:      fmt.Sprintf("account %d", account),
 			cacheName: fmt.Sprintf("%d-%d", c.ChainID, account),
 			seed:      func() ([32]byte, error) { return accountSeed(c.Seed, c.ChainID, account) },
+			leaves:    c.XMSSLeaves,
+			slots:     c.VRFSlots,
 		})
 	}
 	return sources, nil
@@ -66,15 +76,26 @@ func (c Config) derive(ctx context.Context, src source) (*Keys, error) {
 	}
 
 	pubkey, err := keys.XMSS.PublicKey()
-	if err == nil && pubkey != *src.pubkey {
-		err = fmt.Errorf("the key over leaves %s has public key %#x, not the one of the keystore, check --xmss-leaves", c.XMSSLeaves, pubkey)
+	if err == nil && xmssPubkey(pubkey) != *src.pubkey {
+		err = fmt.Errorf("the key over leaves %s has public key %#x, not the one of the keystore", src.leaves, pubkey)
+	}
+	if err == nil && keys.VRFRoot != *src.vrfRoot {
+		err = fmt.Errorf("the VRF tree over slots %s has root %#x, not the one of the keystore", src.slots, keys.VRFRoot)
 	}
 	if err != nil {
-		keys.XMSS.Close()
-		keys.VRF.Close()
+		closeKeys(keys)
 		return nil, err
 	}
 	return keys, nil
+}
+
+func closeKeys(keys *Keys) {
+	if err := keys.XMSS.Close(); err != nil {
+		log.WithError(err).Debug("Could not close the XMSS key")
+	}
+	if err := keys.VRF.Close(); err != nil {
+		log.WithError(err).Debug("Could not close the VRF key")
+	}
 }
 
 func (c Config) build(ctx context.Context, src source) (*Keys, error) {
@@ -90,47 +111,48 @@ func (c Config) build(ctx context.Context, src source) (*Keys, error) {
 	if err != nil {
 		return nil, fmt.Errorf("VRF seed: %w", err)
 	}
+	// ERC-8519 requires this check before any tree is built and before any cache is hashed.
+	if src.pubkey != nil {
+		if p := publicParameter(xmssSeed, src.leaves); !bytes.Equal(p[:], src.pubkey[:len(p)]) {
+			return nil, fmt.Errorf("the public parameter %#x of the seed over leaves %s is not the one of the keystore", p, src.leaves)
+		}
+	}
 
 	cache := c.cache(seed, src.cacheName)
-	if keys := cache.read(xmssSeed, vrfSeed, c.XMSSLeaves, c.VRFSlots); keys != nil {
+	if keys := cache.read(xmssSeed, vrfSeed, src.leaves, src.slots); keys != nil {
 		return keys, nil
 	}
 
-	xmss := c.XMSSCache.xmss(ctx, src, xmssSeed, c.XMSSLeaves)
+	xmss := src.xmssFromFile(xmssSeed)
 	if xmss == nil {
-		if xmss, err = buildXMSS(xmssSeed, c.XMSSLeaves); err != nil {
-			return nil, fmt.Errorf("build the XMSS key over leaves %s: %w", c.XMSSLeaves, err)
+		xmss = c.XMSSCache.xmss(ctx, src, xmssSeed)
+	}
+	if xmss == nil {
+		lifetime, err := src.leaves.logLifetime()
+		if err != nil {
+			return nil, err
+		}
+		if xmss, err = ethxmssvrf.XmssSecretKeyFromSeed(xmssSeed, lifetime); err != nil {
+			return nil, fmt.Errorf("build the XMSS key over leaves %s: %w", src.leaves, err)
 		}
 	}
-	vrf, err := buildVRF(vrfSeed, c.VRFSlots)
-	if err != nil {
-		xmss.Close()
-		return nil, fmt.Errorf("build the VRF key over slots %s: %w", c.VRFSlots, err)
+	vrf := src.vrfFromFile(vrfSeed)
+	if vrf == nil {
+		if vrf, err = ethxmssvrf.VrfSecretKeyFromSeed(vrfSeed, src.slots.First, src.slots.Last); err != nil {
+			closeKeys(&Keys{XMSS: xmss, VRF: vrf})
+			return nil, fmt.Errorf("build the VRF key over slots %s: %w", src.slots, err)
+		}
 	}
-	root, err := vrf.Root()
+	keys := &Keys{XMSS: xmss, VRF: vrf}
+	root, err := vrf.PublicKey()
 	if err != nil {
-		xmss.Close()
-		vrf.Close()
+		closeKeys(keys)
 		return nil, fmt.Errorf("VRF root: %w", err)
 	}
+	keys.VRFRoot = vrfRoot(root)
 
-	keys := &Keys{XMSS: xmss, VRF: vrf, VRFRoot: root}
-	if err := cache.write(keys, c.XMSSLeaves, c.VRFSlots); err != nil {
+	if err := cache.write(keys, src.leaves, src.slots); err != nil {
 		log.WithError(err).WithField("validator", src.name).Warn("Could not cache the post-quantum keys, the next start builds them again")
 	}
 	return keys, nil
-}
-
-func buildXMSS(seed [32]byte, leaves Range) (*leanpq.XmssSecretKey, error) {
-	if leaves == FullRange {
-		return leanpq.XmssSecretKeyFromSeed(seed)
-	}
-	return leanpq.XmssSecretKeyFromSeedPruned(seed, leaves.First, leaves.Last)
-}
-
-func buildVRF(seed [32]byte, slots Range) (*leanpq.VrfKey, error) {
-	if slots == FullRange {
-		return leanpq.VrfKeyFromSeed(seed)
-	}
-	return leanpq.VrfKeyFromSeedPruned(seed, slots.First, slots.Last)
 }

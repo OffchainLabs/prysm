@@ -3,6 +3,7 @@ package pq
 import (
 	"fmt"
 
+	ethxmssvrf "ethereum.github.io/eth-xmss-vrf/go"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -12,7 +13,6 @@ import (
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
-	leanpq "leanvm.org/go"
 )
 
 var ErrInvalidXMSSSignature = errors.New("invalid XMSS signature")
@@ -27,14 +27,14 @@ func VerifyXMSS(pubkey []byte, message [32]byte, sig []byte) error {
 		return fmt.Errorf("%w: public key of %d bytes, want %d", ErrInvalidXMSSSignature, len(pubkey), fieldparams.XMSSPubkeyLength)
 	}
 
-	if len(sig) != len(leanpq.XmssSignature{}) {
-		return fmt.Errorf("%w: signature of %d bytes, want %d", ErrInvalidXMSSSignature, len(sig), len(leanpq.XmssSignature{}))
+	if len(sig) != len(ethxmssvrf.XmssSignature{}) {
+		return fmt.Errorf("%w: signature of %d bytes, want %d", ErrInvalidXMSSSignature, len(sig), len(ethxmssvrf.XmssSignature{}))
 	}
 
 	// Spec: compute_signing_root, leanXMSS signs the root padded with eight zero bytes.
-	var padded [40]byte
+	var padded ethxmssvrf.XmssMessage
 	copy(padded[:], message[:])
-	if err := leanpq.XmssVerify([fieldparams.XMSSPubkeyLength]byte(pubkey), padded, leanpq.XmssSignature(sig)); err != nil {
+	if err := ethxmssvrf.XmssVerify(ethxmssvrf.XmssPublicKey(pubkey), padded, ethxmssvrf.XmssSignature(sig)); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidXMSSSignature, err)
 	}
 

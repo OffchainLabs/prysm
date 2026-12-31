@@ -96,6 +96,7 @@ var appFlags = []cli.Flag{
 	flags.InitSigningProtectionFlag,
 	flags.XMSSLeavesFlag,
 	flags.XMSSCacheURLFlag,
+	flags.PQAllowPrunedKeysFlag,
 	flags.VRFSlotsFlag,
 	////////////////////
 	cmd.DisableMonitoringFlag,

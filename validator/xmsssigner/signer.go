@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"sync"
 
+	ethxmssvrf "ethereum.github.io/eth-xmss-vrf/go"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/validator/db/signingprotection"
-	leanpq "leanvm.org/go"
 )
 
 // ErrUnknownPublicKey is returned when signing with a public key the signer has no private key for.
@@ -21,9 +21,9 @@ var ErrUnknownPublicKey = errors.New("unknown public key")
 type (
 	// PrivateKey signs at a given leaf.
 	PrivateKey interface {
-		PublicKey() ([signingprotection.PubkeyLength]byte, error)
+		PublicKey() (ethxmssvrf.XmssPublicKey, error)
 		LeafIndices() (first, last uint32, err error)
-		Sign(message [40]byte, leafIndex uint32) (leanpq.XmssSignature, error)
+		Sign(message ethxmssvrf.XmssMessage, leafIndex uint32) (ethxmssvrf.XmssSignature, error)
 	}
 
 	// Signer signs messages with XMSS keys, under the protection of a signing protection database.
@@ -66,7 +66,7 @@ func (s *Signer) AddKey(key PrivateKey) error {
 		return fmt.Errorf("public key: %w", err)
 	}
 
-	if _, loaded := s.keys.LoadOrStore(pubkey, key); loaded {
+	if _, loaded := s.keys.LoadOrStore([signingprotection.PubkeyLength]byte(pubkey), key); loaded {
 		return fmt.Errorf("public key %#x is already known", pubkey)
 	}
 
@@ -94,66 +94,66 @@ func (s *Signer) SignAttestation(
 	pubkey [signingprotection.PubkeyLength]byte,
 	source, target primitives.Epoch,
 	signingRoot [32]byte,
-) (leanpq.XmssSignature, error) {
+) (ethxmssvrf.XmssSignature, error) {
 	key, err := s.key(pubkey)
 	if err != nil {
-		return leanpq.XmssSignature{}, fmt.Errorf("key: %w", err)
+		return ethxmssvrf.XmssSignature{}, fmt.Errorf("key: %w", err)
 	}
 
 	if err := s.protection.CheckAndSaveAttestation(pubkey, source, target); err != nil {
-		return leanpq.XmssSignature{}, fmt.Errorf("check and save attestation: %w", err)
+		return ethxmssvrf.XmssSignature{}, fmt.Errorf("check and save attestation: %w", err)
 	}
 
 	return s.signAtNextLeaf(pubkey, key, signingRoot)
 }
 
 // SignBlock signs `signingRoot`, the signing root of a block for `slot`.
-func (s *Signer) SignBlock(pubkey [signingprotection.PubkeyLength]byte, slot primitives.Slot, signingRoot [32]byte) (leanpq.XmssSignature, error) {
+func (s *Signer) SignBlock(pubkey [signingprotection.PubkeyLength]byte, slot primitives.Slot, signingRoot [32]byte) (ethxmssvrf.XmssSignature, error) {
 	key, err := s.key(pubkey)
 	if err != nil {
-		return leanpq.XmssSignature{}, fmt.Errorf("key: %w", err)
+		return ethxmssvrf.XmssSignature{}, fmt.Errorf("key: %w", err)
 	}
 
 	if err := s.protection.CheckAndSaveBlock(pubkey, slot); err != nil {
-		return leanpq.XmssSignature{}, fmt.Errorf("check and save block: %w", err)
+		return ethxmssvrf.XmssSignature{}, fmt.Errorf("check and save block: %w", err)
 	}
 
 	return s.signAtNextLeaf(pubkey, key, signingRoot)
 }
 
 // Sign signs `signingRoot`, the signing root of a message with no slashing condition.
-func (s *Signer) Sign(pubkey [signingprotection.PubkeyLength]byte, signingRoot [32]byte) (leanpq.XmssSignature, error) {
+func (s *Signer) Sign(pubkey [signingprotection.PubkeyLength]byte, signingRoot [32]byte) (ethxmssvrf.XmssSignature, error) {
 	key, err := s.key(pubkey)
 	if err != nil {
-		return leanpq.XmssSignature{}, fmt.Errorf("key: %w", err)
+		return ethxmssvrf.XmssSignature{}, fmt.Errorf("key: %w", err)
 	}
 
 	return s.signAtNextLeaf(pubkey, key, signingRoot)
 }
 
 // The leaf is recorded as used before the signature exists, so a crash can waste a leaf but never reuse one.
-func (s *Signer) signAtNextLeaf(pubkey [signingprotection.PubkeyLength]byte, key PrivateKey, signingRoot [32]byte) (leanpq.XmssSignature, error) {
+func (s *Signer) signAtNextLeaf(pubkey [signingprotection.PubkeyLength]byte, key PrivateKey, signingRoot [32]byte) (ethxmssvrf.XmssSignature, error) {
 	first, last, err := key.LeafIndices()
 	if err != nil {
-		return leanpq.XmssSignature{}, fmt.Errorf("leaf indices: %w", err)
+		return ethxmssvrf.XmssSignature{}, fmt.Errorf("leaf indices: %w", err)
 	}
 
 	leafIndex, err := s.protection.NextLeaf(pubkey, first, last)
 	if err != nil {
-		return leanpq.XmssSignature{}, fmt.Errorf("next leaf: %w", err)
+		return ethxmssvrf.XmssSignature{}, fmt.Errorf("next leaf: %w", err)
 	}
 
 	signature, err := key.Sign(paddedSigningRoot(signingRoot), leafIndex)
 	if err != nil {
-		return leanpq.XmssSignature{}, fmt.Errorf("sign at leaf %d: %w", leafIndex, err)
+		return ethxmssvrf.XmssSignature{}, fmt.Errorf("sign at leaf %d: %w", leafIndex, err)
 	}
 
 	return signature, nil
 }
 
 // paddedSigningRoot returns `signingRoot` followed by eight zero bytes, the 40 bytes leanXMSS signs (`compute_signing_root`).
-func paddedSigningRoot(signingRoot [32]byte) [40]byte {
-	padded := [40]byte{}
+func paddedSigningRoot(signingRoot [32]byte) ethxmssvrf.XmssMessage {
+	padded := ethxmssvrf.XmssMessage{}
 	copy(padded[:], signingRoot[:])
 
 	return padded

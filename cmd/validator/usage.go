@@ -131,6 +131,7 @@ var appHelpFlagGroups = []flagGroup{
 			flags.InitSigningProtectionFlag,
 			flags.XMSSLeavesFlag,
 			flags.XMSSCacheURLFlag,
+			flags.PQAllowPrunedKeysFlag,
 			flags.VRFSlotsFlag,
 			flags.GraffitiFlag,
 			flags.GraffitiFileFlag,

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	ethxmssvrf "ethereum.github.io/eth-xmss-vrf/go"
 	"github.com/OffchainLabs/prysm/v7/api"
 	mockChain "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
@@ -19,7 +20,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	leanpq "leanvm.org/go"
 )
 
 // TestSubmitProposerPreferencesPQ checks that PQ proposer preferences are cached only once verified and broadcast.
@@ -34,9 +34,9 @@ func TestSubmitProposerPreferencesPQ(t *testing.T) {
 	dependentRoot := bytesutil.ToBytes32(bytes.Repeat([]byte{0xcc}, 32))
 
 	const leafIndex = 1
-	key, err := leanpq.XmssSecretKeyFromSeedPruned([32]byte{0x01}, leafIndex, leafIndex)
+	key, err := ethxmssvrf.XmssSecretKeyFromSeed([32]byte{0x01}, 1)
 	require.NoError(t, err)
-	defer key.Close()
+	defer func() { require.NoError(t, key.Close()) }()
 	pubkey, err := key.PublicKey()
 	require.NoError(t, err)
 

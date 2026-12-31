@@ -19,15 +19,16 @@ var (
 )
 
 type Config struct {
-	Seed       []byte // BIP-39 seed of the mnemonic.
-	Accounts   Range
-	KeysDir    string // ERC-8519 keystores, used in place of the mnemonic when set.
-	SecretsDir string
-	ChainID    uint64
-	XMSSLeaves Range
-	VRFSlots   Range
-	CacheDir   string          // Empty for no cache on disk.
-	XMSSCache  *PublishedCache // Nil for none.
+	Seed        []byte // BIP-39 seed of the mnemonic.
+	Accounts    Range
+	KeysDir     string // ERC-8519 keystores, used in place of the mnemonic when set.
+	SecretsDir  string
+	ChainID     uint64
+	AllowPruned bool  // Keystores with pruned keys load, for development networks.
+	XMSSLeaves  Range // Mnemonic only, a keystore names its own lifetimes.
+	VRFSlots    Range
+	CacheDir    string          // Empty for no cache on disk.
+	XMSSCache   *PublishedCache // Nil for none.
 }
 
 // Registry holds the keys of the validators, by the 48 byte public key the validator client names them with: the zero
@@ -80,8 +81,7 @@ func (r *Registry) Load(ctx context.Context) error {
 	if err := group.Wait(); err != nil {
 		for _, keys := range derived {
 			if keys != nil {
-				keys.XMSS.Close()
-				keys.VRF.Close()
+				closeKeys(keys)
 			}
 		}
 		return err
@@ -92,16 +92,18 @@ func (r *Registry) Load(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("XMSS public key of %s: %w", keys.Name, err)
 		}
-		pubkey := ClientPubkey(xmss)
+		pubkey := ClientPubkey(xmssPubkey(xmss))
 		r.keys[pubkey] = keys
 		r.pubkeys = append(r.pubkeys, pubkey)
 	}
 
 	fields := logrus.Fields{
-		"count":      len(derived),
-		"xmssLeaves": r.cfg.XMSSLeaves.String(),
-		"vrfSlots":   r.cfg.VRFSlots.String(),
-		"elapsed":    time.Since(start),
+		"count":   len(derived),
+		"elapsed": time.Since(start),
+	}
+	if len(sources) > 0 {
+		fields["xmssLeaves"] = sources[0].leaves.String()
+		fields["vrfSlots"] = sources[0].slots.String()
 	}
 	if r.cfg.XMSSCache != nil {
 		fields["fromPublishedCache"] = r.cfg.XMSSCache.hits.Load()
@@ -174,5 +176,5 @@ func (r *Registry) CheckVRFRoot(pubkey Pubkey, root vrfRoot) {
 		"name":    keys.Name,
 		"state":   bytesutil.ShortRoot(root[:]),
 		"derived": bytesutil.ShortRoot(keys.VRFRoot[:]),
-	}).Error("VRF root in the state is not the derived one, check --vrf-slots, this validator cannot propose")
+	}).Error("VRF root in the state is not the derived one, this validator cannot propose")
 }
