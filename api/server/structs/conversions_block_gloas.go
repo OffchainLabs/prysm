@@ -84,7 +84,7 @@ func (e *ExecutionPayloadEnvelope) ToConsensus() (*eth.ExecutionPayloadEnvelope,
 	if e.ExecutionRequests != nil {
 		requests, err = e.ExecutionRequests.ToConsensus()
 		if err != nil {
-			return nil, server.NewDecodeError(err, "ExecutionRequests")
+			return nil, err
 		}
 	}
 	builderIndex, err := strconv.ParseUint(e.BuilderIndex, 10, 64)
