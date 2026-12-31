@@ -35,10 +35,10 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 	var obj any
 
 	switch folderName {
-	// Heze types still match Gloas, so skip the types that the Heze EIPs change.
+	// The block and bid types still match Gloas, so skip the ones the Heze EIPs change.
 	case "ExecutionPayloadBid", "SignedExecutionPayloadBid", "InclusionList", "SignedInclusionList",
 		"BeaconBlock", "BeaconBlockBody", "SignedBeaconBlock":
-		t.Skip("Heze types match Gloas until the Heze EIPs are implemented")
+		t.Skip("The Heze block and bid types match Gloas until the Heze EIPs are implemented")
 
 	case "BeaconState":
 		obj = &ethpb.BeaconStateHeze{}

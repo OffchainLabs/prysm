@@ -132,6 +132,40 @@ func hasExecutionRequests(m any) bool {
 	return false
 }
 
+func executionRequestsOf(m any) interfaces.ExecutionRequests {
+	switch e := m.(type) {
+	case *ethpb.ExecutionPayloadEnvelope:
+		return e.GetExecutionRequests()
+	case *ethpb.ExecutionPayloadEnvelopeHeze:
+		return e.GetExecutionRequests()
+	case *ethpb.BlindedExecutionPayloadEnvelope:
+		return e.GetExecutionRequests()
+	case *ethpb.BlindedExecutionPayloadEnvelopeHeze:
+		return e.GetExecutionRequests()
+	}
+	return nil
+}
+
+func executionRequestsRoot(m any) ([field_params.RootLength]byte, error) {
+	requests := executionRequestsOf(m)
+	if requests == nil {
+		return [field_params.RootLength]byte{}, errors.Wrapf(ErrUnsupportedVersion, "type %T", m)
+	}
+	return requests.HashTreeRoot()
+}
+
+func copyBuilderExits(m any) []*enginev1.BuilderExitRequest {
+	requests := executionRequestsOf(m)
+	if requests == nil {
+		return nil
+	}
+	exits := make([]*enginev1.BuilderExitRequest, len(requests.GetBuilderExits()))
+	for i, exit := range requests.GetBuilderExits() {
+		exits[i] = exit.Copy()
+	}
+	return exits
+}
+
 func copyExecutionRequests(m any) interfaces.ExecutionRequests {
 	switch e := m.(type) {
 	case *ethpb.ExecutionPayloadEnvelope:
@@ -332,6 +366,16 @@ func (p *executionPayloadEnvelope) ExecutionRequests() interfaces.ExecutionReque
 	return copyExecutionRequests(p.p)
 }
 
+// ExecutionRequestsRoot returns the hash tree root of the execution requests, without copying them.
+func (p *executionPayloadEnvelope) ExecutionRequestsRoot() ([field_params.RootLength]byte, error) {
+	return executionRequestsRoot(p.p)
+}
+
+// BuilderExits returns a copy of the builder exit requests of the envelope.
+func (p *executionPayloadEnvelope) BuilderExits() []*enginev1.BuilderExitRequest {
+	return copyBuilderExits(p.p)
+}
+
 // BuilderIndex returns the proposer/builder index for the envelope.
 func (p *executionPayloadEnvelope) BuilderIndex() primitives.BuilderIndex {
 	return p.p.GetBuilderIndex()
@@ -401,6 +445,10 @@ func (s signedBlindedExecutionPayloadEnvelope) Unblind(payload *enginev1.Executi
 	return nil, errors.Wrapf(ErrUnsupportedVersion, "type %T", s.msg.p)
 }
 
+func (s signedBlindedExecutionPayloadEnvelope) Proto() proto.Message {
+	return s.s
+}
+
 func (s signedBlindedExecutionPayloadEnvelope) MarshalSSZ() ([]byte, error) {
 	return s.s.MarshalSSZ()
 }
@@ -445,6 +493,14 @@ func (p *blindedExecutionPayloadEnvelope) Version() int {
 
 func (p *blindedExecutionPayloadEnvelope) ExecutionRequests() interfaces.ExecutionRequests {
 	return copyExecutionRequests(p.p)
+}
+
+func (p *blindedExecutionPayloadEnvelope) ExecutionRequestsRoot() ([field_params.RootLength]byte, error) {
+	return executionRequestsRoot(p.p)
+}
+
+func (p *blindedExecutionPayloadEnvelope) BuilderExits() []*enginev1.BuilderExitRequest {
+	return copyBuilderExits(p.p)
 }
 
 func (p *blindedExecutionPayloadEnvelope) BuilderIndex() primitives.BuilderIndex {

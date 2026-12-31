@@ -23,6 +23,7 @@ type ROSignedExecutionPayloadEnvelope interface {
 type ROSignedBlindedExecutionPayloadEnvelope interface {
 	Envelope() ROBlindedExecutionPayloadEnvelope
 	Unblind(*enginev1.ExecutionPayloadGloas) (ROSignedExecutionPayloadEnvelope, error)
+	Proto() proto.Message
 	ssz.Marshaler
 }
 
@@ -30,6 +31,8 @@ type ROSignedBlindedExecutionPayloadEnvelope interface {
 // full and blinded execution payload envelopes.
 type ROBlindedExecutionPayloadEnvelope interface {
 	ExecutionRequests() ExecutionRequests
+	ExecutionRequestsRoot() ([field_params.RootLength]byte, error)
+	BuilderExits() []*enginev1.BuilderExitRequest
 	Version() int
 	BuilderIndex() primitives.BuilderIndex
 	BeaconBlockRoot() [field_params.RootLength]byte

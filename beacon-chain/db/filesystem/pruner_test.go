@@ -254,3 +254,17 @@ func TestLayoutByEpochPruneBefore(t *testing.T) {
 		})
 	}
 }
+
+func TestBlobStorage_PruneExpired(t *testing.T) {
+	deneb := params.BeaconConfig().DenebForkEpoch
+	for _, layout := range LayoutNames {
+		t.Run(layout, func(t *testing.T) {
+			fs, bs := NewEphemeralBlobStorageAndFs(t, WithLayout(layout))
+			pruned := testSetupBlobIdentPaths(t, fs, bs, []testIdent{{blobIdent: blobIdent{epoch: deneb}}})
+			remain := testSetupBlobIdentPaths(t, fs, bs, []testIdent{{blobIdent: blobIdent{epoch: deneb + 1}}})
+
+			<-bs.PruneExpired(deneb + 1 + bs.pruner.retentionPeriod)
+			testAssertBlobsPruned(t, fs, bs, pruned, remain)
+		})
+	}
+}

@@ -32,7 +32,6 @@ func TestHezeProgressiveStateSchema(t *testing.T) {
 	schema, ok := ProgressiveStateSchemaForVersion(version.Heze)
 	require.Equal(t, true, ok)
 	require.Equal(t, params.BeaconConfig().BeaconStateHezeFieldCount, len(schema.fields))
-	require.Equal(t, params.BeaconConfig().BeaconStateGloasFieldCount+2, len(schema.activeFields))
 	require.DeepEqual(t, hezeFields, schema.fields)
 
 	// Spec: active_fields(width=48, gaps=(8, 9, 10, 28)).

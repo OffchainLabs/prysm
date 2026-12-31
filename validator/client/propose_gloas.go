@@ -159,7 +159,7 @@ func verifySelfBuildEnvelope(
 	if prevRandao := bid.PrevRandao(); !bytes.Equal(payload.PrevRandao(), prevRandao[:]) {
 		return errors.Errorf("payload prev randao %#x, bid prev randao %#x", payload.PrevRandao(), prevRandao)
 	}
-	requestsRoot, err := envelope.ExecutionRequests().HashTreeRoot()
+	requestsRoot, err := envelope.ExecutionRequestsRoot()
 	if err != nil {
 		return errors.Wrap(err, "could not compute execution requests root")
 	}

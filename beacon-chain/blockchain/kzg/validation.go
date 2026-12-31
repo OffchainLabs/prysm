@@ -30,6 +30,11 @@ func Verify(blobSidecars ...blocks.ROBlob) error {
 	if len(blobSidecars) == 0 {
 		return nil
 	}
+
+	if err := Start(); err != nil {
+		return fmt.Errorf("start: %w", err)
+	}
+
 	if len(blobSidecars) == 1 {
 		return kzgContext.VerifyBlobKZGProof(
 			bytesToBlob(blobSidecars[0].Blob),
@@ -57,6 +62,10 @@ func VerifyBlobKZGProofBatch(blobs [][]byte, commitments [][]byte, proofs [][]by
 
 	if len(blobs) == 0 {
 		return nil
+	}
+
+	if err := Start(); err != nil {
+		return fmt.Errorf("start: %w", err)
 	}
 
 	// Optimize for single blob case - use single verification to avoid batch overhead
