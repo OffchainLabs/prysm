@@ -648,6 +648,10 @@ func (b *BeaconState) DecreaseWithdrawalBalances(withdrawals []*enginev1.Withdra
 
 		if withdrawal.ValidatorIndex.IsBuilderIndex() {
 			builderIndex := withdrawal.ValidatorIndex.ToBuilderIndex()
+			// Spec: apply_withdrawals at Izar, a legacy deposit refund has no builder behind it.
+			if b.version == version.PQ && builderIndex == primitives.BuilderIndexDepositRefund {
+				continue
+			}
 			if err := b.decreaseBuilderBalanceLockFree(builderIndex, withdrawal.Amount); err != nil {
 				return err
 			}

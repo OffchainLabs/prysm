@@ -20,7 +20,7 @@ func ProcessDepositRequests(ctx context.Context, beaconState state.BeaconState, 
 		return nil
 	}
 	if beaconState.Version() >= version.PQ {
-		return processDepositRequestsPQ(beaconState, requests)
+		return refundLegacyDepositRequestsPQ(beaconState, requests)
 	}
 
 	for _, request := range requests {

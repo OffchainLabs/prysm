@@ -216,7 +216,13 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 	case "ConsolidationRequest":
 		obj = &enginev1.ConsolidationRequest{}
 	case "BuilderDepositRequest":
+		obj = &enginev1.BuilderDepositRequestPQ{}
+	case "LegacyBuilderDepositRequest":
 		obj = &enginev1.BuilderDepositRequest{}
+	case "ValidatorDepositRequest":
+		obj = &enginev1.ValidatorDepositRequest{}
+	case "PendingValidatorDeposit":
+		obj = &ethpb.PendingValidatorDeposit{}
 	case "BuilderExitRequest":
 		obj = &enginev1.BuilderExitRequest{}
 	case "ExecutionRequests":

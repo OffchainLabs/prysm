@@ -849,7 +849,6 @@ func newPQ(st *ethpb.BeaconStatePQ) (state.BeaconState, error) {
 		earliestExitEpoch:             st.EarliestExitEpoch,
 		consolidationBalanceToConsume: st.ConsolidationBalanceToConsume,
 		earliestConsolidationEpoch:    st.EarliestConsolidationEpoch,
-		pendingDeposits:               st.PendingDeposits,
 		pendingPartialWithdrawals:     st.PendingPartialWithdrawals,
 		pendingConsolidations:         st.PendingConsolidations,
 		proposerLookahead:             proposerLookahead,
@@ -864,6 +863,7 @@ func newPQ(st *ethpb.BeaconStatePQ) (state.BeaconState, error) {
 		ptcWindow:                     ethpb.PTCWindowFromPQ(st.PtcWindow),
 		attestingSets:                 st.AttestingSets,
 		coreEntryBalance:              st.CoreEntryBalance,
+		pendingValidatorDeposits:      st.PendingValidatorDeposits,
 		dirtyFields:                   make(map[types.FieldIndex]bool, fieldCount),
 		dirtyIndices:                  make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves:              make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
@@ -902,7 +902,7 @@ func newPQ(st *ethpb.BeaconStatePQ) (state.BeaconState, error) {
 	b.sharedFieldReferences[types.PreviousEpochParticipationBits] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.CurrentEpochParticipationBits] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.HistoricalSummaries] = stateutil.NewRef(1)
-	b.sharedFieldReferences[types.PendingDeposits] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.PendingValidatorDeposits] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.PendingPartialWithdrawals] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.PendingConsolidations] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.ProposerLookahead] = stateutil.NewRef(1)
@@ -1096,6 +1096,7 @@ func (b *BeaconState) Copy() state.BeaconState {
 		currentEpochParticipation:  b.currentEpochParticipation,
 		inactivityScoresMultiValue: b.inactivityScoresMultiValue,
 		pendingDeposits:            b.pendingDeposits,
+		pendingValidatorDeposits:   b.pendingValidatorDeposits,
 		pendingPartialWithdrawals:  b.pendingPartialWithdrawals,
 		pendingConsolidations:      b.pendingConsolidations,
 		builders:                   b.builders,
@@ -1666,6 +1667,8 @@ func (b *BeaconState) rootSelector(ctx context.Context, field types.FieldIndex) 
 		return stateutil.AttestingSetsRoot(b.attestingSets)
 	case types.CoreEntryBalance:
 		return ssz.Uint64Root(uint64(b.coreEntryBalance)), nil
+	case types.PendingValidatorDeposits:
+		return ssz.SliceRootProgressive(b.pendingValidatorDeposits)
 	}
 	return [32]byte{}, errors.New("invalid field index provided")
 }

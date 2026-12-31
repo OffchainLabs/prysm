@@ -91,10 +91,26 @@ type ExecutionRequestsPQ struct {
 	Deposits                 []*DepositRequest                 `json:"deposits"`
 	Withdrawals              []*WithdrawalRequest              `json:"withdrawals"`
 	Consolidations           []*ConsolidationRequest           `json:"consolidations"`
-	BuilderDeposits          []*BuilderDepositRequest          `json:"builder_deposits"`
+	LegacyBuilderDeposits    []*BuilderDepositRequest          `json:"legacy_builder_deposits"`
 	BuilderExits             []*BuilderExitRequest             `json:"builder_exits"`
 	ValidatorPQRegistrations []*ValidatorPQRegistrationRequest `json:"validator_pq_registrations"`
 	BuilderPQRegistrations   []*BuilderPQRegistrationRequest   `json:"builder_pq_registrations"`
+	ValidatorDeposits        []*ValidatorDepositRequest        `json:"validator_deposits"`
+	BuilderDeposits          []*BuilderDepositRequestPQ        `json:"builder_deposits"`
+}
+
+type ValidatorDepositRequest struct {
+	Pubkey              string `json:"pubkey"`
+	VrfRoot             string `json:"vrf_root"`
+	ExecutionAddress    string `json:"execution_address"`
+	MaxEffectiveBalance string `json:"max_effective_balance"`
+	Amount              string `json:"amount"`
+}
+
+type BuilderDepositRequestPQ struct {
+	Pubkey           string `json:"pubkey"`
+	ExecutionAddress string `json:"execution_address"`
+	Amount           string `json:"amount"`
 }
 
 type ExecutionPayloadEnvelopePQ struct {

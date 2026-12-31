@@ -85,6 +85,7 @@ type BeaconState struct {
 	validatorPQRegistrations     []*ethpb.ValidatorPQRegistration
 	builderPQRegistrations       []*ethpb.BuilderPQRegistration
 	attestingSets                []*ethpb.AttestingSet
+	pendingValidatorDeposits     []*ethpb.PendingValidatorDeposit
 	coreEntryBalance             primitives.Gwei
 
 	id                    uint64

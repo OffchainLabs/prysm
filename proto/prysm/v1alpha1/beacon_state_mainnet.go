@@ -295,7 +295,7 @@ type BeaconStateGloas struct {
 
 // Spec: PayloadTimelinessCommittee at Izar
 type PTCsPQ struct {
-	ValidatorIndices []primitives.ValidatorIndex `ssz-size:"32"`
+	ValidatorIndices []primitives.ValidatorIndex `ssz-size:"64"`
 }
 
 // BeaconStatePQ is the PQ SSZ state.
@@ -328,7 +328,6 @@ type BeaconStatePQ struct {
 	EarliestExitEpoch             primitives.Epoch
 	ConsolidationBalanceToConsume primitives.Gwei
 	EarliestConsolidationEpoch    primitives.Epoch
-	PendingDeposits               []*PendingDeposit           `ssz-max:"134217728"`
 	PendingPartialWithdrawals     []*PendingPartialWithdrawal `ssz-max:"134217728"`
 	PendingConsolidations         []*PendingConsolidation     `ssz-max:"262144"`
 	ProposerLookahead             []primitives.ValidatorIndex `ssz-size:"64"`
@@ -342,6 +341,7 @@ type BeaconStatePQ struct {
 	PtcWindow                     []*PTCsPQ              `ssz-size:"96"`
 	AttestingSets                 []*AttestingSet        `ssz-size:"3"`
 	CoreEntryBalance              primitives.Gwei
+	PendingValidatorDeposits      []*PendingValidatorDeposit `ssz-max:"134217728"`
 }
 
 // The genesis tool still writes this shape, kept only to decode its file.

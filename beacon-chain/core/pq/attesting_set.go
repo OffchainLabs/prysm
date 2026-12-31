@@ -64,9 +64,29 @@ func rankCandidates(seed [32]byte, cs []candidate) {
 	})
 }
 
+// Spec: compute_core_size
+func coreSize(epoch primitives.Epoch) uint64 {
+	cfg := params.BeaconConfig()
+	if cfg.CoreSizeCycleEpochs <= 1 {
+		return cfg.CoreSize
+	}
+	phase := uint64(epoch) / cfg.CoreSizeHoldEpochs % cfg.CoreSizeCycleEpochs
+	spanPerSlot := (cfg.CoreSizeMax - cfg.CoreSize) / uint64(cfg.SlotsPerEpoch)
+	return cfg.CoreSize + spanPerSlot*phase/(cfg.CoreSizeCycleEpochs-1)*uint64(cfg.SlotsPerEpoch)
+}
+
+// Spec: compute_ranked_core
+func rankedCore(st state.ReadOnlyBeaconState, epoch primitives.Epoch, candidates []candidate) ([]primitives.ValidatorIndex, error) {
+	seed, err := helpers.Seed(st, epoch, params.BeaconConfig().DomainOrbit)
+	if err != nil {
+		return nil, err
+	}
+	eligible := slices.DeleteFunc(slices.Clone(candidates), func(c candidate) bool { return c.exiting })
+	return coreIndices(topCandidates(seed, eligible, coreSize(epoch))), nil
+}
+
 // Candidates below the balance of the last core seat cannot rank in the top, so they are dropped before hashing.
-func topCandidates(seed [32]byte, cs []candidate) []candidate {
-	size := params.BeaconConfig().CoreSize
+func topCandidates(seed [32]byte, cs []candidate, size uint64) []candidate {
 	if uint64(len(cs)) > size {
 		balances := make([]uint64, len(cs))
 		for i, c := range cs {
@@ -108,14 +128,11 @@ func updateCore(st state.BeaconState, epoch primitives.Epoch, candidates []candi
 	if err != nil {
 		return nil, err
 	}
-	set, err := st.AttestingSet(time.CurrentEpoch(st))
+	total, err := helpers.TotalCoreBalance(st)
 	if err != nil {
 		return nil, err
 	}
-	// Effective balances changed earlier in this epoch processing, so the cached total is stale.
-	total := helpers.TotalBalance(st, slices.Concat(set.Core, set.Orbit))
-	// Spec: get_core_entry_churn_limit
-	budget := uint64(carry) + uint64(helpers.ExitChurnLimitForVersion(st.Version(), primitives.Gwei(total)))
+	budget := uint64(carry) + uint64(helpers.CoreEntryChurnLimit(primitives.Gwei(total)))
 
 	cfg := params.BeaconConfig()
 	seed, err := helpers.Seed(st, epoch, cfg.DomainOrbit)
@@ -128,7 +145,7 @@ func updateCore(st state.BeaconState, epoch primitives.Epoch, candidates []candi
 			eligible = append(eligible, c)
 		}
 	}
-	target := topCandidates(seed, eligible)
+	target := topCandidates(seed, eligible, cfg.CoreSize)
 	rankCandidates(seed, core)
 
 	admitted := make([]candidate, 0, len(target))
@@ -159,9 +176,7 @@ func updateCore(st state.BeaconState, epoch primitives.Epoch, candidates []candi
 	if err := st.SetCoreEntryBalance(primitives.Gwei(budget)); err != nil {
 		return nil, err
 	}
-	core = append(core, admitted...)
-	rankCandidates(seed, core)
-	return coreIndices(core), nil
+	return coreIndices(append(core, admitted...)), nil
 }
 
 func coreIndices(core []candidate) []primitives.ValidatorIndex {
@@ -169,6 +184,7 @@ func coreIndices(core []candidate) []primitives.ValidatorIndex {
 	for i, c := range core {
 		indices[i] = c.index
 	}
+	slices.Sort(indices)
 	return indices
 }
 
@@ -213,7 +229,19 @@ func ProcessAttestingSetUpdate(st state.BeaconState) error {
 	if err != nil {
 		return err
 	}
-	core, err := updateCore(st, epoch, candidates)
+	cfg := params.BeaconConfig()
+	var core []primitives.ValidatorIndex
+	switch {
+	case cfg.CoreSizeCycleEpochs <= 1:
+		core, err = updateCore(st, epoch, candidates)
+	case uint64(epoch)%cfg.CoreSizeHoldEpochs == 0:
+		core, err = rankedCore(st, epoch, candidates)
+	default:
+		var previous *ethpb.AttestingSet
+		if previous, err = st.AttestingSet(epoch - 1); err == nil {
+			core = slices.Clone(previous.Core)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -242,15 +270,20 @@ func InitializeAttestingSets(st state.BeaconState) error {
 	if err != nil {
 		return err
 	}
-	seed, err := helpers.Seed(st, current, params.BeaconConfig().DomainOrbit)
+	core, err := rankedCore(st, current, candidates)
 	if err != nil {
 		return err
 	}
-	core := coreIndices(topCandidates(seed, slices.DeleteFunc(slices.Clone(candidates), func(c candidate) bool { return c.exiting })))
+	cfg := params.BeaconConfig()
 	for _, epoch := range []primitives.Epoch{current, current + 1} {
 		if epoch != current {
 			if candidates, err = attestingCandidates(st, epoch); err != nil {
 				return err
+			}
+			if cfg.CoreSizeCycleEpochs > 1 && uint64(epoch)%cfg.CoreSizeHoldEpochs == 0 {
+				if core, err = rankedCore(st, epoch, candidates); err != nil {
+					return err
+				}
 			}
 		}
 		set, err := computeAttestingSet(st, epoch, core, candidates)

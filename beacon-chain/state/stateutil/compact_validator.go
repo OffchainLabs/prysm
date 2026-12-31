@@ -168,6 +168,14 @@ const (
 	executionAddressOffset = 32 - fieldparams.FeeRecipientLength
 )
 
+// Spec: validator versions at Izar
+const (
+	BLSValidatorVersion uint8 = iota
+	ETH1ValidatorVersion
+	CompoundingValidatorVersion
+	PQValidatorVersion
+)
+
 var validatorPQActiveFields = []bool{true, true, true, true, true, true, true, true, true, true, true}
 
 // A PQ validator keeps its address as 0x01 credentials so the shared withdrawal and request code reads it unchanged.
@@ -187,7 +195,7 @@ func bytes40Root(b []byte) [32]byte {
 	return hash.Hash(chunks[:])
 }
 
-// Spec: compute_deposit_pubkey. A PQ key is held as 8 zero bytes followed by the XMSS public key so 48-byte lookups keep working.
+// A PQ key is held as 8 zero bytes followed by the XMSS public key so 48-byte lookups keep working.
 func PadXMSSPubkey(pubkey []byte) [fieldparams.BLSPubkeyLength]byte {
 	var padded [fieldparams.BLSPubkeyLength]byte
 	copy(padded[XMSSPubkeyPrefixLength:], pubkey)

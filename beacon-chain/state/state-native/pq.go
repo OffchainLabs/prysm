@@ -34,6 +34,7 @@ func (b *BeaconState) AppendValidatorPQ(val *ethpb.Validator, vrfRoot [fieldpara
 	}
 	compactValidator := stateutil.CompactValidatorFromProto(val)
 	compactValidator.PQ, compactValidator.VrfRoot, compactValidator.MaxEffectiveBalance = true, vrfRoot, maxEffectiveBalance
+	compactValidator.Version = stateutil.PQValidatorVersion
 	b.validatorsMultiValue.Append(b, compactValidator)
 	valIdx := primitives.ValidatorIndex(b.validatorsMultiValue.Len(b) - 1)
 
@@ -139,5 +140,46 @@ func (b *BeaconState) SetCoreEntryBalance(balance primitives.Gwei) error {
 	defer b.lock.Unlock()
 	b.coreEntryBalance = balance
 	b.markFieldAsDirty(types.CoreEntryBalance)
+	return nil
+}
+
+func (b *BeaconState) PendingValidatorDeposits() ([]*ethpb.PendingValidatorDeposit, error) {
+	if b.version != version.PQ {
+		return nil, errNotSupported("PendingValidatorDeposits", b.version)
+	}
+	b.lock.RLock()
+	defer b.lock.RUnlock()
+	return ethpb.CopySlice(b.pendingValidatorDeposits), nil
+}
+
+func (b *BeaconState) AppendPendingValidatorDeposit(deposit *ethpb.PendingValidatorDeposit) error {
+	if b.version != version.PQ {
+		return errNotSupported("AppendPendingValidatorDeposit", b.version)
+	}
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	deposits := b.pendingValidatorDeposits
+	if b.sharedFieldReferences[types.PendingValidatorDeposits].Refs() > 1 {
+		deposits = slices.Clone(deposits)
+		b.sharedFieldReferences[types.PendingValidatorDeposits].MinusRef()
+		b.sharedFieldReferences[types.PendingValidatorDeposits] = stateutil.NewRef(1)
+	}
+	b.pendingValidatorDeposits = append(deposits, deposit)
+	b.markFieldAsDirty(types.PendingValidatorDeposits)
+	return nil
+}
+
+func (b *BeaconState) SetPendingValidatorDeposits(deposits []*ethpb.PendingValidatorDeposit) error {
+	if b.version != version.PQ {
+		return errNotSupported("SetPendingValidatorDeposits", b.version)
+	}
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	b.sharedFieldReferences[types.PendingValidatorDeposits].MinusRef()
+	b.sharedFieldReferences[types.PendingValidatorDeposits] = stateutil.NewRef(1)
+	b.pendingValidatorDeposits = deposits
+	b.markFieldAsDirty(types.PendingValidatorDeposits)
 	return nil
 }

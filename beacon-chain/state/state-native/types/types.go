@@ -138,6 +138,8 @@ func (f FieldIndex) String() string {
 		return "builderPQRegistrations"
 	case AttestingSets:
 		return "attestingSets"
+	case PendingValidatorDeposits:
+		return "pendingValidatorDeposits"
 	case CoreEntryBalance:
 		return "coreEntryBalance"
 	default:
@@ -249,6 +251,8 @@ func (f FieldIndex) RealPosition() int {
 		return 48
 	case CoreEntryBalance:
 		return 49
+	case PendingValidatorDeposits:
+		return 50
 	default:
 		return -1
 	}
@@ -327,6 +331,7 @@ const (
 	BuilderPQRegistrations        // Heze: EIP-8483
 	AttestingSets
 	CoreEntryBalance
+	PendingValidatorDeposits
 )
 
 // Enumerator keeps track of the number of states created since the node's start.

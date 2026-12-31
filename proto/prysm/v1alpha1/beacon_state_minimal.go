@@ -328,7 +328,6 @@ type BeaconStatePQ struct {
 	EarliestExitEpoch             primitives.Epoch
 	ConsolidationBalanceToConsume primitives.Gwei
 	EarliestConsolidationEpoch    primitives.Epoch
-	PendingDeposits               []*PendingDeposit           `ssz-max:"134217728"`
 	PendingPartialWithdrawals     []*PendingPartialWithdrawal `ssz-max:"64"`
 	PendingConsolidations         []*PendingConsolidation     `ssz-max:"64"`
 	ProposerLookahead             []primitives.ValidatorIndex `ssz-size:"16"`
@@ -342,6 +341,7 @@ type BeaconStatePQ struct {
 	PtcWindow                     []*PTCsPQ              `ssz-size:"24"`
 	AttestingSets                 []*AttestingSet        `ssz-size:"3"`
 	CoreEntryBalance              primitives.Gwei
+	PendingValidatorDeposits      []*PendingValidatorDeposit `ssz-max:"134217728"`
 }
 
 // The genesis tool still writes this shape, kept only to decode its file.

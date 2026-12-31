@@ -124,7 +124,6 @@ func (s *telemetryService) Start() {
 				ForkDigest:            params.ForkDigest(cfg.PQForkEpoch),
 				TotalSignatures:       cfg.MaxAttestationSignaturesPerBlock,
 				OrbitSignatures:       cfg.MaxOrbitAttestationSignaturesPerBlock,
-				SlashingSignatures:    cfg.MaxAttesterSlashingSignaturesPerBlock,
 				SignatureBytes:        fieldparams.XMSSSignatureLength,
 			})
 		} else if s.emitter.Enabled(telemetry.FamilyOrbit) {

@@ -90,7 +90,7 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 		return pubsub.ValidationReject, errors.New("block must not contain deposits")
 	}
 	if blk.Version() == version.PQ {
-		if err := pq.CheckBlockAttestations(blk.Block().Body().Attestations(), blk.Block().Body().AttesterSlashings()); err != nil {
+		if err := pq.CheckBlockAttestations(blk.Block().Body().Attestations()); err != nil {
 			return pubsub.ValidationReject, err
 		}
 	}

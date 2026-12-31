@@ -54,6 +54,8 @@ func TestUpgradeToPQ_SiblingBranchCommittees(t *testing.T) {
 				pqData := make([]byte, fieldparams.ValidatorPQDataLength)
 				pqData[0] = 1
 				binary.LittleEndian.PutUint64(pqData[8:], uint64(i))
+				// The legacy key is the BLS key prefix, a registered key must differ from it.
+				pqData[16] = 1
 				s.ValidatorPqRegistrations = append(s.ValidatorPqRegistrations, &ethpb.ValidatorPQRegistration{
 					ValidatorIndex: i,
 					TargetIndex:    i,

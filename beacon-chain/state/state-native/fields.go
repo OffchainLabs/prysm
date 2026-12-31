@@ -150,6 +150,7 @@ func init() {
 			types.BuilderPQRegistrations,
 			types.AttestingSets,
 			types.CoreEntryBalance,
+			types.PendingValidatorDeposits,
 		}),
 		[]types.FieldIndex{
 			types.Eth1Data,
@@ -158,6 +159,7 @@ func init() {
 			types.CurrentSyncCommittee,
 			types.NextSyncCommittee,
 			types.DepositRequestsStartIndex,
+			types.PendingDeposits,
 			types.ValidatorPQRegistrations,
 			types.BuilderPQRegistrations,
 		},

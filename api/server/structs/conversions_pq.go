@@ -541,15 +541,89 @@ func ExecutionRequestsPQFromConsensus(r *enginev1.ExecutionRequestsPQ) *Executio
 		}
 	}
 
+	validatorDeposits := make([]*ValidatorDepositRequest, len(r.ValidatorDeposits))
+	for i, request := range r.ValidatorDeposits {
+		validatorDeposits[i] = &ValidatorDepositRequest{
+			Pubkey:              hexutil.Encode(request.Pubkey),
+			VrfRoot:             hexutil.Encode(request.VrfRoot),
+			ExecutionAddress:    hexutil.Encode(request.ExecutionAddress),
+			MaxEffectiveBalance: fmt.Sprintf("%d", request.MaxEffectiveBalance),
+			Amount:              fmt.Sprintf("%d", request.Amount),
+		}
+	}
+
+	builderDeposits := make([]*BuilderDepositRequestPQ, len(r.BuilderDeposits))
+	for i, request := range r.BuilderDeposits {
+		builderDeposits[i] = &BuilderDepositRequestPQ{
+			Pubkey:           hexutil.Encode(request.Pubkey),
+			ExecutionAddress: hexutil.Encode(request.ExecutionAddress),
+			Amount:           fmt.Sprintf("%d", request.Amount),
+		}
+	}
+
 	return &ExecutionRequestsPQ{
 		Deposits:                 DepositRequestsFromConsensus(r.Deposits),
 		Withdrawals:              WithdrawalRequestsFromConsensus(r.Withdrawals),
 		Consolidations:           ConsolidationRequestsFromConsensus(r.Consolidations),
-		BuilderDeposits:          BuilderDepositRequestsFromConsensus(r.BuilderDeposits),
+		LegacyBuilderDeposits:    BuilderDepositRequestsFromConsensus(r.LegacyBuilderDeposits),
 		BuilderExits:             BuilderExitRequestsFromConsensus(r.BuilderExits),
 		ValidatorPQRegistrations: validatorPQRegistrations,
 		BuilderPQRegistrations:   builderPQRegistrations,
+		ValidatorDeposits:        validatorDeposits,
+		BuilderDeposits:          builderDeposits,
 	}
+}
+
+func (r *ValidatorDepositRequest) ToConsensus() (*enginev1.ValidatorDepositRequest, error) {
+	if r == nil {
+		return nil, errNilValue
+	}
+	pubkey, err := bytesutil.DecodeHexWithLength(r.Pubkey, fieldparams.XMSSPubkeyLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "Pubkey")
+	}
+	vrfRoot, err := bytesutil.DecodeHexWithLength(r.VrfRoot, fieldparams.VRFNodeLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "VrfRoot")
+	}
+	address, err := bytesutil.DecodeHexWithLength(r.ExecutionAddress, fieldparams.FeeRecipientLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "ExecutionAddress")
+	}
+	maxEffectiveBalance, err := strconv.ParseUint(r.MaxEffectiveBalance, 10, 64)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "MaxEffectiveBalance")
+	}
+	amount, err := strconv.ParseUint(r.Amount, 10, 64)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "Amount")
+	}
+	return &enginev1.ValidatorDepositRequest{
+		Pubkey:              pubkey,
+		VrfRoot:             vrfRoot,
+		ExecutionAddress:    address,
+		MaxEffectiveBalance: maxEffectiveBalance,
+		Amount:              amount,
+	}, nil
+}
+
+func (r *BuilderDepositRequestPQ) ToConsensus() (*enginev1.BuilderDepositRequestPQ, error) {
+	if r == nil {
+		return nil, errNilValue
+	}
+	pubkey, err := bytesutil.DecodeHexWithLength(r.Pubkey, fieldparams.XMSSPubkeyLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "Pubkey")
+	}
+	address, err := bytesutil.DecodeHexWithLength(r.ExecutionAddress, fieldparams.FeeRecipientLength)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "ExecutionAddress")
+	}
+	amount, err := strconv.ParseUint(r.Amount, 10, 64)
+	if err != nil {
+		return nil, server.NewDecodeError(err, "Amount")
+	}
+	return &enginev1.BuilderDepositRequestPQ{Pubkey: pubkey, ExecutionAddress: address, Amount: amount}, nil
 }
 
 const maxPQRegistrationRequestsPerPayload = 1024
@@ -624,7 +698,7 @@ func (r *ExecutionRequestsPQ) ToConsensus() (*enginev1.ExecutionRequestsPQ, erro
 		Deposits:        r.Deposits,
 		Withdrawals:     r.Withdrawals,
 		Consolidations:  r.Consolidations,
-		BuilderDeposits: r.BuilderDeposits,
+		BuilderDeposits: r.LegacyBuilderDeposits,
 		BuilderExits:    r.BuilderExits,
 	}).ToConsensus()
 	if err != nil {
@@ -653,14 +727,36 @@ func (r *ExecutionRequestsPQ) ToConsensus() (*enginev1.ExecutionRequestsPQ, erro
 		}
 	}
 
+	if err := slice.VerifyMaxLength(r.ValidatorDeposits, params.BeaconConfig().MaxValidatorDepositRequestsPerPayload); err != nil {
+		return nil, server.NewDecodeError(err, "ValidatorDeposits")
+	}
+	validatorDeposits := make([]*enginev1.ValidatorDepositRequest, len(r.ValidatorDeposits))
+	for i, request := range r.ValidatorDeposits {
+		if validatorDeposits[i], err = request.ToConsensus(); err != nil {
+			return nil, server.NewDecodeError(err, fmt.Sprintf("ValidatorDeposits[%d]", i))
+		}
+	}
+
+	if err := slice.VerifyMaxLength(r.BuilderDeposits, params.BeaconConfig().MaxBuilderDepositRequestsPerPayload); err != nil {
+		return nil, server.NewDecodeError(err, "BuilderDeposits")
+	}
+	builderDeposits := make([]*enginev1.BuilderDepositRequestPQ, len(r.BuilderDeposits))
+	for i, request := range r.BuilderDeposits {
+		if builderDeposits[i], err = request.ToConsensus(); err != nil {
+			return nil, server.NewDecodeError(err, fmt.Sprintf("BuilderDeposits[%d]", i))
+		}
+	}
+
 	return &enginev1.ExecutionRequestsPQ{
 		Deposits:                 gloas.Deposits,
 		Withdrawals:              gloas.Withdrawals,
 		Consolidations:           gloas.Consolidations,
-		BuilderDeposits:          gloas.BuilderDeposits,
+		LegacyBuilderDeposits:    gloas.BuilderDeposits,
 		BuilderExits:             gloas.BuilderExits,
 		ValidatorPqRegistrations: validatorPQRegistrations,
 		BuilderPqRegistrations:   builderPQRegistrations,
+		ValidatorDeposits:        validatorDeposits,
+		BuilderDeposits:          builderDeposits,
 	}, nil
 }
 

@@ -49,30 +49,12 @@ func attestationMessage(st state.ReadOnlyBeaconState, data *ethpb.AttestationDat
 
 // Runs before any signature work so an over budget block costs no XMSS verification.
 // Spec: has_valid_signature_counts
-func CheckBlockAttestations(atts []ethpb.Att, slashings []ethpb.AttSlashing) error {
+func CheckBlockAttestations(atts []ethpb.Att) error {
 	cfg := params.BeaconConfig()
 	if uint64(len(atts)) > cfg.MaxAttestationsPQ {
 		return errors.Errorf("block has %d attestations, the limit is %d", len(atts), cfg.MaxAttestationsPQ)
 	}
-	if uint64(len(slashings)) > cfg.MaxAttesterSlashingsPQ {
-		return errors.Errorf("block has %d attester slashings, the limit is %d", len(slashings), cfg.MaxAttesterSlashingsPQ)
-	}
 	total := uint64(0)
-	for _, slashing := range slashings {
-		if slashing == nil || slashing.IsNil() {
-			return errors.New("nil attester slashing")
-		}
-		for _, att := range []ethpb.IndexedAtt{slashing.FirstAttestation(), slashing.SecondAttestation()} {
-			count := uint64(len(att.GetAttestingIndices()))
-			if uint64(len(att.GetSignature())) != count*XMSSSignatureLength {
-				return errors.Errorf("attester slashing attestation has %d signature bytes for %d attesters", len(att.GetSignature()), count)
-			}
-			total += count
-		}
-	}
-	if total > cfg.MaxAttesterSlashingSignaturesPerBlock {
-		return errors.Errorf("block has %d attester slashing signatures, the limit is %d", total, cfg.MaxAttesterSlashingSignaturesPerBlock)
-	}
 	for _, att := range atts {
 		if att == nil || att.IsNil() {
 			return errors.New("nil attestation")

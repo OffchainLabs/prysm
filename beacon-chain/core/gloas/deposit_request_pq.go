@@ -1,31 +1,61 @@
 package gloas
 
 import (
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"bytes"
+
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/pkg/errors"
 )
 
-// Spec: process_deposit_request
-func processDepositRequestsPQ(st state.BeaconState, requests []*enginev1.DepositRequest) error {
+// Spec: queue_legacy_deposit_refund
+func queueLegacyDepositRefund(st state.BeaconState, credentials []byte, amount uint64) error {
+	cfg := params.BeaconConfig()
+	if len(credentials) != 32 {
+		return errors.New("invalid withdrawal credentials length")
+	}
+	switch credentials[0] {
+	case cfg.ETH1AddressWithdrawalPrefixByte, cfg.CompoundingWithdrawalPrefixByte, cfg.BuilderWithdrawalPrefixByte:
+	default:
+		return nil
+	}
+	return st.AppendBuilderPendingWithdrawals([]*ethpb.BuilderPendingWithdrawal{{
+		BuilderIndex: primitives.BuilderIndexDepositRefund,
+		FeeRecipient: bytes.Clone(credentials[12:]),
+		Amount:       primitives.Gwei(amount),
+	}})
+}
+
+func refundLegacyDepositRequestsPQ(st state.BeaconState, requests []*enginev1.DepositRequest) error {
 	for _, request := range requests {
 		if request == nil {
 			return errors.New("nil deposit request")
 		}
-		// A request that names a BLS public key is ignored and its amount is not credited.
-		if helpers.IsLegacyPubkey(request.Pubkey) {
-			continue
+		if err := queueLegacyDepositRefund(st, request.WithdrawalCredentials, request.Amount); err != nil {
+			return errors.Wrap(err, "could not queue legacy deposit refund")
 		}
-		if err := st.AppendPendingDeposit(&ethpb.PendingDeposit{
-			PublicKey:             request.Pubkey,
-			WithdrawalCredentials: request.WithdrawalCredentials,
-			Amount:                request.Amount,
-			Signature:             request.Signature,
-			Slot:                  st.Slot(),
+	}
+	return nil
+}
+
+// Spec: process_validator_deposit_request
+func processValidatorDepositRequestsPQ(st state.BeaconState, requests []*enginev1.ValidatorDepositRequest) error {
+	for _, request := range requests {
+		if request == nil {
+			return errors.New("nil validator deposit request")
+		}
+		if err := st.AppendPendingValidatorDeposit(&ethpb.PendingValidatorDeposit{
+			Pubkey:              request.Pubkey,
+			VrfRoot:             request.VrfRoot,
+			ExecutionAddress:    request.ExecutionAddress,
+			MaxEffectiveBalance: request.MaxEffectiveBalance,
+			Amount:              request.Amount,
+			Slot:                st.Slot(),
 		}); err != nil {
-			return errors.Wrap(err, "could not append deposit request")
+			return errors.Wrap(err, "could not append pending validator deposit")
 		}
 	}
 	return nil

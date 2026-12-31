@@ -351,12 +351,18 @@ type BeaconChainConfig struct {
 	UnregisteredValidatorWithdrawabilityDelay primitives.Epoch `yaml:"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY" spec:"true"`
 	AttestationSubnetCountPQ                  uint64           `yaml:"ATTESTATION_SUBNET_COUNT_IZAR" spec:"true"`
 	MaxAttestationSignaturesPerBlock          uint64           `yaml:"MAX_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
-	MaxAttesterSlashingSignaturesPerBlock     uint64           `yaml:"MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK" spec:"true"`
 	MaxOrbitAttestationSignaturesPerBlock     uint64           `yaml:"MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
-	MaxAttesterSlashingsPQ                    uint64           `yaml:"MAX_ATTESTER_SLASHINGS_IZAR" spec:"true"`
 	CoreSize                                  uint64           `yaml:"CORE_SIZE" spec:"true"`
 	MaxEffectiveBalanceIzar                   uint64           `yaml:"MAX_EFFECTIVE_BALANCE_IZAR" spec:"true"`
 	OrbitSize                                 uint64           `yaml:"ORBIT_SIZE" spec:"true"`
+	CoreSizeMax                               uint64           `yaml:"CORE_SIZE_MAX" spec:"true"`
+	CoreSizeCycleEpochs                       uint64           `yaml:"CORE_SIZE_CYCLE_EPOCHS" spec:"true"`
+	CoreSizeHoldEpochs                        uint64           `yaml:"CORE_SIZE_HOLD_EPOCHS" spec:"true"`
+	CoreEntryChurnLimitQuotient               uint64           `yaml:"CORE_ENTRY_CHURN_LIMIT_QUOTIENT" spec:"true"`
+	ActivationChurnLimitQuotientIzar          uint64           `yaml:"ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR" spec:"true"`
+	MaxPendingDepositsPerEpochIzar            uint64           `yaml:"MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR" spec:"true"`
+	MaxLegacyBuilderDepositRequestsPerPayload uint64           `yaml:"MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD" spec:"true"`
+	MaxValidatorDepositRequestsPerPayload     uint64           `yaml:"MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD" spec:"true"`
 	MaxAttesterSlashingSizePQ                 uint64           `yaml:"MAX_ATTESTER_SLASHING_SIZE_PQ" spec:"true"`
 	MaxSignedExecutionPayloadBidSizePQ        uint64           `yaml:"MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_PQ" spec:"true"`
 

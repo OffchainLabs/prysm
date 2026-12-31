@@ -77,12 +77,10 @@ func UpgradeToPQ(ctx context.Context, beaconState state.BeaconState) (state.Beac
 		NextWithdrawalIndex:           pre.NextWithdrawalIndex,
 		NextWithdrawalValidatorIndex:  pre.NextWithdrawalValidatorIndex,
 		HistoricalSummaries:           pre.HistoricalSummaries,
-		DepositBalanceToConsume:       pre.DepositBalanceToConsume,
 		ExitBalanceToConsume:          pre.ExitBalanceToConsume,
 		EarliestExitEpoch:             pre.EarliestExitEpoch,
 		ConsolidationBalanceToConsume: pre.ConsolidationBalanceToConsume,
 		EarliestConsolidationEpoch:    pre.EarliestConsolidationEpoch,
-		PendingDeposits:               upgradedPendingDeposits(beaconState, pre, validators),
 		// Spec: process_legacy_partial_withdrawals
 		PendingPartialWithdrawals: slices.DeleteFunc(pre.PendingPartialWithdrawals, func(w *ethpb.PendingPartialWithdrawal) bool {
 			return legacy[w.Index]
@@ -92,7 +90,7 @@ func UpgradeToPQ(ctx context.Context, beaconState state.BeaconState) (state.Beac
 		NextWithdrawalBuilderIndex:   pre.NextWithdrawalBuilderIndex,
 		ExecutionPayloadAvailability: pre.ExecutionPayloadAvailability,
 		BuilderPendingPayments:       upgradedBuilderPendingPayments(pre, registeredBuilders),
-		BuilderPendingWithdrawals:    upgradedBuilderPendingWithdrawals(pre, registeredBuilders, quorum),
+		BuilderPendingWithdrawals:    append(upgradedBuilderPendingWithdrawals(pre, registeredBuilders, quorum), legacyDepositRefunds(beaconState, pre)...),
 		LatestExecutionPayloadBid:    pre.LatestExecutionPayloadBid,
 		PayloadExpectedWithdrawals:   pre.PayloadExpectedWithdrawals,
 		PtcWindow:                    ethpb.PTCWindowToPQ(window),
@@ -175,12 +173,10 @@ func upgradedValidators(pre *ethpb.BeaconStateHeze, finalizedSlot primitives.Slo
 	validators := make([]*ethpb.ValidatorPQ, len(pre.Validators))
 	legacy := make([]bool, len(pre.Validators))
 	for i, v := range pre.Validators {
-		key := helpers.LegacyXMSSPubkey(v.PublicKey)
-		vrfRoot := helpers.LegacyVRFRoot(v.PublicKey)
 		post := &ethpb.ValidatorPQ{
-			Version:                    []byte{0},
-			PublicKey:                  key[:],
-			VrfRoot:                    vrfRoot[:],
+			Version:                    []byte{stateutil.BLSValidatorVersion},
+			PublicKey:                  v.PublicKey[:fieldparams.XMSSPubkeyLength],
+			VrfRoot:                    make([]byte, fieldparams.VRFNodeLength),
 			ExecutionAddress:           make([]byte, fieldparams.FeeRecipientLength),
 			MaxEffectiveBalance:        hezeMaxEffectiveBalance(v),
 			EffectiveBalance:           v.EffectiveBalance,
@@ -190,8 +186,12 @@ func upgradedValidators(pre *ethpb.BeaconStateHeze, finalizedSlot primitives.Slo
 			ExitEpoch:                  v.ExitEpoch,
 			WithdrawableEpoch:          v.WithdrawableEpoch,
 		}
-		prefix := v.WithdrawalCredentials[0]
-		if prefix == cfg.ETH1AddressWithdrawalPrefixByte || prefix == cfg.CompoundingWithdrawalPrefixByte {
+		switch v.WithdrawalCredentials[0] {
+		case cfg.CompoundingWithdrawalPrefixByte:
+			post.Version = []byte{stateutil.CompoundingValidatorVersion}
+			post.ExecutionAddress = v.WithdrawalCredentials[12:]
+		case cfg.ETH1AddressWithdrawalPrefixByte:
+			post.Version = []byte{stateutil.ETH1ValidatorVersion}
 			post.ExecutionAddress = v.WithdrawalCredentials[12:]
 		}
 		validators[i] = post
@@ -203,8 +203,8 @@ func upgradedValidators(pre *ethpb.BeaconStateHeze, finalizedSlot primitives.Slo
 		}
 		v := validators[r.ValidatorIndex]
 		pubkey := r.PqData[:fieldparams.XMSSPubkeyLength]
-		legacyKey := helpers.LegacyXMSSPubkey(pre.Validators[r.ValidatorIndex].PublicKey)
-		legacy[r.ValidatorIndex] = bytes.Equal(pubkey, legacyKey[:])
+		legacy[r.ValidatorIndex] = bytes.Equal(pubkey, pre.Validators[r.ValidatorIndex].PublicKey[:fieldparams.XMSSPubkeyLength])
+		v.Version = []byte{stateutil.PQValidatorVersion}
 		v.PublicKey = pubkey
 		v.VrfRoot = r.PqData[fieldparams.XMSSPubkeyLength:]
 		v.MaxEffectiveBalance = upgradeSweepThreshold(pre.Validators[r.ValidatorIndex], r)
@@ -297,8 +297,7 @@ func upgradedBuilders(pre *ethpb.BeaconStateHeze, registered map[[fieldparams.BL
 		if key, ok := registered[bytesutil.ToBytes48(b.Pubkey)]; ok {
 			post.Pubkey = key
 		} else {
-			key := helpers.LegacyXMSSPubkey(b.Pubkey)
-			post.Pubkey = key[:]
+			post.Pubkey = b.Pubkey[:fieldparams.XMSSPubkeyLength]
 			post.WithdrawableEpoch = min(b.WithdrawableEpoch, epoch)
 		}
 		builders[i] = post
@@ -307,23 +306,28 @@ func upgradedBuilders(pre *ethpb.BeaconStateHeze, registered map[[fieldparams.BL
 }
 
 // Spec: process_legacy_deposits
-func upgradedPendingDeposits(preState state.ReadOnlyBeaconState, pre *ethpb.BeaconStateHeze, validators []*ethpb.ValidatorPQ) []*ethpb.PendingDeposit {
-	deposits := make([]*ethpb.PendingDeposit, 0, len(pre.PendingDeposits))
+func legacyDepositRefunds(preState state.ReadOnlyBeaconState, pre *ethpb.BeaconStateHeze) []*ethpb.BuilderPendingWithdrawal {
+	cfg := params.BeaconConfig()
+	var refunds []*ethpb.BuilderPendingWithdrawal
 	for _, d := range pre.PendingDeposits {
+		credentials := d.WithdrawalCredentials
 		if idx, ok := preState.ValidatorIndexByPubkey(bytesutil.ToBytes48(d.PublicKey)); ok {
-			key := stateutil.PadXMSSPubkey(validators[idx].PublicKey)
-			deposits = append(deposits, &ethpb.PendingDeposit{
-				PublicKey:             key[:],
-				WithdrawalCredentials: d.WithdrawalCredentials,
-				Amount:                d.Amount,
-				Signature:             d.Signature,
-				Slot:                  d.Slot,
+			owner := pre.Validators[idx].WithdrawalCredentials
+			if owner[0] == cfg.ETH1AddressWithdrawalPrefixByte || owner[0] == cfg.CompoundingWithdrawalPrefixByte {
+				credentials = owner
+			}
+		}
+		// Spec: queue_legacy_deposit_refund
+		switch credentials[0] {
+		case cfg.ETH1AddressWithdrawalPrefixByte, cfg.CompoundingWithdrawalPrefixByte, cfg.BuilderWithdrawalPrefixByte:
+			refunds = append(refunds, &ethpb.BuilderPendingWithdrawal{
+				BuilderIndex: primitives.BuilderIndexDepositRefund,
+				FeeRecipient: bytes.Clone(credentials[12:]),
+				Amount:       primitives.Gwei(d.Amount),
 			})
-		} else if helpers.IsLegacyPubkey(d.PublicKey) {
-			deposits = append(deposits, d)
 		}
 	}
-	return deposits
+	return refunds
 }
 
 func isRegisteredBuilderPayment(pre *ethpb.BeaconStateHeze, registered map[[fieldparams.BLSPubkeyLength]byte][]byte, payment *ethpb.BuilderPendingPayment) bool {

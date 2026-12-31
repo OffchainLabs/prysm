@@ -115,8 +115,12 @@ func MinimalSpecConfig() *BeaconChainConfig {
 	minimalConfig.MaxAttesterSlashingSizePQ = 2228504
 	minimalConfig.MaxOrbitAttestationSignaturesPerBlock = 16
 	minimalConfig.MaxAttestationSignaturesPerBlock = 128
-	minimalConfig.MaxAttesterSlashingSignaturesPerBlock = 64
-	minimalConfig.MaxAttesterSlashingsPQ = 32
+	minimalConfig.CoreSize = 224
+	minimalConfig.CoreSizeMax = 224
+	minimalConfig.CoreSizeCycleEpochs = 1
+	minimalConfig.OrbitSize = 32
+	minimalConfig.CoreEntryChurnLimitQuotient = 16
+	minimalConfig.ActivationChurnLimitQuotientIzar = 8
 	minimalConfig.AttesterSlashingsDisabledEpoch = minimalConfig.FarFutureEpoch
 	minimalConfig.HezeForkVersion = []byte{8, 0, 0, 1}
 	minimalConfig.HezeForkEpoch = minimalConfig.FarFutureEpoch

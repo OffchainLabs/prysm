@@ -144,7 +144,7 @@ func ProcessConsolidationRequests(ctx context.Context, st state.BeaconState, req
 			continue
 		}
 
-		activeBal, err := helpers.TotalActiveBalance(ctx, st)
+		activeBal, err := helpers.ChurnBalance(ctx, st)
 		if err != nil {
 			return err
 		}
@@ -187,19 +187,7 @@ func ProcessConsolidationRequests(ctx context.Context, st state.BeaconState, req
 		}
 
 		// Target validator must have their withdrawal credentials set appropriately.
-		if st.Version() >= version.PQ {
-			srcBal, err := st.BalanceAtIndex(srcIdx)
-			if err != nil {
-				return fmt.Errorf("failed to fetch source balance: %w", err)
-			}
-			tgtBal, err := st.BalanceAtIndex(tgtIdx)
-			if err != nil {
-				return fmt.Errorf("failed to fetch target balance: %w", err)
-			}
-			if srcBal+tgtBal > tgtV.MaxEffectiveBalance()+params.BeaconConfig().EffectiveBalanceIncrement {
-				continue
-			}
-		} else if !tgtV.HasCompoundingWithdrawalCredentials() {
+		if st.Version() < version.PQ && !tgtV.HasCompoundingWithdrawalCredentials() {
 			continue
 		}
 

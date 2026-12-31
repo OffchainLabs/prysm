@@ -336,7 +336,6 @@ func (b *BeaconState) ToContainerUnsafe() any {
 			EarliestExitEpoch:             b.earliestExitEpoch,
 			ConsolidationBalanceToConsume: b.consolidationBalanceToConsume,
 			EarliestConsolidationEpoch:    b.earliestConsolidationEpoch,
-			PendingDeposits:               b.pendingDeposits,
 			PendingPartialWithdrawals:     b.pendingPartialWithdrawals,
 			PendingConsolidations:         b.pendingConsolidations,
 			ProposerLookahead:             b.proposerLookahead,
@@ -350,6 +349,7 @@ func (b *BeaconState) ToContainerUnsafe() any {
 			PtcWindow:                     ethpb.PTCWindowToPQ(b.ptcWindow),
 			AttestingSets:                 b.attestingSets,
 			CoreEntryBalance:              b.coreEntryBalance,
+			PendingValidatorDeposits:      b.pendingValidatorDeposits,
 		}
 	case version.Heze:
 		return &ethpb.BeaconStateHeze{
@@ -724,7 +724,6 @@ func (b *BeaconState) ToContainer() any {
 			EarliestExitEpoch:             b.earliestExitEpoch,
 			ConsolidationBalanceToConsume: b.consolidationBalanceToConsume,
 			EarliestConsolidationEpoch:    b.earliestConsolidationEpoch,
-			PendingDeposits:               b.pendingDepositsVal(),
 			PendingPartialWithdrawals:     b.pendingPartialWithdrawalsVal(),
 			PendingConsolidations:         b.pendingConsolidationsVal(),
 			ProposerLookahead:             b.proposerLookaheadVal(),
@@ -738,6 +737,7 @@ func (b *BeaconState) ToContainer() any {
 			PtcWindow:                     ethpb.PTCWindowToPQ(b.ptcWindowVal()),
 			AttestingSets:                 ethpb.CopyAttestingSets(b.attestingSets),
 			CoreEntryBalance:              b.coreEntryBalance,
+			PendingValidatorDeposits:      ethpb.CopySlice(b.pendingValidatorDeposits),
 		}
 	case version.Heze:
 		return &ethpb.BeaconStateHeze{

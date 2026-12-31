@@ -259,8 +259,8 @@ func (c *AttestingSet) UnmarshalSSZ(buf []byte) error {
 			return fmt.Errorf("misaligned bytes: c.Core length is %d, which is not a multiple of 8: %w", len(sszSlice1), ssz.ErrIncorrectListSize)
 		}
 		numElem := len(sszSlice1) / 8
-		if numElem > 16384 {
-			return fmt.Errorf("ssz-max exceeded: c.Core has %d elements, ssz-max is 16384: %w", numElem, ssz.ErrListTooBig)
+		if numElem > 32768 {
+			return fmt.Errorf("ssz-max exceeded: c.Core has %d elements, ssz-max is 32768: %w", numElem, ssz.ErrListTooBig)
 		}
 		c.Core = make([]primitives.ValidatorIndex, numElem)
 		for i := 0; i < numElem; i++ {
@@ -280,8 +280,8 @@ func (c *AttestingSet) UnmarshalSSZ(buf []byte) error {
 			return fmt.Errorf("misaligned bytes: c.Orbit length is %d, which is not a multiple of 8: %w", len(sszSlice2), ssz.ErrIncorrectListSize)
 		}
 		numElem := len(sszSlice2) / 8
-		if numElem > 16384 {
-			return fmt.Errorf("ssz-max exceeded: c.Orbit has %d elements, ssz-max is 16384: %w", numElem, ssz.ErrListTooBig)
+		if numElem > 32768 {
+			return fmt.Errorf("ssz-max exceeded: c.Orbit has %d elements, ssz-max is 32768: %w", numElem, ssz.ErrListTooBig)
 		}
 		c.Orbit = make([]primitives.ValidatorIndex, numElem)
 		for i := 0; i < numElem; i++ {
@@ -666,8 +666,8 @@ func (c *BeaconBlockBodyPQ) UnmarshalSSZ(buf []byte) error {
 				return fmt.Errorf("misaligned list bytes: when decoding c.AttesterSlashings, end-of-list offset is %d, which is not a multiple of 4 (offset size)", startOffset)
 			}
 			listLen := startOffset / 4
-			if listLen > 64 {
-				return fmt.Errorf("ssz-max exceeded: c.AttesterSlashings has %d elements, ssz-max is 64: %w", listLen, ssz.ErrListTooBig)
+			if listLen > 1 {
+				return fmt.Errorf("ssz-max exceeded: c.AttesterSlashings has %d elements, ssz-max is 1: %w", listLen, ssz.ErrListTooBig)
 			}
 			totalVarBytes := uint64(len(sszSlice3))
 			if totalVarBytes < startOffset {
@@ -1004,7 +1004,7 @@ func (c *BeaconBlockPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 }
 
 func (c *BeaconStatePQ) SizeSSZ() int {
-	size := 2716877
+	size := 2741453
 	size += len(c.HistoricalRoots) * 32
 	size += len(c.Validators) * 150
 	size += len(c.Balances) * 8
@@ -1012,7 +1012,6 @@ func (c *BeaconStatePQ) SizeSSZ() int {
 	size += len(c.CurrentEpochParticipation)
 	size += len(c.InactivityScores) * 8
 	size += len(c.HistoricalSummaries) * 64
-	size += len(c.PendingDeposits) * 192
 	size += len(c.PendingPartialWithdrawals) * 24
 	size += len(c.PendingConsolidations) * 16
 	size += len(c.Builders) * 85
@@ -1026,6 +1025,7 @@ func (c *BeaconStatePQ) SizeSSZ() int {
 		size += 4
 		size += o.SizeSSZ()
 	}
+	size += len(c.PendingValidatorDeposits) * 124
 	return size
 }
 
@@ -1036,7 +1036,7 @@ func (c *BeaconStatePQ) MarshalSSZ() ([]byte, error) {
 
 func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 2716877
+	offset := 2741453
 
 	// Field 0: GenesisTime
 	dst = binary.LittleEndian.AppendUint64(dst, c.GenesisTime)
@@ -1206,19 +1206,15 @@ func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 		return nil, fmt.Errorf("EarliestConsolidationEpoch: %w", err)
 	}
 
-	// Field 28: PendingDeposits
-	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.PendingDeposits) * 192
-
-	// Field 29: PendingPartialWithdrawals
+	// Field 28: PendingPartialWithdrawals
 	dst = ssz.WriteOffset(dst, offset)
 	offset += len(c.PendingPartialWithdrawals) * 24
 
-	// Field 30: PendingConsolidations
+	// Field 29: PendingConsolidations
 	dst = ssz.WriteOffset(dst, offset)
 	offset += len(c.PendingConsolidations) * 16
 
-	// Field 31: ProposerLookahead
+	// Field 30: ProposerLookahead
 	if len(c.ProposerLookahead) != 64 {
 		return nil, ssz.ErrBytesLength
 	}
@@ -1228,22 +1224,22 @@ func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 		}
 	}
 
-	// Field 32: Builders
+	// Field 31: Builders
 	dst = ssz.WriteOffset(dst, offset)
 	offset += len(c.Builders) * 85
 
-	// Field 33: NextWithdrawalBuilderIndex
+	// Field 32: NextWithdrawalBuilderIndex
 	if dst, err = c.NextWithdrawalBuilderIndex.MarshalSSZTo(dst); err != nil {
 		return nil, fmt.Errorf("NextWithdrawalBuilderIndex: %w", err)
 	}
 
-	// Field 34: ExecutionPayloadAvailability
+	// Field 33: ExecutionPayloadAvailability
 	if len(c.ExecutionPayloadAvailability) != 1024 {
 		return nil, ssz.ErrBytesLength
 	}
 	dst = append(dst, c.ExecutionPayloadAvailability...)
 
-	// Field 35: BuilderPendingPayments
+	// Field 34: BuilderPendingPayments
 	if len(c.BuilderPendingPayments) != 64 {
 		return nil, ssz.ErrBytesLength
 	}
@@ -1253,22 +1249,22 @@ func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 		}
 	}
 
-	// Field 36: BuilderPendingWithdrawals
+	// Field 35: BuilderPendingWithdrawals
 	dst = ssz.WriteOffset(dst, offset)
 	offset += len(c.BuilderPendingWithdrawals) * 36
 
-	// Field 37: LatestExecutionPayloadBid
+	// Field 36: LatestExecutionPayloadBid
 	if c.LatestExecutionPayloadBid == nil {
 		c.LatestExecutionPayloadBid = new(ExecutionPayloadBid)
 	}
 	dst = ssz.WriteOffset(dst, offset)
 	offset += c.LatestExecutionPayloadBid.SizeSSZ()
 
-	// Field 38: PayloadExpectedWithdrawals
+	// Field 37: PayloadExpectedWithdrawals
 	dst = ssz.WriteOffset(dst, offset)
 	offset += len(c.PayloadExpectedWithdrawals) * 44
 
-	// Field 39: PtcWindow
+	// Field 38: PtcWindow
 	if len(c.PtcWindow) != 96 {
 		return nil, ssz.ErrBytesLength
 	}
@@ -1278,17 +1274,21 @@ func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 		}
 	}
 
-	// Field 40: AttestingSets
+	// Field 39: AttestingSets
 	dst = ssz.WriteOffset(dst, offset)
 	for _, o := range c.AttestingSets {
 		offset += 4
 		offset += o.SizeSSZ()
 	}
 
-	// Field 41: CoreEntryBalance
+	// Field 40: CoreEntryBalance
 	if dst, err = c.CoreEntryBalance.MarshalSSZTo(dst); err != nil {
 		return nil, fmt.Errorf("CoreEntryBalance: %w", err)
 	}
+
+	// Field 41: PendingValidatorDeposits
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.PendingValidatorDeposits) * 124
 
 	// Field 7: HistoricalRoots
 	if len(c.HistoricalRoots) > 16777216 {
@@ -1334,54 +1334,47 @@ func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 		}
 	}
 
-	// Field 28: PendingDeposits
-	for _, o := range c.PendingDeposits {
-		if dst, err = o.MarshalSSZTo(dst); err != nil {
-			return nil, fmt.Errorf("PendingDeposits: %w", err)
-		}
-	}
-
-	// Field 29: PendingPartialWithdrawals
+	// Field 28: PendingPartialWithdrawals
 	for _, o := range c.PendingPartialWithdrawals {
 		if dst, err = o.MarshalSSZTo(dst); err != nil {
 			return nil, fmt.Errorf("PendingPartialWithdrawals: %w", err)
 		}
 	}
 
-	// Field 30: PendingConsolidations
+	// Field 29: PendingConsolidations
 	for _, o := range c.PendingConsolidations {
 		if dst, err = o.MarshalSSZTo(dst); err != nil {
 			return nil, fmt.Errorf("PendingConsolidations: %w", err)
 		}
 	}
 
-	// Field 32: Builders
+	// Field 31: Builders
 	for _, o := range c.Builders {
 		if dst, err = o.MarshalSSZTo(dst); err != nil {
 			return nil, fmt.Errorf("Builders: %w", err)
 		}
 	}
 
-	// Field 36: BuilderPendingWithdrawals
+	// Field 35: BuilderPendingWithdrawals
 	for _, o := range c.BuilderPendingWithdrawals {
 		if dst, err = o.MarshalSSZTo(dst); err != nil {
 			return nil, fmt.Errorf("BuilderPendingWithdrawals: %w", err)
 		}
 	}
 
-	// Field 37: LatestExecutionPayloadBid
+	// Field 36: LatestExecutionPayloadBid
 	if dst, err = c.LatestExecutionPayloadBid.MarshalSSZTo(dst); err != nil {
 		return nil, fmt.Errorf("LatestExecutionPayloadBid: %w", err)
 	}
 
-	// Field 38: PayloadExpectedWithdrawals
+	// Field 37: PayloadExpectedWithdrawals
 	for _, o := range c.PayloadExpectedWithdrawals {
 		if dst, err = o.MarshalSSZTo(dst); err != nil {
 			return nil, fmt.Errorf("PayloadExpectedWithdrawals: %w", err)
 		}
 	}
 
-	// Field 40: AttestingSets
+	// Field 39: AttestingSets
 	if len(c.AttestingSets) != 3 {
 		return nil, ssz.ErrBytesLength
 	}
@@ -1397,13 +1390,20 @@ func (c *BeaconStatePQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 			return nil, fmt.Errorf("AttestingSets: %w", err)
 		}
 	}
+
+	// Field 41: PendingValidatorDeposits
+	for _, o := range c.PendingValidatorDeposits {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("PendingValidatorDeposits: %w", err)
+		}
+	}
 	return dst, err
 }
 
 func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 2716877 {
+	if size < 2741453 {
 		return ssz.ErrSize
 	}
 
@@ -1428,15 +1428,15 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	sszSlice25 := buf[2687365:2687373] // c.EarliestExitEpoch
 	sszSlice26 := buf[2687373:2687381] // c.ConsolidationBalanceToConsume
 	sszSlice27 := buf[2687381:2687389] // c.EarliestConsolidationEpoch
-	sszSlice31 := buf[2687401:2687913] // c.ProposerLookahead
-	sszSlice33 := buf[2687917:2687925] // c.NextWithdrawalBuilderIndex
-	sszSlice34 := buf[2687925:2688949] // c.ExecutionPayloadAvailability
-	sszSlice35 := buf[2688949:2692277] // c.BuilderPendingPayments
-	sszSlice39 := buf[2692289:2716865] // c.PtcWindow
-	sszSlice41 := buf[2716869:2716877] // c.CoreEntryBalance
+	sszSlice30 := buf[2687397:2687909] // c.ProposerLookahead
+	sszSlice32 := buf[2687913:2687921] // c.NextWithdrawalBuilderIndex
+	sszSlice33 := buf[2687921:2688945] // c.ExecutionPayloadAvailability
+	sszSlice34 := buf[2688945:2692273] // c.BuilderPendingPayments
+	sszSlice38 := buf[2692285:2741437] // c.PtcWindow
+	sszSlice40 := buf[2741441:2741449] // c.CoreEntryBalance
 
 	sszVarOffset7 := ssz.ReadOffset(buf[524464:524468]) // c.HistoricalRoots
-	if sszVarOffset7 != 2716877 {
+	if sszVarOffset7 != 2741453 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset7 > size {
@@ -1466,36 +1466,36 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	if sszVarOffset22 > size || sszVarOffset22 < sszVarOffset18 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset28 := ssz.ReadOffset(buf[2687389:2687393]) // c.PendingDeposits
+	sszVarOffset28 := ssz.ReadOffset(buf[2687389:2687393]) // c.PendingPartialWithdrawals
 	if sszVarOffset28 > size || sszVarOffset28 < sszVarOffset22 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset29 := ssz.ReadOffset(buf[2687393:2687397]) // c.PendingPartialWithdrawals
+	sszVarOffset29 := ssz.ReadOffset(buf[2687393:2687397]) // c.PendingConsolidations
 	if sszVarOffset29 > size || sszVarOffset29 < sszVarOffset28 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset30 := ssz.ReadOffset(buf[2687397:2687401]) // c.PendingConsolidations
-	if sszVarOffset30 > size || sszVarOffset30 < sszVarOffset29 {
+	sszVarOffset31 := ssz.ReadOffset(buf[2687909:2687913]) // c.Builders
+	if sszVarOffset31 > size || sszVarOffset31 < sszVarOffset29 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset32 := ssz.ReadOffset(buf[2687913:2687917]) // c.Builders
-	if sszVarOffset32 > size || sszVarOffset32 < sszVarOffset30 {
+	sszVarOffset35 := ssz.ReadOffset(buf[2692273:2692277]) // c.BuilderPendingWithdrawals
+	if sszVarOffset35 > size || sszVarOffset35 < sszVarOffset31 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset36 := ssz.ReadOffset(buf[2692277:2692281]) // c.BuilderPendingWithdrawals
-	if sszVarOffset36 > size || sszVarOffset36 < sszVarOffset32 {
+	sszVarOffset36 := ssz.ReadOffset(buf[2692277:2692281]) // c.LatestExecutionPayloadBid
+	if sszVarOffset36 > size || sszVarOffset36 < sszVarOffset35 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset37 := ssz.ReadOffset(buf[2692281:2692285]) // c.LatestExecutionPayloadBid
+	sszVarOffset37 := ssz.ReadOffset(buf[2692281:2692285]) // c.PayloadExpectedWithdrawals
 	if sszVarOffset37 > size || sszVarOffset37 < sszVarOffset36 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset38 := ssz.ReadOffset(buf[2692285:2692289]) // c.PayloadExpectedWithdrawals
-	if sszVarOffset38 > size || sszVarOffset38 < sszVarOffset37 {
+	sszVarOffset39 := ssz.ReadOffset(buf[2741437:2741441]) // c.AttestingSets
+	if sszVarOffset39 > size || sszVarOffset39 < sszVarOffset37 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset40 := ssz.ReadOffset(buf[2716865:2716869]) // c.AttestingSets
-	if sszVarOffset40 > size || sszVarOffset40 < sszVarOffset38 {
+	sszVarOffset41 := ssz.ReadOffset(buf[2741449:2741453]) // c.PendingValidatorDeposits
+	if sszVarOffset41 > size || sszVarOffset41 < sszVarOffset39 {
 		return ssz.ErrOffset
 	}
 	sszSlice7 := buf[sszVarOffset7:sszVarOffset8]    // c.HistoricalRoots
@@ -1505,14 +1505,14 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 	sszSlice13 := buf[sszVarOffset13:sszVarOffset18] // c.CurrentEpochParticipation
 	sszSlice18 := buf[sszVarOffset18:sszVarOffset22] // c.InactivityScores
 	sszSlice22 := buf[sszVarOffset22:sszVarOffset28] // c.HistoricalSummaries
-	sszSlice28 := buf[sszVarOffset28:sszVarOffset29] // c.PendingDeposits
-	sszSlice29 := buf[sszVarOffset29:sszVarOffset30] // c.PendingPartialWithdrawals
-	sszSlice30 := buf[sszVarOffset30:sszVarOffset32] // c.PendingConsolidations
-	sszSlice32 := buf[sszVarOffset32:sszVarOffset36] // c.Builders
-	sszSlice36 := buf[sszVarOffset36:sszVarOffset37] // c.BuilderPendingWithdrawals
-	sszSlice37 := buf[sszVarOffset37:sszVarOffset38] // c.LatestExecutionPayloadBid
-	sszSlice38 := buf[sszVarOffset38:sszVarOffset40] // c.PayloadExpectedWithdrawals
-	sszSlice40 := buf[sszVarOffset40:]               // c.AttestingSets
+	sszSlice28 := buf[sszVarOffset28:sszVarOffset29] // c.PendingPartialWithdrawals
+	sszSlice29 := buf[sszVarOffset29:sszVarOffset31] // c.PendingConsolidations
+	sszSlice31 := buf[sszVarOffset31:sszVarOffset35] // c.Builders
+	sszSlice35 := buf[sszVarOffset35:sszVarOffset36] // c.BuilderPendingWithdrawals
+	sszSlice36 := buf[sszVarOffset36:sszVarOffset37] // c.LatestExecutionPayloadBid
+	sszSlice37 := buf[sszVarOffset37:sszVarOffset39] // c.PayloadExpectedWithdrawals
+	sszSlice39 := buf[sszVarOffset39:sszVarOffset41] // c.AttestingSets
+	sszSlice41 := buf[sszVarOffset41:]               // c.PendingValidatorDeposits
 
 	// Field 0: GenesisTime
 	c.GenesisTime = binary.LittleEndian.Uint64(sszSlice0)
@@ -1754,33 +1754,12 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		return fmt.Errorf("EarliestConsolidationEpoch: %w", err)
 	}
 
-	// Field 28: PendingDeposits
+	// Field 28: PendingPartialWithdrawals
 	{
-		if len(sszSlice28)%192 != 0 {
-			return fmt.Errorf("misaligned bytes: c.PendingDeposits length is %d, which is not a multiple of 192: %w", len(sszSlice28), ssz.ErrIncorrectListSize)
+		if len(sszSlice28)%24 != 0 {
+			return fmt.Errorf("misaligned bytes: c.PendingPartialWithdrawals length is %d, which is not a multiple of 24: %w", len(sszSlice28), ssz.ErrIncorrectListSize)
 		}
-		numElem := len(sszSlice28) / 192
-		if numElem > 134217728 {
-			return fmt.Errorf("ssz-max exceeded: c.PendingDeposits has %d elements, ssz-max is 134217728: %w", numElem, ssz.ErrListTooBig)
-		}
-		c.PendingDeposits = make([]*PendingDeposit, numElem)
-		for i := 0; i < numElem; i++ {
-			var tmp *PendingDeposit
-			tmp = new(PendingDeposit)
-			tmpSlice := sszSlice28[i*192 : (1+i)*192]
-			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
-				return fmt.Errorf("PendingDeposits: %w", err)
-			}
-			c.PendingDeposits[i] = tmp
-		}
-	}
-
-	// Field 29: PendingPartialWithdrawals
-	{
-		if len(sszSlice29)%24 != 0 {
-			return fmt.Errorf("misaligned bytes: c.PendingPartialWithdrawals length is %d, which is not a multiple of 24: %w", len(sszSlice29), ssz.ErrIncorrectListSize)
-		}
-		numElem := len(sszSlice29) / 24
+		numElem := len(sszSlice28) / 24
 		if numElem > 134217728 {
 			return fmt.Errorf("ssz-max exceeded: c.PendingPartialWithdrawals has %d elements, ssz-max is 134217728: %w", numElem, ssz.ErrListTooBig)
 		}
@@ -1788,7 +1767,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < numElem; i++ {
 			var tmp *PendingPartialWithdrawal
 			tmp = new(PendingPartialWithdrawal)
-			tmpSlice := sszSlice29[i*24 : (1+i)*24]
+			tmpSlice := sszSlice28[i*24 : (1+i)*24]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("PendingPartialWithdrawals: %w", err)
 			}
@@ -1796,12 +1775,12 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 30: PendingConsolidations
+	// Field 29: PendingConsolidations
 	{
-		if len(sszSlice30)%16 != 0 {
-			return fmt.Errorf("misaligned bytes: c.PendingConsolidations length is %d, which is not a multiple of 16: %w", len(sszSlice30), ssz.ErrIncorrectListSize)
+		if len(sszSlice29)%16 != 0 {
+			return fmt.Errorf("misaligned bytes: c.PendingConsolidations length is %d, which is not a multiple of 16: %w", len(sszSlice29), ssz.ErrIncorrectListSize)
 		}
-		numElem := len(sszSlice30) / 16
+		numElem := len(sszSlice29) / 16
 		if numElem > 262144 {
 			return fmt.Errorf("ssz-max exceeded: c.PendingConsolidations has %d elements, ssz-max is 262144: %w", numElem, ssz.ErrListTooBig)
 		}
@@ -1809,7 +1788,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < numElem; i++ {
 			var tmp *PendingConsolidation
 			tmp = new(PendingConsolidation)
-			tmpSlice := sszSlice30[i*16 : (1+i)*16]
+			tmpSlice := sszSlice29[i*16 : (1+i)*16]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("PendingConsolidations: %w", err)
 			}
@@ -1817,13 +1796,13 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 31: ProposerLookahead
+	// Field 30: ProposerLookahead
 	{
 		c.ProposerLookahead = make([]primitives.ValidatorIndex, 64)
 		for i := 0; i < 64; i++ {
 			var tmp primitives.ValidatorIndex
 
-			tmpSlice := sszSlice31[i*8 : (1+i)*8]
+			tmpSlice := sszSlice30[i*8 : (1+i)*8]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("ProposerLookahead: %w", err)
 			}
@@ -1831,12 +1810,12 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 32: Builders
+	// Field 31: Builders
 	{
-		if len(sszSlice32)%85 != 0 {
-			return fmt.Errorf("misaligned bytes: c.Builders length is %d, which is not a multiple of 85: %w", len(sszSlice32), ssz.ErrIncorrectListSize)
+		if len(sszSlice31)%85 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Builders length is %d, which is not a multiple of 85: %w", len(sszSlice31), ssz.ErrIncorrectListSize)
 		}
-		numElem := len(sszSlice32) / 85
+		numElem := len(sszSlice31) / 85
 		if numElem > 1099511627776 {
 			return fmt.Errorf("ssz-max exceeded: c.Builders has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
 		}
@@ -1844,7 +1823,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < numElem; i++ {
 			var tmp *BuilderPQ
 			tmp = new(BuilderPQ)
-			tmpSlice := sszSlice32[i*85 : (1+i)*85]
+			tmpSlice := sszSlice31[i*85 : (1+i)*85]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("Builders: %w", err)
 			}
@@ -1852,22 +1831,22 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 33: NextWithdrawalBuilderIndex
-	if err = c.NextWithdrawalBuilderIndex.UnmarshalSSZ(sszSlice33); err != nil {
+	// Field 32: NextWithdrawalBuilderIndex
+	if err = c.NextWithdrawalBuilderIndex.UnmarshalSSZ(sszSlice32); err != nil {
 		return fmt.Errorf("NextWithdrawalBuilderIndex: %w", err)
 	}
 
-	// Field 34: ExecutionPayloadAvailability
+	// Field 33: ExecutionPayloadAvailability
 	c.ExecutionPayloadAvailability = make([]byte, 0, 1024)
-	c.ExecutionPayloadAvailability = append(c.ExecutionPayloadAvailability, sszSlice34...)
+	c.ExecutionPayloadAvailability = append(c.ExecutionPayloadAvailability, sszSlice33...)
 
-	// Field 35: BuilderPendingPayments
+	// Field 34: BuilderPendingPayments
 	{
 		c.BuilderPendingPayments = make([]*BuilderPendingPayment, 64)
 		for i := 0; i < 64; i++ {
 			var tmp *BuilderPendingPayment
 			tmp = new(BuilderPendingPayment)
-			tmpSlice := sszSlice35[i*52 : (1+i)*52]
+			tmpSlice := sszSlice34[i*52 : (1+i)*52]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("BuilderPendingPayments: %w", err)
 			}
@@ -1875,12 +1854,12 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 36: BuilderPendingWithdrawals
+	// Field 35: BuilderPendingWithdrawals
 	{
-		if len(sszSlice36)%36 != 0 {
-			return fmt.Errorf("misaligned bytes: c.BuilderPendingWithdrawals length is %d, which is not a multiple of 36: %w", len(sszSlice36), ssz.ErrIncorrectListSize)
+		if len(sszSlice35)%36 != 0 {
+			return fmt.Errorf("misaligned bytes: c.BuilderPendingWithdrawals length is %d, which is not a multiple of 36: %w", len(sszSlice35), ssz.ErrIncorrectListSize)
 		}
-		numElem := len(sszSlice36) / 36
+		numElem := len(sszSlice35) / 36
 		if numElem > 1048576 {
 			return fmt.Errorf("ssz-max exceeded: c.BuilderPendingWithdrawals has %d elements, ssz-max is 1048576: %w", numElem, ssz.ErrListTooBig)
 		}
@@ -1888,7 +1867,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < numElem; i++ {
 			var tmp *BuilderPendingWithdrawal
 			tmp = new(BuilderPendingWithdrawal)
-			tmpSlice := sszSlice36[i*36 : (1+i)*36]
+			tmpSlice := sszSlice35[i*36 : (1+i)*36]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("BuilderPendingWithdrawals: %w", err)
 			}
@@ -1896,18 +1875,18 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 37: LatestExecutionPayloadBid
+	// Field 36: LatestExecutionPayloadBid
 	c.LatestExecutionPayloadBid = new(ExecutionPayloadBid)
-	if err = c.LatestExecutionPayloadBid.UnmarshalSSZ(sszSlice37); err != nil {
+	if err = c.LatestExecutionPayloadBid.UnmarshalSSZ(sszSlice36); err != nil {
 		return fmt.Errorf("LatestExecutionPayloadBid: %w", err)
 	}
 
-	// Field 38: PayloadExpectedWithdrawals
+	// Field 37: PayloadExpectedWithdrawals
 	{
-		if len(sszSlice38)%44 != 0 {
-			return fmt.Errorf("misaligned bytes: c.PayloadExpectedWithdrawals length is %d, which is not a multiple of 44: %w", len(sszSlice38), ssz.ErrIncorrectListSize)
+		if len(sszSlice37)%44 != 0 {
+			return fmt.Errorf("misaligned bytes: c.PayloadExpectedWithdrawals length is %d, which is not a multiple of 44: %w", len(sszSlice37), ssz.ErrIncorrectListSize)
 		}
-		numElem := len(sszSlice38) / 44
+		numElem := len(sszSlice37) / 44
 		if numElem > 16 {
 			return fmt.Errorf("ssz-max exceeded: c.PayloadExpectedWithdrawals has %d elements, ssz-max is 16: %w", numElem, ssz.ErrListTooBig)
 		}
@@ -1915,7 +1894,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < numElem; i++ {
 			var tmp *v1.Withdrawal
 			tmp = new(v1.Withdrawal)
-			tmpSlice := sszSlice38[i*44 : (1+i)*44]
+			tmpSlice := sszSlice37[i*44 : (1+i)*44]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("PayloadExpectedWithdrawals: %w", err)
 			}
@@ -1923,13 +1902,13 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 39: PtcWindow
+	// Field 38: PtcWindow
 	{
 		c.PtcWindow = make([]*PTCsPQ, 96)
 		for i := 0; i < 96; i++ {
 			var tmp *PTCsPQ
 			tmp = new(PTCsPQ)
-			tmpSlice := sszSlice39[i*256 : (1+i)*256]
+			tmpSlice := sszSlice38[i*512 : (1+i)*512]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("PtcWindow: %w", err)
 			}
@@ -1937,16 +1916,16 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 40: AttestingSets
+	// Field 39: AttestingSets
 	{
-		if len(sszSlice40) < 4*3 {
+		if len(sszSlice39) < 4*3 {
 			return fmt.Errorf("vector bytes too short to contain offsets when decoding c.AttestingSets: %w", ssz.ErrSize)
 		}
-		startOffset := ssz.ReadOffset(sszSlice40[0:4])
+		startOffset := ssz.ReadOffset(sszSlice39[0:4])
 		if startOffset != 4*3 {
 			return fmt.Errorf("invalid initial offset %d when decoding c.AttestingSets, expected %d: %w", startOffset, 4*3, ssz.ErrInvalidVariableOffset)
 		}
-		totalVarBytes := uint64(len(sszSlice40))
+		totalVarBytes := uint64(len(sszSlice39))
 		c.AttestingSets = make([]*AttestingSet, 3)
 		var tmpSlice []byte
 		for i := uint64(0); i < 3; i++ {
@@ -1954,7 +1933,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 			tmp = new(AttestingSet)
 			endOffset := totalVarBytes
 			if i+1 != 3 {
-				endOffset = ssz.ReadOffset(sszSlice40[(i+1)*4 : (i+2)*4])
+				endOffset = ssz.ReadOffset(sszSlice39[(i+1)*4 : (i+2)*4])
 				if totalVarBytes < endOffset {
 					return fmt.Errorf("offset %d points past the end of buffer when decoding c.AttestingSets", endOffset)
 				}
@@ -1962,7 +1941,7 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 			if endOffset < startOffset {
 				return fmt.Errorf("offset %d is not greater than start offset %d when decoding c.AttestingSets", endOffset, startOffset)
 			}
-			tmpSlice = sszSlice40[startOffset:endOffset]
+			tmpSlice = sszSlice39[startOffset:endOffset]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("AttestingSets: %w", err)
 			}
@@ -1971,9 +1950,30 @@ func (c *BeaconStatePQ) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 41: CoreEntryBalance
-	if err = c.CoreEntryBalance.UnmarshalSSZ(sszSlice41); err != nil {
+	// Field 40: CoreEntryBalance
+	if err = c.CoreEntryBalance.UnmarshalSSZ(sszSlice40); err != nil {
 		return fmt.Errorf("CoreEntryBalance: %w", err)
+	}
+
+	// Field 41: PendingValidatorDeposits
+	{
+		if len(sszSlice41)%124 != 0 {
+			return fmt.Errorf("misaligned bytes: c.PendingValidatorDeposits length is %d, which is not a multiple of 124: %w", len(sszSlice41), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice41) / 124
+		if numElem > 134217728 {
+			return fmt.Errorf("ssz-max exceeded: c.PendingValidatorDeposits has %d elements, ssz-max is 134217728: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.PendingValidatorDeposits = make([]*PendingValidatorDeposit, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *PendingValidatorDeposit
+			tmp = new(PendingValidatorDeposit)
+			tmpSlice := sszSlice41[i*124 : (1+i)*124]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("PendingValidatorDeposits: %w", err)
+			}
+			c.PendingValidatorDeposits[i] = tmp
+		}
 	}
 	return err
 }
@@ -1986,7 +1986,7 @@ func (c *BeaconStatePQ) HashTreeRootWith(hh *ssz.Hasher) error {
 	return c.ProgressiveHashTreeRootWith(hh)
 }
 
-var activeFieldsBeaconStatePQ = []byte{0b11111111, 0b11111000, 0b00111111, 0b11101111, 0b11111111, 0b00111111, 0b00000011}
+var activeFieldsBeaconStatePQ = []byte{0b11111111, 0b11111000, 0b00111111, 0b11101111, 0b11111011, 0b00111111, 0b00000111}
 
 func (c *BeaconStatePQ) ProgressiveHashTreeRoot() ([32]byte, error) {
 	hh := ssz.DefaultHasherPool.Get()
@@ -2200,16 +2200,8 @@ func (c *BeaconStatePQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) 
 	if err := c.EarliestConsolidationEpoch.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("EarliestConsolidationEpoch: %w", err)
 	}
-	// Position 34: PendingDeposits
-	{
-		subIndx := hh.Index()
-		for _, o := range c.PendingDeposits {
-			if err := o.HashTreeRootWith(hh); err != nil {
-				return fmt.Errorf("PendingDeposits: %w", err)
-			}
-		}
-		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.PendingDeposits)))
-	}
+	// Position 34: inactive (zero chunk)
+	hh.PutBool(false)
 	// Position 35: PendingPartialWithdrawals
 	{
 		subIndx := hh.Index()
@@ -2331,12 +2323,22 @@ func (c *BeaconStatePQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) 
 	if err := c.CoreEntryBalance.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("CoreEntryBalance: %w", err)
 	}
+	// Position 50: PendingValidatorDeposits
+	{
+		subIndx := hh.Index()
+		for _, o := range c.PendingValidatorDeposits {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("PendingValidatorDeposits: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.PendingValidatorDeposits)))
+	}
 	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsBeaconStatePQ)
 	return nil
 }
 
 func (c *BeaconStatePQGenesis) SizeSSZ() int {
-	size := 2716877
+	size := 2741453
 	size += len(c.HistoricalRoots) * 32
 	size += len(c.Validators) * 150
 	size += len(c.Balances) * 8
@@ -2370,7 +2372,7 @@ func (c *BeaconStatePQGenesis) MarshalSSZ() ([]byte, error) {
 
 func (c *BeaconStatePQGenesis) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 2716877
+	offset := 2741453
 
 	// Field 0: GenesisTime
 	dst = binary.LittleEndian.AppendUint64(dst, c.GenesisTime)
@@ -2754,7 +2756,7 @@ func (c *BeaconStatePQGenesis) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *BeaconStatePQGenesis) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 2716877 {
+	if size < 2741453 {
 		return ssz.ErrSize
 	}
 
@@ -2783,10 +2785,10 @@ func (c *BeaconStatePQGenesis) UnmarshalSSZ(buf []byte) error {
 	sszSlice33 := buf[2687917:2687925] // c.NextWithdrawalBuilderIndex
 	sszSlice34 := buf[2687925:2688949] // c.ExecutionPayloadAvailability
 	sszSlice35 := buf[2688949:2692277] // c.BuilderPendingPayments
-	sszSlice39 := buf[2692289:2716865] // c.PtcWindow
+	sszSlice39 := buf[2692289:2741441] // c.PtcWindow
 
 	sszVarOffset7 := ssz.ReadOffset(buf[524464:524468]) // c.HistoricalRoots
-	if sszVarOffset7 != 2716877 {
+	if sszVarOffset7 != 2741453 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset7 > size {
@@ -2844,15 +2846,15 @@ func (c *BeaconStatePQGenesis) UnmarshalSSZ(buf []byte) error {
 	if sszVarOffset38 > size || sszVarOffset38 < sszVarOffset37 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset40 := ssz.ReadOffset(buf[2716865:2716869]) // c.ValidatorPreregistrations
+	sszVarOffset40 := ssz.ReadOffset(buf[2741441:2741445]) // c.ValidatorPreregistrations
 	if sszVarOffset40 > size || sszVarOffset40 < sszVarOffset38 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset41 := ssz.ReadOffset(buf[2716869:2716873]) // c.BuilderPreregistrations
+	sszVarOffset41 := ssz.ReadOffset(buf[2741445:2741449]) // c.BuilderPreregistrations
 	if sszVarOffset41 > size || sszVarOffset41 < sszVarOffset40 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset42 := ssz.ReadOffset(buf[2716873:2716877]) // c.AggregationCommitteeWindow
+	sszVarOffset42 := ssz.ReadOffset(buf[2741449:2741453]) // c.AggregationCommitteeWindow
 	if sszVarOffset42 > size || sszVarOffset42 < sszVarOffset41 {
 		return ssz.ErrOffset
 	}
@@ -3289,7 +3291,7 @@ func (c *BeaconStatePQGenesis) UnmarshalSSZ(buf []byte) error {
 		for i := 0; i < 96; i++ {
 			var tmp *PTCsPQ
 			tmp = new(PTCsPQ)
-			tmpSlice := sszSlice39[i*256 : (1+i)*256]
+			tmpSlice := sszSlice39[i*512 : (1+i)*512]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
 				return fmt.Errorf("PtcWindow: %w", err)
 			}
@@ -4149,7 +4151,7 @@ func (c *BuilderPreregistration) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 }
 
 func (c *PTCsPQ) SizeSSZ() int {
-	size := 256
+	size := 512
 
 	return size
 }
@@ -4163,7 +4165,7 @@ func (c *PTCsPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
 
 	// Field 0: ValidatorIndices
-	if len(c.ValidatorIndices) != 32 {
+	if len(c.ValidatorIndices) != 64 {
 		return nil, ssz.ErrBytesLength
 	}
 	for _, o := range c.ValidatorIndices {
@@ -4178,16 +4180,16 @@ func (c *PTCsPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 func (c *PTCsPQ) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size != 256 {
+	if size != 512 {
 		return ssz.ErrSize
 	}
 
-	sszSlice0 := buf[0:256] // c.ValidatorIndices
+	sszSlice0 := buf[0:512] // c.ValidatorIndices
 
 	// Field 0: ValidatorIndices
 	{
-		c.ValidatorIndices = make([]primitives.ValidatorIndex, 32)
-		for i := 0; i < 32; i++ {
+		c.ValidatorIndices = make([]primitives.ValidatorIndex, 64)
+		for i := 0; i < 64; i++ {
 			var tmp primitives.ValidatorIndex
 
 			tmpSlice := sszSlice0[i*8 : (1+i)*8]
@@ -4215,7 +4217,7 @@ func (c *PTCsPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	indx := hh.Index()
 	// Field 0: ValidatorIndices
 	{
-		if len(c.ValidatorIndices) != 32 {
+		if len(c.ValidatorIndices) != 64 {
 			return ssz.ErrVectorLength
 		}
 		subIndx := hh.Index()
@@ -4652,6 +4654,131 @@ func (c *PayloadAttestationMessagePQ) HashTreeRootWith(hh *ssz.Hasher) (err erro
 		return ssz.ErrBytesLength
 	}
 	hh.PutBytes(c.Signature)
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *PendingValidatorDeposit) SizeSSZ() int {
+	size := 124
+
+	return size
+}
+
+func (c *PendingValidatorDeposit) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *PendingValidatorDeposit) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: Pubkey
+	if len(c.Pubkey) != 40 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.Pubkey...)
+
+	// Field 1: VrfRoot
+	if len(c.VrfRoot) != 40 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.VrfRoot...)
+
+	// Field 2: ExecutionAddress
+	if len(c.ExecutionAddress) != 20 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.ExecutionAddress...)
+
+	// Field 3: MaxEffectiveBalance
+	dst = binary.LittleEndian.AppendUint64(dst, c.MaxEffectiveBalance)
+
+	// Field 4: Amount
+	dst = binary.LittleEndian.AppendUint64(dst, c.Amount)
+
+	// Field 5: Slot
+	if dst, err = c.Slot.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Slot: %w", err)
+	}
+
+	return dst, err
+}
+
+func (c *PendingValidatorDeposit) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 124 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:40]    // c.Pubkey
+	sszSlice1 := buf[40:80]   // c.VrfRoot
+	sszSlice2 := buf[80:100]  // c.ExecutionAddress
+	sszSlice3 := buf[100:108] // c.MaxEffectiveBalance
+	sszSlice4 := buf[108:116] // c.Amount
+	sszSlice5 := buf[116:124] // c.Slot
+
+	// Field 0: Pubkey
+	c.Pubkey = make([]byte, 0, 40)
+	c.Pubkey = append(c.Pubkey, sszSlice0...)
+
+	// Field 1: VrfRoot
+	c.VrfRoot = make([]byte, 0, 40)
+	c.VrfRoot = append(c.VrfRoot, sszSlice1...)
+
+	// Field 2: ExecutionAddress
+	c.ExecutionAddress = make([]byte, 0, 20)
+	c.ExecutionAddress = append(c.ExecutionAddress, sszSlice2...)
+
+	// Field 3: MaxEffectiveBalance
+	c.MaxEffectiveBalance = binary.LittleEndian.Uint64(sszSlice3)
+
+	// Field 4: Amount
+	c.Amount = binary.LittleEndian.Uint64(sszSlice4)
+
+	// Field 5: Slot
+	if err = c.Slot.UnmarshalSSZ(sszSlice5); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+	return err
+}
+
+func (c *PendingValidatorDeposit) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *PendingValidatorDeposit) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: Pubkey
+	if len(c.Pubkey) != 40 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.Pubkey)
+	// Field 1: VrfRoot
+	if len(c.VrfRoot) != 40 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.VrfRoot)
+	// Field 2: ExecutionAddress
+	if len(c.ExecutionAddress) != 20 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.ExecutionAddress)
+	// Field 3: MaxEffectiveBalance
+	hh.PutUint64(c.MaxEffectiveBalance)
+	// Field 4: Amount
+	hh.PutUint64(c.Amount)
+	// Field 5: Slot
+	if err := c.Slot.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
 	hh.Merkleize(indx)
 	return nil
 }

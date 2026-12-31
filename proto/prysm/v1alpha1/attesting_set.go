@@ -9,8 +9,8 @@ import (
 // Spec: AttestingSet
 type AttestingSet struct {
 	Epoch               primitives.Epoch
-	Core                []primitives.ValidatorIndex `ssz-max:"16384"`
-	Orbit               []primitives.ValidatorIndex `ssz-max:"16384"`
+	Core                []primitives.ValidatorIndex `ssz-max:"32768"`
+	Orbit               []primitives.ValidatorIndex `ssz-max:"32768"`
 	OrbitCandidateCount uint64
 }
 
@@ -67,7 +67,6 @@ func (st *BeaconStatePQGenesis) ToBeaconStatePQ() *BeaconStatePQ {
 		EarliestExitEpoch:             st.EarliestExitEpoch,
 		ConsolidationBalanceToConsume: st.ConsolidationBalanceToConsume,
 		EarliestConsolidationEpoch:    st.EarliestConsolidationEpoch,
-		PendingDeposits:               st.PendingDeposits,
 		PendingPartialWithdrawals:     st.PendingPartialWithdrawals,
 		PendingConsolidations:         st.PendingConsolidations,
 		ProposerLookahead:             st.ProposerLookahead,

@@ -1451,7 +1451,7 @@ func (b *BeaconBlockBody) ParentExecutionRequests() (*enginev1.ExecutionRequests
 			Deposits:        per.GetDeposits(),
 			Withdrawals:     per.GetWithdrawals(),
 			Consolidations:  per.GetConsolidations(),
-			BuilderDeposits: per.GetBuilderDeposits(),
+			BuilderDeposits: per.GetLegacyBuilderDeposits(),
 			BuilderExits:    per.GetBuilderExits(),
 		}, nil
 	}

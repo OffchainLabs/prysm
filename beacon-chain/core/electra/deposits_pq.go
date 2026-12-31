@@ -1,67 +1,46 @@
 package electra
 
 import (
-	"encoding/binary"
-
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
 
-// Spec: compute_deposit_vrf_root
-func depositVRFRootPQ(deposit *ethpb.PendingDeposit) [fieldparams.VRFNodeLength]byte {
-	if helpers.IsLegacyPubkey(deposit.PublicKey) {
-		return helpers.LegacyVRFRoot(deposit.PublicKey)
-	}
-	var root [fieldparams.VRFNodeLength]byte
-	copy(root[:], deposit.Signature)
-	return root
-}
-
 // Spec: get_validator_from_deposit
-func validatorFromDepositPQ(pubkey, withdrawalCredentials []byte, amount uint64) (*ethpb.Validator, uint64) {
+func validatorFromDepositPQ(deposit *ethpb.PendingValidatorDeposit) (*ethpb.Validator, uint64) {
 	cfg := params.BeaconConfig()
-	creds := bytesutil.ToBytes32(withdrawalCredentials)
-	sweepThreshold := uint64(binary.LittleEndian.Uint16(creds[1:3])) * cfg.EffectiveBalanceIncrement
-	if sweepThreshold < cfg.MinActivationBalance || sweepThreshold > cfg.MaxEffectiveBalanceIzar {
-		sweepThreshold = cfg.MaxEffectiveBalanceIzar
+	maximum := deposit.MaxEffectiveBalance
+	if maximum < cfg.MinActivationBalance || maximum > cfg.MaxEffectiveBalanceIzar {
+		maximum = cfg.MaxEffectiveBalanceIzar
+	} else {
+		maximum -= maximum % cfg.EffectiveBalanceIncrement
 	}
-	address := stateutil.ExecutionAddressCredentials(creds[12:])
+	pubkey := stateutil.PadXMSSPubkey(deposit.Pubkey)
+	address := stateutil.ExecutionAddressCredentials(deposit.ExecutionAddress)
 	return &ethpb.Validator{
-		PublicKey:                  pubkey,
+		PublicKey:                  pubkey[:],
 		WithdrawalCredentials:      address[:],
-		EffectiveBalance:           min(amount-amount%cfg.EffectiveBalanceIncrement, sweepThreshold),
+		EffectiveBalance:           min(deposit.Amount-deposit.Amount%cfg.EffectiveBalanceIncrement, maximum),
 		ActivationEligibilityEpoch: cfg.FarFutureEpoch,
 		ActivationEpoch:            cfg.FarFutureEpoch,
 		ExitEpoch:                  cfg.FarFutureEpoch,
 		WithdrawableEpoch:          cfg.FarFutureEpoch,
-	}, sweepThreshold
+	}, maximum
 }
 
 // Spec: apply_pending_deposit
-func applyPendingDepositPQ(st state.BeaconState, deposit *ethpb.PendingDeposit) error {
-	pubkey := helpers.DepositPubkeyPQ(deposit.PublicKey, deposit.WithdrawalCredentials)
-	if index, ok := st.ValidatorIndexByPubkey(pubkey); ok {
+func applyPendingDepositPQ(st state.BeaconState, deposit *ethpb.PendingValidatorDeposit) error {
+	if index, ok := st.ValidatorIndexByPubkey(stateutil.PadXMSSPubkey(deposit.Pubkey)); ok {
 		return helpers.IncreaseBalance(st, index, deposit.Amount)
 	}
-	if len(deposit.WithdrawalCredentials) > 0 && deposit.WithdrawalCredentials[0] == params.BeaconConfig().BLSWithdrawalPrefixByte {
-		return nil
-	}
-	val, maxEffectiveBalance := validatorFromDepositPQ(pubkey[:], deposit.WithdrawalCredentials, deposit.Amount)
-	// A legacy key can never sign, so its validator is exited at once without using exit churn.
-	if helpers.IsLegacyPubkey(deposit.PublicKey) {
-		epoch := slots.ToEpoch(st.Slot())
-		val.ExitEpoch = epoch
-		val.WithdrawableEpoch = epoch + params.BeaconConfig().MinValidatorWithdrawabilityDelay
-	}
-	if err := st.AppendValidatorPQ(val, depositVRFRootPQ(deposit), maxEffectiveBalance); err != nil {
+	val, maxEffectiveBalance := validatorFromDepositPQ(deposit)
+	if err := st.AppendValidatorPQ(val, [fieldparams.VRFNodeLength]byte(deposit.VrfRoot), maxEffectiveBalance); err != nil {
 		return err
 	}
 	if err := st.AppendBalance(deposit.Amount); err != nil {
@@ -77,18 +56,22 @@ func applyPendingDepositPQ(st state.BeaconState, deposit *ethpb.PendingDeposit) 
 }
 
 // Spec: process_pending_deposits
-func processPendingDepositsPQ(st state.BeaconState, activeBalance primitives.Gwei) error {
+func processPendingDepositsPQ(st state.BeaconState) error {
 	nextEpoch := slots.ToEpoch(st.Slot()) + 1
 	depBalToConsume, err := st.DepositBalanceToConsume()
 	if err != nil {
 		return errors.Wrap(err, "could not get deposit balance to consume")
 	}
-	availableForProcessing := depBalToConsume + helpers.ActivationChurnLimitForVersion(st.Version(), activeBalance)
+	coreBalance, err := helpers.TotalCoreBalance(st)
+	if err != nil {
+		return errors.Wrap(err, "could not get total core balance")
+	}
+	availableForProcessing := depBalToConsume + helpers.ActivationChurnLimitForVersion(st.Version(), primitives.Gwei(coreBalance))
 	finalizedSlot, err := slots.EpochStart(st.FinalizedCheckpoint().Epoch)
 	if err != nil {
 		return errors.Wrap(err, "could not get finalized slot")
 	}
-	pendingDeposits, err := st.PendingDeposits()
+	pendingDeposits, err := st.PendingValidatorDeposits()
 	if err != nil {
 		return err
 	}
@@ -96,14 +79,14 @@ func processPendingDepositsPQ(st state.BeaconState, activeBalance primitives.Gwe
 		processedAmount     uint64
 		nextDepositIndex    uint64
 		isChurnLimitReached bool
-		toPostpone          []*ethpb.PendingDeposit
+		toPostpone          []*ethpb.PendingValidatorDeposit
 	)
 	for _, deposit := range pendingDeposits {
-		if deposit.Slot > finalizedSlot || nextDepositIndex >= params.BeaconConfig().MaxPendingDepositsPerEpoch {
+		if deposit.Slot > finalizedSlot || nextDepositIndex >= params.BeaconConfig().MaxPendingDepositsPerEpochIzar {
 			break
 		}
 		var isExited, isWithdrawn bool
-		if index, found := st.ValidatorIndexByPubkey(helpers.DepositPubkeyPQ(deposit.PublicKey, deposit.WithdrawalCredentials)); found {
+		if index, found := st.ValidatorIndexByPubkey(stateutil.PadXMSSPubkey(deposit.Pubkey)); found {
 			val, err := st.ValidatorAtIndexReadOnly(index)
 			if err != nil {
 				return errors.Wrap(err, "could not get validator")
@@ -133,8 +116,8 @@ func processPendingDepositsPQ(st state.BeaconState, activeBalance primitives.Gwe
 		}
 		nextDepositIndex++
 	}
-	if err := st.SetPendingDeposits(append(pendingDeposits[nextDepositIndex:], toPostpone...)); err != nil {
-		return errors.Wrap(err, "could not set pending deposits")
+	if err := st.SetPendingValidatorDeposits(append(pendingDeposits[nextDepositIndex:], toPostpone...)); err != nil {
+		return errors.Wrap(err, "could not set pending validator deposits")
 	}
 	if isChurnLimitReached {
 		return st.SetDepositBalanceToConsume(availableForProcessing - primitives.Gwei(processedAmount))

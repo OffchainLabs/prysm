@@ -531,6 +531,91 @@ func (c *BuilderDepositRequest) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	return nil
 }
 
+func (c *BuilderDepositRequestPQ) SizeSSZ() int {
+	size := 68
+
+	return size
+}
+
+func (c *BuilderDepositRequestPQ) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *BuilderDepositRequestPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: Pubkey
+	if len(c.Pubkey) != 40 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.Pubkey...)
+
+	// Field 1: ExecutionAddress
+	if len(c.ExecutionAddress) != 20 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.ExecutionAddress...)
+
+	// Field 2: Amount
+	dst = binary.LittleEndian.AppendUint64(dst, c.Amount)
+
+	return dst, err
+}
+
+func (c *BuilderDepositRequestPQ) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 68 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:40]  // c.Pubkey
+	sszSlice1 := buf[40:60] // c.ExecutionAddress
+	sszSlice2 := buf[60:68] // c.Amount
+
+	// Field 0: Pubkey
+	c.Pubkey = make([]byte, 0, 40)
+	c.Pubkey = append(c.Pubkey, sszSlice0...)
+
+	// Field 1: ExecutionAddress
+	c.ExecutionAddress = make([]byte, 0, 20)
+	c.ExecutionAddress = append(c.ExecutionAddress, sszSlice1...)
+
+	// Field 2: Amount
+	c.Amount = binary.LittleEndian.Uint64(sszSlice2)
+	return err
+}
+
+func (c *BuilderDepositRequestPQ) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *BuilderDepositRequestPQ) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: Pubkey
+	if len(c.Pubkey) != 40 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.Pubkey)
+	// Field 1: ExecutionAddress
+	if len(c.ExecutionAddress) != 20 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.ExecutionAddress)
+	// Field 2: Amount
+	hh.PutUint64(c.Amount)
+	hh.Merkleize(indx)
+	return nil
+}
+
 func (c *BuilderExitRequest) SizeSSZ() int {
 	size := 68
 
@@ -4379,14 +4464,16 @@ func (c *ExecutionRequestsHeze) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err
 }
 
 func (c *ExecutionRequestsPQ) SizeSSZ() int {
-	size := 28
+	size := 36
 	size += len(c.Deposits) * 192
 	size += len(c.Withdrawals) * 76
 	size += len(c.Consolidations) * 116
-	size += len(c.BuilderDeposits) * 184
+	size += len(c.LegacyBuilderDeposits) * 184
 	size += len(c.BuilderExits) * 68
 	size += len(c.ValidatorPqRegistrations) * 150
 	size += len(c.BuilderPqRegistrations) * 108
+	size += len(c.ValidatorDeposits) * 116
+	size += len(c.BuilderDeposits) * 68
 	return size
 }
 
@@ -4397,7 +4484,7 @@ func (c *ExecutionRequestsPQ) MarshalSSZ() ([]byte, error) {
 
 func (c *ExecutionRequestsPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 28
+	offset := 36
 
 	// Field 0: Deposits
 	dst = ssz.WriteOffset(dst, offset)
@@ -4411,9 +4498,9 @@ func (c *ExecutionRequestsPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 	dst = ssz.WriteOffset(dst, offset)
 	offset += len(c.Consolidations) * 116
 
-	// Field 3: BuilderDeposits
+	// Field 3: LegacyBuilderDeposits
 	dst = ssz.WriteOffset(dst, offset)
-	offset += len(c.BuilderDeposits) * 184
+	offset += len(c.LegacyBuilderDeposits) * 184
 
 	// Field 4: BuilderExits
 	dst = ssz.WriteOffset(dst, offset)
@@ -4426,6 +4513,14 @@ func (c *ExecutionRequestsPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 	// Field 6: BuilderPqRegistrations
 	dst = ssz.WriteOffset(dst, offset)
 	offset += len(c.BuilderPqRegistrations) * 108
+
+	// Field 7: ValidatorDeposits
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.ValidatorDeposits) * 116
+
+	// Field 8: BuilderDeposits
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.BuilderDeposits) * 68
 
 	// Field 0: Deposits
 	for _, o := range c.Deposits {
@@ -4448,10 +4543,10 @@ func (c *ExecutionRequestsPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 		}
 	}
 
-	// Field 3: BuilderDeposits
-	for _, o := range c.BuilderDeposits {
+	// Field 3: LegacyBuilderDeposits
+	for _, o := range c.LegacyBuilderDeposits {
 		if dst, err = o.MarshalSSZTo(dst); err != nil {
-			return nil, fmt.Errorf("BuilderDeposits: %w", err)
+			return nil, fmt.Errorf("LegacyBuilderDeposits: %w", err)
 		}
 	}
 
@@ -4475,18 +4570,32 @@ func (c *ExecutionRequestsPQ) MarshalSSZTo(dst []byte) ([]byte, error) {
 			return nil, fmt.Errorf("BuilderPqRegistrations: %w", err)
 		}
 	}
+
+	// Field 7: ValidatorDeposits
+	for _, o := range c.ValidatorDeposits {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("ValidatorDeposits: %w", err)
+		}
+	}
+
+	// Field 8: BuilderDeposits
+	for _, o := range c.BuilderDeposits {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("BuilderDeposits: %w", err)
+		}
+	}
 	return dst, err
 }
 
 func (c *ExecutionRequestsPQ) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 28 {
+	if size < 36 {
 		return ssz.ErrSize
 	}
 
 	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.Deposits
-	if sszVarOffset0 != 28 {
+	if sszVarOffset0 != 36 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset0 > size {
@@ -4500,7 +4609,7 @@ func (c *ExecutionRequestsPQ) UnmarshalSSZ(buf []byte) error {
 	if sszVarOffset2 > size || sszVarOffset2 < sszVarOffset1 {
 		return ssz.ErrOffset
 	}
-	sszVarOffset3 := ssz.ReadOffset(buf[12:16]) // c.BuilderDeposits
+	sszVarOffset3 := ssz.ReadOffset(buf[12:16]) // c.LegacyBuilderDeposits
 	if sszVarOffset3 > size || sszVarOffset3 < sszVarOffset2 {
 		return ssz.ErrOffset
 	}
@@ -4516,13 +4625,23 @@ func (c *ExecutionRequestsPQ) UnmarshalSSZ(buf []byte) error {
 	if sszVarOffset6 > size || sszVarOffset6 < sszVarOffset5 {
 		return ssz.ErrOffset
 	}
+	sszVarOffset7 := ssz.ReadOffset(buf[28:32]) // c.ValidatorDeposits
+	if sszVarOffset7 > size || sszVarOffset7 < sszVarOffset6 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset8 := ssz.ReadOffset(buf[32:36]) // c.BuilderDeposits
+	if sszVarOffset8 > size || sszVarOffset8 < sszVarOffset7 {
+		return ssz.ErrOffset
+	}
 	sszSlice0 := buf[sszVarOffset0:sszVarOffset1] // c.Deposits
 	sszSlice1 := buf[sszVarOffset1:sszVarOffset2] // c.Withdrawals
 	sszSlice2 := buf[sszVarOffset2:sszVarOffset3] // c.Consolidations
-	sszSlice3 := buf[sszVarOffset3:sszVarOffset4] // c.BuilderDeposits
+	sszSlice3 := buf[sszVarOffset3:sszVarOffset4] // c.LegacyBuilderDeposits
 	sszSlice4 := buf[sszVarOffset4:sszVarOffset5] // c.BuilderExits
 	sszSlice5 := buf[sszVarOffset5:sszVarOffset6] // c.ValidatorPqRegistrations
-	sszSlice6 := buf[sszVarOffset6:]              // c.BuilderPqRegistrations
+	sszSlice6 := buf[sszVarOffset6:sszVarOffset7] // c.BuilderPqRegistrations
+	sszSlice7 := buf[sszVarOffset7:sszVarOffset8] // c.ValidatorDeposits
+	sszSlice8 := buf[sszVarOffset8:]              // c.BuilderDeposits
 
 	// Field 0: Deposits
 	{
@@ -4584,24 +4703,24 @@ func (c *ExecutionRequestsPQ) UnmarshalSSZ(buf []byte) error {
 		}
 	}
 
-	// Field 3: BuilderDeposits
+	// Field 3: LegacyBuilderDeposits
 	{
 		if len(sszSlice3)%184 != 0 {
-			return fmt.Errorf("misaligned bytes: c.BuilderDeposits length is %d, which is not a multiple of 184: %w", len(sszSlice3), ssz.ErrIncorrectListSize)
+			return fmt.Errorf("misaligned bytes: c.LegacyBuilderDeposits length is %d, which is not a multiple of 184: %w", len(sszSlice3), ssz.ErrIncorrectListSize)
 		}
 		numElem := len(sszSlice3) / 184
 		if numElem > 64 {
-			return fmt.Errorf("ssz-max exceeded: c.BuilderDeposits has %d elements, ssz-max is 64: %w", numElem, ssz.ErrListTooBig)
+			return fmt.Errorf("ssz-max exceeded: c.LegacyBuilderDeposits has %d elements, ssz-max is 64: %w", numElem, ssz.ErrListTooBig)
 		}
-		c.BuilderDeposits = make([]*BuilderDepositRequest, numElem)
+		c.LegacyBuilderDeposits = make([]*BuilderDepositRequest, numElem)
 		for i := 0; i < numElem; i++ {
 			var tmp *BuilderDepositRequest
 			tmp = new(BuilderDepositRequest)
 			tmpSlice := sszSlice3[i*184 : (1+i)*184]
 			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
-				return fmt.Errorf("BuilderDeposits: %w", err)
+				return fmt.Errorf("LegacyBuilderDeposits: %w", err)
 			}
-			c.BuilderDeposits[i] = tmp
+			c.LegacyBuilderDeposits[i] = tmp
 		}
 	}
 
@@ -4667,6 +4786,48 @@ func (c *ExecutionRequestsPQ) UnmarshalSSZ(buf []byte) error {
 			c.BuilderPqRegistrations[i] = tmp
 		}
 	}
+
+	// Field 7: ValidatorDeposits
+	{
+		if len(sszSlice7)%116 != 0 {
+			return fmt.Errorf("misaligned bytes: c.ValidatorDeposits length is %d, which is not a multiple of 116: %w", len(sszSlice7), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice7) / 116
+		if numElem > 64 {
+			return fmt.Errorf("ssz-max exceeded: c.ValidatorDeposits has %d elements, ssz-max is 64: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.ValidatorDeposits = make([]*ValidatorDepositRequest, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *ValidatorDepositRequest
+			tmp = new(ValidatorDepositRequest)
+			tmpSlice := sszSlice7[i*116 : (1+i)*116]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("ValidatorDeposits: %w", err)
+			}
+			c.ValidatorDeposits[i] = tmp
+		}
+	}
+
+	// Field 8: BuilderDeposits
+	{
+		if len(sszSlice8)%68 != 0 {
+			return fmt.Errorf("misaligned bytes: c.BuilderDeposits length is %d, which is not a multiple of 68: %w", len(sszSlice8), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice8) / 68
+		if numElem > 64 {
+			return fmt.Errorf("ssz-max exceeded: c.BuilderDeposits has %d elements, ssz-max is 64: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.BuilderDeposits = make([]*BuilderDepositRequestPQ, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *BuilderDepositRequestPQ
+			tmp = new(BuilderDepositRequestPQ)
+			tmpSlice := sszSlice8[i*68 : (1+i)*68]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("BuilderDeposits: %w", err)
+			}
+			c.BuilderDeposits[i] = tmp
+		}
+	}
 	return err
 }
 
@@ -4678,7 +4839,7 @@ func (c *ExecutionRequestsPQ) HashTreeRootWith(hh *ssz.Hasher) error {
 	return c.ProgressiveHashTreeRootWith(hh)
 }
 
-var activeFieldsExecutionRequestsPQ = []byte{0b01111111}
+var activeFieldsExecutionRequestsPQ = []byte{0b11111111, 0b00000001}
 
 func (c *ExecutionRequestsPQ) ProgressiveHashTreeRoot() ([32]byte, error) {
 	hh := ssz.DefaultHasherPool.Get()
@@ -4723,15 +4884,15 @@ func (c *ExecutionRequestsPQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err e
 		}
 		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.Consolidations)))
 	}
-	// Position 3: BuilderDeposits
+	// Position 3: LegacyBuilderDeposits
 	{
 		subIndx := hh.Index()
-		for _, o := range c.BuilderDeposits {
+		for _, o := range c.LegacyBuilderDeposits {
 			if err := o.HashTreeRootWith(hh); err != nil {
-				return fmt.Errorf("BuilderDeposits: %w", err)
+				return fmt.Errorf("LegacyBuilderDeposits: %w", err)
 			}
 		}
-		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BuilderDeposits)))
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.LegacyBuilderDeposits)))
 	}
 	// Position 4: BuilderExits
 	{
@@ -4763,7 +4924,137 @@ func (c *ExecutionRequestsPQ) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err e
 		}
 		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BuilderPqRegistrations)))
 	}
+	// Position 7: ValidatorDeposits
+	{
+		subIndx := hh.Index()
+		for _, o := range c.ValidatorDeposits {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("ValidatorDeposits: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.ValidatorDeposits)))
+	}
+	// Position 8: BuilderDeposits
+	{
+		subIndx := hh.Index()
+		for _, o := range c.BuilderDeposits {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("BuilderDeposits: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BuilderDeposits)))
+	}
 	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsExecutionRequestsPQ)
+	return nil
+}
+
+func (c *ValidatorDepositRequest) SizeSSZ() int {
+	size := 116
+
+	return size
+}
+
+func (c *ValidatorDepositRequest) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *ValidatorDepositRequest) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: Pubkey
+	if len(c.Pubkey) != 40 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.Pubkey...)
+
+	// Field 1: VrfRoot
+	if len(c.VrfRoot) != 40 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.VrfRoot...)
+
+	// Field 2: ExecutionAddress
+	if len(c.ExecutionAddress) != 20 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.ExecutionAddress...)
+
+	// Field 3: MaxEffectiveBalance
+	dst = binary.LittleEndian.AppendUint64(dst, c.MaxEffectiveBalance)
+
+	// Field 4: Amount
+	dst = binary.LittleEndian.AppendUint64(dst, c.Amount)
+
+	return dst, err
+}
+
+func (c *ValidatorDepositRequest) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 116 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:40]    // c.Pubkey
+	sszSlice1 := buf[40:80]   // c.VrfRoot
+	sszSlice2 := buf[80:100]  // c.ExecutionAddress
+	sszSlice3 := buf[100:108] // c.MaxEffectiveBalance
+	sszSlice4 := buf[108:116] // c.Amount
+
+	// Field 0: Pubkey
+	c.Pubkey = make([]byte, 0, 40)
+	c.Pubkey = append(c.Pubkey, sszSlice0...)
+
+	// Field 1: VrfRoot
+	c.VrfRoot = make([]byte, 0, 40)
+	c.VrfRoot = append(c.VrfRoot, sszSlice1...)
+
+	// Field 2: ExecutionAddress
+	c.ExecutionAddress = make([]byte, 0, 20)
+	c.ExecutionAddress = append(c.ExecutionAddress, sszSlice2...)
+
+	// Field 3: MaxEffectiveBalance
+	c.MaxEffectiveBalance = binary.LittleEndian.Uint64(sszSlice3)
+
+	// Field 4: Amount
+	c.Amount = binary.LittleEndian.Uint64(sszSlice4)
+	return err
+}
+
+func (c *ValidatorDepositRequest) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *ValidatorDepositRequest) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: Pubkey
+	if len(c.Pubkey) != 40 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.Pubkey)
+	// Field 1: VrfRoot
+	if len(c.VrfRoot) != 40 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.VrfRoot)
+	// Field 2: ExecutionAddress
+	if len(c.ExecutionAddress) != 20 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.ExecutionAddress)
+	// Field 3: MaxEffectiveBalance
+	hh.PutUint64(c.MaxEffectiveBalance)
+	// Field 4: Amount
+	hh.PutUint64(c.Amount)
+	hh.Merkleize(indx)
 	return nil
 }
 

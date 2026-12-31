@@ -39,6 +39,20 @@ func (v *ValidatorPQ) Copy() *ValidatorPQ {
 	}
 }
 
+func (d *PendingValidatorDeposit) Copy() *PendingValidatorDeposit {
+	if d == nil {
+		return nil
+	}
+	return &PendingValidatorDeposit{
+		Pubkey:              bytesutil.SafeCopyBytes(d.Pubkey),
+		VrfRoot:             bytesutil.SafeCopyBytes(d.VrfRoot),
+		ExecutionAddress:    bytesutil.SafeCopyBytes(d.ExecutionAddress),
+		MaxEffectiveBalance: d.MaxEffectiveBalance,
+		Amount:              d.Amount,
+		Slot:                d.Slot,
+	}
+}
+
 func (b *BuilderPQ) Copy() *BuilderPQ {
 	if b == nil {
 		return nil
@@ -269,17 +283,35 @@ func CopyExecutionRequestsPQ(e *enginev1.ExecutionRequestsPQ) *enginev1.Executio
 		Deposits:        e.Deposits,
 		Withdrawals:     e.Withdrawals,
 		Consolidations:  e.Consolidations,
-		BuilderDeposits: e.BuilderDeposits,
+		BuilderDeposits: e.LegacyBuilderDeposits,
 		BuilderExits:    e.BuilderExits,
 	})
 	out := &enginev1.ExecutionRequestsPQ{
 		Deposits:                 gloas.Deposits,
 		Withdrawals:              gloas.Withdrawals,
 		Consolidations:           gloas.Consolidations,
-		BuilderDeposits:          gloas.BuilderDeposits,
+		LegacyBuilderDeposits:    gloas.BuilderDeposits,
 		BuilderExits:             gloas.BuilderExits,
 		ValidatorPqRegistrations: make([]*enginev1.ValidatorPQRegistrationRequest, len(e.ValidatorPqRegistrations)),
 		BuilderPqRegistrations:   make([]*enginev1.BuilderPQRegistrationRequest, len(e.BuilderPqRegistrations)),
+		ValidatorDeposits:        make([]*enginev1.ValidatorDepositRequest, len(e.ValidatorDeposits)),
+		BuilderDeposits:          make([]*enginev1.BuilderDepositRequestPQ, len(e.BuilderDeposits)),
+	}
+	for i, r := range e.ValidatorDeposits {
+		out.ValidatorDeposits[i] = &enginev1.ValidatorDepositRequest{
+			Pubkey:              bytesutil.SafeCopyBytes(r.Pubkey),
+			VrfRoot:             bytesutil.SafeCopyBytes(r.VrfRoot),
+			ExecutionAddress:    bytesutil.SafeCopyBytes(r.ExecutionAddress),
+			MaxEffectiveBalance: r.MaxEffectiveBalance,
+			Amount:              r.Amount,
+		}
+	}
+	for i, r := range e.BuilderDeposits {
+		out.BuilderDeposits[i] = &enginev1.BuilderDepositRequestPQ{
+			Pubkey:           bytesutil.SafeCopyBytes(r.Pubkey),
+			ExecutionAddress: bytesutil.SafeCopyBytes(r.ExecutionAddress),
+			Amount:           r.Amount,
+		}
 	}
 	for i, r := range e.ValidatorPqRegistrations {
 		out.ValidatorPqRegistrations[i] = &enginev1.ValidatorPQRegistrationRequest{

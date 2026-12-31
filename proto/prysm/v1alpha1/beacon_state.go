@@ -297,7 +297,7 @@ func (st *BeaconStatePQ) Copy() *BeaconStatePQ {
 	cp.InactivityScores = slices.Clone(st.InactivityScores)
 	cp.LatestBlockHash = bytesutil.SafeCopyBytes(st.LatestBlockHash)
 	cp.HistoricalSummaries = CopySlice(st.HistoricalSummaries)
-	cp.PendingDeposits = CopySlice(st.PendingDeposits)
+	cp.PendingValidatorDeposits = CopySlice(st.PendingValidatorDeposits)
 	cp.PendingPartialWithdrawals = CopySlice(st.PendingPartialWithdrawals)
 	cp.PendingConsolidations = CopySlice(st.PendingConsolidations)
 	cp.ProposerLookahead = slices.Clone(st.ProposerLookahead)

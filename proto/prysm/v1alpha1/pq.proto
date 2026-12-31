@@ -79,6 +79,18 @@ message BuilderPreregistration {
   ];
 }
 
+message PendingValidatorDeposit {
+  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
+  bytes vrf_root = 2 [ (ethereum.eth.ext.ssz_size) = "40" ];
+  bytes execution_address = 3 [ (ethereum.eth.ext.ssz_size) = "20" ];
+  uint64 max_effective_balance = 4;
+  uint64 amount = 5;
+  uint64 slot = 6 [
+    (ethereum.eth.ext.cast_type) =
+        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Slot"
+  ];
+}
+
 message AttestationPQ {
   bytes aggregation_bits = 1 [
     (ethereum.eth.ext.ssz_max) = "max_attesting_indices_pq.size",
@@ -193,7 +205,7 @@ message BeaconBlockBodyPQ {
   repeated ProposerSlashingPQ proposer_slashings = 4
       [ (ethereum.eth.ext.ssz_max) = "16" ];
   repeated AttesterSlashingPQ attester_slashings = 5
-      [ (ethereum.eth.ext.ssz_max) = "64" ];
+      [ (ethereum.eth.ext.ssz_max) = "1" ];
   repeated AttestationPQ attestations = 6
       [ (ethereum.eth.ext.ssz_max) = "16" ];
   SignedExecutionPayloadBidPQ signed_execution_payload_bid = 8;

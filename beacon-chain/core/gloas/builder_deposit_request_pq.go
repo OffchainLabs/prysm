@@ -1,51 +1,41 @@
 package gloas
 
 import (
-	"bytes"
 	"context"
 
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	"github.com/pkg/errors"
 )
 
-// Spec: process_builder_deposit_request. Deposits carry no signature on PQ, so nothing is verified.
-func processBuilderDepositRequestsPQ(ctx context.Context, st state.BeaconState, requests []*enginev1.BuilderDepositRequest) error {
+func refundLegacyBuilderDepositRequestsPQ(st state.BeaconState, requests []*enginev1.BuilderDepositRequest) error {
 	for _, request := range requests {
-		if request == nil || !helpers.IsBuilderWithdrawalCredential(request.WithdrawalCredentials) {
-			continue
+		if request == nil {
+			return errors.New("nil builder deposit request")
 		}
-		pubkey := helpers.DepositPubkeyPQ(request.Pubkey, request.WithdrawalCredentials)
-		index, known := st.BuilderIndexByPubkey(pubkey)
-		if known && helpers.IsLegacyPubkey(request.Pubkey) {
-			builder, err := st.Builder(index)
-			if err != nil {
-				return errors.Wrap(err, "could not get builder")
-			}
-			// A legacy deposit tops up only a builder with its own address, so nobody can claim its key first.
-			if !bytes.HasSuffix(request.WithdrawalCredentials, builder.ExecutionAddress) {
-				continue
-			}
+		if err := queueLegacyDepositRefund(st, request.WithdrawalCredentials, request.Amount); err != nil {
+			return errors.Wrap(err, "could not queue legacy builder deposit refund")
 		}
-		padded := &enginev1.BuilderDepositRequest{
-			Pubkey:                pubkey[:],
-			WithdrawalCredentials: request.WithdrawalCredentials,
-			Amount:                request.Amount,
-			Signature:             request.Signature,
+	}
+	return nil
+}
+
+// Spec: process_builder_deposit_request
+func processBuilderDepositRequestsPQ(ctx context.Context, st state.BeaconState, requests []*enginev1.BuilderDepositRequestPQ) error {
+	for _, request := range requests {
+		if request == nil {
+			return errors.New("nil builder deposit request")
 		}
+		pubkey := stateutil.PadXMSSPubkey(request.Pubkey)
+		credentials := make([]byte, 32)
+		credentials[0] = params.BeaconConfig().BuilderWithdrawalPrefixByte
+		copy(credentials[12:], request.ExecutionAddress)
+		// The shared code takes the padded key and credentials form, the request carries no signature to check.
+		padded := &enginev1.BuilderDepositRequest{Pubkey: pubkey[:], WithdrawalCredentials: credentials, Amount: request.Amount}
 		if err := processBuilderDepositRequest(ctx, st, padded, sigKnownValid); err != nil {
 			return errors.Wrap(err, "could not process builder deposit request")
-		}
-		// A legacy key can never sign, so its builder exits at once and the sweep refunds it.
-		if !known && helpers.IsLegacyPubkey(request.Pubkey) {
-			index, ok := st.BuilderIndexByPubkey(pubkey)
-			if !ok {
-				return errors.New("new builder is missing from the registry")
-			}
-			if err := InitiateBuilderExit(st, index); err != nil {
-				return errors.Wrap(err, "could not exit legacy builder")
-			}
 		}
 	}
 	return nil

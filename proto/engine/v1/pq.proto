@@ -22,9 +22,8 @@ message ExecutionRequestsPQ {
   repeated ConsolidationRequest consolidations = 3
       [ (ethereum.eth.ext.ssz_max) =
             "max_consolidation_requests_per_payload.size" ];
-  repeated BuilderDepositRequest builder_deposits = 4
-      [ (ethereum.eth.ext.ssz_max) =
-            "max_builder_deposit_requests_per_payload.size" ];
+  repeated BuilderDepositRequest legacy_builder_deposits = 4
+      [ (ethereum.eth.ext.ssz_max) = "64" ];
   repeated BuilderExitRequest builder_exits = 5
       [ (ethereum.eth.ext.ssz_max) =
             "max_builder_exit_requests_per_payload.size" ];
@@ -32,4 +31,23 @@ message ExecutionRequestsPQ {
       [ (ethereum.eth.ext.ssz_max) = "1024" ];
   repeated BuilderPQRegistrationRequest builder_pq_registrations = 7
       [ (ethereum.eth.ext.ssz_max) = "1024" ];
+  repeated ValidatorDepositRequest validator_deposits = 8
+      [ (ethereum.eth.ext.ssz_max) = "64" ];
+  repeated BuilderDepositRequestPQ builder_deposits = 9
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_builder_deposit_requests_per_payload.size" ];
+}
+
+message ValidatorDepositRequest {
+  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
+  bytes vrf_root = 2 [ (ethereum.eth.ext.ssz_size) = "40" ];
+  bytes execution_address = 3 [ (ethereum.eth.ext.ssz_size) = "20" ];
+  uint64 max_effective_balance = 4;
+  uint64 amount = 5;
+}
+
+message BuilderDepositRequestPQ {
+  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
+  bytes execution_address = 2 [ (ethereum.eth.ext.ssz_size) = "20" ];
+  uint64 amount = 3;
 }
