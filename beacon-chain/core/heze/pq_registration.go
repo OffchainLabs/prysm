@@ -126,7 +126,7 @@ func validatorPQRegistrationFromRequest(st state.ReadOnlyBeaconState, req *engin
 }
 
 func loadValidatorPQRegistry(st state.ReadOnlyBeaconState, registrations []*ethpb.ValidatorPQRegistration) (*validatorPQRegistry, error) {
-	current, err := st.ValidatorPQRegistrations()
+	count, err := st.NumValidatorPQRegistrations()
 	if err != nil {
 		return nil, fmt.Errorf("validator pq registrations: %w", err)
 	}
@@ -142,13 +142,13 @@ func loadValidatorPQRegistry(st state.ReadOnlyBeaconState, registrations []*ethp
 	}
 
 	registry := &validatorPQRegistry{
-		count:   uint64(len(current)),
+		count:   count,
 		entries: make(map[primitives.ValidatorIndex]validatorPQEntry, len(validators)),
 		owners:  make(map[pqPubkey]primitives.ValidatorIndex, len(pubkeys)),
 	}
-	for position, r := range current {
+	for position, r := range st.ValidatorPQRegistrationsSeq() {
 		if _, ok := validators[r.ValidatorIndex]; ok {
-			registry.entries[r.ValidatorIndex] = validatorPQEntry{position: uint64(position), registration: r}
+			registry.entries[r.ValidatorIndex] = validatorPQEntry{position: position, registration: r}
 		}
 		if r.TargetIndex != r.ValidatorIndex {
 			continue
