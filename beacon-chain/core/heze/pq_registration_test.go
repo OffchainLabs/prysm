@@ -26,7 +26,7 @@ func pqAddress(b byte) []byte {
 	return a
 }
 
-func pqPubkey(b byte) []byte {
+func blsPubkey(b byte) []byte {
 	k := make([]byte, 48)
 	k[0] = b
 	return k
@@ -39,26 +39,26 @@ func pqData(n int, b byte) []byte {
 	return d
 }
 
-// selfRequest returns a request of the validator with public key pqPubkey(key), sent from its
+// selfRequest returns a request of the validator with public key blsPubkey(key), sent from its
 // withdrawal address pqAddress(key), to register the PQ data pqData(80, data) for itself.
 func selfRequest(key, data byte) *enginev1.ValidatorPQRegistrationRequest {
 	return &enginev1.ValidatorPQRegistrationRequest{
 		SourceAddress:   pqAddress(key),
-		ValidatorPubkey: pqPubkey(key),
+		ValidatorPubkey: blsPubkey(key),
 		PqData:          pqData(fieldparams.ValidatorPQDataLength, data),
 		SweepThreshold:  []byte{data, 0},
 	}
 }
 
-// consolidationRequest returns a request of the validator with public key pqPubkey(key), sent
+// consolidationRequest returns a request of the validator with public key blsPubkey(key), sent
 // from its withdrawal address pqAddress(key), to consolidate into the validator with public key
-// pqPubkey(target).
+// blsPubkey(target).
 func consolidationRequest(key, target byte) *enginev1.ValidatorPQRegistrationRequest {
 	d := make([]byte, fieldparams.ValidatorPQDataLength)
-	copy(d[fieldparams.ValidatorPQDataLength-fieldparams.BLSPubkeyLength:], pqPubkey(target))
+	copy(d[fieldparams.ValidatorPQDataLength-fieldparams.BLSPubkeyLength:], blsPubkey(target))
 	return &enginev1.ValidatorPQRegistrationRequest{
 		SourceAddress:   pqAddress(key),
-		ValidatorPubkey: pqPubkey(key),
+		ValidatorPubkey: blsPubkey(key),
 		PqData:          d,
 		SweepThreshold:  make([]byte, fieldparams.SweepThresholdLength),
 	}
@@ -76,19 +76,19 @@ func pqState(t *testing.T) state.BeaconState {
 	cfg := params.BeaconConfig()
 	st, err := util.NewBeaconStateHeze(func(s *ethpb.BeaconStateHeze) error {
 		s.Validators = []*ethpb.Validator{
-			{PublicKey: pqPubkey(1), WithdrawalCredentials: pqCredentials(cfg.CompoundingWithdrawalPrefixByte, 1), ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
-			{PublicKey: pqPubkey(2), WithdrawalCredentials: pqCredentials(cfg.CompoundingWithdrawalPrefixByte, 2), ExitEpoch: 5, WithdrawableEpoch: 10},
-			{PublicKey: pqPubkey(3), WithdrawalCredentials: pqCredentials(cfg.ETH1AddressWithdrawalPrefixByte, 3), ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
-			{PublicKey: pqPubkey(4), WithdrawalCredentials: pqCredentials(cfg.CompoundingWithdrawalPrefixByte, 4), ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
-			{PublicKey: pqPubkey(5), WithdrawalCredentials: pqCredentials(cfg.BLSWithdrawalPrefixByte, 5), ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
-			{PublicKey: pqPubkey(6), WithdrawalCredentials: pqCredentials(cfg.CompoundingWithdrawalPrefixByte, 6), ActivationEpoch: cfg.FarFutureEpoch, ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
+			{PublicKey: blsPubkey(1), WithdrawalCredentials: pqCredentials(cfg.CompoundingWithdrawalPrefixByte, 1), ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
+			{PublicKey: blsPubkey(2), WithdrawalCredentials: pqCredentials(cfg.CompoundingWithdrawalPrefixByte, 2), ExitEpoch: 5, WithdrawableEpoch: 10},
+			{PublicKey: blsPubkey(3), WithdrawalCredentials: pqCredentials(cfg.ETH1AddressWithdrawalPrefixByte, 3), ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
+			{PublicKey: blsPubkey(4), WithdrawalCredentials: pqCredentials(cfg.CompoundingWithdrawalPrefixByte, 4), ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
+			{PublicKey: blsPubkey(5), WithdrawalCredentials: pqCredentials(cfg.BLSWithdrawalPrefixByte, 5), ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
+			{PublicKey: blsPubkey(6), WithdrawalCredentials: pqCredentials(cfg.CompoundingWithdrawalPrefixByte, 6), ActivationEpoch: cfg.FarFutureEpoch, ExitEpoch: cfg.FarFutureEpoch, WithdrawableEpoch: cfg.FarFutureEpoch},
 		}
 		s.Slot = 42
 		s.Balances = make([]uint64, len(s.Validators))
 		s.Builders = []*ethpb.Builder{
-			{Pubkey: pqPubkey(11), Version: []byte{0}, ExecutionAddress: pqAddress(11), WithdrawableEpoch: cfg.FarFutureEpoch},
-			{Pubkey: pqPubkey(12), Version: []byte{0}, ExecutionAddress: pqAddress(12), WithdrawableEpoch: 7},
-			{Pubkey: pqPubkey(13), Version: []byte{0}, ExecutionAddress: pqAddress(13), WithdrawableEpoch: cfg.FarFutureEpoch},
+			{Pubkey: blsPubkey(11), Version: []byte{0}, ExecutionAddress: pqAddress(11), WithdrawableEpoch: cfg.FarFutureEpoch},
+			{Pubkey: blsPubkey(12), Version: []byte{0}, ExecutionAddress: pqAddress(12), WithdrawableEpoch: 7},
+			{Pubkey: blsPubkey(13), Version: []byte{0}, ExecutionAddress: pqAddress(13), WithdrawableEpoch: cfg.FarFutureEpoch},
 		}
 		return nil
 	})
@@ -261,9 +261,9 @@ func TestProcessPQRegistrationRequests_MalformedLengthsAreIgnored(t *testing.T) 
 		validatorReq(func(r *enginev1.ValidatorPQRegistrationRequest) { r.SourceAddress = r.SourceAddress[:19] }),
 	}))
 	require.NoError(t, heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{
-		{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11), PqData: make([]byte, 39)},
-		{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11)[:47], PqData: pqData(fieldparams.BuilderPQDataLength, 1)},
-		{SourceAddress: append(pqAddress(11), 0), BuilderPubkey: pqPubkey(11), PqData: pqData(fieldparams.BuilderPQDataLength, 1)},
+		{SourceAddress: pqAddress(11), BuilderPubkey: blsPubkey(11), PqData: make([]byte, 39)},
+		{SourceAddress: pqAddress(11), BuilderPubkey: blsPubkey(11)[:47], PqData: pqData(fieldparams.BuilderPQDataLength, 1)},
+		{SourceAddress: append(pqAddress(11), 0), BuilderPubkey: blsPubkey(11), PqData: pqData(fieldparams.BuilderPQDataLength, 1)},
 	}))
 	validators, err := st.ValidatorPQRegistrations()
 	require.NoError(t, err)
@@ -282,10 +282,10 @@ func TestProcessBuilderPQRegistrationRequests(t *testing.T) {
 		req  *enginev1.BuilderPQRegistrationRequest
 		want int
 	}{
-		{"registers", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11), PqData: pqData(fieldparams.BuilderPQDataLength, 1)}, 1},
-		{"unknown pubkey", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(99), PqData: pqData(fieldparams.BuilderPQDataLength, 1)}, 0},
-		{"exiting", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(12), BuilderPubkey: pqPubkey(12), PqData: pqData(fieldparams.BuilderPQDataLength, 1)}, 0},
-		{"wrong source address", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(9), BuilderPubkey: pqPubkey(11), PqData: pqData(fieldparams.BuilderPQDataLength, 1)}, 0},
+		{"registers", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(11), BuilderPubkey: blsPubkey(11), PqData: pqData(fieldparams.BuilderPQDataLength, 1)}, 1},
+		{"unknown pubkey", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(11), BuilderPubkey: blsPubkey(99), PqData: pqData(fieldparams.BuilderPQDataLength, 1)}, 0},
+		{"exiting", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(12), BuilderPubkey: blsPubkey(12), PqData: pqData(fieldparams.BuilderPQDataLength, 1)}, 0},
+		{"wrong source address", &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(9), BuilderPubkey: blsPubkey(11), PqData: pqData(fieldparams.BuilderPQDataLength, 1)}, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -306,24 +306,24 @@ func TestProcessBuilderPQRegistrationRequests(t *testing.T) {
 func TestProcessBuilderPQRegistrationRequests_ReplaceAndDedup(t *testing.T) {
 	st := pqState(t)
 	require.NoError(t, heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{
-		{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11), PqData: pqData(fieldparams.BuilderPQDataLength, 1)},
-		{SourceAddress: pqAddress(13), BuilderPubkey: pqPubkey(13), PqData: pqData(fieldparams.BuilderPQDataLength, 1)},
-		{SourceAddress: pqAddress(13), BuilderPubkey: pqPubkey(13), PqData: pqData(fieldparams.BuilderPQDataLength, 2)},
-		{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11), PqData: pqData(fieldparams.BuilderPQDataLength, 3)},
+		{SourceAddress: pqAddress(11), BuilderPubkey: blsPubkey(11), PqData: pqData(fieldparams.BuilderPQDataLength, 1)},
+		{SourceAddress: pqAddress(13), BuilderPubkey: blsPubkey(13), PqData: pqData(fieldparams.BuilderPQDataLength, 1)},
+		{SourceAddress: pqAddress(13), BuilderPubkey: blsPubkey(13), PqData: pqData(fieldparams.BuilderPQDataLength, 2)},
+		{SourceAddress: pqAddress(11), BuilderPubkey: blsPubkey(11), PqData: pqData(fieldparams.BuilderPQDataLength, 3)},
 	}))
 	regs, err := st.BuilderPQRegistrations()
 	require.NoError(t, err)
 	require.Equal(t, 2, len(regs))
-	require.DeepEqual(t, pqPubkey(11), regs[0].BuilderPubkey)
+	require.DeepEqual(t, blsPubkey(11), regs[0].BuilderPubkey)
 	require.DeepEqual(t, pqData(fieldparams.BuilderPQDataLength, 3), regs[0].PqData)
-	require.DeepEqual(t, pqPubkey(13), regs[1].BuilderPubkey)
+	require.DeepEqual(t, blsPubkey(13), regs[1].BuilderPubkey)
 	require.DeepEqual(t, pqData(fieldparams.BuilderPQDataLength, 2), regs[1].PqData)
 }
 
 func TestProcessBuilderPQRegistrationRequests_ExistingRegistry(t *testing.T) {
 	st := pqState(t)
 	request := func(builder, data byte) *enginev1.BuilderPQRegistrationRequest {
-		return &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(builder), BuilderPubkey: pqPubkey(builder), PqData: pqData(fieldparams.BuilderPQDataLength, data)}
+		return &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(builder), BuilderPubkey: blsPubkey(builder), PqData: pqData(fieldparams.BuilderPQDataLength, data)}
 	}
 	require.NoError(t, heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{request(11, 1), request(13, 2)}))
 	before := st.Copy()
@@ -438,7 +438,7 @@ func TestProcessPQRegistrationRequests_MatchesSpecOneRequestAtATime(t *testing.T
 		s.Slot = 100
 		for i := range validatorCount {
 			v := &ethpb.Validator{
-				PublicKey:             pqPubkey(byte(i + 1)),
+				PublicKey:             blsPubkey(byte(i + 1)),
 				WithdrawalCredentials: pqCredentials(cfg.CompoundingWithdrawalPrefixByte, byte(i+1)),
 				ExitEpoch:             cfg.FarFutureEpoch,
 				WithdrawableEpoch:     cfg.FarFutureEpoch,
@@ -455,7 +455,7 @@ func TestProcessPQRegistrationRequests_MatchesSpecOneRequestAtATime(t *testing.T
 		}
 		s.Balances = make([]uint64, validatorCount)
 		for i := range builderCount {
-			b := &ethpb.Builder{Pubkey: pqPubkey(byte(100 + i)), Version: []byte{0}, ExecutionAddress: pqAddress(byte(100 + i)), WithdrawableEpoch: cfg.FarFutureEpoch}
+			b := &ethpb.Builder{Pubkey: blsPubkey(byte(100 + i)), Version: []byte{0}, ExecutionAddress: pqAddress(byte(100 + i)), WithdrawableEpoch: cfg.FarFutureEpoch}
 			if i == 3 {
 				b.WithdrawableEpoch = 7
 			}
@@ -500,7 +500,7 @@ func TestProcessPQRegistrationRequests_MatchesSpecOneRequestAtATime(t *testing.T
 		builderReqs := make([]*enginev1.BuilderPQRegistrationRequest, rng.Intn(6))
 		for i := range builderReqs {
 			builder := byte(100 + rng.Intn(builderCount+1))
-			req := &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(builder), BuilderPubkey: pqPubkey(builder), PqData: pqData(fieldparams.BuilderPQDataLength, byte(rng.Intn(6)+1))}
+			req := &enginev1.BuilderPQRegistrationRequest{SourceAddress: pqAddress(builder), BuilderPubkey: blsPubkey(builder), PqData: pqData(fieldparams.BuilderPQDataLength, byte(rng.Intn(6)+1))}
 			if rng.Intn(20) == 0 {
 				req.SourceAddress = pqAddress(byte(100 + rng.Intn(builderCount)))
 			}
