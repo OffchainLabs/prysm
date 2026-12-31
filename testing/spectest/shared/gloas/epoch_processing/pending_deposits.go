@@ -27,6 +27,7 @@ func runPendingDepositsTestsAt(t *testing.T, config string, fork int, testPath s
 	require.NoError(t, utils.SetConfig(t, config))
 
 	base := params.BeaconConfig().Copy()
+	defer params.OverrideBeaconConfig(base)
 	testFolders, testsFolderPath := utils.TestFolders(t, config, version.String(fork), testPath)
 	for _, folder := range testFolders {
 		t.Run(folder.Name(), func(t *testing.T) {
