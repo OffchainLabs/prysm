@@ -88,7 +88,7 @@ func TestValidateDataColumnGloas(t *testing.T) {
 
 		p := p2ptest.NewTestP2P(t)
 		genesisSec := time.Now().Unix() - int64(params.BeaconConfig().SecondsPerSlot)
-		chainService := &mock.ChainService{Genesis: time.Unix(genesisSec, genesisNSec)}
+		chainService := &mock.ChainService{Genesis: time.Unix(genesisSec, genesisNSec), FinalizedCheckPoint: &ethpb.Checkpoint{}}
 
 		clock := startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot)
 		service := &Service{
@@ -157,6 +157,25 @@ func TestValidateDataColumnGloas(t *testing.T) {
 		require.Equal(t, 0, len(service.pendingGloasColumns))
 	})
 
+	t.Run("ignores a slot that is not after the finalized slot without queueing", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig()
+		cfg.DenebForkEpoch = 0
+		cfg.ElectraForkEpoch = 0
+		cfg.FuluForkEpoch = 0
+		cfg.GloasForkEpoch = 0
+		params.OverrideBeaconConfig(cfg)
+
+		sidecar, _ := gloasFixture(t)
+		sidecar.Slot = params.BeaconConfig().SlotsPerEpoch
+		service, message := serviceAndMessage(t, testNewDataColumnSidecarsVerifier(verification.MockDataColumnsVerifier{ErrValidFields: genericError}), sidecar, sidecar.Index)
+		service.cfg.chain = &mock.ChainService{FinalizedCheckPoint: &ethpb.Checkpoint{Epoch: 1}}
+		result, err := service.validateDataColumn(ctx, "aDummyPID", message)
+		require.ErrorContains(t, "is not after the finalized slot", err)
+		require.Equal(t, pubsub.ValidationIgnore, result)
+		require.Equal(t, 0, len(service.pendingGloasColumns))
+	})
+
 	t.Run("validates against bid commitments", func(t *testing.T) {
 		params.SetupTestConfigCleanup(t)
 		cfg := params.BeaconConfig()
@@ -171,8 +190,9 @@ func TestValidateDataColumnGloas(t *testing.T) {
 
 		db := dbtest.SetupDB(t)
 		chainService := &mock.ChainService{
-			Genesis: time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
-			DB:      db,
+			Genesis:             time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
+			DB:                  db,
+			FinalizedCheckPoint: &ethpb.Checkpoint{},
 		}
 		service.cfg.beaconDB = db
 		service.cfg.chain = chainService
@@ -207,8 +227,9 @@ func TestValidateDataColumnGloas(t *testing.T) {
 
 		db := dbtest.SetupDB(t)
 		chainService := &mock.ChainService{
-			Genesis: time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
-			DB:      db,
+			Genesis:             time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
+			DB:                  db,
+			FinalizedCheckPoint: &ethpb.Checkpoint{},
 		}
 		service.cfg.beaconDB = db
 		service.cfg.chain = chainService
@@ -241,9 +262,10 @@ func TestValidateDataColumnGloas(t *testing.T) {
 		db := dbtest.SetupDB(t)
 		// HasBlock reports the root as seen (init-sync cache) but the block is not saved, so beaconDB.Block is nil.
 		chainService := &mock.ChainService{
-			Genesis:            time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
-			DB:                 db,
-			InitSyncBlockRoots: map[[32]byte]bool{blockRoot: true},
+			FinalizedCheckPoint: &ethpb.Checkpoint{},
+			Genesis:             time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
+			DB:                  db,
+			InitSyncBlockRoots:  map[[32]byte]bool{blockRoot: true},
 		}
 		service.cfg.beaconDB = db
 		service.cfg.chain = chainService

@@ -1196,4 +1196,15 @@ func TestService_validateCommitteeIndexBeaconAttestation_GloasPayloadPresentVote
 	case <-time.After(5 * time.Second):
 		t.Fatal("block was not requested from the sender")
 	}
+
+	att.Data.BeaconBlockRoot = bytesutil.PadTo([]byte{'V'}, fieldparams.RootLength)
+	att.Data.CommitteeIndex = 2
+	buf.Reset()
+	_, err = p.Encoding().EncodeGossip(buf, att)
+	require.NoError(t, err)
+	msg.Data = buf.Bytes()
+	res, err = s.validateCommitteeIndexBeaconAttestation(ctx, sender.PeerID(), msg)
+	require.ErrorIs(t, err, errGloasCommitteeIndex)
+	require.Equal(t, pubsub.ValidationReject, res)
+	require.Equal(t, 1, len(s.blkRootToPendingAtts))
 }

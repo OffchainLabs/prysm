@@ -48,6 +48,13 @@ func (s *Service) validateDataColumnGloas(
 	// data_column_sidecar_{subnet_id}
 	// [Modified in Gloas:EIP7732]
 	//
+	// [IGNORE] The sidecar is from a slot greater than the latest finalized slot.
+	if s.cfg.chain != nil {
+		if err := s.gloasColumnAfterFinalizedSlot(roDataColumn.Slot()); err != nil {
+			return blocks.VerifiedRODataColumn{}, ignoreValidation(err)
+		}
+	}
+
 	// [IGNORE] A valid block for the sidecar's slot has been seen (via gossip or non-gossip sources).
 	// If not yet seen, a client MUST queue the sidecar for deferred validation and possible processing once
 	// the block is received or retrieved.
@@ -185,6 +192,21 @@ func (s *Service) queuePendingGloasColumn(roCol blocks.RODataColumn, pid peer.ID
 		return nil
 	}
 	entry.columns[idx] = &pendingColumnEntry{sidecar: dc, peer: pid}
+	return nil
+}
+
+func (s *Service) gloasColumnAfterFinalizedSlot(slot primitives.Slot) error {
+	finalized := s.cfg.chain.FinalizedCheckpt()
+	if finalized == nil {
+		return errors.New("nil finalized checkpoint")
+	}
+	finalizedSlot, err := slots.EpochStart(finalized.Epoch)
+	if err != nil {
+		return errors.Wrap(err, "finalized slot")
+	}
+	if slot <= finalizedSlot {
+		return errors.Errorf("gloas data column slot %d is not after the finalized slot %d", slot, finalizedSlot)
+	}
 	return nil
 }
 
