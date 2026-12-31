@@ -131,8 +131,15 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 	if err := v.VerifyBuilderCanCoverBid(st); err != nil {
 		return pubsub.ValidationIgnore, err
 	}
+	// [IGNORE] bid.parent_block_hash is the block hash of a known execution payload in fork choice.
+	if err := v.VerifyParentBlockHash(s.cfg.chain.HasPayloadBlockHash); err != nil {
+		return pubsub.ValidationIgnore, err
+	}
 	// [IGNORE] the parent's payload does not try to exit the builder.
 	if err := v.VerifyBuilderNotExiting(st, func(root [32]byte) ([]*enginev1.BuilderExitRequest, error) {
+		if exits, ok := s.parentBuilderExitsCache.Get(root); ok {
+			return exits.([]*enginev1.BuilderExitRequest), nil
+		}
 		envelope, err := s.cfg.beaconDB.ExecutionPayloadEnvelope(ctx, root)
 		if err != nil {
 			return nil, err
@@ -140,15 +147,13 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 		if envelope == nil || envelope.Message == nil {
 			return nil, nil
 		}
-		return envelope.Message.ExecutionRequests.GetBuilderExits(), nil
+		exits := envelope.Message.ExecutionRequests.GetBuilderExits()
+		s.parentBuilderExitsCache.Add(root, exits)
+		return exits, nil
 	}); err != nil {
 		return pubsub.ValidationIgnore, err
 	}
-	// [IGNORE] bid.parent_block_hash is the block hash of a known execution payload in fork choice
-	// and bid.gas_limit is compatible with parent_gas_limit and the proposer's target.
-	if err := v.VerifyParentBlockHash(s.cfg.chain.HasPayloadBlockHash); err != nil {
-		return pubsub.ValidationIgnore, err
-	}
+	// [IGNORE] bid.gas_limit is compatible with parent_gas_limit and the proposer's target.
 	parentGasLimit, err := s.cfg.chain.GasLimit(parentBlockRoot, bid.ParentBlockHash())
 	if err != nil {
 		return pubsub.ValidationIgnore, err
