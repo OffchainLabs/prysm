@@ -221,7 +221,7 @@ type BeaconChainConfig struct {
 	HezeForkVersion      []byte           `yaml:"HEZE_FORK_VERSION" spec:"true"` // HezeForkVersion is used to represent the fork version for heze.
 	HezeForkEpoch        primitives.Epoch `yaml:"HEZE_FORK_EPOCH" spec:"true"`   // HezeForkEpoch is used to represent the assigned fork epoch for heze.
 
-	AttesterSlashingsDisabledEpoch primitives.Epoch `yaml:"ATTESTER_SLASHINGS_DISABLED_EPOCH"` // AttesterSlashingsDisabledEpoch is the epoch from which --reject-attester-slashings applies.
+	AttesterSlashingsDisabledEpoch primitives.Epoch `yaml:"ATTESTER_SLASHINGS_DISABLED_EPOCH" spec:"true"` // AttesterSlashingsDisabledEpoch is the epoch from which --reject-attester-slashings applies.
 
 	ForkVersionSchedule map[[fieldparams.VersionLength]byte]primitives.Epoch // Schedule of fork epochs by version.
 	ForkVersionNames    map[[fieldparams.VersionLength]byte]string           // Human-readable names of fork versions.

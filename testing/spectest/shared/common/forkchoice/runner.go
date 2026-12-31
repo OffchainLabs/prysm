@@ -60,6 +60,8 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 	defer resetFeatures()
 	cfg := params.BeaconConfig()
 	params.SetGenesisFork(t, cfg, fork)
+	cfg.AttesterSlashingsDisabledEpoch = cfg.GloasForkEpoch
+	params.OverrideBeaconConfig(cfg)
 	testFolders, _ := utils.TestFolders(t, config, version.String(fork), basePath)
 	if len(testFolders) == 0 {
 		t.Fatalf("No test folders found for %s/%s/%s", config, version.String(fork), basePath)

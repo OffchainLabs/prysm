@@ -72,6 +72,13 @@
     ATTESTATION_SUBNET_COUNT: Uint64 = 64
     </spec>
 
+- name: ATTESTATION_SUBNET_COUNT_IZAR#izar
+  sources: []
+  spec: |
+    <spec config_var="ATTESTATION_SUBNET_COUNT_IZAR" fork="izar" hash="40524793">
+    ATTESTATION_SUBNET_COUNT_IZAR: Uint64 = 1
+    </spec>
+
 - name: ATTESTATION_SUBNET_EXTRA_BITS#phase0
   sources:
     - file: config/params/config.go
@@ -217,6 +224,13 @@
   spec: |
     <spec config_var="CONTRIBUTION_DUE_BPS_GLOAS" fork="gloas" hash="d21d5478">
     CONTRIBUTION_DUE_BPS_GLOAS: Uint64 = 5000
+    </spec>
+
+- name: CORE_SIZE#izar
+  sources: []
+  spec: |
+    <spec config_var="CORE_SIZE" fork="izar" hash="a58f5525">
+    CORE_SIZE: Uint64 = 7168
     </spec>
 
 - name: CUSTODY_REQUIREMENT#fulu
@@ -669,6 +683,13 @@
     NUMBER_OF_CUSTODY_GROUPS: Uint64 = 128
     </spec>
 
+- name: ORBIT_SIZE#izar
+  sources: []
+  spec: |
+    <spec config_var="ORBIT_SIZE" fork="izar" hash="d706ab43">
+    ORBIT_SIZE: Uint64 = 1024
+    </spec>
+
 - name: PAYLOAD_ATTESTATION_DUE_BPS#gloas
   sources:
     - file: config/params/config.go
@@ -787,6 +808,13 @@
   spec: |
     <spec config_var="SUBNETS_PER_NODE" fork="phase0" hash="d8a1cb61">
     SUBNETS_PER_NODE: Uint64 = 2
+    </spec>
+
+- name: SUBNETS_PER_NODE_IZAR#izar
+  sources: []
+  spec: |
+    <spec config_var="SUBNETS_PER_NODE_IZAR" fork="izar" hash="cad772c4">
+    SUBNETS_PER_NODE_IZAR: Uint64 = 1
     </spec>
 
 - name: SYNC_MESSAGE_DUE_BPS#altair

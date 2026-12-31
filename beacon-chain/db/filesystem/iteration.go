@@ -154,7 +154,11 @@ func (iter *identIterator) advanceChild() (blobIdent, error) {
 			layers:  iter.layers[1:],
 			entries: entries,
 		}
-		return iter.child.next()
+		next, err := iter.child.next()
+		if errors.Is(err, io.EOF) {
+			continue
+		}
+		return next, err
 	}
 
 	return blobIdent{}, io.EOF
