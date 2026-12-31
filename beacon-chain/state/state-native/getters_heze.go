@@ -54,3 +54,11 @@ func (b *BeaconState) BuilderPQRegistrations() ([]*ethpb.BuilderPQRegistration, 
 	defer b.lock.RUnlock()
 	return slices.Clone(b.builderPQRegistrations), nil
 }
+
+func (b *BeaconState) validatorPQRegistrationsVal() []*ethpb.ValidatorPQRegistration {
+	return ethpb.CopySlice(b.validatorPQRegistrations)
+}
+
+func (b *BeaconState) builderPQRegistrationsVal() []*ethpb.BuilderPQRegistration {
+	return ethpb.CopySlice(b.builderPQRegistrations)
+}
