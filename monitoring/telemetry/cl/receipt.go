@@ -11,7 +11,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 type Object struct {
@@ -36,32 +36,32 @@ func Envelope(env interfaces.ROExecutionPayloadEnvelope) Object {
 	return Object{Kind: KindEnvelope, Slot: uint64(env.Slot()), Root: env.BeaconBlockRoot(), BuilderIndex: uint64(env.BuilderIndex()), BlockHash: env.BlockHash()}
 }
 
-func (o Object) value() otellog.Value {
+func (o Object) value() attribute.Value {
 	// A claim the contract's integers cannot carry is reported as a gap, a peer can put any number in an unvalidated object.
 	if o.Slot > maxWireInteger || o.ProposerIndex > maxWireInteger {
 		return missing("not_exposed")
 	}
 	root := missing("not_exposed")
 	if o.Root != [32]byte{} {
-		root = otellog.StringValue(hexBytes(o.Root[:]))
+		root = attribute.StringValue(hexBytes(o.Root[:]))
 	}
-	slot := otellog.Int64("slot", int64(o.Slot)) // lint:ignore uintcast -- slots are far below 2^53
+	slot := attribute.Int64("slot", int64(o.Slot)) // lint:ignore uintcast -- slots are far below 2^53
 	if o.Kind == KindBlock {
-		return otellog.MapValue(
-			otellog.String("kind", KindBlock),
+		return attribute.MapValue(
+			attribute.String("kind", KindBlock),
 			slot,
-			otellog.KeyValue{Key: "beacon_block_root", Value: root},
-			otellog.Int64("proposer_index", int64(o.ProposerIndex)), // lint:ignore uintcast -- validator indices are far below 2^53
+			attribute.KeyValue{Key: "beacon_block_root", Value: root},
+			attribute.Int64("proposer_index", int64(o.ProposerIndex)), // lint:ignore uintcast -- validator indices are far below 2^53
 		)
 	}
-	return otellog.MapValue(
-		otellog.String("kind", KindEnvelope),
+	return attribute.MapValue(
+		attribute.String("kind", KindEnvelope),
 		slot,
-		otellog.KeyValue{Key: "beacon_block_root", Value: root},
-		otellog.String("builder_index", strconv.FormatUint(o.BuilderIndex, 10)),
-		otellog.String("execution_block_hash", hexBytes(o.BlockHash[:])),
+		attribute.KeyValue{Key: "beacon_block_root", Value: root},
+		attribute.String("builder_index", strconv.FormatUint(o.BuilderIndex, 10)),
+		attribute.String("execution_block_hash", hexBytes(o.BlockHash[:])),
 		// Hashing the signed envelope only for telemetry is not worth a pass over the whole payload.
-		otellog.KeyValue{Key: "signed_envelope_root", Value: missing("not_exposed")},
+		attribute.KeyValue{Key: "signed_envelope_root", Value: missing("not_exposed")},
 	)
 }
 
@@ -224,9 +224,9 @@ func Receive(kind, topic, gossipID string) *Attempt {
 	if first {
 		r.emit("eth.cl.object_received", now, "",
 			r.ref("eth.cl.receipt", a.receipt),
-			otellog.String("eth.cl.object_kind", kind),
+			attribute.String("eth.cl.object_kind", kind),
 			message(topic, gossipID),
-			otellog.String("eth.cl.source", "gossip"),
+			attribute.String("eth.cl.source", "gossip"),
 			r.point("eth.cl.received", now),
 		)
 	}
@@ -400,7 +400,7 @@ func (a *Attempt) close(now, finished time.Time, outcome, reason, cause string) 
 	}
 	a.closed = true
 	r := a.r
-	object := otellog.KeyValue{Key: "eth.cl.object", Value: missing("not_exposed")}
+	object := attribute.KeyValue{Key: "eth.cl.object", Value: missing("not_exposed")}
 	switch {
 	case a.decodeFailed:
 		object.Value = missing("not_decoded")
@@ -411,28 +411,28 @@ func (a *Attempt) close(now, finished time.Time, outcome, reason, cause string) 
 	if a.retry {
 		unreached = "not_applicable"
 	}
-	gaps := []otellog.KeyValue{otellog.String("import", "not_reached")}
+	gaps := []attribute.KeyValue{attribute.String("import", "not_reached")}
 	if a.kind == KindBlock {
-		gaps = append(gaps, otellog.String("data_availability", "not_applicable"), otellog.String("execution", "not_applicable"))
+		gaps = append(gaps, attribute.String("data_availability", "not_applicable"), attribute.String("execution", "not_applicable"))
 	} else {
-		gaps = append(gaps, otellog.String("data_availability", "not_reached"), otellog.String("execution", "not_reached"))
+		gaps = append(gaps, attribute.String("data_availability", "not_reached"), attribute.String("execution", "not_reached"))
 	}
 	failed := outcome == "rejected" || outcome == "error" || outcome == "dropped" || outcome == "decode_error"
 	r.emit("eth.cl.object_processed", now, errorType(failed, outcome, reason),
 		r.ref("eth.cl.attempt", a.id),
 		r.refOr("eth.cl.receipt", a.receipt, "not_exposed"),
-		otellog.String("eth.cl.object_kind", a.kind),
+		attribute.String("eth.cl.object_kind", a.kind),
 		object,
 		message(a.topic, a.gossipID),
 		r.pointOr("eth.cl.decode_started", a.decodeStarted, unreached),
 		r.pointOr("eth.cl.decode_finished", a.decodeFinished, unreached),
 		r.pointOr("eth.cl.validation_started", a.validationStarted, "not_reached"),
 		r.pointOr("eth.cl.validation_finished", finished, "not_reached"),
-		otellog.String("eth.cl.outcome", outcome),
-		otellog.String("eth.cl.reason", reason),
-		otellog.KeyValue{Key: "eth.cl.submitted", Value: missing("not_applicable")},
-		otellog.Map("eth.cl.admission", otellog.String("outcome", "not_applicable")),
+		attribute.String("eth.cl.outcome", outcome),
+		attribute.String("eth.cl.reason", reason),
+		attribute.KeyValue{Key: "eth.cl.submitted", Value: missing("not_applicable")},
+		attribute.Map("eth.cl.admission", attribute.String("outcome", "not_applicable")),
 		r.closed(now, cause),
-		otellog.Map("eth.cl.readiness_gaps", gaps...),
+		attribute.Map("eth.cl.readiness_gaps", gaps...),
 	)
 }

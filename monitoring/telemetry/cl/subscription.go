@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Kept whether or not a recorder runs, so one that starts later opens with the real membership.
@@ -84,17 +84,17 @@ func (m *subnetMembership) digests() []string {
 func (r *recorder) subscription(digest, operation string, subnets uint64, now time.Time) {
 	seq := r.streams[digest]
 	r.streams[digest] = seq + 1
-	ids := make([]otellog.Value, 0, bits.OnesCount64(subnets))
+	ids := make([]attribute.Value, 0, bits.OnesCount64(subnets))
 	for subnet := range maxSubnets {
 		if subnets&(1<<subnet) != 0 {
-			ids = append(ids, otellog.IntValue(subnet))
+			ids = append(ids, attribute.IntValue(subnet))
 		}
 	}
 	r.emit("eth.cl.attestation_subscription", now, "",
-		otellog.String("eth.cl.fork_digest", digest),
-		otellog.Int64("eth.cl.subscription_seq", seq),
-		otellog.String("eth.cl.operation", operation),
-		otellog.Slice("eth.cl.subnets", ids...),
+		attribute.String("eth.cl.fork_digest", digest),
+		attribute.Int64("eth.cl.subscription_seq", seq),
+		attribute.String("eth.cl.operation", operation),
+		attribute.Slice("eth.cl.subnets", ids...),
 		r.point("eth.cl.observed", now),
 	)
 }

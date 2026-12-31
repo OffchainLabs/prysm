@@ -170,34 +170,34 @@ func (e *Emitter) Origin() time.Time {
 	return e.origin
 }
 
-func (e *Emitter) Point(t time.Time) otellog.Value {
-	return otellog.MapValue(
-		otellog.String("process_id", e.processID),
-		otellog.String("unix_ns", strconv.FormatInt(t.UnixNano(), 10)),
-		otellog.String("mono_ns", strconv.FormatInt(max(t.Sub(e.origin).Nanoseconds(), 0), 10)),
+func (e *Emitter) Point(t time.Time) attribute.Value {
+	return attribute.MapValue(
+		attribute.String("process_id", e.processID),
+		attribute.String("unix_ns", strconv.FormatInt(t.UnixNano(), 10)),
+		attribute.String("mono_ns", strconv.FormatInt(max(t.Sub(e.origin).Nanoseconds(), 0), 10)),
 	)
 }
 
-func (e *Emitter) Ref(id string) otellog.Value {
-	return otellog.MapValue(otellog.String("process_id", e.processID), otellog.String("id", id))
+func (e *Emitter) Ref(id string) attribute.Value {
+	return attribute.MapValue(attribute.String("process_id", e.processID), attribute.String("id", id))
 }
 
 // Emit never blocks, a full queue drops the event and counts it.
-func (e *Emitter) Emit(event string, at time.Time, contextID, errorType string, attrs ...otellog.KeyValue) {
+func (e *Emitter) Emit(event string, at time.Time, contextID, errorType string, attrs ...attribute.KeyValue) {
 	var r otellog.Record
 	r.SetEventName(event)
 	// The exporter sends an empty body when none is set, which is neither absent nor a display string.
-	r.SetBody(otellog.StringValue(event))
+	r.SetBody(attribute.StringValue(event))
 	r.SetTimestamp(at)
 	r.SetSeverity(otellog.SeverityInfo)
 	r.AddAttributes(
-		otellog.String("eth.telemetry.schema_version", SchemaVersion),
-		otellog.Int64("eth.telemetry.event_seq", e.seq.Add(1)-1),
-		otellog.String("eth.telemetry.context_id", contextID),
-		otellog.String("eth.telemetry.mode", ModeAttribute),
+		attribute.String("eth.telemetry.schema_version", SchemaVersion),
+		attribute.Int64("eth.telemetry.event_seq", e.seq.Add(1)-1),
+		attribute.String("eth.telemetry.context_id", contextID),
+		attribute.String("eth.telemetry.mode", ModeAttribute),
 	)
 	if errorType != "" {
-		r.AddAttributes(otellog.String("error.type", errorType))
+		r.AddAttributes(attribute.String("error.type", errorType))
 	}
 	r.AddAttributes(attrs...)
 	eventsGenerated.WithLabelValues(event).Inc()

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/monitoring/telemetry"
-	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 const (
@@ -74,31 +74,31 @@ func Start(em *telemetry.Emitter, c Context) {
 		duties:       make(map[dutyKey]*duty),
 	}
 	r.emit("eth.orbit.context", time.Now(), "",
-		otellog.Map("eth.orbit.chain",
-			otellog.String("genesis_validators_root", hexBytes(c.GenesisValidatorsRoot[:])),
-			otellog.Int64("genesis_time_unix_seconds", c.GenesisTime.Unix()),
-			otellog.String("slot_duration_ns", strconv.FormatInt(c.SlotDuration.Nanoseconds(), 10)),
+		attribute.Map("eth.orbit.chain",
+			attribute.String("genesis_validators_root", hexBytes(c.GenesisValidatorsRoot[:])),
+			attribute.Int64("genesis_time_unix_seconds", c.GenesisTime.Unix()),
+			attribute.String("slot_duration_ns", strconv.FormatInt(c.SlotDuration.Nanoseconds(), 10)),
 		),
-		otellog.String("eth.orbit.fork_digest", hexBytes(c.ForkDigest[:])),
-		otellog.String("eth.orbit.client_revision", "prysm@"+c.ClientCommit),
-		otellog.String("eth.orbit.instrumentation_revision", InstrumentationRevision),
-		otellog.String("eth.orbit.deployment_ref", "deployment/"+em.NodeID()),
-		otellog.Map("eth.orbit.clock",
-			otellog.String("source_process_id", em.ProcessID()),
-			otellog.String("wall_resolution_ns", "1"),
-			otellog.String("monotonic_resolution_ns", "1"),
-			otellog.String("monotonic_origin", "process-start"),
+		attribute.String("eth.orbit.fork_digest", hexBytes(c.ForkDigest[:])),
+		attribute.String("eth.orbit.client_revision", "prysm@"+c.ClientCommit),
+		attribute.String("eth.orbit.instrumentation_revision", InstrumentationRevision),
+		attribute.String("eth.orbit.deployment_ref", "deployment/"+em.NodeID()),
+		attribute.Map("eth.orbit.clock",
+			attribute.String("source_process_id", em.ProcessID()),
+			attribute.String("wall_resolution_ns", "1"),
+			attribute.String("monotonic_resolution_ns", "1"),
+			attribute.String("monotonic_origin", "process-start"),
 		),
-		otellog.Map("eth.orbit.hooks",
+		attribute.Map("eth.orbit.hooks",
 			hook("duty", dutyHook),
 			hook("packing", packingHook),
 			hook("verification", verificationHook),
 		),
-		otellog.Map("eth.orbit.signature_limits",
+		attribute.Map("eth.orbit.signature_limits",
 			count("total", c.TotalSignatures),
 			count("orbit", c.OrbitSignatures),
 			count("attester_slashing", c.SlashingSignatures),
-			otellog.Int("xmss_signature_bytes", c.SignatureBytes),
+			attribute.Int("xmss_signature_bytes", c.SignatureBytes),
 		),
 	)
 	active.Store(r)
@@ -121,61 +121,61 @@ func (r *recorder) nextID(prefix string) string {
 	return "orbit-" + prefix + "-" + strconv.FormatUint(ids.Add(1), 10)
 }
 
-func (r *recorder) emit(event string, at time.Time, errorType string, attrs ...otellog.KeyValue) {
+func (r *recorder) emit(event string, at time.Time, errorType string, attrs ...attribute.KeyValue) {
 	r.em.Emit(event, at, contextID, errorType, attrs...)
 }
 
-func (r *recorder) point(name string, t time.Time) otellog.KeyValue {
-	return otellog.KeyValue{Key: name, Value: r.em.Point(t)}
+func (r *recorder) point(name string, t time.Time) attribute.KeyValue {
+	return attribute.KeyValue{Key: attribute.Key(name), Value: r.em.Point(t)}
 }
 
-func (r *recorder) pointOr(name string, t time.Time, reason string) otellog.KeyValue {
+func (r *recorder) pointOr(name string, t time.Time, reason string) attribute.KeyValue {
 	if t.IsZero() {
 		return gap(name, reason)
 	}
 	return r.point(name, t)
 }
 
-func (r *recorder) ref(name, id string) otellog.KeyValue {
-	return otellog.KeyValue{Key: name, Value: r.em.Ref(id)}
+func (r *recorder) ref(name, id string) attribute.KeyValue {
+	return attribute.KeyValue{Key: attribute.Key(name), Value: r.em.Ref(id)}
 }
 
-func (r *recorder) refOr(name, id, reason string) otellog.KeyValue {
+func (r *recorder) refOr(name, id, reason string) attribute.KeyValue {
 	if id == "" {
 		return gap(name, reason)
 	}
 	return r.ref(name, id)
 }
 
-func (r *recorder) closed(at time.Time, cause string) otellog.KeyValue {
-	return otellog.Map("eth.orbit.closed", otellog.KeyValue{Key: "at", Value: r.em.Point(at)}, otellog.String("cause", cause))
+func (r *recorder) closed(at time.Time, cause string) attribute.KeyValue {
+	return attribute.Map("eth.orbit.closed", attribute.KeyValue{Key: "at", Value: r.em.Point(at)}, attribute.String("cause", cause))
 }
 
-func gap(name, reason string) otellog.KeyValue {
-	return otellog.Map(name, otellog.String("missing", reason))
+func gap(name, reason string) attribute.KeyValue {
+	return attribute.Map(name, attribute.String("missing", reason))
 }
 
-func count(name string, n uint64) otellog.KeyValue {
-	return otellog.Int64(name, int64(min(n, maxWireInteger))) // lint:ignore uintcast -- capped at 2^53-1
+func count(name string, n uint64) attribute.KeyValue {
+	return attribute.Int64(name, int64(min(n, maxWireInteger))) // lint:ignore uintcast -- capped at 2^53-1
 }
 
-func countOr(name string, n uint64, known bool, reason string) otellog.KeyValue {
+func countOr(name string, n uint64, known bool, reason string) attribute.KeyValue {
 	if !known {
 		return gap(name, reason)
 	}
 	return count(name, n)
 }
 
-func root(name string, b [32]byte) otellog.KeyValue {
-	return otellog.String(name, hexBytes(b[:]))
+func root(name string, b [32]byte) attribute.KeyValue {
+	return attribute.String(name, hexBytes(b[:]))
 }
 
 func hexBytes(b []byte) string {
 	return "0x" + hex.EncodeToString(b)
 }
 
-func hook(name, description string) otellog.KeyValue {
-	return otellog.Map(name, otellog.String("status", "available"), otellog.String("description", description))
+func hook(name, description string) attribute.KeyValue {
+	return attribute.Map(name, attribute.String("status", "available"), attribute.String("description", description))
 }
 
 // Mirrors the error.type derivation of the contract's reference mapper.

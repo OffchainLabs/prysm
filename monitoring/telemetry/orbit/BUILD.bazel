@@ -13,6 +13,6 @@ go_library(
         "//consensus-types/primitives:go_default_library",
         "//monitoring/telemetry:go_default_library",
         "//time/slots:go_default_library",
-        "@io_opentelemetry_go_otel_log//:go_default_library",
+        "@io_opentelemetry_go_otel//attribute:go_default_library",
     ],
 )

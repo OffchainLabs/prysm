@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 type Stage struct {
@@ -137,14 +137,14 @@ func (s *Stage) report(at time.Time, outcome, reason string) {
 	}
 	r.emit("eth.cl.object_stage", at, errorType(outcome == "invalid" || outcome == "error", outcome, reason),
 		r.ref("eth.cl.stage_id", r.nextID("stage")),
-		otellog.String("eth.cl.object_kind", s.object.Kind),
-		otellog.KeyValue{Key: "eth.cl.object", Value: s.object.value()},
+		attribute.String("eth.cl.object_kind", s.object.Kind),
+		attribute.KeyValue{Key: "eth.cl.object", Value: s.object.value()},
 		message(topic, gossipID),
-		otellog.KeyValue{Key: "eth.cl.related_receipt", Value: receipt},
-		otellog.KeyValue{Key: "eth.cl.related_attempt", Value: attempt},
-		otellog.String("eth.cl.stage", s.name),
+		attribute.KeyValue{Key: "eth.cl.related_receipt", Value: receipt},
+		attribute.KeyValue{Key: "eth.cl.related_attempt", Value: attempt},
+		attribute.String("eth.cl.stage", s.name),
 		r.point("eth.cl.observed", at),
-		otellog.String("eth.cl.outcome", outcome),
-		otellog.String("eth.cl.reason", reason),
+		attribute.String("eth.cl.outcome", outcome),
+		attribute.String("eth.cl.reason", reason),
 	)
 }

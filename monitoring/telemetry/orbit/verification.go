@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 type Verification struct {
@@ -83,18 +83,18 @@ func (v *Verification) Done(err error) {
 	)
 }
 
-func (v *Verification) emit(now time.Time, outcome, reason string, started, finished otellog.KeyValue, coverage string, counts ...otellog.KeyValue) {
+func (v *Verification) emit(now time.Time, outcome, reason string, started, finished attribute.KeyValue, coverage string, counts ...attribute.KeyValue) {
 	r := v.r
-	r.emit("eth.orbit.block_verification", now, errorType(outcome == "invalid" || outcome == "failed", outcome, reason), append([]otellog.KeyValue{
+	r.emit("eth.orbit.block_verification", now, errorType(outcome == "invalid" || outcome == "failed", outcome, reason), append([]attribute.KeyValue{
 		r.ref("eth.orbit.attempt", v.id),
 		count("eth.orbit.slot", v.slot),
 		root("eth.orbit.block_root", v.root),
 		r.refOr("eth.orbit.cl_processing", v.clAttempt, v.clMissing),
 		r.closed(now, "resolved"),
-		otellog.String("eth.orbit.outcome", outcome),
-		otellog.String("eth.orbit.reason", reason),
+		attribute.String("eth.orbit.outcome", outcome),
+		attribute.String("eth.orbit.reason", reason),
 		started,
 		finished,
-		otellog.String("eth.orbit.counts_coverage", coverage),
+		attribute.String("eth.orbit.counts_coverage", coverage),
 	}, counts...)...)
 }

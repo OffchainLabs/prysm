@@ -8,7 +8,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 type dutyKey struct {
@@ -25,10 +25,10 @@ type duty struct {
 	attempts map[[32]byte]string
 }
 
-func (r *recorder) dutyAttrs(d *duty) []otellog.KeyValue {
-	return []otellog.KeyValue{
+func (r *recorder) dutyAttrs(d *duty) []attribute.KeyValue {
+	return []attribute.KeyValue{
 		r.ref("eth.orbit.duty", d.id),
-		otellog.Int("eth.orbit.revision", 0),
+		attribute.Int("eth.orbit.revision", 0),
 		count("eth.orbit.slot", d.key.slot),
 		count("eth.orbit.proposer_index", d.key.proposer),
 	}
@@ -64,7 +64,7 @@ func (r *recorder) schedule(key dutyKey, now time.Time) *duty {
 	})
 	r.emit("eth.orbit.duty_scheduled", now, "", append(r.dutyAttrs(d),
 		r.point("eth.orbit.known", now),
-		otellog.String("eth.orbit.scheduled_publish_unix_ns", unixNanos(start)),
+		attribute.String("eth.orbit.scheduled_publish_unix_ns", unixNanos(start)),
 	)...)
 	return d
 }
@@ -78,8 +78,8 @@ func (r *recorder) expire(d *duty, now time.Time, cause string) {
 	d.timer.Stop()
 	r.emit("eth.orbit.duty_completed", now, "", append(r.dutyAttrs(d),
 		r.closed(now, cause),
-		otellog.String("eth.orbit.outcome", "unknown"),
-		otellog.String("eth.orbit.reason", reasonNone),
+		attribute.String("eth.orbit.outcome", "unknown"),
+		attribute.String("eth.orbit.reason", reasonNone),
 		r.refOr("eth.orbit.proposal_attempt", d.last, notReached),
 		gap("eth.orbit.block_root", notExposed),
 		gap("eth.orbit.cl_publication", notReached),
@@ -161,8 +161,8 @@ func (p *Publish) Done(err error, blockRoot [32]byte, clPublication string, clIn
 	}
 	r.emit("eth.orbit.duty_completed", now, errorType(err != nil, outcome, reason), append(r.dutyAttrs(d),
 		r.closed(now, "resolved"),
-		otellog.String("eth.orbit.outcome", outcome),
-		otellog.String("eth.orbit.reason", reason),
+		attribute.String("eth.orbit.outcome", outcome),
+		attribute.String("eth.orbit.reason", reason),
 		r.refOr("eth.orbit.proposal_attempt", d.attempts[blockRoot], notExposed),
 		root("eth.orbit.block_root", blockRoot),
 		r.refOr("eth.orbit.cl_publication", clPublication, clGap),
@@ -279,46 +279,46 @@ func (a *Attempt) Done(ctx context.Context, err error) {
 	}
 	r.emit("eth.orbit.proposal_attempt", now, errorType(outcome == "failed", outcome, reason),
 		r.ref("eth.orbit.attempt", a.id),
-		otellog.Map("eth.orbit.duty", r.ref("duty", a.d.id), otellog.Int("revision", 0)),
+		attribute.Map("eth.orbit.duty", r.ref("duty", a.d.id), attribute.Int("revision", 0)),
 		count("eth.orbit.slot", a.key.slot),
 		count("eth.orbit.proposer_index", a.key.proposer),
 		r.closed(now, "resolved"),
-		otellog.String("eth.orbit.outcome", outcome),
-		otellog.String("eth.orbit.reason", reason),
+		attribute.String("eth.orbit.outcome", outcome),
+		attribute.String("eth.orbit.reason", reason),
 		candidate,
 		a.packingValue(),
 		root("eth.orbit.parent_root", a.parent),
 	)
 }
 
-func (a *Attempt) packingValue() otellog.KeyValue {
+func (a *Attempt) packingValue() attribute.KeyValue {
 	r := a.r
 	phase := notExposed
 	if a.packing == notReached {
 		phase = notReached
 	}
-	eligible := otellog.Map("eligible", otellog.String("scope", phase), gap("core", phase), gap("orbit", phase))
+	eligible := attribute.Map("eligible", attribute.String("scope", phase), gap("core", phase), gap("orbit", phase))
 	unselected := notReached
 	if a.packing == "completed" {
 		unselected = notExposed
 	}
-	selected := otellog.Map("selected", gap("core", unselected), gap("orbit", unselected))
+	selected := attribute.Map("selected", gap("core", unselected), gap("orbit", unselected))
 	if c := a.counts; c != nil && a.packing == "completed" {
 		scope := "snapshot"
 		if c.Examined {
 			scope = "examined"
 		}
-		eligible = otellog.Map("eligible", otellog.String("scope", scope), count("core", c.EligibleCore), count("orbit", c.EligibleOrbit))
-		selected = otellog.Map("selected", count("core", c.Selected-c.SelectedOrbit), count("orbit", c.SelectedOrbit))
+		eligible = attribute.Map("eligible", attribute.String("scope", scope), count("core", c.EligibleCore), count("orbit", c.EligibleOrbit))
+		selected = attribute.Map("selected", count("core", c.Selected-c.SelectedOrbit), count("orbit", c.SelectedOrbit))
 	}
-	return otellog.Map("eth.orbit.packing",
+	return attribute.Map("eth.orbit.packing",
 		r.pointOr("selection_cut", a.cut, notReached),
 		r.pointOr("started", a.cut, notReached),
 		r.pointOr("finished", a.finished, phase),
-		otellog.String("outcome", a.packing),
+		attribute.String("outcome", a.packing),
 		eligible,
 		selected,
-		otellog.Map("attester_slashing", gap("reserved", notApplicable), otellog.Int("selected", 0)),
+		attribute.Map("attester_slashing", gap("reserved", notApplicable), attribute.Int("selected", 0)),
 		count("ordinary_limit", r.limit),
 	)
 }

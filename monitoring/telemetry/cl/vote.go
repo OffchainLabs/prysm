@@ -11,7 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/telemetry"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
-	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 const (
@@ -214,36 +214,36 @@ func attestationVote(signed interface{ HashTreeRoot() ([32]byte, error) }, index
 	return Vote{kind: KindAttestation, slot: uint64(data.Slot), index: uint64(index), committee: uint64(committee), root: bytesutil.ToBytes32(data.BeaconBlockRoot), signed: signed}
 }
 
-func (v Vote) value(topic string) otellog.Value {
+func (v Vote) value(topic string) attribute.Value {
 	digest := missing("not_exposed")
 	if d, ok := digestOf(topic); ok {
-		digest = otellog.StringValue(d)
+		digest = attribute.StringValue(d)
 	}
 	signed := missing("not_exposed")
 	if root, err := v.signed.HashTreeRoot(); err == nil {
-		signed = otellog.StringValue(hexBytes(root[:]))
+		signed = attribute.StringValue(hexBytes(root[:]))
 	}
-	slot := otellog.Int64("slot", int64(v.slot)) // lint:ignore uintcast -- sampled votes are within 2^53
+	slot := attribute.Int64("slot", int64(v.slot)) // lint:ignore uintcast -- sampled votes are within 2^53
 	if v.kind == KindPTC {
-		return otellog.MapValue(
-			otellog.String("kind", KindPTC),
-			otellog.KeyValue{Key: "fork_digest", Value: digest},
+		return attribute.MapValue(
+			attribute.String("kind", KindPTC),
+			attribute.KeyValue{Key: "fork_digest", Value: digest},
 			slot,
-			otellog.String("validator_index", strconv.FormatUint(v.index, 10)),
-			otellog.String("beacon_block_root", hexBytes(v.root[:])),
-			otellog.Bool("payload_present", v.present),
-			otellog.Bool("blob_data_available", v.blobs),
-			otellog.KeyValue{Key: "signed_vote_root", Value: signed},
+			attribute.String("validator_index", strconv.FormatUint(v.index, 10)),
+			attribute.String("beacon_block_root", hexBytes(v.root[:])),
+			attribute.Bool("payload_present", v.present),
+			attribute.Bool("blob_data_available", v.blobs),
+			attribute.KeyValue{Key: "signed_vote_root", Value: signed},
 		)
 	}
-	return otellog.MapValue(
-		otellog.String("kind", KindAttestation),
-		otellog.KeyValue{Key: "fork_digest", Value: digest},
+	return attribute.MapValue(
+		attribute.String("kind", KindAttestation),
+		attribute.KeyValue{Key: "fork_digest", Value: digest},
 		slot,
-		otellog.String("committee_index", strconv.FormatUint(v.committee, 10)),
-		otellog.String("attester_index", strconv.FormatUint(v.index, 10)),
-		otellog.String("beacon_block_root", hexBytes(v.root[:])),
-		otellog.KeyValue{Key: "signed_vote_root", Value: signed},
+		attribute.String("committee_index", strconv.FormatUint(v.committee, 10)),
+		attribute.String("attester_index", strconv.FormatUint(v.index, 10)),
+		attribute.String("beacon_block_root", hexBytes(v.root[:])),
+		attribute.KeyValue{Key: "signed_vote_root", Value: signed},
 	)
 }
 
@@ -278,11 +278,11 @@ func routeOf(topic string) (string, uint64, bool) {
 	return digest, subnet, true
 }
 
-func subnetOf(topic string) otellog.KeyValue {
+func subnetOf(topic string) attribute.KeyValue {
 	if _, subnet, ok := routeOf(topic); ok {
-		return otellog.Int64("eth.cl.attestation_subnet", int64(subnet)) // lint:ignore uintcast -- below 64
+		return attribute.Int64("eth.cl.attestation_subnet", int64(subnet)) // lint:ignore uintcast -- below 64
 	}
-	return otellog.KeyValue{Key: "eth.cl.attestation_subnet", Value: missing("not_exposed")}
+	return attribute.KeyValue{Key: "eth.cl.attestation_subnet", Value: missing("not_exposed")}
 }
 
 type delivery struct {
@@ -318,11 +318,11 @@ func VoteReceived(ctx context.Context, v Vote) {
 		return
 	}
 	r.submit("eth.cl.object_received", func() {
-		attrs := []otellog.KeyValue{
+		attrs := []attribute.KeyValue{
 			r.ref("eth.cl.receipt", receipt),
-			otellog.String("eth.cl.object_kind", v.kind),
+			attribute.String("eth.cl.object_kind", v.kind),
 			message(d.topic, d.gossipID),
-			otellog.String("eth.cl.source", "gossip"),
+			attribute.String("eth.cl.source", "gossip"),
 			r.point("eth.cl.received", d.at),
 			{Key: "eth.cl.object", Value: v.value(d.topic)},
 		}
@@ -357,16 +357,16 @@ const (
 )
 
 func (r *recorder) emitVoteContext(c Context, slots []uint64) {
-	positions := make([]otellog.Value, len(slots))
+	positions := make([]attribute.Value, len(slots))
 	for i, position := range slots {
-		positions[i] = otellog.Int64Value(int64(position)) // lint:ignore uintcast -- below 64
+		positions[i] = attribute.Int64Value(int64(position)) // lint:ignore uintcast -- below 64
 	}
-	sampling := []otellog.KeyValue{
-		otellog.Int64("slots_per_epoch", int64(r.slotsPerEpoch)), // lint:ignore uintcast -- at most 64
-		otellog.Slice("slot_positions", positions...),
+	sampling := []attribute.KeyValue{
+		attribute.Int64("slots_per_epoch", int64(r.slotsPerEpoch)), // lint:ignore uintcast -- at most 64
+		attribute.Slice("slot_positions", positions...),
 	}
-	roles := []otellog.Value{otellog.StringValue(roleSubmission), otellog.StringValue(roleRepublication)}
-	hooks := []otellog.KeyValue{
+	roles := []attribute.Value{attribute.StringValue(roleSubmission), attribute.StringValue(roleRepublication)}
+	hooks := []attribute.KeyValue{
 		hook("handoff", "available", "The handoff of one signed PayloadAttestationMessage to beacon-chain/p2p Broadcast by the validator RPC and the beacon API, before SSZ and snappy encoding. Each message of a batch is its own handoff. These are api_submission, this node holds no proof that the caller is its own validator client. The pending payload attestation queue hands off a vote it got from a peer before its block as republication. The slot of the signed message decides whether the vote is measured"),
 		hook("network_result", "available", resultHook+voteResultRules),
 		hook("receipt", "available", "beacon-chain/sync wrapAndReportValidation, the gossipsub topic validator callback of the payload_attestation_message topic."+voteReceiptRules),
@@ -383,27 +383,27 @@ func (r *recorder) emitVoteContext(c Context, slots []uint64) {
 		hooks[2] = hook("receipt", "available", "beacon-chain/sync wrapAndReportValidation, the gossipsub topic validator callback of a beacon_attestation subnet topic."+voteReceiptRules+". attestation_subnet is the subnet of the topic the delivery came on. There is no aggregator only filter before the receipt")
 		hooks[3] = hook("decode", "available", "beacon-chain/sync validateCommitteeIndexBeaconAttestation decodePubsubMessage, snappy and SSZ together, inline in the gossipsub validator callback after the receipt timestamp and before the receipt record. Its duration is not reported")
 		attrs = append(attrs,
-			otellog.Map("eth.cl.attestation_sampling", sampling...),
+			attribute.Map("eth.cl.attestation_sampling", sampling...),
 			hook("eth.cl.attestation_subscriptions", "available", "beacon-chain/sync subscribeWithBase after pubsub Topic.Subscribe returns, and unSubscribeFromTopic after Subscription.Cancel, for beacon_attestation subnet topics. Subscribe returns once the gossipsub event loop has added the subscription, Cancel hands the removal to that loop, so an unsubscribe is observed when it is requested. Membership is tracked from process start, a snapshot opens the stream of each fork digest and is repeated at every epoch start. A request that changes nothing is not reported. A record the export queue drops leaves a gap in subscription_seq until the next snapshot"),
 		)
 	} else {
-		attrs = append(attrs, otellog.Map("eth.cl.ptc_sampling", sampling...))
+		attrs = append(attrs, attribute.Map("eth.cl.ptc_sampling", sampling...))
 	}
 	attrs = append(attrs,
-		otellog.Slice("eth.cl.coverage", otellog.MapValue(
-			otellog.String("object_kind", r.kind),
-			otellog.Map("hooks", hooks...),
-			otellog.String("receipt_after_decompression", "yes"),
-			otellog.String("receipt_after_deduplication", "yes"),
-			otellog.String("receipt_after_validation_queue", "yes"),
-			otellog.Slice("receive_sources", otellog.StringValue("gossip")),
-			otellog.Slice("publication_roles", roles...),
-			otellog.String("receipt_identity", "gossip_id"),
+		attribute.Slice("eth.cl.coverage", attribute.MapValue(
+			attribute.String("object_kind", r.kind),
+			attribute.Map("hooks", hooks...),
+			attribute.String("receipt_after_decompression", "yes"),
+			attribute.String("receipt_after_deduplication", "yes"),
+			attribute.String("receipt_after_validation_queue", "yes"),
+			attribute.Slice("receive_sources", attribute.StringValue("gossip")),
+			attribute.Slice("publication_roles", roles...),
+			attribute.String("receipt_identity", "gossip_id"),
 		)),
-		otellog.Map("eth.cl.limits",
-			otellog.Int("dedup_slots", voteWindowSlots),
-			otellog.Int("max_tracked_receipts", r.limit),
-			otellog.Int("summary_timeout_slots", summaryTimeoutSlots),
+		attribute.Map("eth.cl.limits",
+			attribute.Int("dedup_slots", voteWindowSlots),
+			attribute.Int("max_tracked_receipts", r.limit),
+			attribute.Int("summary_timeout_slots", summaryTimeoutSlots),
 		),
 	)
 	r.emit("eth.cl.context", time.Now(), "", attrs...)

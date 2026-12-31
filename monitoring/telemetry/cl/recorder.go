@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/monitoring/telemetry"
-	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 const (
@@ -135,35 +135,35 @@ func (r *recorder) nextID(prefix string) string {
 	return "cl-" + prefix + "-" + strconv.FormatUint(ids.Add(1), 10)
 }
 
-func (r *recorder) emit(event string, at time.Time, errorType string, attrs ...otellog.KeyValue) {
+func (r *recorder) emit(event string, at time.Time, errorType string, attrs ...attribute.KeyValue) {
 	r.em.Emit(event, at, r.contextID, errorType, attrs...)
 }
 
-func (r *recorder) point(name string, t time.Time) otellog.KeyValue {
-	return otellog.KeyValue{Key: name, Value: r.em.Point(t)}
+func (r *recorder) point(name string, t time.Time) attribute.KeyValue {
+	return attribute.KeyValue{Key: attribute.Key(name), Value: r.em.Point(t)}
 }
 
 // A boundary that was not captured is reported with the reason, never as zero.
-func (r *recorder) pointOr(name string, t time.Time, reason string) otellog.KeyValue {
+func (r *recorder) pointOr(name string, t time.Time, reason string) attribute.KeyValue {
 	if t.IsZero() {
-		return otellog.KeyValue{Key: name, Value: missing(reason)}
+		return attribute.KeyValue{Key: attribute.Key(name), Value: missing(reason)}
 	}
 	return r.point(name, t)
 }
 
-func (r *recorder) ref(name, id string) otellog.KeyValue {
-	return otellog.KeyValue{Key: name, Value: r.em.Ref(id)}
+func (r *recorder) ref(name, id string) attribute.KeyValue {
+	return attribute.KeyValue{Key: attribute.Key(name), Value: r.em.Ref(id)}
 }
 
-func (r *recorder) refOr(name, id, reason string) otellog.KeyValue {
+func (r *recorder) refOr(name, id, reason string) attribute.KeyValue {
 	if id == "" {
-		return otellog.KeyValue{Key: name, Value: missing(reason)}
+		return attribute.KeyValue{Key: attribute.Key(name), Value: missing(reason)}
 	}
 	return r.ref(name, id)
 }
 
-func (r *recorder) closed(at time.Time, cause string) otellog.KeyValue {
-	return otellog.Map("eth.cl.closed", otellog.KeyValue{Key: "at", Value: r.em.Point(at)}, otellog.String("cause", cause))
+func (r *recorder) closed(at time.Time, cause string) attribute.KeyValue {
+	return attribute.Map("eth.cl.closed", attribute.KeyValue{Key: "at", Value: r.em.Point(at)}, attribute.String("cause", cause))
 }
 
 // The slot on this node's own timeline, it never goes back.
@@ -178,19 +178,19 @@ func (r *recorder) slotAt(now time.Time) uint64 {
 	return slot
 }
 
-func missing(reason string) otellog.Value {
-	return otellog.MapValue(otellog.String("missing", reason))
+func missing(reason string) attribute.Value {
+	return attribute.MapValue(attribute.String("missing", reason))
 }
 
 func hexBytes(b []byte) string {
 	return "0x" + hex.EncodeToString(b)
 }
 
-func message(topic, gossipID string) otellog.KeyValue {
+func message(topic, gossipID string) attribute.KeyValue {
 	if gossipID == "" {
-		return otellog.KeyValue{Key: "eth.cl.message", Value: missing("not_exposed")}
+		return attribute.KeyValue{Key: "eth.cl.message", Value: missing("not_exposed")}
 	}
-	return otellog.Map("eth.cl.message", otellog.String("topic", topic), otellog.String("gossip_id", hexBytes([]byte(gossipID))))
+	return attribute.Map("eth.cl.message", attribute.String("topic", topic), attribute.String("gossip_id", hexBytes([]byte(gossipID))))
 }
 
 // Mirrors the error.type derivation of the contract's reference mapper.
@@ -218,19 +218,19 @@ func failure(err error, invalid bool) (string, string) {
 	return "error", "other"
 }
 
-func hook(name, status, description string) otellog.KeyValue {
-	return otellog.Map(name, otellog.String("status", status), otellog.String("description", description))
+func hook(name, status, description string) attribute.KeyValue {
+	return attribute.Map(name, attribute.String("status", status), attribute.String("description", description))
 }
 
-func coverage(kind string, hooks ...otellog.KeyValue) otellog.Value {
-	return otellog.MapValue(
-		otellog.String("object_kind", kind),
-		otellog.Map("hooks", hooks...),
-		otellog.String("receipt_after_decompression", "yes"),
-		otellog.String("receipt_after_deduplication", "yes"),
-		otellog.String("receipt_after_validation_queue", "yes"),
-		otellog.Slice("receive_sources", otellog.StringValue("gossip")),
-		otellog.Slice("publication_roles", otellog.StringValue(roleOriginator), otellog.StringValue(roleSubmission), otellog.StringValue(roleRepublication)),
+func coverage(kind string, hooks ...attribute.KeyValue) attribute.Value {
+	return attribute.MapValue(
+		attribute.String("object_kind", kind),
+		attribute.Map("hooks", hooks...),
+		attribute.String("receipt_after_decompression", "yes"),
+		attribute.String("receipt_after_deduplication", "yes"),
+		attribute.String("receipt_after_validation_queue", "yes"),
+		attribute.Slice("receive_sources", attribute.StringValue("gossip")),
+		attribute.Slice("publication_roles", attribute.StringValue(roleOriginator), attribute.StringValue(roleSubmission), attribute.StringValue(roleRepublication)),
 	)
 }
 
@@ -242,7 +242,7 @@ const (
 )
 
 func (r *recorder) emitContext(c Context) {
-	blockHooks := []otellog.KeyValue{
+	blockHooks := []attribute.KeyValue{
 		hook("handoff", "available", handoffHook),
 		hook("network_result", "available", resultHook),
 		hook("receipt", "available", receiptHook),
@@ -252,7 +252,7 @@ func (r *recorder) emitContext(c Context) {
 		hook("payload_available", "not_applicable", stageless),
 		hook("execution_validation", "not_applicable", stageless),
 	}
-	envelopeHooks := []otellog.KeyValue{
+	envelopeHooks := []attribute.KeyValue{
 		hook("handoff", "available", handoffHook),
 		hook("network_result", "available", resultHook),
 		hook("receipt", "available", receiptHook),
@@ -263,33 +263,33 @@ func (r *recorder) emitContext(c Context) {
 		hook("execution_validation", "available", "beacon-chain/execution NewPayload, when the engine_newPayload response is read and before SYNCING and ACCEPTED are folded into one error. A call that returns no status is reported from beacon-chain/blockchain callNewPayload. Every call is its own result, including the call made for a parent envelope during block processing. One engine endpoint, no hidden retries"),
 	}
 	r.emit("eth.cl.context", time.Now(), "", append(r.contextBase(c, InstrumentationRevision),
-		otellog.Slice("eth.cl.coverage", coverage(KindBlock, blockHooks...), coverage(KindEnvelope, envelopeHooks...)),
-		otellog.Map("eth.cl.limits",
-			otellog.Int("dedup_slots", windowSlots),
-			otellog.Int("max_tracked_receipts", observationLimit),
-			otellog.Int("summary_timeout_slots", summaryTimeoutSlots),
+		attribute.Slice("eth.cl.coverage", coverage(KindBlock, blockHooks...), coverage(KindEnvelope, envelopeHooks...)),
+		attribute.Map("eth.cl.limits",
+			attribute.Int("dedup_slots", windowSlots),
+			attribute.Int("max_tracked_receipts", observationLimit),
+			attribute.Int("summary_timeout_slots", summaryTimeoutSlots),
 		),
 	)...)
 }
 
-func (r *recorder) contextBase(c Context, revision string) []otellog.KeyValue {
-	return []otellog.KeyValue{
-		otellog.Map("eth.cl.chain",
-			otellog.String("genesis_validators_root", hexBytes(c.GenesisValidatorsRoot[:])),
-			otellog.Int64("genesis_time_unix_seconds", c.GenesisTime.Unix()),
-			otellog.String("slot_duration_ns", strconv.FormatInt(c.SlotDuration.Nanoseconds(), 10)),
+func (r *recorder) contextBase(c Context, revision string) []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.Map("eth.cl.chain",
+			attribute.String("genesis_validators_root", hexBytes(c.GenesisValidatorsRoot[:])),
+			attribute.Int64("genesis_time_unix_seconds", c.GenesisTime.Unix()),
+			attribute.String("slot_duration_ns", strconv.FormatInt(c.SlotDuration.Nanoseconds(), 10)),
 		),
-		otellog.String("eth.cl.client_revision", "prysm@"+c.ClientCommit),
-		otellog.String("eth.cl.instrumentation_revision", revision),
-		otellog.String("eth.cl.protocol", "gossipsub"),
-		otellog.String("eth.cl.protocol_variant", "control"),
-		otellog.String("eth.cl.gossip_id_rule", gossipIDRule),
-		otellog.String("eth.cl.deployment_ref", "deployment/"+r.em.NodeID()),
-		otellog.Map("eth.cl.clock",
-			otellog.String("source_process_id", r.em.ProcessID()),
-			otellog.String("wall_resolution_ns", "1"),
-			otellog.String("monotonic_resolution_ns", "1"),
-			otellog.String("monotonic_origin", "process-start"),
+		attribute.String("eth.cl.client_revision", "prysm@"+c.ClientCommit),
+		attribute.String("eth.cl.instrumentation_revision", revision),
+		attribute.String("eth.cl.protocol", "gossipsub"),
+		attribute.String("eth.cl.protocol_variant", "control"),
+		attribute.String("eth.cl.gossip_id_rule", gossipIDRule),
+		attribute.String("eth.cl.deployment_ref", "deployment/"+r.em.NodeID()),
+		attribute.Map("eth.cl.clock",
+			attribute.String("source_process_id", r.em.ProcessID()),
+			attribute.String("wall_resolution_ns", "1"),
+			attribute.String("monotonic_resolution_ns", "1"),
+			attribute.String("monotonic_origin", "process-start"),
 		),
 	}
 }

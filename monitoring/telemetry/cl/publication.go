@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 const (
@@ -289,31 +289,31 @@ func (p *Publication) close(now, at time.Time, stage, outcome, reason string) {
 	if route == "" {
 		route = p.route
 	}
-	result, cause := otellog.Map("eth.cl.result", otellog.String("outcome", outcome)), "expired"
+	result, cause := attribute.Map("eth.cl.result", attribute.String("outcome", outcome)), "expired"
 	if stage != "" {
 		cause = "resolved"
-		result = otellog.Map("eth.cl.result",
-			otellog.String("outcome", outcome),
-			otellog.String("stage", stage),
-			otellog.KeyValue{Key: "at", Value: r.em.Point(at)},
-			otellog.String("reason", reason),
+		result = attribute.Map("eth.cl.result",
+			attribute.String("outcome", outcome),
+			attribute.String("stage", stage),
+			attribute.KeyValue{Key: "at", Value: r.em.Point(at)},
+			attribute.String("reason", reason),
 		)
 	}
-	origin := otellog.Map("eth.cl.origin", otellog.String("basis", "unknown"))
+	origin := attribute.Map("eth.cl.origin", attribute.String("basis", "unknown"))
 	if p.role == roleOriginator {
-		origin = otellog.Map("eth.cl.origin", otellog.String("basis", "local_duty"), otellog.String("reference", p.reference))
+		origin = attribute.Map("eth.cl.origin", attribute.String("basis", "local_duty"), attribute.String("reference", p.reference))
 	}
 	r.submit("eth.cl.object_publication", func() {
 		object := p.object.value()
 		if p.vote.kind != "" {
 			object = p.vote.value(route)
 		}
-		attrs := []otellog.KeyValue{
+		attrs := []attribute.KeyValue{
 			r.ref("eth.cl.publication", id),
-			otellog.String("eth.cl.object_kind", p.kind()),
+			attribute.String("eth.cl.object_kind", p.kind()),
 			{Key: "eth.cl.object", Value: object},
 			message(topic, gossipID),
-			otellog.String("eth.cl.role", p.role),
+			attribute.String("eth.cl.role", p.role),
 			origin,
 			r.point("eth.cl.handoff", p.handoff),
 			r.pointOr("eth.cl.invoked", invoked, "not_reached"),
