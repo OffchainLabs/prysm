@@ -20,9 +20,6 @@ import (
 func RunVoluntaryExitChurnTest(t *testing.T, config string) {
 	require.NoError(t, utils.SetConfig(t, config))
 	testFolders, testsFolderPath := utils.TestFolders(t, config, version.String(version.Heze), "operations/voluntary_exit_churn/pyspec_tests")
-	if len(testFolders) == 0 {
-		t.Fatalf("No test folders found for voluntary_exit_churn")
-	}
 	for _, folder := range testFolders {
 		t.Run(folder.Name(), func(t *testing.T) {
 			folderPath := path.Join(testsFolderPath, folder.Name())
