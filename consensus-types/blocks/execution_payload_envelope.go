@@ -141,6 +141,11 @@ func (p *executionPayloadEnvelope) ExecutionRequests() *enginev1.ExecutionReques
 	return ethpb.CopyExecutionRequestsGloas(p.p.ExecutionRequests)
 }
 
+// ExecutionRequestsRoot returns the hash tree root of the execution requests, without copying them.
+func (p *executionPayloadEnvelope) ExecutionRequestsRoot() ([field_params.RootLength]byte, error) {
+	return p.p.ExecutionRequests.HashTreeRoot()
+}
+
 // BuilderIndex returns the proposer/builder index for the envelope.
 func (p *executionPayloadEnvelope) BuilderIndex() primitives.BuilderIndex {
 	return p.p.BuilderIndex
@@ -260,6 +265,10 @@ func (p *blindedExecutionPayloadEnvelope) IsBlinded() bool {
 
 func (p *blindedExecutionPayloadEnvelope) ExecutionRequests() *enginev1.ExecutionRequestsGloas {
 	return ethpb.CopyExecutionRequestsGloas(p.p.ExecutionRequests)
+}
+
+func (p *blindedExecutionPayloadEnvelope) ExecutionRequestsRoot() ([field_params.RootLength]byte, error) {
+	return p.p.ExecutionRequests.HashTreeRoot()
 }
 
 func (p *blindedExecutionPayloadEnvelope) BuilderIndex() primitives.BuilderIndex {

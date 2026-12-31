@@ -158,7 +158,7 @@ func bindEnvelope(m interfaces.ROExecutionPayloadEnvelope, exp *envelopeExpectat
 	if got, want := m.ParentBlockHash(), exp.bid.ParentBlockHash(); got != want {
 		return errors.Wrapf(errInvalidEnvelopeResponse, "payload parent_hash=%#x does not match bid parent_block_hash=%#x", got, want)
 	}
-	reqRoot, err := m.ExecutionRequests().HashTreeRoot()
+	reqRoot, err := m.ExecutionRequestsRoot()
 	if err != nil {
 		return errors.Wrapf(errInvalidEnvelopeResponse, "execution_requests hash tree root: %v", err)
 	}
