@@ -12631,7 +12631,9 @@
     </spec>
 
 - name: process_builder_pq_registration_request#heze
-  sources: []
+  sources:
+    - file: beacon-chain/core/heze/pq_registration.go
+      search: func ProcessBuilderPQRegistrationRequests(
   spec: |
     <spec fn="process_builder_pq_registration_request" fork="heze" hash="12bfd5e4">
     def process_builder_pq_registration_request(
@@ -15257,7 +15259,9 @@
     </spec>
 
 - name: process_validator_pq_registration_request#heze
-  sources: []
+  sources:
+    - file: beacon-chain/core/heze/pq_registration.go
+      search: func ProcessValidatorPQRegistrationRequests(
   spec: |
     <spec fn="process_validator_pq_registration_request" fork="heze" hash="08c89ba4">
     def process_validator_pq_registration_request(

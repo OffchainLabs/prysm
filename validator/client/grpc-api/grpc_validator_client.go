@@ -263,19 +263,31 @@ func (c *grpcValidatorClient) BeaconBlock(ctx context.Context, in *ethpb.BlockRe
 	switch b := resp.GetBlock().(type) {
 	case *ethpb.GenericBeaconBlock_GloasContents:
 		gc := b.GloasContents
-		if envelope, err := blocks.WrappedROExecutionPayloadEnvelope(gc.GetExecutionPayloadEnvelope()); c.stateless && err == nil {
-			c.envelopeCache.Add(in.Slot, envelope, gc.Blobs, gc.KzgProofs)
+		if err := c.cacheEnvelope(in.Slot, gc.GetExecutionPayloadEnvelope(), gc.Blobs, gc.KzgProofs); err != nil {
+			return nil, err
 		}
 		return &ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Gloas{Gloas: gc.Block}}, nil
 	case *ethpb.GenericBeaconBlock_HezeContents:
 		hc := b.HezeContents
-		if envelope, err := blocks.WrappedROExecutionPayloadEnvelope(hc.GetExecutionPayloadEnvelope()); c.stateless && err == nil {
-			c.envelopeCache.Add(in.Slot, envelope, hc.Blobs, hc.KzgProofs)
+		if err := c.cacheEnvelope(in.Slot, hc.GetExecutionPayloadEnvelope(), hc.Blobs, hc.KzgProofs); err != nil {
+			return nil, err
 		}
 		return &ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Heze{Heze: hc.Block}}, nil
 	default:
 		return resp, nil
 	}
+}
+
+func (c *grpcValidatorClient) cacheEnvelope(slot primitives.Slot, message any, blobs, kzgProofs [][]byte) error {
+	if !c.stateless {
+		return nil
+	}
+	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(message)
+	if err != nil {
+		return errors.Wrap(err, "execution payload envelope")
+	}
+	c.envelopeCache.Add(slot, envelope, blobs, kzgProofs)
+	return nil
 }
 
 func (c *grpcValidatorClient) SyncCommitteeContribution(ctx context.Context, in *ethpb.SyncCommitteeContributionRequest) (*ethpb.SyncCommitteeContribution, error) {
@@ -457,10 +469,14 @@ func (c *grpcValidatorClient) GetExecutionPayloadEnvelope(ctx context.Context, s
 			errors.Wrap(err, "GetExecutionPayloadEnvelopeV2").Error(),
 		)
 	}
-	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(resp.GetEnvelope())
-	if resp.GetEnvelopeHeze() != nil {
-		envelope, err = blocks.WrappedROExecutionPayloadEnvelope(resp.GetEnvelopeHeze())
+	var message any
+	switch e := resp.GetEnvelope().(type) {
+	case *ethpb.ExecutionPayloadEnvelopeResponse_Gloas:
+		message = e.Gloas
+	case *ethpb.ExecutionPayloadEnvelopeResponse_Heze:
+		message = e.Heze
 	}
+	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(message)
 	if err != nil {
 		return nil, errors.Wrap(err, "beacon node returned an invalid execution payload envelope")
 	}

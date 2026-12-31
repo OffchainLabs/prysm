@@ -1,6 +1,8 @@
 package kzg
 
 import (
+	"fmt"
+
 	"github.com/pkg/errors"
 
 	ckzg4844 "github.com/ethereum/c-kzg-4844/v2/bindings/go"
@@ -49,6 +51,10 @@ func BlobToKZGCommitment(blob *Blob) (Commitment, error) {
 
 // ComputeCells computes the (extended) cells from a given blob.
 func ComputeCells(blob *Blob) ([]Cell, error) {
+	if err := Start(); err != nil {
+		return nil, fmt.Errorf("start: %w", err)
+	}
+
 	var ckzgBlob ckzg4844.Blob
 	copy(ckzgBlob[:], blob[:])
 
@@ -81,6 +87,10 @@ func ComputeBlobKZGProof(blob *Blob, commitment Commitment) (Proof, error) {
 
 // ComputeCellsAndKZGProofs computes the cells and cells KZG proofs from a given blob.
 func ComputeCellsAndKZGProofs(blob *Blob) ([]Cell, []Proof, error) {
+	if err := Start(); err != nil {
+		return nil, nil, fmt.Errorf("start: %w", err)
+	}
+
 	var ckzgBlob ckzg4844.Blob
 	copy(ckzgBlob[:], blob[:])
 
@@ -106,6 +116,10 @@ func ComputeCellsAndKZGProofs(blob *Blob) ([]Cell, []Proof, error) {
 // VerifyCellKZGProofBatch verifies the KZG proofs for a given slice of commitments, cells indices, cells and proofs.
 // Note: It is way more efficient to call once this function with big slices than calling it multiple times with small slices.
 func VerifyCellKZGProofBatch(commitmentsBytes []Bytes48, cellIndices []uint64, cells []Cell, proofsBytes []Bytes48) (bool, error) {
+	if err := Start(); err != nil {
+		return false, fmt.Errorf("start: %w", err)
+	}
+
 	// Convert `Cell` type to `ckzg4844.Cell`
 	ckzgCells := make([]ckzg4844.Cell, len(cells))
 
@@ -118,6 +132,10 @@ func VerifyCellKZGProofBatch(commitmentsBytes []Bytes48, cellIndices []uint64, c
 // RecoverCells recovers the complete cells from a given set of cell indices and partial cells.
 // Note: `len(cellIndices)` must be equal to `len(partialCells)` and `cellIndices` must be sorted in ascending order.
 func RecoverCells(cellIndices []uint64, partialCells []Cell) ([]Cell, error) {
+	if err := Start(); err != nil {
+		return nil, fmt.Errorf("start: %w", err)
+	}
+
 	// Convert `Cell` type to `ckzg4844.Cell`
 	ckzgPartialCells := make([]ckzg4844.Cell, len(partialCells))
 	for i := range partialCells {
@@ -140,6 +158,10 @@ func RecoverCells(cellIndices []uint64, partialCells []Cell) ([]Cell, error) {
 // RecoverCellsAndKZGProofs recovers the complete cells and KZG proofs from a given set of cell indices and partial cells.
 // Note: `len(cellIndices)` must be equal to `len(partialCells)` and `cellIndices` must be sorted in ascending order.
 func RecoverCellsAndKZGProofs(cellIndices []uint64, partialCells []Cell) ([]Cell, []Proof, error) {
+	if err := Start(); err != nil {
+		return nil, nil, fmt.Errorf("start: %w", err)
+	}
+
 	// Convert `Cell` type to `ckzg4844.Cell`
 	ckzgPartialCells := make([]ckzg4844.Cell, len(partialCells))
 	for i := range partialCells {

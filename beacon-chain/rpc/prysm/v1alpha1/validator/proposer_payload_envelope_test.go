@@ -291,10 +291,10 @@ func TestGetExecutionPayloadEnvelopeRPC_Success(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, resp)
-	require.NotNil(t, resp.Envelope)
+	require.NotNil(t, resp.GetGloas())
 	wantHTR, err := envelope.HashTreeRoot()
 	require.NoError(t, err)
-	gotHTR, err := resp.Envelope.HashTreeRoot()
+	gotHTR, err := resp.GetGloas().HashTreeRoot()
 	require.NoError(t, err)
 	require.Equal(t, wantHTR, gotHTR)
 }
@@ -648,11 +648,11 @@ func TestExecutionPayloadEnvelope_Heze(t *testing.T) {
 
 		resp, err := vs.GetExecutionPayloadEnvelopeV2(t.Context(), &ethpb.ExecutionPayloadEnvelopeRequest{Slot: hezeSlot})
 		require.NoError(t, err)
-		require.Equal(t, true, resp.Envelope == nil)
-		require.NotNil(t, resp.EnvelopeHeze)
-		require.DeepEqual(t, requests, resp.EnvelopeHeze.ExecutionRequests)
+		require.Equal(t, true, resp.GetGloas() == nil)
+		require.NotNil(t, resp.GetHeze())
+		require.DeepEqual(t, requests, resp.GetHeze().ExecutionRequests)
 
-		require.NoError(t, publish(vs, resp.EnvelopeHeze))
+		require.NoError(t, publish(vs, resp.GetHeze()))
 		require.Equal(t, 1, len(broadcaster.BroadcastMessages))
 		_, ok := broadcaster.BroadcastMessages[0].(*ethpb.SignedExecutionPayloadEnvelopeHeze)
 		require.Equal(t, true, ok)

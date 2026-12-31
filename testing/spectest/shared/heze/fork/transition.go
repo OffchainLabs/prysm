@@ -106,11 +106,12 @@ func RunForkTransitionTest(t *testing.T, config string) {
 			}
 
 			var transitionErr error
-			for _, b := range postforkBlocks {
+			for i, b := range postforkBlocks {
 				wsb, err := blocks.NewSignedBeaconBlock(b)
 				require.NoError(t, err)
 				st, err := transition.ExecuteStateTransition(ctx, beaconState, wsb)
 				if err != nil {
+					require.Equal(t, len(postforkBlocks)-1, i, "Only the last block may fail")
 					transitionErr = err
 					break
 				}

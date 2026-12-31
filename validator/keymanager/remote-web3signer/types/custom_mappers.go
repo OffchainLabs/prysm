@@ -1,7 +1,6 @@
 package types
 
 import (
-	"encoding/binary"
 	"fmt"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -578,7 +577,7 @@ func MapExecutionRequestsGloas(requests *enginev1.ExecutionRequestsGloas) (*Exec
 
 func MapExecutionRequestsHeze(requests *enginev1.ExecutionRequestsHeze) (*ExecutionRequestsHeze, error) {
 	if requests == nil {
-		return nil, fmt.Errorf("execution requests is nil")
+		return nil, errors.New("execution requests is nil")
 	}
 	gloas, err := MapExecutionRequestsGloas(requests.Gloas())
 	if err != nil {
@@ -596,7 +595,7 @@ func MapExecutionRequestsHeze(requests *enginev1.ExecutionRequestsHeze) (*Execut
 			SourceAddress:   r.SourceAddress,
 			ValidatorPubkey: r.ValidatorPubkey,
 			PQData:          r.PqData,
-			SweepThreshold:  fmt.Sprint(binary.LittleEndian.Uint16(r.SweepThreshold)),
+			SweepThreshold:  fmt.Sprint(bytesutil.FromBytes2(r.SweepThreshold)),
 		}
 	}
 	builderRegistrations := make([]*BuilderPQRegistrationRequest, len(requests.BuilderPqRegistrations))

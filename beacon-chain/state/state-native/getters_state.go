@@ -693,8 +693,8 @@ func (b *BeaconState) ToContainer() any {
 			LatestBlockHash:               b.latestBlockHashVal(),
 			PayloadExpectedWithdrawals:    b.payloadExpectedWithdrawalsVal(),
 			PtcWindow:                     b.ptcWindowVal(),
-			ValidatorPqRegistrations:      ethpb.CopySlice(b.validatorPQRegistrations),
-			BuilderPqRegistrations:        ethpb.CopySlice(b.builderPQRegistrations),
+			ValidatorPqRegistrations:      b.validatorPQRegistrationsVal(),
+			BuilderPqRegistrations:        b.builderPQRegistrationsVal(),
 		}
 	default:
 		return nil
