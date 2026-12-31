@@ -14,7 +14,7 @@ func ApplyParentExecutionPayload(ctx context.Context, st state.BeaconState, reqs
 	if reqs == nil {
 		return errors.New("nil execution requests")
 	}
-	if err := ValidateExecutionRequestLengths(reqs); err != nil {
+	if err := validatePQRegistrationRequestLengths(reqs); err != nil {
 		return err
 	}
 	if err := gloas.ApplyParentExecutionPayload(ctx, st, reqs.Gloas()); err != nil {
@@ -27,6 +27,13 @@ func ApplyParentExecutionPayload(ctx context.Context, st state.BeaconState, reqs
 }
 
 func ValidateExecutionRequestLengths(reqs *enginev1.ExecutionRequestsHeze) error {
+	if err := validatePQRegistrationRequestLengths(reqs); err != nil {
+		return err
+	}
+	return gloas.ValidateExecutionRequestLengths(reqs.Gloas())
+}
+
+func validatePQRegistrationRequestLengths(reqs *enginev1.ExecutionRequestsHeze) error {
 	cfg := params.BeaconConfig()
 	if n := uint64(len(reqs.GetValidatorPqRegistrations())); n > cfg.MaxValidatorPQRegistrationRequestsPerPayload {
 		return errors.Errorf("too many validator pq registration requests: %d > %d", n, cfg.MaxValidatorPQRegistrationRequestsPerPayload)
@@ -34,5 +41,5 @@ func ValidateExecutionRequestLengths(reqs *enginev1.ExecutionRequestsHeze) error
 	if n := uint64(len(reqs.GetBuilderPqRegistrations())); n > cfg.MaxBuilderPQRegistrationRequestsPerPayload {
 		return errors.Errorf("too many builder pq registration requests: %d > %d", n, cfg.MaxBuilderPQRegistrationRequestsPerPayload)
 	}
-	return gloas.ValidateExecutionRequestLengths(reqs.Gloas())
+	return nil
 }
