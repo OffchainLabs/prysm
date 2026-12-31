@@ -271,10 +271,14 @@ func (s *Server) ExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Request
 		httputil.HandleError(w, "could not get execution payload envelope: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(resp.Envelope)
-	if resp.EnvelopeHeze != nil {
-		envelope, err = blocks.WrappedROExecutionPayloadEnvelope(resp.EnvelopeHeze)
+	var message interface{}
+	switch e := resp.GetEnvelope().(type) {
+	case *eth.ExecutionPayloadEnvelopeResponse_Gloas:
+		message = e.Gloas
+	case *eth.ExecutionPayloadEnvelopeResponse_Heze:
+		message = e.Heze
 	}
+	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(message)
 	if err != nil {
 		httputil.HandleError(w, "execution payload envelope not found", http.StatusNotFound)
 		return

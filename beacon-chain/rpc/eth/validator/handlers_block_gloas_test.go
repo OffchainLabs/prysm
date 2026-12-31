@@ -340,7 +340,7 @@ func TestExecutionPayloadEnvelope_SSZ(t *testing.T) {
 	envelope := testEnvelope()
 	v1alpha1Server := mock2.NewMockBeaconNodeValidatorServer(ctrl)
 	v1alpha1Server.EXPECT().GetExecutionPayloadEnvelopeV2(gomock.Any(), gomock.Any()).Return(
-		&eth.ExecutionPayloadEnvelopeResponse{Envelope: envelope}, nil,
+		&eth.ExecutionPayloadEnvelopeResponse{Envelope: &eth.ExecutionPayloadEnvelopeResponse_Gloas{Gloas: envelope}}, nil,
 	)
 
 	server := &Server{V1Alpha1Server: v1alpha1Server}
@@ -393,7 +393,7 @@ func TestExecutionPayloadEnvelope_Heze(t *testing.T) {
 	get := func(t *testing.T, accept string) *httptest.ResponseRecorder {
 		v1alpha1Server := mock2.NewMockBeaconNodeValidatorServer(gomock.NewController(t))
 		v1alpha1Server.EXPECT().GetExecutionPayloadEnvelopeV2(gomock.Any(), gomock.Any()).Return(
-			&eth.ExecutionPayloadEnvelopeResponse{EnvelopeHeze: envelope}, nil,
+			&eth.ExecutionPayloadEnvelopeResponse{Envelope: &eth.ExecutionPayloadEnvelopeResponse_Heze{Heze: envelope}}, nil,
 		)
 		server := &Server{V1Alpha1Server: v1alpha1Server}
 		request := httptest.NewRequest(http.MethodGet, "http://foo.example/eth/v1/validator/execution_payload_envelope/1/"+bbrHex, nil)
@@ -441,7 +441,7 @@ func TestExecutionPayloadEnvelope_BeaconBlockRootMismatch(t *testing.T) {
 	envelope := testEnvelope()
 	v1alpha1Server := mock2.NewMockBeaconNodeValidatorServer(ctrl)
 	v1alpha1Server.EXPECT().GetExecutionPayloadEnvelopeV2(gomock.Any(), gomock.Any()).Return(
-		&eth.ExecutionPayloadEnvelopeResponse{Envelope: envelope}, nil,
+		&eth.ExecutionPayloadEnvelopeResponse{Envelope: &eth.ExecutionPayloadEnvelopeResponse_Gloas{Gloas: envelope}}, nil,
 	)
 
 	server := &Server{V1Alpha1Server: v1alpha1Server}

@@ -469,10 +469,14 @@ func (c *grpcValidatorClient) GetExecutionPayloadEnvelope(ctx context.Context, s
 			errors.Wrap(err, "GetExecutionPayloadEnvelopeV2").Error(),
 		)
 	}
-	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(resp.GetEnvelope())
-	if resp.GetEnvelopeHeze() != nil {
-		envelope, err = blocks.WrappedROExecutionPayloadEnvelope(resp.GetEnvelopeHeze())
+	var message any
+	switch e := resp.GetEnvelope().(type) {
+	case *ethpb.ExecutionPayloadEnvelopeResponse_Gloas:
+		message = e.Gloas
+	case *ethpb.ExecutionPayloadEnvelopeResponse_Heze:
+		message = e.Heze
 	}
+	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(message)
 	if err != nil {
 		return nil, errors.Wrap(err, "beacon node returned an invalid execution payload envelope")
 	}

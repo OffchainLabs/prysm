@@ -442,7 +442,7 @@ func TestGetExecutionPayloadEnvelope(t *testing.T) {
 			root: matchingRoot,
 			prepare: func(_ *grpcValidatorClient, client *mock2.MockBeaconNodeValidatorClient) {
 				client.EXPECT().GetExecutionPayloadEnvelopeV2(gomock.Any(), &eth.ExecutionPayloadEnvelopeRequest{Slot: slot}).Return(
-					&eth.ExecutionPayloadEnvelopeResponse{Envelope: cachedEnvelope}, nil)
+					&eth.ExecutionPayloadEnvelopeResponse{Envelope: &eth.ExecutionPayloadEnvelopeResponse_Gloas{Gloas: cachedEnvelope}}, nil)
 			},
 		},
 		{
@@ -450,7 +450,7 @@ func TestGetExecutionPayloadEnvelope(t *testing.T) {
 			root: matchingRoot,
 			prepare: func(_ *grpcValidatorClient, client *mock2.MockBeaconNodeValidatorClient) {
 				client.EXPECT().GetExecutionPayloadEnvelopeV2(gomock.Any(), &eth.ExecutionPayloadEnvelopeRequest{Slot: slot}).Return(
-					&eth.ExecutionPayloadEnvelopeResponse{EnvelopeHeze: hezeEnvelope}, nil)
+					&eth.ExecutionPayloadEnvelopeResponse{Envelope: &eth.ExecutionPayloadEnvelopeResponse_Heze{Heze: hezeEnvelope}}, nil)
 			},
 			want: hezeEnvelope,
 		},
@@ -459,7 +459,7 @@ func TestGetExecutionPayloadEnvelope(t *testing.T) {
 			root: requestedRoot,
 			prepare: func(_ *grpcValidatorClient, client *mock2.MockBeaconNodeValidatorClient) {
 				client.EXPECT().GetExecutionPayloadEnvelopeV2(gomock.Any(), gomock.Any()).Return(
-					&eth.ExecutionPayloadEnvelopeResponse{Envelope: cachedEnvelope}, nil)
+					&eth.ExecutionPayloadEnvelopeResponse{Envelope: &eth.ExecutionPayloadEnvelopeResponse_Gloas{Gloas: cachedEnvelope}}, nil)
 			},
 			wantErr: "execution payload envelope beacon_block_root does not match",
 		},
