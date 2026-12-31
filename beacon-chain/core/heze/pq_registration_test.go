@@ -140,7 +140,7 @@ func TestProcessValidatorPQRegistrationRequests(t *testing.T) {
 		}},
 		{"replaces", []*enginev1.ValidatorPQRegistrationRequest{selfRequest(1, 1), selfRequest(1, 2)}, []*ethpb.ValidatorPQRegistration{self(0, 2)}},
 		{"duplicate pq public key", []*enginev1.ValidatorPQRegistrationRequest{selfRequest(1, 1), selfRequest(4, 1)}, []*ethpb.ValidatorPQRegistration{self(0, 1)}},
-		{"duplicate after the pq public key", []*enginev1.ValidatorPQRegistrationRequest{selfRequest(1, 1), withByte(selfRequest(4, 1), 39, 7)}, []*ethpb.ValidatorPQRegistration{
+		{"pq public key differs in its last byte", []*enginev1.ValidatorPQRegistrationRequest{selfRequest(1, 1), withByte(selfRequest(4, 1), 39, 7)}, []*ethpb.ValidatorPQRegistration{
 			self(0, 1),
 			{ValidatorIndex: 3, PqData: withByte(selfRequest(4, 1), 39, 7).PqData, TargetIndex: 3, SweepThreshold: []byte{1, 0}, Slot: 42},
 		}},
