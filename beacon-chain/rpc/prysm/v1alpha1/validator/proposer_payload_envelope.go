@@ -151,9 +151,9 @@ func (vs *Server) GetExecutionPayloadEnvelopeV2(
 
 	switch envelope := contents.Envelope.Proto().(type) {
 	case *ethpb.ExecutionPayloadEnvelope:
-		return &ethpb.ExecutionPayloadEnvelopeResponse{Envelope: envelope}, nil
+		return &ethpb.ExecutionPayloadEnvelopeResponse{Envelope: &ethpb.ExecutionPayloadEnvelopeResponse_Gloas{Gloas: envelope}}, nil
 	case *ethpb.ExecutionPayloadEnvelopeHeze:
-		return &ethpb.ExecutionPayloadEnvelopeResponse{EnvelopeHeze: envelope}, nil
+		return &ethpb.ExecutionPayloadEnvelopeResponse{Envelope: &ethpb.ExecutionPayloadEnvelopeResponse_Heze{Heze: envelope}}, nil
 	default:
 		return nil, status.Errorf(codes.Internal, "unexpected execution payload envelope type %T", envelope)
 	}

@@ -204,7 +204,7 @@ func (v *EnvelopeVerifier) VerifyExecutionRequestsRoot(bid interfaces.ROExecutio
 	if err != nil {
 		return errors.Wrap(err, "failed to get envelope")
 	}
-	requestsRoot, err := env.ExecutionRequests().HashTreeRoot()
+	requestsRoot, err := env.ExecutionRequestsRoot()
 	if err != nil {
 		return errors.Wrap(err, "could not compute execution requests root")
 	}
