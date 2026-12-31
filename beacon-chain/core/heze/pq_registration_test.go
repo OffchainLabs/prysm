@@ -247,30 +247,22 @@ func TestProcessValidatorPQRegistrationRequests_DoesNotAliasRequest(t *testing.T
 	require.Equal(t, byte(1), regs[0].SweepThreshold[0])
 }
 
-func TestProcessPQRegistrationRequests_Malformed(t *testing.T) {
+func TestProcessPQRegistrationRequests_MalformedLengthsAreIgnored(t *testing.T) {
 	st := pqState(t)
-	short := selfRequest(1, 1)
-	short.PqData = short.PqData[:79]
-	require.ErrorContains(t, "invalid validator pq data length", heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{short}))
-	threshold := selfRequest(1, 1)
-	threshold.SweepThreshold = []byte{1}
-	require.ErrorContains(t, "invalid sweep threshold length", heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{threshold}))
-	require.ErrorContains(t, "nil validator pq registration request", heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{nil}))
-	require.ErrorContains(t, "nil builder pq registration request", heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{nil}))
-	require.ErrorContains(t, "invalid builder pq data length", heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{
+	validatorReq := func(change func(*enginev1.ValidatorPQRegistrationRequest)) *enginev1.ValidatorPQRegistrationRequest {
+		req := selfRequest(1, 1)
+		change(req)
+		return req
+	}
+	require.NoError(t, heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{
+		validatorReq(func(r *enginev1.ValidatorPQRegistrationRequest) { r.PqData = r.PqData[:79] }),
+		validatorReq(func(r *enginev1.ValidatorPQRegistrationRequest) { r.SweepThreshold = []byte{1} }),
+		validatorReq(func(r *enginev1.ValidatorPQRegistrationRequest) { r.ValidatorPubkey = r.ValidatorPubkey[:47] }),
+		validatorReq(func(r *enginev1.ValidatorPQRegistrationRequest) { r.SourceAddress = r.SourceAddress[:19] }),
+	}))
+	require.NoError(t, heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{
 		{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11), PqData: make([]byte, 39)},
-	}))
-
-	shortPubkey := selfRequest(1, 1)
-	shortPubkey.ValidatorPubkey = shortPubkey.ValidatorPubkey[:47]
-	require.ErrorContains(t, "invalid validator pubkey length 47", heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{shortPubkey}))
-	shortAddress := selfRequest(1, 1)
-	shortAddress.SourceAddress = shortAddress.SourceAddress[:19]
-	require.ErrorContains(t, "invalid source address length 19", heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{shortAddress}))
-	require.ErrorContains(t, "invalid builder pubkey length 47", heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{
 		{SourceAddress: pqAddress(11), BuilderPubkey: pqPubkey(11)[:47], PqData: pqData(fieldparams.BuilderPQDataLength, 1)},
-	}))
-	require.ErrorContains(t, "invalid source address length 21", heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{
 		{SourceAddress: append(pqAddress(11), 0), BuilderPubkey: pqPubkey(11), PqData: pqData(fieldparams.BuilderPQDataLength, 1)},
 	}))
 	validators, err := st.ValidatorPQRegistrations()
@@ -279,6 +271,9 @@ func TestProcessPQRegistrationRequests_Malformed(t *testing.T) {
 	builders, err := st.BuilderPQRegistrations()
 	require.NoError(t, err)
 	require.Equal(t, 0, len(builders))
+
+	require.ErrorContains(t, "nil validator pq registration request", heze.ProcessValidatorPQRegistrationRequests(st, []*enginev1.ValidatorPQRegistrationRequest{nil}))
+	require.ErrorContains(t, "nil builder pq registration request", heze.ProcessBuilderPQRegistrationRequests(st, []*enginev1.BuilderPQRegistrationRequest{nil}))
 }
 
 func TestProcessBuilderPQRegistrationRequests(t *testing.T) {
