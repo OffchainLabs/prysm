@@ -332,8 +332,8 @@ func installGeth(goBin, dist string) error {
 
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=1", "GOBIN="+dist)
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("starting go install geth: %w", err)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("running go install geth: %w", err)
 	}
 
 	return nil

@@ -1190,6 +1190,9 @@ func (e *ExecutionBundleFulu) UnmarshalJSON(enc []byte) error {
 	if err := json.Unmarshal(enc, &dec); err != nil {
 		return err
 	}
+	if dec.ExecutionPayload == nil {
+		return errors.New("missing required field 'executionPayload' for ExecutionBundleFulu")
+	}
 
 	if dec.ExecutionPayload.ParentHash == nil {
 		return errors.New("missing required field 'parentHash' for ExecutionPayload")
@@ -1422,6 +1425,9 @@ func (e *ExecutionBundleGloas) UnmarshalJSON(enc []byte) error {
 	dec := GetPayloadV6ResponseJson{}
 	if err := json.Unmarshal(enc, &dec); err != nil {
 		return err
+	}
+	if dec.ExecutionPayload == nil {
+		return errors.New("missing required field 'executionPayload' for ExecutionBundleGloas")
 	}
 
 	if dec.ExecutionPayload.ParentHash == nil {

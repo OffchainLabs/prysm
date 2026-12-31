@@ -26,8 +26,8 @@ const minBlobUtilizationPercent = 50
 var BlobsIncludedInBlocks = e2etypes.Evaluator{
 	Name: "blobs_included_in_blocks_epoch_%d",
 	Policy: func(currentEpoch primitives.Epoch) bool {
-		// Only run from Deneb onwards
-		return policies.OnwardsNthEpoch(params.BeaconConfig().DenebForkEpoch)(currentEpoch)
+		// Only run from Fulu onwards. Geth does not include blobs before Osaka
+		return policies.OnwardsNthEpoch(params.BeaconConfig().FuluForkEpoch)(currentEpoch)
 	},
 	Evaluation: blobsIncludedInBlocks,
 }
@@ -61,8 +61,8 @@ func blobsIncludedInBlocks(_ *e2etypes.EvaluationContext, conns ...*grpc.ClientC
 		epoch = epoch - 1
 	}
 
-	// Skip if we're before Deneb
-	if epoch < params.BeaconConfig().DenebForkEpoch {
+	// Skip if we're before Fulu
+	if epoch < params.BeaconConfig().FuluForkEpoch {
 		return nil
 	}
 

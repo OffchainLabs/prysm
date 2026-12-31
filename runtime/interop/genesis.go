@@ -128,6 +128,20 @@ func GethOsakaTime(genesisTime time.Time, cfg *clparams.BeaconChainConfig) *uint
 	return osakaTime
 }
 
+// GethAmsterdamTime calculates the absolute time of the amsterdam (aka gloas) fork block
+// by adding the relative time of the gloas fork epoch to the given genesis timestamp.
+func GethAmsterdamTime(genesisTime time.Time, cfg *clparams.BeaconChainConfig) *uint64 {
+	if cfg.GloasForkEpoch == math.MaxUint64 {
+		return nil
+	}
+	startSlot, err := slots.EpochStart(cfg.GloasForkEpoch)
+	if err != nil {
+		return nil
+	}
+	t := uint64(slots.UnsafeStartTime(genesisTime, startSlot).Unix())
+	return &t
+}
+
 // GethBPO1Time calculates the absolute time of the BPO1 activation
 // by finding the first BlobSchedule entry with MaxBlobsPerBlock > 9 (Electra's limit)
 // which corresponds to the first BPO increase.
@@ -214,11 +228,11 @@ func GethTestnetGenesis(genesis time.Time, cfg *clparams.BeaconChainConfig) *cor
 		OsakaTime:               osakaTime,
 		BPO1Time:                bpo1Time,
 		BPO2Time:                bpo2Time,
+		AmsterdamTime:           GethAmsterdamTime(genesis, cfg),
 		DepositContractAddress:  common.HexToAddress(cfg.DepositContractAddress),
 		BlobScheduleConfig: &params.BlobScheduleConfig{
 			Cancun: params.DefaultCancunBlobConfig,
 			Prague: params.DefaultPragueBlobConfig,
-			Osaka:  params.DefaultOsakaBlobConfig,
 			BPO1:   params.DefaultBPO1BlobConfig,
 			BPO2:   params.DefaultBPO2BlobConfig,
 			BPO3:   params.DefaultBPO3BlobConfig,
@@ -235,8 +249,14 @@ func GethTestnetGenesis(genesis time.Time, cfg *clparams.BeaconChainConfig) *cor
 		Mixhash:    common.HexToHash(defaultMixhash),
 		Coinbase:   common.HexToAddress(defaultCoinbase),
 		Alloc: types.GenesisAlloc{
-			da.Address: da.Account,
-			ma.Address: ma.Account,
+			da.Address:                       da.Account,
+			ma.Address:                       ma.Account,
+			params.BeaconRootsAddress:        {Nonce: 1, Code: params.BeaconRootsCode, Balance: bigz},
+			params.HistoryStorageAddress:     {Nonce: 1, Code: params.HistoryStorageCode, Balance: bigz},
+			params.WithdrawalQueueAddress:    {Nonce: 1, Code: params.WithdrawalQueueCode, Balance: bigz},
+			params.ConsolidationQueueAddress: {Nonce: 1, Code: params.ConsolidationQueueCode, Balance: bigz},
+			params.BuilderDepositAddress:     {Nonce: 1, Code: params.BuilderDepositCode, Balance: bigz},
+			params.BuilderExitAddress:        {Nonce: 1, Code: params.BuilderExitCode, Balance: bigz},
 		},
 		ParentHash: common.HexToHash(defaultParenthash),
 	}
