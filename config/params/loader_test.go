@@ -218,6 +218,10 @@ func TestLoadConfigFile(t *testing.T) {
 		// configs loaded from file get the name 'devnet' unless they specify a specific name in the yaml itself.
 		// since these are partial patches for presets, they do not have the config name
 		mn.ConfigName = params.MainnetName
+		// The preset patches carry no config name, so loading them clears the epoch.
+		mn.AttesterSlashingsDisabledEpoch = params.MainnetConfig().AttesterSlashingsDisabledEpoch
+		// The orbit devnet sweeps the core size, the release keeps a fixed core.
+		mn.CoreSize = 5120
 		mainnetConfigFile := configFilePath(t, "mainnet")
 		mnf, err := params.UnmarshalConfigFile(mainnetConfigFile, nil)
 		require.NoError(t, err)
