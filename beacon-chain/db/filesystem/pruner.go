@@ -1,6 +1,7 @@
 package filesystem
 
 import (
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,8 +27,11 @@ type blobPruner struct {
 }
 
 func newBlobPruner(retain primitives.Epoch) *blobPruner {
-	p := &blobPruner{retentionPeriod: retain + retentionBuffer}
-	return p
+	// A wrapped sum would prune blobs that the operator wants to keep.
+	if retain > math.MaxUint64-retentionBuffer {
+		return &blobPruner{retentionPeriod: math.MaxUint64}
+	}
+	return &blobPruner{retentionPeriod: retain + retentionBuffer}
 }
 
 // notify returns a channel that is closed when the pruning operation is complete.
@@ -52,11 +56,16 @@ func (p *blobPruner) notify(latest primitives.Epoch, layout fsLayout) chan struc
 		if err != nil {
 			log.WithError(err).WithFields(sum.LogFields()).Warn("Encountered errors during blob pruning.")
 		}
-		log.WithFields(logrus.Fields{
+		entry := log.WithFields(logrus.Fields{
 			"upToEpoch":    floor,
 			"duration":     time.Since(start).String(),
 			"filesRemoved": sum.blobsPruned,
-		}).Debug("Pruned old blobs")
+		})
+		if sum.blobsPruned > 0 {
+			entry.Info("Pruned old blobs")
+		} else {
+			entry.Debug("No old blobs to prune")
+		}
 		blobsPrunedCounter.Add(float64(sum.blobsPruned))
 		close(done)
 	}()

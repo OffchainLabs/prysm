@@ -3,6 +3,7 @@ package helpers
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -51,21 +52,31 @@ func TestShuffleList_OK(t *testing.T) {
 func TestShuffleList_Vs_ShuffleIndex(t *testing.T) {
 	ClearCache()
 
-	var list []primitives.ValidatorIndex
-	listSize := uint64(1000)
 	seed := [32]byte{123, 42}
-	for i := primitives.ValidatorIndex(0); uint64(i) < listSize; i++ {
-		list = append(list, i)
+	// Above 65536 entries, the hash input needs a second byte for the position.
+	for _, listSize := range []uint64{1000, 70000} {
+		t.Run(fmt.Sprintf("size_%d", listSize), func(t *testing.T) {
+			list := make([]primitives.ValidatorIndex, listSize)
+			shuffledListByIndex := make([]primitives.ValidatorIndex, listSize)
+			unshuffledListByIndex := make([]primitives.ValidatorIndex, listSize)
+			for i := range list {
+				index := primitives.ValidatorIndex(i)
+				si, err := ShuffledIndex(index, listSize, seed)
+				require.NoError(t, err)
+				list[i] = index
+				shuffledListByIndex[si] = index
+				unshuffledListByIndex[i] = si
+			}
+
+			shuffledList, err := ShuffleList(slices.Clone(list), seed)
+			require.NoError(t, err)
+			require.DeepSSZEqual(t, shuffledListByIndex, shuffledList)
+
+			unshuffledList, err := UnshuffleList(list, seed)
+			require.NoError(t, err)
+			require.DeepSSZEqual(t, unshuffledListByIndex, unshuffledList)
+		})
 	}
-	shuffledListByIndex := make([]primitives.ValidatorIndex, listSize)
-	for i := primitives.ValidatorIndex(0); uint64(i) < listSize; i++ {
-		si, err := ShuffledIndex(i, listSize, seed)
-		assert.NoError(t, err)
-		shuffledListByIndex[si] = i
-	}
-	shuffledList, err := ShuffleList(list, seed)
-	require.NoError(t, err, "Shuffled list error")
-	assert.DeepEqual(t, shuffledListByIndex, shuffledList, "Shuffled lists ar not equal")
 }
 
 func BenchmarkShuffledIndex(b *testing.B) {
@@ -98,7 +109,7 @@ func BenchmarkIndexComparison(b *testing.B) {
 }
 
 func BenchmarkShuffleList(b *testing.B) {
-	listSizes := []uint64{400000, 40000, 400}
+	listSizes := []uint64{1000000, 400000, 40000, 400}
 	seed := [32]byte{123, 42}
 	for _, listSize := range listSizes {
 		testIndices := make([]primitives.ValidatorIndex, listSize)
@@ -136,4 +147,35 @@ func TestShuffledIndex(t *testing.T) {
 		unshuffledlist[ui] = shuffledList[i]
 	}
 	assert.DeepEqual(t, list, unshuffledlist)
+}
+
+func FuzzShuffleList(f *testing.F) {
+	// Add default seeds and list sizes.
+	for _, n := range []uint16{0, 1, 2, 3, 255, 256, 257, 1024} {
+		f.Add([]byte{123, 42}, n)
+	}
+
+	f.Fuzz(func(t *testing.T, seedBytes []byte, size uint16) {
+		var seed [32]byte
+		copy(seed[:], seedBytes)
+		// Keep lists small, since the per-index reference is slow.
+		n := uint64(size) % 1025
+
+		list := make([]primitives.ValidatorIndex, n)
+		for i := range list {
+			list[i] = primitives.ValidatorIndex(i)
+		}
+
+		unshuffled, err := UnshuffleList(slices.Clone(list), seed)
+		require.NoError(t, err)
+		for i, got := range unshuffled {
+			want, err := ShuffledIndex(primitives.ValidatorIndex(i), n, seed)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+		}
+
+		restored, err := ShuffleList(unshuffled, seed)
+		require.NoError(t, err)
+		require.DeepSSZEqual(t, list, restored)
+	})
 }

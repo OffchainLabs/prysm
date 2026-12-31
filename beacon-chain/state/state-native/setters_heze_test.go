@@ -79,6 +79,34 @@ func TestValidatorPQRegistrations_AppendAndUpdate(t *testing.T) {
 	require.ErrorContains(t, "nil", st.AppendValidatorPQRegistration(nil))
 }
 
+func TestValidatorPQRegistrations_SeqAndCount(t *testing.T) {
+	st, err := util.NewBeaconStateHeze()
+	require.NoError(t, err)
+	for i := range 3 {
+		require.NoError(t, st.AppendValidatorPQRegistration(validatorPQRegistration(primitives.ValidatorIndex(i), uint64(i+1))))
+	}
+	count, err := st.NumValidatorPQRegistrations()
+	require.NoError(t, err)
+	require.Equal(t, uint64(3), count)
+
+	want, err := st.ValidatorPQRegistrations()
+	require.NoError(t, err)
+	var positions []uint64
+	for i, reg := range st.ValidatorPQRegistrationsSeq() {
+		positions = append(positions, i)
+		require.Equal(t, true, want[i] == reg)
+	}
+	require.DeepEqual(t, []uint64{0, 1, 2}, positions)
+
+	visited := 0
+	for range st.ValidatorPQRegistrationsSeq() {
+		visited++
+		break
+	}
+	require.Equal(t, 1, visited)
+	require.NoError(t, st.AppendValidatorPQRegistration(validatorPQRegistration(3, 4)))
+}
+
 func TestValidatorPQRegistrations_CopyIsIndependent(t *testing.T) {
 	st, err := util.NewBeaconStateHeze()
 	require.NoError(t, err)
@@ -279,6 +307,11 @@ func TestPQRegistrations_NotSupportedBeforeHeze(t *testing.T) {
 	require.ErrorContains(t, "not supported", err)
 	_, err = st.BuilderPQRegistrations()
 	require.ErrorContains(t, "not supported", err)
+	_, err = st.NumValidatorPQRegistrations()
+	require.ErrorContains(t, "not supported", err)
+	for range st.ValidatorPQRegistrationsSeq() {
+		t.Fatal("a state before Heze has no registrations to iterate")
+	}
 	require.ErrorContains(t, "not supported", st.AppendValidatorPQRegistration(validatorPQRegistration(1, 1)))
 	require.ErrorContains(t, "not supported", st.UpdateValidatorPQRegistrationAtIndex(0, validatorPQRegistration(1, 1)))
 	require.ErrorContains(t, "not supported", st.SetBuilderPQRegistrations(nil))
