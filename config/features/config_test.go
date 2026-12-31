@@ -181,12 +181,12 @@ func TestValidateNetworkFlags(t *testing.T) {
 		},
 		{
 			name:    "Two network flags",
-			args:    []string{"command", "--sepolia", "--holesky"},
+			args:    []string{"command", "--sepolia", "--hoodi"},
 			wantErr: true,
 		},
 		{
 			name:    "All network flags",
-			args:    []string{"command", "--sepolia", "--holesky", "--mainnet"},
+			args:    []string{"command", "--sepolia", "--hoodi", "--mainnet"},
 			wantErr: true,
 		},
 	}

@@ -13,11 +13,6 @@ var (
 		Name:  "sepolia",
 		Usage: "Runs Prysm configured for the Sepolia test network.",
 	}
-	// HoleskyTestnet flag for the multiclient Ethereum consensus testnet.
-	HoleskyTestnet = &cli.BoolFlag{
-		Name:  "holesky",
-		Usage: "Runs Prysm configured for the Holesky test network.",
-	}
 	// HoodiTestnet flag for ethereum testnet.
 	HoodiTestnet = &cli.BoolFlag{
 		Name:  "hoodi",
@@ -28,11 +23,6 @@ var (
 		Value: true,
 		Name:  "mainnet",
 		Usage: "Runs on Ethereum main network. This is the default and can be omitted.",
-	}
-	// DevModeFlag enables the development mode flags.
-	DevModeFlag = &cli.BoolFlag{
-		Name:  "dev",
-		Usage: "Enables experimental features still in development. These features may not be stable.",
 	}
 	saveInvalidBlockTempFlag = &cli.BoolFlag{
 		Name:  "save-invalid-block-temp",
@@ -263,15 +253,9 @@ var (
 	}
 )
 
-// devModeFlags holds list of flags that are set when development mode is on.
-var devModeFlags = []cli.Flag{
-	backfill.EnableExperimentalBackfill,
-}
-
 // ValidatorFlags contains a list of all the feature flags that apply to the validator client.
 var ValidatorFlags = append(deprecatedFlags, []cli.Flag{
 	writeWalletPasswordOnWebOnboarding,
-	HoleskyTestnet,
 	SepoliaTestnet,
 	HoodiTestnet,
 	Mainnet,
@@ -293,11 +277,9 @@ var E2EValidatorFlags = []string{
 
 // BeaconChainFlags contains a list of all the feature flags that apply to the beacon-chain client.
 var BeaconChainFlags = combinedFlags([]cli.Flag{
-	DevModeFlag,
 	saveInvalidBlockTempFlag,
 	saveInvalidBlobTempFlag,
 	disableGRPCConnectionLogging,
-	HoleskyTestnet,
 	SepoliaTestnet,
 	HoodiTestnet,
 	Mainnet,
@@ -348,13 +330,12 @@ func combinedFlags(flags ...[]cli.Flag) []cli.Flag {
 
 // E2EBeaconChainFlags contains a list of the beacon chain feature flags to be tested in E2E.
 var E2EBeaconChainFlags = []string{
-	"--dev",
+	"--enable-backfill",
 }
 
 // NetworkFlags contains a list of network flags.
 var NetworkFlags = []cli.Flag{
 	Mainnet,
 	SepoliaTestnet,
-	HoleskyTestnet,
 	HoodiTestnet,
 }

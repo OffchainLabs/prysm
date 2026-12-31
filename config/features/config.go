@@ -144,13 +144,6 @@ func configureTestnet(ctx *cli.Context) error {
 		}
 		applySepoliaFeatureFlags(ctx)
 		params.UseSepoliaNetworkConfig()
-	} else if ctx.Bool(HoleskyTestnet.Name) {
-		log.Info("Running on the Holesky Beacon Chain Testnet")
-		if err := params.SetActive(params.HoleskyConfig().Copy()); err != nil {
-			return err
-		}
-		applyHoleskyFeatureFlags(ctx)
-		params.UseHoleskyNetworkConfig()
 	} else if ctx.Bool(HoodiTestnet.Name) {
 		log.Info("Running on the Hoodi Beacon Chain Testnet")
 		if err := params.SetActive(params.HoodiConfig().Copy()); err != nil {
@@ -175,19 +168,12 @@ func configureTestnet(ctx *cli.Context) error {
 func applySepoliaFeatureFlags(_ *cli.Context) {
 }
 
-// Insert feature flags within the function to be enabled for Holesky testnet.
-func applyHoleskyFeatureFlags(_ *cli.Context) {
-}
-
 // ConfigureBeaconChain sets the global config based
 // on what flags are enabled for the beacon-chain client.
 func ConfigureBeaconChain(ctx *cli.Context) error {
 	warnDeprecationUpcoming(ctx)
 	complainOnDeprecatedFlags(ctx)
 	cfg := &Flags{}
-	if ctx.Bool(DevModeFlag.Name) {
-		enableDevModeFlags(ctx)
-	}
 	if err := configureTestnet(ctx); err != nil {
 		return err
 	}
@@ -409,19 +395,6 @@ func ConfigureValidator(ctx *cli.Context) error {
 	cfg.KeystoreImportDebounceInterval = ctx.Duration(dynamicKeyReloadDebounceInterval.Name)
 	Init(cfg)
 	return nil
-}
-
-// enableDevModeFlags switches development mode features on.
-func enableDevModeFlags(ctx *cli.Context) {
-	log.Warn("Enabling development mode flags")
-	for _, f := range devModeFlags {
-		log.WithField("flag", f.Names()[0]).Debug("Enabling development mode flag")
-		if !ctx.IsSet(f.Names()[0]) {
-			if err := ctx.Set(f.Names()[0], "true"); err != nil {
-				log.WithError(err).Debug("Error enabling development mode flag")
-			}
-		}
-	}
 }
 
 func complainOnDeprecatedFlags(ctx *cli.Context) {

@@ -43,15 +43,6 @@ type flagGroup struct {
 	Flags []cli.Flag
 }
 
-// deprecatedFlags still work, but are expected to be removed in a future release.
-var deprecatedFlags = []cli.Flag{
-	features.DevModeFlag,
-	features.HoleskyTestnet,
-	flags.TerminalTotalDifficultyOverride,
-	flags.TerminalBlockHashOverride,
-	flags.TerminalBlockHashActivationEpochOverride,
-}
-
 // deprecatedAliases still work, but are expected to be removed in a future release.
 var deprecatedAliases = []string{
 	"subscribe-all-data-subnets",
@@ -233,12 +224,11 @@ var appHelpFlagGroups = []flagGroup{
 	},
 	{ // Feature flags.
 		Name:  "features",
-		Flags: features.WithoutFlags(features.ActiveFlags(features.BeaconChainFlags), deprecatedFlags),
+		Flags: features.ActiveFlags(features.BeaconChainFlags),
 	},
 	{ // The deprecated section represents beacon flags that still have use, but should not be used
 		// as they are expected to be deleted in a feature release.
-		Name:  "deprecated",
-		Flags: deprecatedFlags,
+		Name: "deprecated",
 	},
 	{ // Flags used in debugging Prysm. These are flags not usually run by end users.
 		Name: "debug",

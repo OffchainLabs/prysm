@@ -166,7 +166,6 @@ var Commands = []*cli.Command{
 					flags.VoluntaryExitJSONOutputPathFlag,
 					features.Mainnet,
 					features.SepoliaTestnet,
-					features.HoleskyTestnet,
 					features.HoodiTestnet,
 					cmd.AcceptTosFlag,
 				}),

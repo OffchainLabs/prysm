@@ -181,9 +181,9 @@ func Test_hasNetworkFlag(t *testing.T) {
 		want         bool
 	}{
 		{
-			name:         "Holesky testnet",
-			networkName:  features.HoleskyTestnet.Name,
-			networkValue: "holesky",
+			name:         "Hoodi testnet",
+			networkName:  features.HoodiTestnet.Name,
+			networkValue: "hoodi",
 			want:         true,
 		},
 		{
