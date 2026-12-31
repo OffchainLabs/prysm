@@ -189,3 +189,140 @@ func TestBlockBuiltOnParentEnvelope(t *testing.T) {
 		})
 	}
 }
+
+func TestExecutionPayloadEnvelope_BuilderExitsAreCopies(t *testing.T) {
+	message := validExecutionPayloadEnvelope()
+	message.ExecutionRequests.BuilderExits = []*enginev1.BuilderExitRequest{
+		{SourceAddress: bytes.Repeat([]byte{0x0C}, 20), Pubkey: bytes.Repeat([]byte{0x0D}, 48)},
+	}
+	full, err := blocks.WrappedROSignedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelope{
+		Message:   message,
+		Signature: bytes.Repeat([]byte{0xEE}, 96),
+	})
+	require.NoError(t, err)
+	env, err := full.Envelope()
+	require.NoError(t, err)
+	blinded, err := full.Blind()
+	require.NoError(t, err)
+	want, err := env.ExecutionRequestsRoot()
+	require.NoError(t, err)
+
+	for _, e := range []interfaces.ROBlindedExecutionPayloadEnvelope{env, blinded.Envelope()} {
+		exits := e.BuilderExits()
+		require.Equal(t, 1, len(exits))
+		exits[0].SourceAddress[0] = 0xFF
+		exits[0].Pubkey[0] = 0xFF
+		exits[0] = nil
+
+		exits = e.BuilderExits()
+		require.DeepEqual(t, bytes.Repeat([]byte{0x0C}, 20), exits[0].SourceAddress)
+		require.DeepEqual(t, bytes.Repeat([]byte{0x0D}, 48), exits[0].Pubkey)
+		got, err := e.ExecutionRequestsRoot()
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+}
+
+func TestSignedExecutionPayloadEnvelope_BlindAndUnblind(t *testing.T) {
+	signed := &ethpb.SignedExecutionPayloadEnvelope{
+		Message:   validExecutionPayloadEnvelope(),
+		Signature: bytes.Repeat([]byte{0xEE}, 96),
+	}
+	full, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signed)
+	require.NoError(t, err)
+	env, err := full.Envelope()
+	require.NoError(t, err)
+
+	blinded, err := full.Blind()
+	require.NoError(t, err)
+	msg := blinded.Envelope()
+	require.Equal(t, true, msg.IsBlinded())
+	require.Equal(t, env.BlockHash(), msg.BlockHash())
+	require.Equal(t, env.ParentBlockHash(), msg.ParentBlockHash())
+	require.Equal(t, [32]byte(signed.Message.Payload.ParentHash), msg.ParentBlockHash())
+	require.Equal(t, env.Slot(), msg.Slot())
+	require.Equal(t, env.BuilderIndex(), msg.BuilderIndex())
+	require.Equal(t, env.BeaconBlockRoot(), msg.BeaconBlockRoot())
+	require.Equal(t, env.ParentBeaconBlockRoot(), msg.ParentBeaconBlockRoot())
+	require.DeepEqual(t, env.ExecutionRequests(), msg.ExecutionRequests())
+
+	encoded, err := blinded.MarshalSSZ()
+	require.NoError(t, err)
+	require.Equal(t, blinded.SizeSSZ(), len(encoded))
+	decoded := &ethpb.SignedBlindedExecutionPayloadEnvelope{}
+	require.NoError(t, decoded.UnmarshalSSZ(encoded))
+	restored, err := blocks.WrappedROSignedBlindedExecutionPayloadEnvelope(decoded)
+	require.NoError(t, err)
+
+	unblinded, err := restored.Unblind(signed.Message.Payload)
+	require.NoError(t, err)
+	want, err := full.MarshalSSZ()
+	require.NoError(t, err)
+	got, err := unblinded.MarshalSSZ()
+	require.NoError(t, err)
+	require.DeepEqual(t, want, got)
+	require.Equal(t, full.SizeSSZ(), len(got))
+
+	_, err = restored.Unblind(nil)
+	require.ErrorIs(t, err, consensus_types.ErrNilObjectWrapped)
+	other := validExecutionPayloadEnvelope().Payload
+	other.BlockHash = bytes.Repeat([]byte{0x77}, 32)
+	_, err = restored.Unblind(other)
+	require.ErrorContains(t, "does not match the envelope block hash", err)
+}
+
+func TestWrappedROExecutionPayloadEnvelope_Invalid(t *testing.T) {
+	tests := map[string]func(*ethpb.ExecutionPayloadEnvelope){
+		"payload":                  func(e *ethpb.ExecutionPayloadEnvelope) { e.Payload = nil },
+		"execution requests":       func(e *ethpb.ExecutionPayloadEnvelope) { e.ExecutionRequests = nil },
+		"block hash":               func(e *ethpb.ExecutionPayloadEnvelope) { e.Payload.BlockHash = e.Payload.BlockHash[:31] },
+		"parent hash":              func(e *ethpb.ExecutionPayloadEnvelope) { e.Payload.ParentHash = nil },
+		"beacon block root":        func(e *ethpb.ExecutionPayloadEnvelope) { e.BeaconBlockRoot = e.BeaconBlockRoot[:31] },
+		"parent beacon block root": func(e *ethpb.ExecutionPayloadEnvelope) { e.ParentBeaconBlockRoot = nil },
+	}
+	for name, breakIt := range tests {
+		t.Run(name, func(t *testing.T) {
+			e := validExecutionPayloadEnvelope()
+			breakIt(e)
+			_, err := blocks.WrappedROExecutionPayloadEnvelope(e)
+			require.ErrorIs(t, err, consensus_types.ErrNilObjectWrapped)
+		})
+	}
+}
+
+func TestWrappedROSignedBlindedExecutionPayloadEnvelope_Invalid(t *testing.T) {
+	valid := func() *ethpb.SignedBlindedExecutionPayloadEnvelope {
+		return &ethpb.SignedBlindedExecutionPayloadEnvelope{
+			Message: &ethpb.BlindedExecutionPayloadEnvelope{
+				BlockHash:             bytes.Repeat([]byte{1}, 32),
+				ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
+				BeaconBlockRoot:       bytes.Repeat([]byte{2}, 32),
+				ParentBlockHash:       bytes.Repeat([]byte{3}, 32),
+				ParentBeaconBlockRoot: bytes.Repeat([]byte{4}, 32),
+			},
+			Signature: bytes.Repeat([]byte{5}, 96),
+		}
+	}
+	_, err := blocks.WrappedROSignedBlindedExecutionPayloadEnvelope(valid())
+	require.NoError(t, err)
+
+	tests := map[string]func(*ethpb.SignedBlindedExecutionPayloadEnvelope){
+		"signature":                func(s *ethpb.SignedBlindedExecutionPayloadEnvelope) { s.Signature = s.Signature[:95] },
+		"message":                  func(s *ethpb.SignedBlindedExecutionPayloadEnvelope) { s.Message = nil },
+		"execution requests":       func(s *ethpb.SignedBlindedExecutionPayloadEnvelope) { s.Message.ExecutionRequests = nil },
+		"block hash":               func(s *ethpb.SignedBlindedExecutionPayloadEnvelope) { s.Message.BlockHash = nil },
+		"parent block hash":        func(s *ethpb.SignedBlindedExecutionPayloadEnvelope) { s.Message.ParentBlockHash = nil },
+		"beacon block root":        func(s *ethpb.SignedBlindedExecutionPayloadEnvelope) { s.Message.BeaconBlockRoot = nil },
+		"parent beacon block root": func(s *ethpb.SignedBlindedExecutionPayloadEnvelope) { s.Message.ParentBeaconBlockRoot = nil },
+	}
+	for name, breakIt := range tests {
+		t.Run(name, func(t *testing.T) {
+			s := valid()
+			breakIt(s)
+			_, err := blocks.WrappedROSignedBlindedExecutionPayloadEnvelope(s)
+			require.ErrorIs(t, err, consensus_types.ErrNilObjectWrapped)
+		})
+	}
+	_, err = blocks.WrappedROSignedBlindedExecutionPayloadEnvelope(nil)
+	require.ErrorIs(t, err, consensus_types.ErrNilObjectWrapped)
+}

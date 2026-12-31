@@ -398,5 +398,5 @@ func (vs *Server) setParentExecutionRequests(ctx context.Context, sBlk interface
 	if err != nil {
 		return errors.Wrap(err, "could not get parent execution payload envelope")
 	}
-	return sBlk.SetParentExecutionRequests(signedEnvelope.Message.ExecutionRequests)
+	return sBlk.SetParentExecutionRequests(signedEnvelope.Envelope().ExecutionRequests())
 }

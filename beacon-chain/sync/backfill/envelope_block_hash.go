@@ -1,6 +1,7 @@
 package backfill
 
 import (
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	"github.com/ethereum/go-ethereum/beacon/engine"
@@ -8,6 +9,18 @@ import (
 	gethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/pkg/errors"
 )
+
+func envelopeBlockHash(m interfaces.ROExecutionPayloadEnvelope, parentBeaconBlockRoot [32]byte) ([32]byte, error) {
+	execution, err := m.Execution()
+	if err != nil {
+		return [32]byte{}, err
+	}
+	payload, ok := execution.Proto().(*enginev1.ExecutionPayloadGloas)
+	if !ok {
+		return [32]byte{}, errors.Errorf("unexpected execution payload type %T", execution.Proto())
+	}
+	return executionBlockHashGloas(payload, m.ExecutionRequests(), parentBeaconBlockRoot)
+}
 
 // executionBlockHashGloas derives the execution block hash from the envelope's payload contents
 // via geth's own payload-to-block conversion. Equality with bid.block_hash proves the peer served

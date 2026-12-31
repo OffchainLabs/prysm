@@ -231,14 +231,14 @@ func TestReceiveExecutionPayloadEnvelope(t *testing.T) {
 		base, blk, signedProto := gloasEnvelopeFixture(t, blockRoot)
 		insertGloasBlock(t, s, base, blk, blockRoot)
 
-		db := s.cfg.BeaconDB
-		require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, signedProto))
-		stored, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
-		require.NoError(t, err)
-		require.DeepSSZEqual(t, signedProto.Signature, stored.Signature)
-
 		signed, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signedProto)
 		require.NoError(t, err)
+		db := s.cfg.BeaconDB
+		require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, signed))
+		stored, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
+		require.NoError(t, err)
+		requireStoredEnvelope(t, signed, stored)
+
 		require.ErrorIs(t, s.ReceiveExecutionPayloadEnvelope(ctx, signed), ErrUndefinedExecutionEngineError)
 		require.Equal(t, false, s.HasFullNode(blockRoot))
 		byRoot, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
@@ -289,10 +289,12 @@ func TestReceiveExecutionPayloadEnvelope(t *testing.T) {
 				toStore = &ethpb.SignedExecutionPayloadEnvelope{Message: signedProto.Message, Signature: tt.storedSig}
 			}
 			db := s.cfg.BeaconDB
-			require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, toStore))
+			wrappedToStore, err := blocks.WrappedROSignedExecutionPayloadEnvelope(toStore)
+			require.NoError(t, err)
+			require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, wrappedToStore))
 			stored, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
 			require.NoError(t, err)
-			require.DeepSSZEqual(t, toStore.Signature, stored.Signature)
+			requireStoredEnvelope(t, wrappedToStore, stored)
 
 			signed, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signedProto)
 			require.NoError(t, err)
@@ -307,6 +309,13 @@ func TestReceiveExecutionPayloadEnvelope(t *testing.T) {
 			require.DeepSSZEqual(t, stored, byRoot)
 		})
 	}
+}
+
+func requireStoredEnvelope(t *testing.T, signed interfaces.ROSignedExecutionPayloadEnvelope, stored interfaces.ROSignedBlindedExecutionPayloadEnvelope) {
+	t.Helper()
+	blinded, err := signed.Blind()
+	require.NoError(t, err)
+	require.DeepSSZEqual(t, blinded.Proto(), stored.Proto())
 }
 
 // TestReceiveExecutionPayloadEnvelope_EmitsHeadV2Event verifies the second head_v2
