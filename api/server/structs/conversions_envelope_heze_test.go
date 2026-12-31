@@ -2,6 +2,7 @@ package structs
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -74,6 +75,26 @@ func TestExecutionPayloadEnvelopeHeze_RoundTrip(t *testing.T) {
 
 	_, err = ExecutionPayloadEnvelopeJSON(&eth.SignedExecutionPayloadEnvelope{})
 	require.ErrorContains(t, "unsupported execution payload envelope type", err)
+}
+
+func TestExecutionPayloadEnvelope_RequestErrorsNameTheFieldOnce(t *testing.T) {
+	data, err := ExecutionPayloadEnvelopeJSON(testEnvelopeHezeProto())
+	require.NoError(t, err)
+	var heze ExecutionPayloadEnvelopeHeze
+	require.NoError(t, json.Unmarshal(data, &heze))
+	heze.ExecutionRequests.ValidatorPQRegistrations[0].SweepThreshold = "not a number"
+	_, err = heze.ToConsensus()
+	require.ErrorContains(t, "ExecutionRequests.ValidatorPQRegistrations[0].SweepThreshold", err)
+	require.Equal(t, false, strings.Contains(err.Error(), "ExecutionRequests.ExecutionRequests"))
+
+	data, err = ExecutionPayloadEnvelopeJSON(testEnvelopeProto())
+	require.NoError(t, err)
+	var gloas ExecutionPayloadEnvelope
+	require.NoError(t, json.Unmarshal(data, &gloas))
+	gloas.ExecutionRequests.Deposits = []*DepositRequest{{Pubkey: "not hex"}}
+	_, err = gloas.ToConsensus()
+	require.ErrorContains(t, "ExecutionRequests.Deposits[0]", err)
+	require.Equal(t, false, strings.Contains(err.Error(), "ExecutionRequests.ExecutionRequests"))
 }
 
 func TestGenericSignedExecutionPayloadEnvelope_FromJSONAndSSZ(t *testing.T) {

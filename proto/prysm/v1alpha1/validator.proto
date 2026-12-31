@@ -1542,11 +1542,11 @@ message ExecutionPayloadEnvelopeRequest {
 message ExecutionPayloadEnvelopeResponse {
   option deprecated = true;
 
-  // The execution payload envelope for the requested slot.
-  ExecutionPayloadEnvelope envelope = 1;
-
-  // Set in place of envelope from Heze.
-  ExecutionPayloadEnvelopeHeze envelope_heze = 2;
+  // The execution payload envelope for the requested slot, in the type of its fork.
+  oneof envelope {
+    ExecutionPayloadEnvelope gloas = 1;
+    ExecutionPayloadEnvelopeHeze heze = 2;
+  }
 }
 
 // PayloadAttestationDataRequest is the request for retrieving payload
