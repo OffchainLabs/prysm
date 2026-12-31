@@ -121,6 +121,11 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 		}
 	}
 
+	// The index bound does not depend on the attested block, so it is rejected before the block is known.
+	if slots.ToEpoch(data.Slot) >= params.BeaconConfig().GloasForkEpoch && data.CommitteeIndex >= 2 {
+		return pubsub.ValidationReject, wrapAttestationError(errGloasCommitteeIndex, att)
+	}
+
 	// Verify the block being voted and the processed state is in beaconDB and the block has passed validation if it's in the beaconDB.
 	blockRoot := bytesutil.ToBytes32(data.BeaconBlockRoot)
 	if !s.hasBlockAndState(ctx, blockRoot) {

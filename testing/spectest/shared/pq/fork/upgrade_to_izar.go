@@ -23,6 +23,7 @@ func RunUpgradeToIzar(t *testing.T, config string) {
 		t.Run(folder.Name(), func(t *testing.T) {
 			helpers.ClearCache()
 			folderPath := path.Join(testsFolderPath, folder.Name())
+			utils.SetCaseConfig(t, folderPath)
 
 			preStateFile, err := util.BazelFileBytes(path.Join(folderPath, "pre.ssz_snappy"))
 			require.NoError(t, err)

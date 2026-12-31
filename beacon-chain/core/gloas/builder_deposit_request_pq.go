@@ -23,7 +23,7 @@ func refundLegacyBuilderDepositRequestsPQ(st state.BeaconState, requests []*engi
 }
 
 // Spec: process_builder_deposit_request
-func processBuilderDepositRequestsPQ(ctx context.Context, st state.BeaconState, requests []*enginev1.BuilderDepositRequestPQ) error {
+func ProcessBuilderDepositRequestsPQ(ctx context.Context, st state.BeaconState, requests []*enginev1.BuilderDepositRequestPQ) error {
 	for _, request := range requests {
 		if request == nil {
 			return errors.New("nil builder deposit request")

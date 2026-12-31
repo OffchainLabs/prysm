@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
@@ -67,6 +68,11 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 	var obj any
 
 	switch folderName {
+	case "AggregationBits", "Attestations", "AttesterSlashings", "AttestingIndices", "AttestingSetIndices", "BlobKZGCommitments",
+		"BuilderDepositRequests", "BuilderExitRequests", "BuilderPQRegistrationRequests", "CellsBitList", "ConsolidationRequests",
+		"DataColumn", "KZGProofs", "LegacyBuilderDepositRequests", "ProposerSlashings", "Transactions", "ValidatorDepositRequests",
+		"ValidatorPQRegistrationRequests", "WithdrawalRequests", "Withdrawals":
+		t.Skip("Standalone list type without a Go type")
 	case "BeaconBlock":
 		obj = &ethpb.BeaconBlockPQ{}
 	case "BeaconBlockBody":
@@ -79,10 +85,15 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		obj = &ethpb.ExecutionPayloadBid{}
 	case "SignedExecutionPayloadBid":
 		obj = &ethpb.SignedExecutionPayloadBidPQ{}
-	case "ValidatorPreregistration":
-		obj = &ethpb.ValidatorPreregistration{}
-	case "BuilderPreregistration":
-		obj = &ethpb.BuilderPreregistration{}
+	case "ValidatorPQRegistrationRequest":
+		obj = &enginev1.ValidatorPQRegistrationRequest{}
+	case "BuilderPQRegistrationRequest":
+		obj = &enginev1.BuilderPQRegistrationRequest{}
+	case "AttestingSet":
+		if strings.HasSuffix(t.Name(), "_over_limit") {
+			t.Skip("The orbit devnet doubles the attesting set limit of the release")
+		}
+		obj = &ethpb.AttestingSet{}
 
 	// Gloas types that also exist in pq
 	case "PayloadAttestationData":

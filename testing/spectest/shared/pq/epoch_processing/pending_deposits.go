@@ -15,17 +15,9 @@ import (
 )
 
 func RunPendingDepositsTests(t *testing.T, config string) {
-	runPendingDepositsTestsAt(t, config, "epoch_processing/pending_deposits/pyspec_tests")
-}
-
-func RunPendingDepositsChurnTests(t *testing.T, config string) {
-	runPendingDepositsTestsAt(t, config, "epoch_processing/pending_deposits_churn/pyspec_tests")
-}
-
-func runPendingDepositsTestsAt(t *testing.T, config, testPath string) {
 	require.NoError(t, utils.SetConfig(t, config))
 
-	testFolders, testsFolderPath := utils.TestFolders(t, config, version.String(version.PQ), testPath)
+	testFolders, testsFolderPath := utils.TestFolders(t, config, version.String(version.PQ), "epoch_processing/pending_deposits/pyspec_tests")
 	for _, folder := range testFolders {
 		t.Run(folder.Name(), func(t *testing.T) {
 			folderPath := path.Join(testsFolderPath, folder.Name())

@@ -3,7 +3,6 @@ package blocks
 import (
 	"fmt"
 
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/pq"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -46,14 +45,7 @@ func MatchingPayload(
 		return true, nil
 	}
 
-	blockSlot := parentSlot
-	if beaconState.Version() == version.PQ {
-		blockSlot, err = pq.LatestBlockSlot(beaconState, dataSlot, parentSlot)
-		if err != nil {
-			return false, errors.Wrap(err, "failed to get latest block slot")
-		}
-	}
-	executionPayloadAvail, err := beaconState.ExecutionPayloadAvailability(blockSlot)
+	executionPayloadAvail, err := beaconState.ExecutionPayloadAvailability(parentSlot)
 	if err != nil {
 		return false, errors.Wrap(err, "failed to get execution payload availability status")
 	}

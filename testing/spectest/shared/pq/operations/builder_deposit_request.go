@@ -28,12 +28,12 @@ func RunBuilderDepositRequestTest(t *testing.T, config string) {
 			require.NoError(t, err)
 			ssz, err := snappy.Decode(nil /* dst */, file)
 			require.NoError(t, err, "Failed to decompress")
-			req := &enginev1.BuilderDepositRequest{}
+			req := &enginev1.BuilderDepositRequestPQ{}
 			require.NoError(t, req.UnmarshalSSZ(ssz))
 			blk, err := blockWithBody(&ethpb.BeaconBlockBodyPQ{})
 			require.NoError(t, err)
 			common.RunBlockOperationTest(t, folderPath, blk, sszToState, func(ctx context.Context, s state.BeaconState, _ interfaces.ReadOnlySignedBeaconBlock) (state.BeaconState, error) {
-				return s, gloas.ProcessBuilderDepositRequests(ctx, s, []*enginev1.BuilderDepositRequest{req})
+				return s, gloas.ProcessBuilderDepositRequestsPQ(ctx, s, []*enginev1.BuilderDepositRequestPQ{req})
 			})
 		})
 	}

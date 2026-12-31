@@ -37,6 +37,7 @@ func RunBlockProcessingTest(t *testing.T, config, folderPath string) {
 	testFolders, testsFolderPath := utils.TestFolders(t, config, version.String(version.PQ), folderPath)
 	for _, folder := range testFolders {
 		t.Run(folder.Name(), func(t *testing.T) {
+			utils.SetCaseConfig(t, path.Join(testsFolderPath, folder.Name()))
 			params.SetupTestConfigCleanup(t)
 			cfg := params.BeaconConfig().Copy()
 			cfg.BlobSchedule = []params.BlobScheduleEntry{{MaxBlobsPerBlock: 9}}

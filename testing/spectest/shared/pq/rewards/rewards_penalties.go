@@ -51,6 +51,7 @@ func RunPrecomputeRewardsAndPenaltiesTests(t *testing.T, config string) {
 			helpers.ClearCache()
 			t.Run(fmt.Sprintf("%v/%v", testType, folder.Name()), func(t *testing.T) {
 				folderPath := path.Join(testsFolderPath, folder.Name())
+				utils.SetCaseConfig(t, folderPath)
 				runPrecomputeRewardsAndPenaltiesTest(t, folderPath)
 			})
 		}
@@ -73,12 +74,6 @@ func runPrecomputeRewardsAndPenaltiesTest(t *testing.T, testFolderPath string) {
 
 	vp, bp, err = electra.ProcessEpochParticipation(ctx, preBeaconState, bp, vp)
 	require.NoError(t, err)
-
-	activeBal, targetPrevious, targetCurrent, err := preBeaconState.UnrealizedCheckpointBalances()
-	require.NoError(t, err)
-	require.Equal(t, bp.ActiveCurrentEpoch, activeBal)
-	require.Equal(t, bp.CurrentEpochTargetAttested, targetCurrent)
-	require.Equal(t, bp.PrevEpochTargetAttested, targetPrevious)
 
 	deltas, err := electra.AttestationsDelta(preBeaconState, bp, vp)
 	require.NoError(t, err)

@@ -35,6 +35,7 @@ func RunForkTransitionTest(t *testing.T, config string) {
 	testFolders, testsFolderPath := utils.TestFolders(t, config, version.String(version.PQ), "transition/core/pyspec_tests")
 	for _, folder := range testFolders {
 		t.Run(folder.Name(), func(t *testing.T) {
+			utils.SetCaseConfig(t, path.Join(testsFolderPath, folder.Name()))
 			helpers.ClearCache()
 			file, err := util.BazelFileBytes(testsFolderPath, folder.Name(), "meta.yaml")
 			require.NoError(t, err)

@@ -4,6 +4,7 @@ go_library(
     name = "go_default_library",
     testonly = True,
     srcs = [
+        "case_config.go",
         "config.go",
         "crypto_fake.go",  # keep
         "crypto_real.go",

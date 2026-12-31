@@ -61,5 +61,5 @@ func ApplyParentExecutionPayloadPQ(ctx context.Context, st state.BeaconState, re
 	if err := processValidatorDepositRequestsPQ(st, reqs.ValidatorDeposits); err != nil {
 		return errors.Wrap(err, "could not process validator deposit requests")
 	}
-	return processBuilderDepositRequestsPQ(ctx, st, reqs.BuilderDeposits)
+	return ProcessBuilderDepositRequestsPQ(ctx, st, reqs.BuilderDeposits)
 }

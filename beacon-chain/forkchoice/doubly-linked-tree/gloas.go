@@ -785,7 +785,7 @@ func (s *Store) removeProposerBoostFromParent() {
 	}
 	n := pn.node
 	p := n.parent
-	if p.node.slot+1 != s.currentSlot() {
+	if p == nil || p.node.slot+1 != s.currentSlot() {
 		return
 	}
 	if p.weight < s.previousProposerBoostScore {

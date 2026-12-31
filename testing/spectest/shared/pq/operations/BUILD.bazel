@@ -10,7 +10,6 @@ go_library(
         "builder_deposit_request.go",
         "builder_exit_request.go",
         "consolidations.go",
-        "deposit_request.go",
         "execution_payload_bid.go",
         "helpers.go",
         "parent_execution_payload.go",

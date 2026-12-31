@@ -3,6 +3,7 @@ package finality
 import (
 	"context"
 	"fmt"
+	"path"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
@@ -34,6 +35,7 @@ func RunFinalityTest(t *testing.T, config string) {
 	testFolders, testsFolderPath := utils.TestFolders(t, config, version.String(version.PQ), "finality/finality/pyspec_tests")
 	for _, folder := range testFolders {
 		t.Run(folder.Name(), func(t *testing.T) {
+			utils.SetCaseConfig(t, path.Join(testsFolderPath, folder.Name()))
 			params.SetupTestConfigCleanup(t)
 			cfg := params.BeaconConfig().Copy()
 			cfg.BlobSchedule = []params.BlobScheduleEntry{{MaxBlobsPerBlock: 9}}

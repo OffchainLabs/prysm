@@ -2,9 +2,11 @@ package sanity
 
 import (
 	"context"
+	"path"
 	"strconv"
 	"testing"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -23,6 +25,8 @@ func RunSlotProcessingTests(t *testing.T, config string) {
 
 	for _, folder := range testFolders {
 		t.Run(folder.Name(), func(t *testing.T) {
+			utils.SetCaseConfig(t, path.Join(testsFolderPath, folder.Name()))
+			helpers.ClearCache()
 			preBeaconStateFile, err := util.BazelFileBytes(testsFolderPath, folder.Name(), "pre.ssz_snappy")
 			require.NoError(t, err)
 			preBeaconStateSSZ, err := snappy.Decode(nil /* dst */, preBeaconStateFile)
