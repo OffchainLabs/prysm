@@ -337,6 +337,33 @@ func TestBeaconBlock(t *testing.T) {
 			},
 		},
 		{
+			name:      "stateless contents without an envelope return an error",
+			stateless: true,
+			resp: &eth.GenericBeaconBlock{Block: &eth.GenericBeaconBlock_GloasContents{
+				GloasContents: &eth.BeaconBlockContentsGloas{Block: gloasBlock},
+			}},
+			verify: func(t *testing.T, vc *grpcValidatorClient, _ *eth.GenericBeaconBlock, err error) {
+				require.ErrorContains(t, "execution payload envelope", err)
+				cachedEnv, _, _ := vc.envelopeCache.Peek(slot)
+				require.IsNil(t, cachedEnv)
+			},
+		},
+		{
+			name:      "contents are unwrapped without caching when the client is not stateless",
+			stateless: false,
+			resp: &eth.GenericBeaconBlock{Block: &eth.GenericBeaconBlock_GloasContents{
+				GloasContents: &eth.BeaconBlockContentsGloas{Block: gloasBlock},
+			}},
+			verify: func(t *testing.T, vc *grpcValidatorClient, got *eth.GenericBeaconBlock, err error) {
+				require.NoError(t, err)
+				gloas, ok := got.GetBlock().(*eth.GenericBeaconBlock_Gloas)
+				require.Equal(t, true, ok)
+				require.Equal(t, gloasBlock, gloas.Gloas)
+				cachedEnv, _, _ := vc.envelopeCache.Peek(slot)
+				require.IsNil(t, cachedEnv)
+			},
+		},
+		{
 			name:      "a non-contents response is returned unchanged and nothing is cached",
 			stateless: false,
 			resp:      blockOnlyResp,
