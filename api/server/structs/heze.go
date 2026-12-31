@@ -13,7 +13,7 @@ type BeaconBlockBodyHeze struct {
 	BLSToExecutionChanges     []*SignedBLSToExecutionChange `json:"bls_to_execution_changes"`
 	SignedExecutionPayloadBid *SignedExecutionPayloadBid    `json:"signed_execution_payload_bid"`
 	PayloadAttestations       []*PayloadAttestation         `json:"payload_attestations"`
-	ParentExecutionRequests   *ExecutionRequestsGloas       `json:"parent_execution_requests"`
+	ParentExecutionRequests   *ExecutionRequestsHeze        `json:"parent_execution_requests"`
 }
 
 type BeaconBlockHeze struct {
@@ -82,11 +82,32 @@ type BeaconStateHeze struct {
 	LatestBlockHash               string                      `json:"latest_block_hash"`
 	PayloadExpectedWithdrawals    []*Withdrawal               `json:"payload_expected_withdrawals"`
 	PtcWindow                     [][]string                  `json:"ptc_window"`
+	ValidatorPQRegistrations      []*ValidatorPQRegistration  `json:"validator_pq_registrations"`
+	BuilderPQRegistrations        []*BuilderPQRegistration    `json:"builder_pq_registrations"`
 }
 
 type BlockContentsHeze struct {
-	Block                    *BeaconBlockHeze          `json:"block"`
-	ExecutionPayloadEnvelope *ExecutionPayloadEnvelope `json:"execution_payload_envelope"`
-	KzgProofs                []string                  `json:"kzg_proofs"`
-	Blobs                    []string                  `json:"blobs"`
+	Block                    *BeaconBlockHeze              `json:"block"`
+	ExecutionPayloadEnvelope *ExecutionPayloadEnvelopeHeze `json:"execution_payload_envelope"`
+	KzgProofs                []string                      `json:"kzg_proofs"`
+	Blobs                    []string                      `json:"blobs"`
+}
+
+type ExecutionPayloadEnvelopeHeze struct {
+	Payload               *ExecutionPayloadGloas `json:"payload"`
+	ExecutionRequests     *ExecutionRequestsHeze `json:"execution_requests"`
+	BuilderIndex          string                 `json:"builder_index"`
+	BeaconBlockRoot       string                 `json:"beacon_block_root"`
+	ParentBeaconBlockRoot string                 `json:"parent_beacon_block_root"`
+}
+
+type SignedExecutionPayloadEnvelopeHeze struct {
+	Message   *ExecutionPayloadEnvelopeHeze `json:"message"`
+	Signature string                        `json:"signature"`
+}
+
+type SignedExecutionPayloadEnvelopeContentsHeze struct {
+	SignedExecutionPayloadEnvelope *SignedExecutionPayloadEnvelopeHeze `json:"signed_execution_payload_envelope"`
+	KzgProofs                      []string                            `json:"kzg_proofs"`
+	Blobs                          []string                            `json:"blobs"`
 }

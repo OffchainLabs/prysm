@@ -111,10 +111,18 @@ func gloasHeaderTestRoot(value byte) []byte {
 
 func populateGloasHeaderTestExecution(t *testing.T, block interfaces.SignedBeaconBlock) {
 	t.Helper()
-	if block.Version() == version.Gloas {
+	if block.Version() >= version.Gloas {
 		body, err := block.Block().Body().Proto()
 		require.NoError(t, err)
-		bid := body.(*pb.BeaconBlockBodyGloas).SignedExecutionPayloadBid
+		var bid *pb.SignedExecutionPayloadBid
+		switch b := body.(type) {
+		case *pb.BeaconBlockBodyGloas:
+			bid = b.SignedExecutionPayloadBid
+		case *pb.BeaconBlockBodyHeze:
+			bid = b.SignedExecutionPayloadBid
+		default:
+			t.Fatalf("unexpected body type %T", b)
+		}
 		bid.Message.ParentBlockHash = gloasHeaderTestRoot(42)
 		bid.Message.BlockHash = gloasHeaderTestRoot(99)
 		bid.Message.BlobKzgCommitments = [][]byte{make([]byte, 48)}
@@ -154,7 +162,7 @@ func TestBlockToLightClientHeader_GloasErrors(t *testing.T) {
 	t.Run("unsupported target version", func(t *testing.T) {
 		block, err := blocks.NewSignedBeaconBlock(util.NewBeaconBlockGloas())
 		require.NoError(t, err)
-		_, err = BlockToLightClientHeader(t.Context(), version.Gloas+1, block)
+		_, err = BlockToLightClientHeader(t.Context(), version.Heze+1, block)
 		require.ErrorContains(t, "unsupported attested block version", err)
 	})
 	t.Run("invalid body", func(t *testing.T) {

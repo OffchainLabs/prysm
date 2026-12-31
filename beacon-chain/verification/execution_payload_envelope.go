@@ -7,6 +7,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -203,7 +204,7 @@ func (v *EnvelopeVerifier) VerifyExecutionRequestsRoot(bid interfaces.ROExecutio
 	if err != nil {
 		return errors.Wrap(err, "failed to get envelope")
 	}
-	requestsRoot, err := env.ExecutionRequests().HashTreeRoot()
+	requestsRoot, err := env.ExecutionRequestsRoot()
 	if err != nil {
 		return errors.Wrap(err, "could not compute execution requests root")
 	}
@@ -221,7 +222,14 @@ func (v *EnvelopeVerifier) VerifyExecutionRequestsLimits() (err error) {
 	if err != nil {
 		return errors.Wrap(err, "failed to get envelope")
 	}
-	return gloas.ValidateExecutionRequestLengths(env.ExecutionRequests())
+	switch requests := env.ExecutionRequests().(type) {
+	case *enginev1.ExecutionRequestsGloas:
+		return gloas.ValidateExecutionRequestLengths(requests)
+	case *enginev1.ExecutionRequestsHeze:
+		return heze.ValidateExecutionRequestLengths(requests)
+	default:
+		return errors.Errorf("unsupported execution requests type %T", requests)
+	}
 }
 
 // VerifyWithdrawalsLimit checks that len(payload.withdrawals) <= MAX_WITHDRAWALS_PER_PAYLOAD.

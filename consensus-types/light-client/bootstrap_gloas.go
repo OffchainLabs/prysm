@@ -62,7 +62,7 @@ func (h *bootstrapGloas) SizeSSZ() int {
 }
 
 func (h *bootstrapGloas) Version() int {
-	return version.Gloas
+	return gloasVersion(h.header)
 }
 
 func (h *bootstrapGloas) Proto() proto.Message {

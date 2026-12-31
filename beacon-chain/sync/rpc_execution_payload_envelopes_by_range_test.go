@@ -21,10 +21,13 @@ import (
 	p2ptypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	leakybucket "github.com/OffchainLabs/prysm/v7/container/leaky-bucket"
 	engpb "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	pb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
@@ -136,47 +139,25 @@ func TestValidateEnvelopesByRange(t *testing.T) {
 	}
 }
 
-func TestValidateExecutionPayloadEnvelopeByRangeResponseRejectsMalformedEnvelope(t *testing.T) {
-	req := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: 5, Count: 1}
-
-	t.Run("nil message", func(t *testing.T) {
-		env := testSignedEnvelope(5, make([]byte, 32))
-		env.Message = nil
-
-		_, _, err := validateExecutionPayloadEnvelopeByRangeResponse(env, req, 0, nil, false)
-		require.NotNil(t, err)
-		assert.ErrorContains(t, "invalid execution payload envelope", err)
-	})
-
-	t.Run("nil payload", func(t *testing.T) {
-		env := testSignedEnvelope(5, make([]byte, 32))
-		env.Message.Payload = nil
-
-		_, _, err := validateExecutionPayloadEnvelopeByRangeResponse(env, req, 0, nil, false)
-		require.NotNil(t, err)
-		assert.ErrorContains(t, "invalid execution payload envelope", err)
-	})
-}
-
 func TestValidateExecutionPayloadEnvelopeByRangeResponseRange(t *testing.T) {
 	t.Run("count overflowing end slot", func(t *testing.T) {
 		req := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: 5, Count: math.MaxUint64}
 
-		slot, _, err := validateExecutionPayloadEnvelopeByRangeResponse(testSignedEnvelope(7, make([]byte, 32)), req, 0, nil, false)
+		slot, _, err := validateExecutionPayloadEnvelopeByRangeResponse(wrapEnvelope(t, testSignedEnvelope(7, make([]byte, 32))), req, 0, nil, false)
 		require.NoError(t, err)
 		assert.Equal(t, primitives.Slot(7), slot)
 
-		_, _, err = validateExecutionPayloadEnvelopeByRangeResponse(testSignedEnvelope(4, make([]byte, 32)), req, 0, nil, false)
+		_, _, err = validateExecutionPayloadEnvelopeByRangeResponse(wrapEnvelope(t, testSignedEnvelope(4, make([]byte, 32))), req, 0, nil, false)
 		require.ErrorIs(t, err, ErrInvalidFetchedData)
 	})
 
 	t.Run("slot at end of range", func(t *testing.T) {
 		req := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: 5, Count: 2}
 
-		_, _, err := validateExecutionPayloadEnvelopeByRangeResponse(testSignedEnvelope(6, make([]byte, 32)), req, 0, nil, false)
+		_, _, err := validateExecutionPayloadEnvelopeByRangeResponse(wrapEnvelope(t, testSignedEnvelope(6, make([]byte, 32))), req, 0, nil, false)
 		require.NoError(t, err)
 
-		_, _, err = validateExecutionPayloadEnvelopeByRangeResponse(testSignedEnvelope(7, make([]byte, 32)), req, 0, nil, false)
+		_, _, err = validateExecutionPayloadEnvelopeByRangeResponse(wrapEnvelope(t, testSignedEnvelope(7, make([]byte, 32))), req, 0, nil, false)
 		require.ErrorIs(t, err, ErrInvalidFetchedData)
 	})
 }
@@ -363,7 +344,7 @@ func TestExecutionPayloadEnvelopesByRangeRPCHandler(t *testing.T) {
 			if sl <= 30 {
 				env := testSignedEnvelope(sl, htr[:])
 				copy(env.Message.Payload.ParentHash, parentRoot[:])
-				require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(ctx, env))
+				require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(ctx, wrapEnvelope(t, env)))
 			}
 		}
 
@@ -409,7 +390,7 @@ func TestExecutionPayloadEnvelopesByRangeRPCHandler(t *testing.T) {
 				}
 				assert.NoError(t, readErr)
 				if env != nil {
-					receivedSlots = append(receivedSlots, primitives.Slot(env.Message.Payload.SlotNumber))
+					receivedSlots = append(receivedSlots, envelopeMessage(t, env).Slot())
 				}
 			}
 		})
@@ -470,7 +451,7 @@ func TestExecutionPayloadEnvelopesByRangeRPCHandler(t *testing.T) {
 				if i != 1 {
 					copy(env.Message.Payload.ParentHash, parentRoot[:])
 				}
-				require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(ctx, env))
+				require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(ctx, wrapEnvelope(t, env)))
 			}
 		}
 
@@ -516,7 +497,7 @@ func TestExecutionPayloadEnvelopesByRangeRPCHandler(t *testing.T) {
 				}
 				assert.NoError(t, readErr)
 				if env != nil {
-					receivedSlots = append(receivedSlots, primitives.Slot(env.Message.Payload.SlotNumber))
+					receivedSlots = append(receivedSlots, envelopeMessage(t, env).Slot())
 				}
 			}
 		})
@@ -581,7 +562,7 @@ func TestExecutionPayloadEnvelopesByRangeRPCHandler(t *testing.T) {
 			// Replace (not copy over) the payload block hash: the helper aliases it to BeaconBlockRoot.
 			env.Message.Payload.BlockHash = h[:]
 			copy(env.Message.Payload.ParentHash, prevHash[:])
-			require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(ctx, env))
+			require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(ctx, wrapEnvelope(t, env)))
 
 			prevRoot, prevHash = htr, h
 		}
@@ -638,7 +619,7 @@ func TestExecutionPayloadEnvelopesByRangeRPCHandler(t *testing.T) {
 				}
 				assert.NoError(t, readErr)
 				if env != nil {
-					receivedSlots = append(receivedSlots, primitives.Slot(env.Message.Payload.SlotNumber))
+					receivedSlots = append(receivedSlots, envelopeMessage(t, env).Slot())
 				}
 			}
 		})
@@ -712,7 +693,7 @@ func TestSendExecutionPayloadEnvelopesByRangeRequest(t *testing.T) {
 			for i := range count {
 				sl := startSlot + primitives.Slot(i)
 				env := testSignedEnvelope(sl, make([]byte, 32))
-				assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), env))
+				assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), wrapEnvelope(t, env)))
 			}
 		})
 
@@ -720,9 +701,9 @@ func TestSendExecutionPayloadEnvelopesByRangeRequest(t *testing.T) {
 		envelopes, recvErr := SendExecutionPayloadEnvelopesByRangeRequest(ctx, clock, p1, p2.PeerID(), ctxMap, req)
 		require.NoError(t, recvErr)
 		require.Equal(t, int(count), len(envelopes))
-		assert.Equal(t, startSlot, primitives.Slot(envelopes[0].Message.Payload.SlotNumber))
-		assert.Equal(t, startSlot+1, primitives.Slot(envelopes[1].Message.Payload.SlotNumber))
-		assert.Equal(t, startSlot+2, primitives.Slot(envelopes[2].Message.Payload.SlotNumber))
+		assert.Equal(t, startSlot, envelopeMessage(t, envelopes[0]).Slot())
+		assert.Equal(t, startSlot+1, envelopeMessage(t, envelopes[1]).Slot())
+		assert.Equal(t, startSlot+2, envelopeMessage(t, envelopes[2]).Slot())
 	})
 
 	t.Run("empty response from remote peer", func(t *testing.T) {
@@ -761,7 +742,7 @@ func TestSendExecutionPayloadEnvelopesByRangeRequest(t *testing.T) {
 			assert.NoError(t, p2.Encoding().DecodeWithMaxLength(stream, req))
 			// Send an envelope with a slot BEFORE the requested range.
 			env := testSignedEnvelope(startSlot-1, make([]byte, 32))
-			assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), env))
+			assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), wrapEnvelope(t, env)))
 		})
 
 		req := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: startSlot, Count: count}
@@ -786,8 +767,8 @@ func TestSendExecutionPayloadEnvelopesByRangeRequest(t *testing.T) {
 			// Send slot 6 first, then slot 5 (going backwards).
 			env1 := testSignedEnvelope(startSlot+1, make([]byte, 32))
 			env2 := testSignedEnvelope(startSlot, make([]byte, 32))
-			assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), env1))
-			assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), env2))
+			assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), wrapEnvelope(t, env1)))
+			assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), wrapEnvelope(t, env2)))
 		})
 
 		req := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: startSlot, Count: 10}
@@ -813,7 +794,7 @@ func TestSendExecutionPayloadEnvelopesByRangeRequest(t *testing.T) {
 			// Send count+1 envelopes (one more than requested).
 			for i := uint64(0); i <= count; i++ {
 				env := testSignedEnvelope(startSlot+primitives.Slot(i), make([]byte, 32))
-				assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), env))
+				assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), wrapEnvelope(t, env)))
 			}
 		})
 
@@ -822,4 +803,67 @@ func TestSendExecutionPayloadEnvelopesByRangeRequest(t *testing.T) {
 		require.NotNil(t, recvErr)
 		assert.ErrorContains(t, "more execution payload envelopes than requested", recvErr)
 	})
+}
+
+func TestSendExecutionPayloadEnvelopesByRangeRequest_AcrossHezeFork(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	cfg.HezeForkEpoch = 1
+	cfg.MaxRequestPayloads = 128
+	params.OverrideBeaconConfig(cfg)
+	params.BeaconConfig().InitializeForkSchedule()
+
+	topic := fmt.Sprintf("%s/ssz_snappy", p2p.RPCExecutionPayloadEnvelopesByRangeTopicV1)
+	forkSlot := primitives.Slot(cfg.SlotsPerEpoch)
+	s := uint64(2*cfg.SlotsPerEpoch) * cfg.SecondsPerSlot
+	clock := startup.NewClock(time.Now().Add(-time.Second*time.Duration(s)), params.BeaconConfig().GenesisValidatorsRoot)
+	ctxMap, err := ContextByteVersionsForValRoot(clock.GenesisValidatorsRoot())
+	require.NoError(t, err)
+
+	hezeEnvelope := func(slot primitives.Slot) *pb.SignedExecutionPayloadEnvelopeHeze {
+		gloas := testSignedEnvelope(slot, make([]byte, 32))
+		return &pb.SignedExecutionPayloadEnvelopeHeze{
+			Message: &pb.ExecutionPayloadEnvelopeHeze{
+				Payload:               gloas.Message.Payload,
+				ExecutionRequests:     gloas.Message.ExecutionRequests.Heze(),
+				BuilderIndex:          gloas.Message.BuilderIndex,
+				BeaconBlockRoot:       gloas.Message.BeaconBlockRoot,
+				ParentBeaconBlockRoot: gloas.Message.ParentBeaconBlockRoot,
+			},
+			Signature: gloas.Signature,
+		}
+	}
+	serve := func(t *testing.T, envelopes ...any) ([]interfaces.ROSignedExecutionPayloadEnvelope, error) {
+		p1 := p2ptest.NewTestP2P(t)
+		p2 := p2ptest.NewTestP2P(t)
+		p1.Connect(p2)
+		p2.SetStreamHandler(topic, func(stream network.Stream) {
+			defer func() {
+				assert.NoError(t, stream.Close())
+			}()
+			req := &pb.ExecutionPayloadEnvelopesByRangeRequest{}
+			assert.NoError(t, p2.Encoding().DecodeWithMaxLength(stream, req))
+			for _, env := range envelopes {
+				wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+				assert.NoError(t, err)
+				assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), wrapped))
+			}
+		})
+		req := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: forkSlot - 1, Count: 2}
+		return SendExecutionPayloadEnvelopesByRangeRequest(t.Context(), clock, p1, p2.PeerID(), ctxMap, req)
+	}
+
+	got, err := serve(t, testSignedEnvelope(forkSlot-1, make([]byte, 32)), hezeEnvelope(forkSlot))
+	require.NoError(t, err)
+	require.Equal(t, 2, len(got))
+	require.Equal(t, version.Gloas, envelopeMessage(t, got[0]).Version())
+	require.Equal(t, version.Heze, envelopeMessage(t, got[1]).Version())
+
+	// The context bytes follow the slot, so an envelope of the wrong fork for its slot does not decode.
+	const undecodable = "failed to decode execution payload envelope"
+	_, err = serve(t, hezeEnvelope(forkSlot-1))
+	require.ErrorContains(t, undecodable, err)
+	_, err = serve(t, testSignedEnvelope(forkSlot, make([]byte, 32)))
+	require.ErrorContains(t, undecodable, err)
 }

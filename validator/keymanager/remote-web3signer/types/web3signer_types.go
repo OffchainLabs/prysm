@@ -414,8 +414,8 @@ type BuilderRequestAuth struct {
 
 // VersionedExecutionPayloadEnvelope a sub property of ExecutionPayloadEnvelopeSignRequest.
 type VersionedExecutionPayloadEnvelope struct {
-	Version string                    `json:"version" validate:"required"`
-	Data    *ExecutionPayloadEnvelope `json:"data" validate:"required"`
+	Version string `json:"version" validate:"required"`
+	Data    any    `json:"data" validate:"required"`
 }
 
 // ExecutionPayloadEnvelope a sub property of VersionedExecutionPayloadEnvelope (gloas).
@@ -425,6 +425,15 @@ type ExecutionPayloadEnvelope struct {
 	BuilderIndex          string                  `json:"builder_index"` /* uint64 */
 	BeaconBlockRoot       hexutil.Bytes           `json:"beacon_block_root"`
 	ParentBeaconBlockRoot hexutil.Bytes           `json:"parent_beacon_block_root"`
+}
+
+// ExecutionPayloadEnvelopeHeze a sub property of VersionedExecutionPayloadEnvelope (heze).
+type ExecutionPayloadEnvelopeHeze struct {
+	Payload               *ExecutionPayloadGloas `json:"payload"`
+	ExecutionRequests     *ExecutionRequestsHeze `json:"execution_requests"`
+	BuilderIndex          string                 `json:"builder_index"` /* uint64 */
+	BeaconBlockRoot       hexutil.Bytes          `json:"beacon_block_root"`
+	ParentBeaconBlockRoot hexutil.Bytes          `json:"parent_beacon_block_root"`
 }
 
 // ExecutionPayloadGloas is the gloas execution payload (deneb shape + block_access_list + slot_number).
@@ -465,6 +474,25 @@ type ExecutionRequestsGloas struct {
 	Consolidations  []*ConsolidationRequest  `json:"consolidations"`
 	BuilderDeposits []*BuilderDepositRequest `json:"builder_deposits"`
 	BuilderExits    []*BuilderExitRequest    `json:"builder_exits"`
+}
+
+type ExecutionRequestsHeze struct {
+	ExecutionRequestsGloas
+	ValidatorPQRegistrations []*ValidatorPQRegistrationRequest `json:"validator_pq_registrations"`
+	BuilderPQRegistrations   []*BuilderPQRegistrationRequest   `json:"builder_pq_registrations"`
+}
+
+type ValidatorPQRegistrationRequest struct {
+	SourceAddress   hexutil.Bytes `json:"source_address"`
+	ValidatorPubkey hexutil.Bytes `json:"validator_pubkey"`
+	PQData          hexutil.Bytes `json:"pq_data"`
+	SweepThreshold  string        `json:"sweep_threshold"` /* uint16 */
+}
+
+type BuilderPQRegistrationRequest struct {
+	SourceAddress hexutil.Bytes `json:"source_address"`
+	BuilderPubkey hexutil.Bytes `json:"builder_pubkey"`
+	PQData        hexutil.Bytes `json:"pq_data"`
 }
 
 // DepositRequest a sub property of ExecutionRequests.

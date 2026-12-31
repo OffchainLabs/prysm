@@ -1,19 +1,33 @@
 package ssz_static
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
+	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/testing/require"
 	common "github.com/OffchainLabs/prysm/v7/testing/spectest/shared/common/ssz_static"
 )
 
 // RunSSZStaticTests executes "ssz_static" tests.
 func RunSSZStaticTests(t *testing.T, config string) {
-	common.RunSSZStaticTests(t, config, "heze", unmarshalledSSZ, nil)
+	common.RunSSZStaticTests(t, config, "heze", unmarshalledSSZ, customHtr)
+}
+
+func customHtr(t *testing.T, htrs []common.HTR, object any) []common.HTR {
+	if _, ok := object.(*ethpb.BeaconStateHeze); !ok {
+		return htrs
+	}
+	return append(htrs, func(s any) ([32]byte, error) {
+		beaconState, err := state_native.NewUnsafe(s.(*ethpb.BeaconStateHeze))
+		require.NoError(t, err)
+		return beaconState.HashTreeRoot(context.Background())
+	})
 }
 
 // unmarshalledSSZ unmarshalls serialized input.
@@ -21,17 +35,24 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 	var obj any
 
 	switch folderName {
-	// Heze types still match Gloas, so skip the types that the Heze EIPs change.
-	case "ExecutionPayloadBid", "SignedExecutionPayloadBid", "InclusionList", "SignedInclusionList",
-		"BeaconBlock", "BeaconBlockBody", "BeaconState", "SignedBeaconBlock":
-		t.Skip("Heze types match Gloas until the Heze EIPs are implemented")
-
-	// EIP-8483 adds the post-quantum registration types and extends ExecutionRequests with them,
-	// which also changes the envelopes that carry the requests.
-	case "ValidatorPQRegistrationRequest", "ValidatorPQRegistration", "ValidatorPQRegistrationRequests",
-		"BuilderPQRegistrationRequest", "BuilderPQRegistration", "BuilderPQRegistrationRequests",
-		"ExecutionRequests", "ExecutionPayloadEnvelope", "SignedExecutionPayloadEnvelope":
-		t.Skip("EIP-8483 is not implemented")
+	case "BeaconBlock":
+		obj = &ethpb.BeaconBlockHeze{}
+	case "BeaconBlockBody":
+		obj = &ethpb.BeaconBlockBodyHeze{}
+	case "BeaconState":
+		obj = &ethpb.BeaconStateHeze{}
+	case "SignedBeaconBlock":
+		obj = &ethpb.SignedBeaconBlockHeze{}
+	case "ExecutionRequests":
+		obj = &enginev1.ExecutionRequestsHeze{}
+	case "ExecutionPayloadEnvelope":
+		obj = &ethpb.ExecutionPayloadEnvelopeHeze{}
+	case "SignedExecutionPayloadEnvelope":
+		obj = &ethpb.SignedExecutionPayloadEnvelopeHeze{}
+	case "ExecutionPayloadBid":
+		obj = &ethpb.ExecutionPayloadBid{}
+	case "SignedExecutionPayloadBid":
+		obj = &ethpb.SignedExecutionPayloadBid{}
 
 	case "PayloadAttestationData":
 		obj = &ethpb.PayloadAttestationData{}
@@ -45,6 +66,14 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		obj = &ethpb.BuilderPendingPayment{}
 	case "BuilderPendingWithdrawal":
 		obj = &ethpb.BuilderPendingWithdrawal{}
+	case "ValidatorPQRegistrationRequest":
+		obj = &enginev1.ValidatorPQRegistrationRequest{}
+	case "BuilderPQRegistrationRequest":
+		obj = &enginev1.BuilderPQRegistrationRequest{}
+	case "ValidatorPQRegistration":
+		obj = &ethpb.ValidatorPQRegistration{}
+	case "BuilderPQRegistration":
+		obj = &ethpb.BuilderPQRegistration{}
 	case "ForkChoiceNode":
 		t.Skip("Not a consensus type")
 	case "IndexedPayloadAttestation", "NewPayloadRequest":
@@ -177,7 +206,8 @@ func unmarshalledSSZ(t *testing.T, serializedBytes []byte, folderName string) (a
 		"BLSToExecutionChanges", "BlobKZGCommitments", "BuilderDepositRequests", "BuilderExitRequests",
 		"CellsBitList", "ConsolidationRequests", "DataColumn", "Deposits", "KZGProofs",
 		"PayloadAttestations", "ProposerSlashings", "Transactions", "VoluntaryExits",
-		"WithdrawalRequests", "Withdrawals":
+		"WithdrawalRequests", "Withdrawals",
+		"BuilderPQRegistrationRequests", "ValidatorPQRegistrationRequests":
 		t.Skip("Standalone list type; its limit is tested on the enclosing containers")
 	default:
 		return nil, errors.New("type not found")

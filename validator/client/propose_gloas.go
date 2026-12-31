@@ -1,12 +1,14 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
@@ -25,8 +27,8 @@ func (v *validator) signExecutionPayloadEnvelope(
 	ctx context.Context,
 	pubKey [fieldparams.BLSPubkeyLength]byte,
 	slot primitives.Slot,
-	envelope *ethpb.ExecutionPayloadEnvelope,
-) (*ethpb.SignedExecutionPayloadEnvelope, error) {
+	envelope interfaces.ROExecutionPayloadEnvelope,
+) (interfaces.ROSignedExecutionPayloadEnvelope, error) {
 	ctx, span := trace.StartSpan(ctx, "validator.signExecutionPayloadEnvelope")
 	defer span.End()
 
@@ -40,28 +42,31 @@ func (v *validator) signExecutionPayloadEnvelope(
 		return nil, errors.New("nil domain data")
 	}
 
-	signingRoot, err := signing.ComputeSigningRoot(envelope, domain.SignatureDomain)
+	signingRoot, err := signing.Data(envelope.HashTreeRoot, domain.SignatureDomain)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not compute signing root")
 	}
 
-	sig, err := v.km.Sign(ctx, &validatorpb.SignRequest{
+	req := &validatorpb.SignRequest{
 		PublicKey:       pubKey[:],
 		SigningRoot:     signingRoot[:],
 		SignatureDomain: domain.SignatureDomain,
-		Object: &validatorpb.SignRequest_ExecutionPayloadEnvelope{
-			ExecutionPayloadEnvelope: envelope,
-		},
-		SigningSlot: slot,
-	})
+		SigningSlot:     slot,
+	}
+	switch e := envelope.Proto().(type) {
+	case *ethpb.ExecutionPayloadEnvelope:
+		req.Object = &validatorpb.SignRequest_ExecutionPayloadEnvelope{ExecutionPayloadEnvelope: e}
+	case *ethpb.ExecutionPayloadEnvelopeHeze:
+		req.Object = &validatorpb.SignRequest_ExecutionPayloadEnvelopeHeze{ExecutionPayloadEnvelopeHeze: e}
+	default:
+		return nil, errors.Errorf("unsupported execution payload envelope type %T", e)
+	}
+	sig, err := v.km.Sign(ctx, req)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not sign execution payload envelope")
 	}
 
-	return &ethpb.SignedExecutionPayloadEnvelope{
-		Message:   envelope,
-		Signature: sig.Marshal(),
-	}, nil
+	return blocks.NewSignedExecutionPayloadEnvelope(envelope, sig.Marshal())
 }
 
 func (v *validator) proposeSelfBuildEnvelope(
@@ -94,6 +99,11 @@ func (v *validator) proposeSelfBuildEnvelope(
 		return errors.Wrap(err, "failed to get execution payload envelope for self-build")
 	}
 
+	if err := verifySelfBuildEnvelope(envelope, blk.Block(), bid, blockRoot); err != nil {
+		validatorSelfBuildEnvelopeSubmissionTotal.WithLabelValues("failed").Inc()
+		return errors.Wrap(err, "execution payload envelope does not match the proposed block")
+	}
+
 	signedEnvelope, err := v.signExecutionPayloadEnvelope(ctx, pubKey, slot, envelope)
 	if err != nil {
 		validatorSelfBuildEnvelopeSubmissionTotal.WithLabelValues("failed").Inc()
@@ -106,5 +116,55 @@ func (v *validator) proposeSelfBuildEnvelope(
 	}
 	validatorSelfBuildEnvelopeSubmissionTotal.WithLabelValues("success").Inc()
 
+	return nil
+}
+
+func verifySelfBuildEnvelope(
+	envelope interfaces.ROExecutionPayloadEnvelope,
+	blk interfaces.ReadOnlyBeaconBlock,
+	bid interfaces.ROExecutionPayloadBid,
+	blockRoot [fieldparams.RootLength]byte,
+) error {
+	if envelope == nil || envelope.IsNil() {
+		return errors.New("nil execution payload envelope")
+	}
+	if envelope.Version() != blk.Version() {
+		return errors.Errorf("envelope version %s, block version %s", version.String(envelope.Version()), version.String(blk.Version()))
+	}
+	if envelope.Slot() != blk.Slot() {
+		return errors.Errorf("envelope slot %d, block slot %d", envelope.Slot(), blk.Slot())
+	}
+	if envelope.BeaconBlockRoot() != blockRoot {
+		return errors.Errorf("envelope beacon block root %#x, block root %#x", envelope.BeaconBlockRoot(), blockRoot)
+	}
+	if envelope.ParentBeaconBlockRoot() != blk.ParentRoot() {
+		return errors.Errorf("envelope parent beacon block root %#x, block parent root %#x", envelope.ParentBeaconBlockRoot(), blk.ParentRoot())
+	}
+	if envelope.BuilderIndex() != bid.BuilderIndex() {
+		return errors.Errorf("envelope builder index %d, bid builder index %d", envelope.BuilderIndex(), bid.BuilderIndex())
+	}
+	if envelope.BlockHash() != bid.BlockHash() {
+		return errors.Errorf("envelope block hash %#x, bid block hash %#x", envelope.BlockHash(), bid.BlockHash())
+	}
+	if envelope.ParentBlockHash() != bid.ParentBlockHash() {
+		return errors.Errorf("envelope parent block hash %#x, bid parent block hash %#x", envelope.ParentBlockHash(), bid.ParentBlockHash())
+	}
+	payload, err := envelope.Execution()
+	if err != nil {
+		return errors.Wrap(err, "could not get execution payload")
+	}
+	if payload.GasLimit() != bid.GasLimit() {
+		return errors.Errorf("payload gas limit %d, bid gas limit %d", payload.GasLimit(), bid.GasLimit())
+	}
+	if prevRandao := bid.PrevRandao(); !bytes.Equal(payload.PrevRandao(), prevRandao[:]) {
+		return errors.Errorf("payload prev randao %#x, bid prev randao %#x", payload.PrevRandao(), prevRandao)
+	}
+	requestsRoot, err := envelope.ExecutionRequestsRoot()
+	if err != nil {
+		return errors.Wrap(err, "could not compute execution requests root")
+	}
+	if requestsRoot != bid.ExecutionRequestsRoot() {
+		return errors.Errorf("envelope execution requests root %#x, bid execution requests root %#x", requestsRoot, bid.ExecutionRequestsRoot())
+	}
 	return nil
 }

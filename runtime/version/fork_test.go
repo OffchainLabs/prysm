@@ -90,7 +90,7 @@ func TestBefore(t *testing.T) {
 		},
 		{
 			name:   "after latest fork returns all supported forks",
-			cutoff: version.Gloas + 1,
+			cutoff: version.Heze + 1,
 			want:   slices.Clone(version.All()),
 		},
 	}

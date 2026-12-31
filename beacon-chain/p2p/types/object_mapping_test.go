@@ -155,3 +155,25 @@ func TestInitializeDataMaps_Gloas(t *testing.T) {
 	assert.Equal(t, true, ok)
 	assert.Equal(t, version.Gloas, agg.Version())
 }
+
+func TestInitializeDataMaps_ExecutionPayloadEnvelope(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	InitializeDataMaps()
+
+	newGloas, ok := ExecutionPayloadEnvelopeMap[bytesutil.ToBytes4(params.BeaconConfig().GloasForkVersion)]
+	require.Equal(t, true, ok)
+	gloas, err := newGloas()
+	require.NoError(t, err)
+	_, ok = gloas.(*ethpb.SignedExecutionPayloadEnvelope)
+	require.Equal(t, true, ok)
+
+	newHeze, ok := ExecutionPayloadEnvelopeMap[bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion)]
+	require.Equal(t, true, ok)
+	heze, err := newHeze()
+	require.NoError(t, err)
+	_, ok = heze.(*ethpb.SignedExecutionPayloadEnvelopeHeze)
+	require.Equal(t, true, ok)
+
+	_, ok = ExecutionPayloadEnvelopeMap[bytesutil.ToBytes4(params.BeaconConfig().FuluForkVersion)]
+	require.Equal(t, false, ok)
+}

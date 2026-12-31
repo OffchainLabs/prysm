@@ -1716,21 +1716,22 @@ func (s *Server) GetPayloadAttestationData(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	v := version.String(slots.ToForkVersion(primitives.Slot(slot)))
 	if httputil.RespondWithSsz(r) {
 		sszData, err := data.MarshalSSZ()
 		if err != nil {
 			httputil.HandleError(w, "Could not marshal payload attestation data: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set(api.VersionHeader, version.String(version.Gloas))
+		w.Header().Set(api.VersionHeader, v)
 		httputil.WriteSsz(w, sszData)
 		return
 	}
 
 	response := &structs.GetPayloadAttestationDataResponse{
-		Version: version.String(version.Gloas),
+		Version: v,
 		Data:    structs.PayloadAttestationDataFromConsensus(data),
 	}
-	w.Header().Set(api.VersionHeader, version.String(version.Gloas))
+	w.Header().Set(api.VersionHeader, v)
 	httputil.WriteJson(w, response)
 }

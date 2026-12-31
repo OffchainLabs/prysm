@@ -193,6 +193,22 @@ func TestValidateExecutionPayloadEnvelope_BadBlockRejectedBeforeQueue(t *testing
 	require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
 }
 
+func TestValidateExecutionPayloadEnvelope_ForkMismatchRejectedBeforeQueue(t *testing.T) {
+	ctx := context.Background()
+	s, _, builderIdx, root := newEnvelopeServiceForTest(t, 1, 1, false /* saveBlockToDB */)
+	s.newExecutionPayloadEnvelopeVerifier = verification.NewEnvelopeVerifier
+	cfg := params.BeaconConfig().Copy()
+	cfg.HezeForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+	params.BeaconConfig().InitializeForkSchedule()
+
+	env := testSignedExecutionPayloadEnvelope(t, params.BeaconConfig().SlotsPerEpoch, builderIdx, root, [32]byte{})
+	result, err := s.validateExecutionPayloadEnvelope(ctx, "", envelopeToPubsub(t, s, s.cfg.p2p, env))
+	require.ErrorIs(t, err, errEnvelopeForkMismatch)
+	require.Equal(t, pubsub.ValidationReject, result)
+	require.Equal(t, 0, len(s.pendingPayloadEnvelopes))
+}
+
 func TestValidateExecutionPayloadEnvelope_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	s, msg, builderIdx, root := setupExecutionPayloadEnvelopeService(t, 1, 1)
@@ -494,8 +510,21 @@ func setupExecutionPayloadEnvelopeService(t *testing.T, envelopeSlot, blockSlot 
 	return newEnvelopeServiceForTest(t, envelopeSlot, blockSlot, true /* saveBlockToDB */)
 }
 
+// gloasFromGenesis makes the current fork digest a Gloas one. The envelope topic exists from
+// Gloas, and gossip decodes it by the fork of its digest.
+func gloasFromGenesis(t *testing.T) {
+	t.Helper()
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+	params.BeaconConfig().InitializeForkSchedule()
+}
+
 func newEnvelopeServiceForTest(t *testing.T, envelopeSlot, blockSlot primitives.Slot, saveBlockToDB bool) (*Service, *pubsub.Message, primitives.BuilderIndex, [32]byte) {
 	t.Helper()
+
+	gloasFromGenesis(t)
 
 	ctx := context.Background()
 	db := dbtest.SetupDB(t)
@@ -508,7 +537,7 @@ func newEnvelopeServiceForTest(t *testing.T, envelopeSlot, blockSlot primitives.
 	stateGen := stategen.New(db, doublylinkedtree.New())
 	s := &Service{
 		seenPayloadEnvelopeCache: lruwrpr.New(10),
-		pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope),
+		pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope),
 		cfg: &config{
 			p2p:               p,
 			initialSync:       &mockSync.Sync{},
@@ -565,6 +594,7 @@ func envelopeToPubsub(t *testing.T, s *Service, p p2p.P2P, env *ethpb.SignedExec
 }
 
 func TestQueuePendingPayloadEnvelope_SelfBuildInvalidSignature(t *testing.T) {
+	gloasFromGenesis(t)
 	ctx := context.Background()
 	tests := []struct {
 		name       string
@@ -597,7 +627,7 @@ func TestQueuePendingPayloadEnvelope_SelfBuildInvalidSignature(t *testing.T) {
 
 			s := &Service{
 				seenPayloadEnvelopeCache: lruwrpr.New(10),
-				pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope),
+				pendingPayloadEnvelopes:  make(map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope),
 				cfg: &config{
 					p2p:         p,
 					initialSync: &mockSync.Sync{},

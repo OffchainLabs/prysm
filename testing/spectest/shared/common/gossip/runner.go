@@ -154,6 +154,7 @@ var skipCases = map[string]string{
 	"gossip_execution_payload_bid__valid_requires_state_advanced_across_epoch":            "parent state only from the next slot cache",
 	"gossip_execution_payload_bid__reject_slot_not_higher_than_parent":                    "parent state only from the next slot cache",
 	"gossip_proposer_preferences__valid_at_lookahead_disparity_edge":                      "no clock disparity on the proposal epoch",
+	"gossip_proposer_preferences__valid_dependent_block_on_fork":                          "a dependent root off the head chain is ignored",
 }
 
 var results = map[pubsub.ValidationResult]string{
@@ -401,13 +402,14 @@ func (h *harness) receivePayload(e blockEntry) {
 	if e.Payload == "" {
 		return
 	}
-	env := &ethpb.SignedExecutionPayloadEnvelope{}
-	require.NoError(h.t, env.UnmarshalSSZ(decode(h.t, h.dir, e.Payload)))
+	signed := forkchoice.UnmarshalSignedEnvelope(h.t, h.fork, decode(h.t, h.dir, e.Payload))
 	invalid := e.PayloadStatus == "INVALIDATED"
-	h.builder.ExecutionPayloadEnvelope(h.t, env, !invalid)
+	h.builder.ExecutionPayloadEnvelope(h.t, signed, !invalid)
 	if invalid {
+		env, err := signed.Envelope()
+		require.NoError(h.t, err)
 		// The envelope subscriber records a payload the engine rejects as bad.
-		h.sync.SetBadPayload(h.t.Context(), [32]byte(env.Message.BeaconBlockRoot))
+		h.sync.SetBadPayload(h.t.Context(), env.BeaconBlockRoot())
 	}
 }
 

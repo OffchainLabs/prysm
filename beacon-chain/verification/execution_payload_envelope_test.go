@@ -166,6 +166,32 @@ func TestEnvelopeVerifier_VerifyExecutionRequestsLimits(t *testing.T) {
 		})
 	}
 
+	t.Run("too many pq registration requests", func(t *testing.T) {
+		gloas := testSignedExecutionPayloadEnvelope(t, 1, 1, root, blockHash)
+		env := &ethpb.SignedExecutionPayloadEnvelopeHeze{
+			Message: &ethpb.ExecutionPayloadEnvelopeHeze{
+				Payload: gloas.Message.Payload,
+				ExecutionRequests: &enginev1.ExecutionRequestsHeze{
+					ValidatorPqRegistrations: make([]*enginev1.ValidatorPQRegistrationRequest, params.BeaconConfig().MaxValidatorPQRegistrationRequestsPerPayload+1),
+				},
+				BuilderIndex:          gloas.Message.BuilderIndex,
+				BeaconBlockRoot:       gloas.Message.BeaconBlockRoot,
+				ParentBeaconBlockRoot: gloas.Message.ParentBeaconBlockRoot,
+			},
+			Signature: gloas.Signature,
+		}
+		wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+		require.NoError(t, err)
+		v := &EnvelopeVerifier{results: newResults(RequireExecutionRequestsLimitsValid), e: wrapped}
+		require.ErrorContains(t, "too many validator pq registration requests", v.VerifyExecutionRequestsLimits())
+
+		env.Message.ExecutionRequests = &enginev1.ExecutionRequestsHeze{}
+		wrapped, err = blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+		require.NoError(t, err)
+		v = &EnvelopeVerifier{results: newResults(RequireExecutionRequestsLimitsValid), e: wrapped}
+		require.NoError(t, v.VerifyExecutionRequestsLimits())
+	})
+
 	// SSZ decoding enforces the request list limits on untrusted input, so an
 	// oversized envelope never reaches the verifier. The cases above cover the
 	// post-decode check for envelopes assembled in process.

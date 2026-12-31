@@ -88,7 +88,7 @@ func (u *updateGloas) Proto() proto.Message {
 }
 
 func (u *updateGloas) Version() int {
-	return version.Gloas
+	return gloasVersion(u.attestedHeader)
 }
 
 func (u *updateGloas) AttestedHeader() interfaces.LightClientHeader {

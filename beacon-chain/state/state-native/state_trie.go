@@ -44,7 +44,7 @@ const (
 	electraSharedFieldRefCount   = 10
 	fuluSharedFieldRefCount      = 11
 	gloasSharedFieldRefCount     = 13 // Fulu 11 + Builders, BuilderPendingWithdrawals, PTCWindow - LatestExecutionPayloadHeaderDeneb
-	hezeSharedFieldRefCount      = 12 // Gloas set minus Eth1DataVotes (EIP-8015)
+	hezeSharedFieldRefCount      = 14 // Gloas set minus Eth1DataVotes (EIP-8015), plus the two PQ registration lists (EIP-8483)
 )
 
 // Container is the set of per-fork beacon state containers that New and
@@ -858,6 +858,8 @@ func newHeze(st *ethpb.BeaconStateHeze) (state.BeaconState, error) {
 		latestBlockHash:               st.LatestBlockHash,
 		payloadExpectedWithdrawals:    st.PayloadExpectedWithdrawals,
 		ptcWindow:                     st.PtcWindow,
+		validatorPQRegistrations:      st.ValidatorPqRegistrations,
+		builderPQRegistrations:        st.BuilderPqRegistrations,
 		dirtyFields:                   make(map[types.FieldIndex]bool, fieldCount),
 		dirtyIndices:                  make(map[types.FieldIndex][]uint64, fieldCount),
 		stateFieldLeaves:              make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
@@ -902,6 +904,8 @@ func newHeze(st *ethpb.BeaconStateHeze) (state.BeaconState, error) {
 	b.sharedFieldReferences[types.Builders] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.BuilderPendingWithdrawals] = stateutil.NewRef(1)
 	b.sharedFieldReferences[types.PTCWindow] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.ValidatorPQRegistrations] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.BuilderPQRegistrations] = stateutil.NewRef(1)
 
 	state.Count.Inc()
 	// Finalizer runs when dst is being destroyed in garbage collection.
@@ -976,6 +980,8 @@ func (b *BeaconState) Copy() state.BeaconState {
 		pendingPartialWithdrawals:  b.pendingPartialWithdrawals,
 		pendingConsolidations:      b.pendingConsolidations,
 		builders:                   b.builders,
+		validatorPQRegistrations:   b.validatorPQRegistrations,
+		builderPQRegistrations:     b.builderPQRegistrations,
 
 		// Everything else, too small to be concerned about, constant size.
 		genesisValidatorsRoot:               b.genesisValidatorsRoot,
@@ -1531,6 +1537,10 @@ func (b *BeaconState) rootSelector(ctx context.Context, field types.FieldIndex) 
 		return stateutil.PayloadExpectedWithdrawalsRoot(b.version, b.payloadExpectedWithdrawals)
 	case types.PTCWindow:
 		return stateutil.PTCWindowRoot(b.ptcWindow)
+	case types.ValidatorPQRegistrations:
+		return b.validatorPQRegistrationsRootSelector(field)
+	case types.BuilderPQRegistrations:
+		return ssz.SliceRootProgressive(b.builderPQRegistrations)
 	}
 	return [32]byte{}, errors.New("invalid field index provided")
 }
@@ -1696,6 +1706,18 @@ func (b *BeaconState) balancesRootSelector(field types.FieldIndex, progressive b
 		Identifiable:    b,
 		MultiValueSlice: b.balancesMultiValue,
 	})
+}
+
+func (b *BeaconState) validatorPQRegistrationsRootSelector(field types.FieldIndex) ([32]byte, error) {
+	if b.rebuildTrie[field] || b.stateFieldLeaves[field].MerkleMode() != fieldtrie.MerkleModeProgressive {
+		err := b.resetFieldTrieWithMode(field, b.validatorPQRegistrations, fieldparams.ValidatorRegistryLimit, fieldtrie.MerkleModeProgressive)
+		if err != nil {
+			return [32]byte{}, err
+		}
+		delete(b.rebuildTrie, field)
+		return b.stateFieldLeaves[field].TrieRoot()
+	}
+	return b.recomputeFieldTrie(field, b.validatorPQRegistrations)
 }
 
 func (b *BeaconState) randaoMixesRootSelector(field types.FieldIndex) ([32]byte, error) {

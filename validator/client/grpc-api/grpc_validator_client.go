@@ -9,6 +9,8 @@ import (
 	eventClient "github.com/OffchainLabs/prysm/v7/api/client/event"
 	"github.com/OffchainLabs/prysm/v7/api/fallback"
 	"github.com/OffchainLabs/prysm/v7/config/features"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
@@ -261,19 +263,31 @@ func (c *grpcValidatorClient) BeaconBlock(ctx context.Context, in *ethpb.BlockRe
 	switch b := resp.GetBlock().(type) {
 	case *ethpb.GenericBeaconBlock_GloasContents:
 		gc := b.GloasContents
-		if c.stateless && gc.GetExecutionPayloadEnvelope() != nil {
-			c.envelopeCache.Add(in.Slot, gc.ExecutionPayloadEnvelope, gc.Blobs, gc.KzgProofs)
+		if err := c.cacheEnvelope(in.Slot, gc.GetExecutionPayloadEnvelope(), gc.Blobs, gc.KzgProofs); err != nil {
+			return nil, err
 		}
 		return &ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Gloas{Gloas: gc.Block}}, nil
 	case *ethpb.GenericBeaconBlock_HezeContents:
 		hc := b.HezeContents
-		if c.stateless && hc.GetExecutionPayloadEnvelope() != nil {
-			c.envelopeCache.Add(in.Slot, hc.ExecutionPayloadEnvelope, hc.Blobs, hc.KzgProofs)
+		if err := c.cacheEnvelope(in.Slot, hc.GetExecutionPayloadEnvelope(), hc.Blobs, hc.KzgProofs); err != nil {
+			return nil, err
 		}
 		return &ethpb.GenericBeaconBlock{Block: &ethpb.GenericBeaconBlock_Heze{Heze: hc.Block}}, nil
 	default:
 		return resp, nil
 	}
+}
+
+func (c *grpcValidatorClient) cacheEnvelope(slot primitives.Slot, message any, blobs, kzgProofs [][]byte) error {
+	if !c.stateless {
+		return nil
+	}
+	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(message)
+	if err != nil {
+		return errors.Wrap(err, "execution payload envelope")
+	}
+	c.envelopeCache.Add(slot, envelope, blobs, kzgProofs)
+	return nil
 }
 
 func (c *grpcValidatorClient) SyncCommitteeContribution(ctx context.Context, in *ethpb.SyncCommitteeContributionRequest) (*ethpb.SyncCommitteeContribution, error) {
@@ -436,10 +450,10 @@ func (c *grpcValidatorClient) ConnectionGeneration() uint64 {
 
 // Gloas fork methods mirror the REST split: stateless self-build publishes the contents arm
 // (envelope + blobs); stateful publishes the bare signed_envelope arm (BN attaches cached blob data).
-func (c *grpcValidatorClient) GetExecutionPayloadEnvelope(ctx context.Context, slot primitives.Slot, beaconBlockRoot [32]byte) (*ethpb.ExecutionPayloadEnvelope, error) {
+func (c *grpcValidatorClient) GetExecutionPayloadEnvelope(ctx context.Context, slot primitives.Slot, beaconBlockRoot [32]byte) (interfaces.ROExecutionPayloadEnvelope, error) {
 	// Stateless: the full envelope + blobs were cached during block production.
 	if envelope, _, _ := c.envelopeCache.Peek(slot); envelope != nil {
-		if bytesutil.ToBytes32(envelope.BeaconBlockRoot) != beaconBlockRoot {
+		if envelope.BeaconBlockRoot() != beaconBlockRoot {
 			return nil, errors.New("cached execution payload envelope beacon_block_root does not match requested block")
 		}
 		return envelope, nil
@@ -455,36 +469,54 @@ func (c *grpcValidatorClient) GetExecutionPayloadEnvelope(ctx context.Context, s
 			errors.Wrap(err, "GetExecutionPayloadEnvelopeV2").Error(),
 		)
 	}
-	if resp.Envelope == nil {
-		return nil, errors.New("beacon node returned nil execution payload envelope")
+	var message any
+	switch e := resp.GetEnvelope().(type) {
+	case *ethpb.ExecutionPayloadEnvelopeResponse_Gloas:
+		message = e.Gloas
+	case *ethpb.ExecutionPayloadEnvelopeResponse_Heze:
+		message = e.Heze
+	}
+	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(message)
+	if err != nil {
+		return nil, errors.Wrap(err, "beacon node returned an invalid execution payload envelope")
 	}
 	// Mirror the REST handler's root check (the gRPC request carries only the slot): the returned
 	// envelope must be for the block we are proposing before the VC signs and publishes it.
-	if bytesutil.ToBytes32(resp.Envelope.BeaconBlockRoot) != beaconBlockRoot {
+	if envelope.BeaconBlockRoot() != beaconBlockRoot {
 		return nil, errors.New("execution payload envelope beacon_block_root does not match requested block")
 	}
-	return resp.Envelope, nil
+	return envelope, nil
 }
 
 // PublishExecutionPayloadEnvelope publishes the contents arm when blobs/proofs were cached during
 // block production, and the bare signed_envelope arm otherwise (BN attaches cached blob data).
-func (c *grpcValidatorClient) PublishExecutionPayloadEnvelope(ctx context.Context, in *ethpb.SignedExecutionPayloadEnvelope) (*empty.Empty, error) {
-	var cachedEnv *ethpb.ExecutionPayloadEnvelope
-	var blobs, kzgProofs [][]byte
-	if in.GetMessage().GetPayload() != nil {
-		cachedEnv, blobs, kzgProofs = c.envelopeCache.Take(primitives.Slot(in.Message.Payload.SlotNumber))
+func (c *grpcValidatorClient) PublishExecutionPayloadEnvelope(ctx context.Context, in interfaces.ROSignedExecutionPayloadEnvelope) (*empty.Empty, error) {
+	if in == nil || in.IsNil() {
+		return nil, errors.New("nil signed envelope or payload")
 	}
+	envelope, err := in.Envelope()
+	if err != nil {
+		return nil, err
+	}
+	cachedEnv, blobs, kzgProofs := c.envelopeCache.Take(envelope.Slot())
 	generic := &ethpb.GenericSignedExecutionPayloadEnvelope{}
-	if cachedEnv == nil {
-		generic.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelope{SignedEnvelope: in}
-	} else {
-		generic.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_Contents{
-			Contents: &ethpb.SignedExecutionPayloadEnvelopeContents{
-				SignedExecutionPayloadEnvelope: in,
-				KzgProofs:                      kzgProofs,
-				Blobs:                          blobs,
-			},
+	switch signed := in.Proto().(type) {
+	case *ethpb.SignedExecutionPayloadEnvelope:
+		generic.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelope{SignedEnvelope: signed}
+		if cachedEnv != nil {
+			generic.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_Contents{
+				Contents: &ethpb.SignedExecutionPayloadEnvelopeContents{SignedExecutionPayloadEnvelope: signed, KzgProofs: kzgProofs, Blobs: blobs},
+			}
 		}
+	case *ethpb.SignedExecutionPayloadEnvelopeHeze:
+		generic.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelopeHeze{SignedEnvelopeHeze: signed}
+		if cachedEnv != nil {
+			generic.Envelope = &ethpb.GenericSignedExecutionPayloadEnvelope_ContentsHeze{
+				ContentsHeze: &ethpb.SignedExecutionPayloadEnvelopeContentsHeze{SignedExecutionPayloadEnvelope: signed, KzgProofs: kzgProofs, Blobs: blobs},
+			}
+		}
+	default:
+		return nil, errors.Errorf("unsupported signed execution payload envelope type %T", signed)
 	}
 	return c.getClient().PublishExecutionPayloadEnvelopeV2(ctx, generic)
 }

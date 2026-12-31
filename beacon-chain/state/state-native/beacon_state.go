@@ -83,6 +83,10 @@ type BeaconState struct {
 	payloadExpectedWithdrawals   []*enginev1.Withdrawal
 	ptcWindow                    []*ethpb.PTCs
 
+	// Heze fields
+	validatorPQRegistrations []*ethpb.ValidatorPQRegistration
+	builderPQRegistrations   []*ethpb.BuilderPQRegistration
+
 	id                    uint64
 	lock                  sync.RWMutex
 	dirtyFields           map[types.FieldIndex]bool
@@ -148,6 +152,8 @@ type beaconStateMarshalable struct {
 	LatestBlockHash                     []byte                                  `json:"latest_block_hash" yaml:"latest_block_hash"`
 	PayloadExpectedWithdrawals          []*enginev1.Withdrawal                  `json:"payload_expected_withdrawals" yaml:"payload_expected_withdrawals"`
 	PtcWindow                           []*ethpb.PTCs                           `json:"ptc_window" yaml:"ptc_window"`
+	ValidatorPQRegistrations            []*ethpb.ValidatorPQRegistration        `json:"validator_pq_registrations" yaml:"validator_pq_registrations"`
+	BuilderPQRegistrations              []*ethpb.BuilderPQRegistration          `json:"builder_pq_registrations" yaml:"builder_pq_registrations"`
 }
 
 func (b *BeaconState) MarshalJSON() ([]byte, error) {
@@ -211,6 +217,8 @@ func (b *BeaconState) MarshalJSON() ([]byte, error) {
 		LatestBlockHash:                     b.latestBlockHash,
 		PayloadExpectedWithdrawals:          b.payloadExpectedWithdrawals,
 		PtcWindow:                           b.ptcWindow,
+		ValidatorPQRegistrations:            b.validatorPQRegistrations,
+		BuilderPQRegistrations:              b.builderPQRegistrations,
 	}
 	return json.Marshal(marshalable)
 }

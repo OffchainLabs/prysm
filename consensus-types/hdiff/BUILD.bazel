@@ -7,6 +7,7 @@ go_library(
         "snappy.go",
         "state_diff.go",
         "state_diff_gloas.go",
+        "state_diff_heze.go",
     ],
     importpath = "github.com/OffchainLabs/prysm/v7/consensus-types/hdiff",
     visibility = ["//visibility:public"],
@@ -67,5 +68,7 @@ go_test(
         "//testing/util:go_default_library",
         "@com_github_golang_snappy//:go_default_library",
         "@com_github_pkg_errors//:go_default_library",
+        "@org_golang_google_protobuf//proto:go_default_library",
+        "@org_golang_google_protobuf//reflect/protoreflect:go_default_library",
     ],
 )

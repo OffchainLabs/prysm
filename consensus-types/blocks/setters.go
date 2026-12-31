@@ -214,10 +214,18 @@ func (b *SignedBeaconBlock) SetPayloadAttestations(pa []*eth.PayloadAttestation)
 
 // SetParentExecutionRequests sets the parent execution requests in the block.
 func (b *SignedBeaconBlock) SetParentExecutionRequests(r *enginev1.ExecutionRequestsGloas) error {
-	if b.version < version.Gloas {
+	if b.version != version.Gloas {
 		return consensus_types.ErrNotSupported("SetParentExecutionRequests", b.version)
 	}
 	b.block.body.parentExecutionRequests = r
+	return nil
+}
+
+func (b *SignedBeaconBlock) SetParentExecutionRequestsHeze(r *enginev1.ExecutionRequestsHeze) error {
+	if b.version < version.Heze {
+		return consensus_types.ErrNotSupported("SetParentExecutionRequestsHeze", b.version)
+	}
+	b.block.body.parentExecutionRequestsHeze = r
 	return nil
 }
 

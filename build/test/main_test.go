@@ -135,6 +135,15 @@ func TestSelectKinds(t *testing.T) {
 	})
 }
 
+func TestGoTestFlags(t *testing.T) {
+	require.DeepEqual(t, []string{"-tags=develop"}, goTestFlags(mainnet, "-tags=develop", false))
+	require.DeepEqual(t, []string{"-tags=develop", "-race"}, goTestFlags(mainnet, "-tags=develop", true))
+	require.DeepEqual(t, []string{"-tags=develop,minimal"}, goTestFlags(minimal, "-tags=develop,minimal", false))
+	require.DeepEqual(t, []string{"-tags=develop", "-timeout=30m"}, goTestFlags(mainnetSpectest, "-tags=develop", false))
+	require.DeepEqual(t, []string{"-tags=develop", "-race", "-timeout=30m"}, goTestFlags(mainnetSpectest, "-tags=develop", true))
+	require.DeepEqual(t, []string{"-tags=develop,minimal", "-timeout=30m"}, goTestFlags(minimalSpectest, "-tags=develop,minimal", false))
+}
+
 func TestStatusIcon(t *testing.T) {
 	for _, line := range []string{"✓ pkg/a", "✖ pkg/b", "∅ pkg/c", "↻ pkg/d"} {
 		require.Equal(t, true, statusIcon.MatchString(line), "expected %q to match", line)

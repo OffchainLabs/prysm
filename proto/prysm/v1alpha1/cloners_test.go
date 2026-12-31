@@ -1383,3 +1383,33 @@ func TestCopySlice_NilStaysNil(t *testing.T) {
 	assert.Equal(t, true, v1alpha1.CopySlice(nilForks) == nil)
 	assert.Equal(t, 0, len(v1alpha1.CopySlice([]*v1alpha1.Fork{})))
 }
+
+func TestCopyExecutionRequestsHeze(t *testing.T) {
+	assert.Equal(t, true, v1alpha1.CopyExecutionRequestsHeze(nil) == nil)
+
+	requests := &enginev1.ExecutionRequestsHeze{
+		Deposits:        []*enginev1.DepositRequest{{Pubkey: bytes(48), WithdrawalCredentials: bytes(32), Amount: 1, Signature: bytes(96), Index: 2}},
+		Withdrawals:     []*enginev1.WithdrawalRequest{{SourceAddress: bytes(20), ValidatorPubkey: bytes(48), Amount: 3}},
+		Consolidations:  []*enginev1.ConsolidationRequest{{SourceAddress: bytes(20), SourcePubkey: bytes(48), TargetPubkey: bytes(48)}},
+		BuilderDeposits: []*enginev1.BuilderDepositRequest{{Pubkey: bytes(48), WithdrawalCredentials: bytes(32), Amount: 4, Signature: bytes(96)}},
+		BuilderExits:    []*enginev1.BuilderExitRequest{{SourceAddress: bytes(20), Pubkey: bytes(48)}},
+		ValidatorPqRegistrations: []*enginev1.ValidatorPQRegistrationRequest{
+			{SourceAddress: bytes(20), ValidatorPubkey: bytes(48), PqData: bytes(80), SweepThreshold: bytes(2)},
+		},
+		BuilderPqRegistrations: []*enginev1.BuilderPQRegistrationRequest{
+			{SourceAddress: bytes(20), BuilderPubkey: bytes(48), PqData: bytes(40)},
+		},
+	}
+	got := v1alpha1.CopyExecutionRequestsHeze(requests)
+	assert.Equal(t, true, proto.Equal(requests, got))
+
+	got.ValidatorPqRegistrations[0].PqData[0]++
+	got.ValidatorPqRegistrations[0].SweepThreshold[0]++
+	got.BuilderPqRegistrations[0].PqData[0]++
+	got.BuilderPqRegistrations[0].BuilderPubkey[0]++
+	got.Deposits[0].Pubkey[0]++
+	assert.Equal(t, true, proto.Equal(requests, v1alpha1.CopyExecutionRequestsHeze(requests)))
+	assert.Equal(t, false, proto.Equal(requests, got))
+	assert.NotEqual(t, requests.ValidatorPqRegistrations[0].PqData[0], got.ValidatorPqRegistrations[0].PqData[0])
+	assert.NotEqual(t, requests.BuilderPqRegistrations[0].PqData[0], got.BuilderPqRegistrations[0].PqData[0])
+}

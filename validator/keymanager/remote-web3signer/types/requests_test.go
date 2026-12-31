@@ -7,6 +7,7 @@ import (
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	validatorpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/validator-client"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -568,7 +569,7 @@ func TestGetBlockV2BlindedSignRequest(t *testing.T) {
 				genesisValidatorsRoot: make([]byte, fieldparams.RootLength),
 			},
 			want: mock.BlockV2BlindedSignRequest(func(t *testing.T) []byte {
-				bytevalue, err := hexutil.Decode("0x89647d1d1f9c6b260685b5a49083d2db1eeeff6ace270899462e9c1590349aa7")
+				bytevalue, err := hexutil.Decode("0x6d7e45cb87656c99239626bc0e98621429a810cb1522c73b688d6a04b918a4e9")
 				require.NoError(t, err)
 				return bytevalue
 			}(t), "HEZE"),
@@ -651,6 +652,34 @@ func TestGetExecutionPayloadEnvelopeSignRequest(t *testing.T) {
 		}
 		_, err := types.GetExecutionPayloadEnvelopeSignRequest(version.Gloas, req, make([]byte, fieldparams.RootLength))
 		require.ErrorContains(t, "ExecutionPayloadEnvelope is nil", err)
+	})
+	t.Run("Heze", func(t *testing.T) {
+		cfg := params.BeaconConfig().Copy()
+		cfg.HezeForkEpoch = cfg.GloasForkEpoch + 1
+		params.OverrideBeaconConfig(cfg)
+
+		req := mock.GetMockSignRequest("EXECUTION_PAYLOAD_ENVELOPE_HEZE")
+		envelope := req.GetExecutionPayloadEnvelopeHeze()
+		envelope.ExecutionRequests.ValidatorPqRegistrations = []*enginev1.ValidatorPQRegistrationRequest{{
+			SourceAddress:   make([]byte, fieldparams.FeeRecipientLength),
+			ValidatorPubkey: make([]byte, fieldparams.BLSPubkeyLength),
+			PqData:          make([]byte, fieldparams.ValidatorPQDataLength),
+			SweepThreshold:  []byte{0x34, 0x12},
+		}}
+		got, err := types.GetExecutionPayloadEnvelopeSignRequest(version.Heze, req, make([]byte, fieldparams.RootLength))
+		require.NoError(t, err)
+		require.Equal(t, "EXECUTION_PAYLOAD_ENVELOPE", got.Type)
+		require.Equal(t, "HEZE", got.ExecutionPayloadEnvelope.Version)
+		require.DeepEqual(t, cfg.HezeForkVersion, []byte(got.ForkInfo.Fork.CurrentVersion))
+		data, ok := got.ExecutionPayloadEnvelope.Data.(*types.ExecutionPayloadEnvelopeHeze)
+		require.Equal(t, true, ok)
+		require.Equal(t, 1, len(data.ExecutionRequests.ValidatorPQRegistrations))
+		require.Equal(t, "4660", data.ExecutionRequests.ValidatorPQRegistrations[0].SweepThreshold)
+		require.Equal(t, 0, len(data.ExecutionRequests.BuilderPQRegistrations))
+
+		envelope.Payload = nil
+		_, err = types.GetExecutionPayloadEnvelopeSignRequest(version.Gloas, req, make([]byte, fieldparams.RootLength))
+		require.ErrorContains(t, "heze execution payload envelope at a gloas signing slot", err)
 	})
 }
 

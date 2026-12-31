@@ -137,10 +137,10 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 		if err != nil {
 			return nil, err
 		}
-		if envelope == nil || envelope.Message == nil {
+		if envelope == nil {
 			return nil, nil
 		}
-		return envelope.Message.ExecutionRequests.GetBuilderExits(), nil
+		return envelope.Envelope().BuilderExits(), nil
 	}); err != nil {
 		return pubsub.ValidationIgnore, err
 	}

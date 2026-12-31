@@ -30,7 +30,7 @@ func (c *BeaconBlockBodyHeze) SizeSSZ() int {
 	size += c.SignedExecutionPayloadBid.SizeSSZ()
 	size += len(c.PayloadAttestations) * 140
 	if c.ParentExecutionRequests == nil {
-		c.ParentExecutionRequests = new(v1.ExecutionRequestsGloas)
+		c.ParentExecutionRequests = new(v1.ExecutionRequestsHeze)
 	}
 	size += c.ParentExecutionRequests.SizeSSZ()
 	return size
@@ -104,7 +104,7 @@ func (c *BeaconBlockBodyHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
 
 	// Field 10: ParentExecutionRequests
 	if c.ParentExecutionRequests == nil {
-		c.ParentExecutionRequests = new(v1.ExecutionRequestsGloas)
+		c.ParentExecutionRequests = new(v1.ExecutionRequestsHeze)
 	}
 	dst = ssz.WriteOffset(dst, offset)
 	offset += c.ParentExecutionRequests.SizeSSZ()
@@ -437,7 +437,7 @@ func (c *BeaconBlockBodyHeze) UnmarshalSSZ(buf []byte) error {
 	}
 
 	// Field 10: ParentExecutionRequests
-	c.ParentExecutionRequests = new(v1.ExecutionRequestsGloas)
+	c.ParentExecutionRequests = new(v1.ExecutionRequestsHeze)
 	if err = c.ParentExecutionRequests.UnmarshalSSZ(sszSlice10); err != nil {
 		return fmt.Errorf("ParentExecutionRequests: %w", err)
 	}
@@ -564,7 +564,7 @@ func (c *BeaconBlockContentsHeze) SizeSSZ() int {
 	}
 	size += c.Block.SizeSSZ()
 	if c.ExecutionPayloadEnvelope == nil {
-		c.ExecutionPayloadEnvelope = new(ExecutionPayloadEnvelope)
+		c.ExecutionPayloadEnvelope = new(ExecutionPayloadEnvelopeHeze)
 	}
 	size += c.ExecutionPayloadEnvelope.SizeSSZ()
 	size += len(c.KzgProofs) * 48
@@ -590,7 +590,7 @@ func (c *BeaconBlockContentsHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
 
 	// Field 1: ExecutionPayloadEnvelope
 	if c.ExecutionPayloadEnvelope == nil {
-		c.ExecutionPayloadEnvelope = new(ExecutionPayloadEnvelope)
+		c.ExecutionPayloadEnvelope = new(ExecutionPayloadEnvelopeHeze)
 	}
 	dst = ssz.WriteOffset(dst, offset)
 	offset += c.ExecutionPayloadEnvelope.SizeSSZ()
@@ -675,7 +675,7 @@ func (c *BeaconBlockContentsHeze) UnmarshalSSZ(buf []byte) error {
 	}
 
 	// Field 1: ExecutionPayloadEnvelope
-	c.ExecutionPayloadEnvelope = new(ExecutionPayloadEnvelope)
+	c.ExecutionPayloadEnvelope = new(ExecutionPayloadEnvelopeHeze)
 	if err = c.ExecutionPayloadEnvelope.UnmarshalSSZ(sszSlice1); err != nil {
 		return fmt.Errorf("ExecutionPayloadEnvelope: %w", err)
 	}
@@ -916,7 +916,7 @@ func (c *BeaconBlockHeze) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 }
 
 func (c *BeaconStateHeze) SizeSSZ() int {
-	size := 14313
+	size := 14321
 	size += len(c.HistoricalRoots) * 32
 	size += len(c.Validators) * 121
 	size += len(c.Balances) * 8
@@ -934,6 +934,8 @@ func (c *BeaconStateHeze) SizeSSZ() int {
 	}
 	size += c.LatestExecutionPayloadBid.SizeSSZ()
 	size += len(c.PayloadExpectedWithdrawals) * 44
+	size += len(c.ValidatorPqRegistrations) * 106
+	size += len(c.BuilderPqRegistrations) * 96
 	return size
 }
 
@@ -944,7 +946,7 @@ func (c *BeaconStateHeze) MarshalSSZ() ([]byte, error) {
 
 func (c *BeaconStateHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
 	var err error
-	offset := 14313
+	offset := 14321
 
 	// Field 0: GenesisTime
 	dst = binary.LittleEndian.AppendUint64(dst, c.GenesisTime)
@@ -1202,6 +1204,14 @@ func (c *BeaconStateHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
 		}
 	}
 
+	// Field 42: ValidatorPqRegistrations
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.ValidatorPqRegistrations) * 106
+
+	// Field 43: BuilderPqRegistrations
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.BuilderPqRegistrations) * 96
+
 	// Field 7: HistoricalRoots
 	if len(c.HistoricalRoots) > 16777216 {
 		return nil, ssz.ErrListTooBig
@@ -1292,13 +1302,27 @@ func (c *BeaconStateHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
 			return nil, fmt.Errorf("PayloadExpectedWithdrawals: %w", err)
 		}
 	}
+
+	// Field 42: ValidatorPqRegistrations
+	for _, o := range c.ValidatorPqRegistrations {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("ValidatorPqRegistrations: %w", err)
+		}
+	}
+
+	// Field 43: BuilderPqRegistrations
+	for _, o := range c.BuilderPqRegistrations {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("BuilderPqRegistrations: %w", err)
+		}
+	}
 	return dst, err
 }
 
 func (c *BeaconStateHeze) UnmarshalSSZ(buf []byte) error {
 	var err error
 	size := uint64(len(buf))
-	if size < 14313 {
+	if size < 14321 {
 		return ssz.ErrSize
 	}
 
@@ -1332,7 +1356,7 @@ func (c *BeaconStateHeze) UnmarshalSSZ(buf []byte) error {
 	sszSlice41 := buf[11241:14313] // c.PtcWindow
 
 	sszVarOffset7 := ssz.ReadOffset(buf[4272:4276]) // c.HistoricalRoots
-	if sszVarOffset7 != 14313 {
+	if sszVarOffset7 != 14321 {
 		return ssz.ErrInvalidVariableOffset
 	}
 	if sszVarOffset7 > size {
@@ -1390,6 +1414,14 @@ func (c *BeaconStateHeze) UnmarshalSSZ(buf []byte) error {
 	if sszVarOffset40 > size || sszVarOffset40 < sszVarOffset39 {
 		return ssz.ErrOffset
 	}
+	sszVarOffset42 := ssz.ReadOffset(buf[14313:14317]) // c.ValidatorPqRegistrations
+	if sszVarOffset42 > size || sszVarOffset42 < sszVarOffset40 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset43 := ssz.ReadOffset(buf[14317:14321]) // c.BuilderPqRegistrations
+	if sszVarOffset43 > size || sszVarOffset43 < sszVarOffset42 {
+		return ssz.ErrOffset
+	}
 	sszSlice7 := buf[sszVarOffset7:sszVarOffset8]    // c.HistoricalRoots
 	sszSlice8 := buf[sszVarOffset8:sszVarOffset9]    // c.Validators
 	sszSlice9 := buf[sszVarOffset9:sszVarOffset12]   // c.Balances
@@ -1403,7 +1435,9 @@ func (c *BeaconStateHeze) UnmarshalSSZ(buf []byte) error {
 	sszSlice34 := buf[sszVarOffset34:sszVarOffset38] // c.Builders
 	sszSlice38 := buf[sszVarOffset38:sszVarOffset39] // c.BuilderPendingWithdrawals
 	sszSlice39 := buf[sszVarOffset39:sszVarOffset40] // c.LatestExecutionPayloadBid
-	sszSlice40 := buf[sszVarOffset40:]               // c.PayloadExpectedWithdrawals
+	sszSlice40 := buf[sszVarOffset40:sszVarOffset42] // c.PayloadExpectedWithdrawals
+	sszSlice42 := buf[sszVarOffset42:sszVarOffset43] // c.ValidatorPqRegistrations
+	sszSlice43 := buf[sszVarOffset43:]               // c.BuilderPqRegistrations
 
 	// Field 0: GenesisTime
 	c.GenesisTime = binary.LittleEndian.Uint64(sszSlice0)
@@ -1839,6 +1873,48 @@ func (c *BeaconStateHeze) UnmarshalSSZ(buf []byte) error {
 			c.PtcWindow[i] = tmp
 		}
 	}
+
+	// Field 42: ValidatorPqRegistrations
+	{
+		if len(sszSlice42)%106 != 0 {
+			return fmt.Errorf("misaligned bytes: c.ValidatorPqRegistrations length is %d, which is not a multiple of 106: %w", len(sszSlice42), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice42) / 106
+		if numElem > 1099511627776 {
+			return fmt.Errorf("ssz-max exceeded: c.ValidatorPqRegistrations has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.ValidatorPqRegistrations = make([]*ValidatorPQRegistration, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *ValidatorPQRegistration
+			tmp = new(ValidatorPQRegistration)
+			tmpSlice := sszSlice42[i*106 : (1+i)*106]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("ValidatorPqRegistrations: %w", err)
+			}
+			c.ValidatorPqRegistrations[i] = tmp
+		}
+	}
+
+	// Field 43: BuilderPqRegistrations
+	{
+		if len(sszSlice43)%96 != 0 {
+			return fmt.Errorf("misaligned bytes: c.BuilderPqRegistrations length is %d, which is not a multiple of 96: %w", len(sszSlice43), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice43) / 96
+		if numElem > 1099511627776 {
+			return fmt.Errorf("ssz-max exceeded: c.BuilderPqRegistrations has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.BuilderPqRegistrations = make([]*BuilderPQRegistration, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *BuilderPQRegistration
+			tmp = new(BuilderPQRegistration)
+			tmpSlice := sszSlice43[i*96 : (1+i)*96]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("BuilderPqRegistrations: %w", err)
+			}
+			c.BuilderPqRegistrations[i] = tmp
+		}
+	}
 	return err
 }
 
@@ -1850,7 +1926,7 @@ func (c *BeaconStateHeze) HashTreeRootWith(hh *ssz.Hasher) error {
 	return c.ProgressiveHashTreeRootWith(hh)
 }
 
-var activeFieldsBeaconStateHeze = []byte{0b11111111, 0b11111000, 0b11111111, 0b11101111, 0b11111111, 0b00111111}
+var activeFieldsBeaconStateHeze = []byte{0b11111111, 0b11111000, 0b11111111, 0b11101111, 0b11111111, 0b11111111}
 
 func (c *BeaconStateHeze) ProgressiveHashTreeRoot() ([32]byte, error) {
 	hh := ssz.DefaultHasherPool.Get()
@@ -2178,7 +2254,577 @@ func (c *BeaconStateHeze) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error
 		}
 		hh.Merkleize(subIndx)
 	}
+	// Position 46: ValidatorPqRegistrations
+	{
+		subIndx := hh.Index()
+		for _, o := range c.ValidatorPqRegistrations {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("ValidatorPqRegistrations: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.ValidatorPqRegistrations)))
+	}
+	// Position 47: BuilderPqRegistrations
+	{
+		subIndx := hh.Index()
+		for _, o := range c.BuilderPqRegistrations {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("BuilderPqRegistrations: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BuilderPqRegistrations)))
+	}
 	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsBeaconStateHeze)
+	return nil
+}
+
+func (c *BlindedExecutionPayloadEnvelopeHeze) SizeSSZ() int {
+	size := 148
+	if c.ExecutionRequests == nil {
+		c.ExecutionRequests = new(v1.ExecutionRequestsHeze)
+	}
+	size += c.ExecutionRequests.SizeSSZ()
+	return size
+}
+
+func (c *BlindedExecutionPayloadEnvelopeHeze) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *BlindedExecutionPayloadEnvelopeHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 148
+
+	// Field 0: BlockHash
+	if len(c.BlockHash) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.BlockHash...)
+
+	// Field 1: ExecutionRequests
+	if c.ExecutionRequests == nil {
+		c.ExecutionRequests = new(v1.ExecutionRequestsHeze)
+	}
+	dst = ssz.WriteOffset(dst, offset)
+	offset += c.ExecutionRequests.SizeSSZ()
+
+	// Field 2: BuilderIndex
+	if dst, err = c.BuilderIndex.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("BuilderIndex: %w", err)
+	}
+
+	// Field 3: BeaconBlockRoot
+	if len(c.BeaconBlockRoot) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.BeaconBlockRoot...)
+
+	// Field 4: Slot
+	if dst, err = c.Slot.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Slot: %w", err)
+	}
+
+	// Field 5: ParentBlockHash
+	if len(c.ParentBlockHash) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.ParentBlockHash...)
+
+	// Field 6: ParentBeaconBlockRoot
+	if len(c.ParentBeaconBlockRoot) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.ParentBeaconBlockRoot...)
+
+	// Field 1: ExecutionRequests
+	if dst, err = c.ExecutionRequests.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("ExecutionRequests: %w", err)
+	}
+	return dst, err
+}
+
+func (c *BlindedExecutionPayloadEnvelopeHeze) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 148 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:32]    // c.BlockHash
+	sszSlice2 := buf[36:44]   // c.BuilderIndex
+	sszSlice3 := buf[44:76]   // c.BeaconBlockRoot
+	sszSlice4 := buf[76:84]   // c.Slot
+	sszSlice5 := buf[84:116]  // c.ParentBlockHash
+	sszSlice6 := buf[116:148] // c.ParentBeaconBlockRoot
+
+	sszVarOffset1 := ssz.ReadOffset(buf[32:36]) // c.ExecutionRequests
+	if sszVarOffset1 != 148 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset1 > size {
+		return ssz.ErrOffset
+	}
+	sszSlice1 := buf[sszVarOffset1:] // c.ExecutionRequests
+
+	// Field 0: BlockHash
+	c.BlockHash = make([]byte, 0, 32)
+	c.BlockHash = append(c.BlockHash, sszSlice0...)
+
+	// Field 1: ExecutionRequests
+	c.ExecutionRequests = new(v1.ExecutionRequestsHeze)
+	if err = c.ExecutionRequests.UnmarshalSSZ(sszSlice1); err != nil {
+		return fmt.Errorf("ExecutionRequests: %w", err)
+	}
+
+	// Field 2: BuilderIndex
+	if err = c.BuilderIndex.UnmarshalSSZ(sszSlice2); err != nil {
+		return fmt.Errorf("BuilderIndex: %w", err)
+	}
+
+	// Field 3: BeaconBlockRoot
+	c.BeaconBlockRoot = make([]byte, 0, 32)
+	c.BeaconBlockRoot = append(c.BeaconBlockRoot, sszSlice3...)
+
+	// Field 4: Slot
+	if err = c.Slot.UnmarshalSSZ(sszSlice4); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+
+	// Field 5: ParentBlockHash
+	c.ParentBlockHash = make([]byte, 0, 32)
+	c.ParentBlockHash = append(c.ParentBlockHash, sszSlice5...)
+
+	// Field 6: ParentBeaconBlockRoot
+	c.ParentBeaconBlockRoot = make([]byte, 0, 32)
+	c.ParentBeaconBlockRoot = append(c.ParentBeaconBlockRoot, sszSlice6...)
+	return err
+}
+
+func (c *BlindedExecutionPayloadEnvelopeHeze) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *BlindedExecutionPayloadEnvelopeHeze) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: BlockHash
+	if len(c.BlockHash) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.BlockHash)
+	// Field 1: ExecutionRequests
+	if err := c.ExecutionRequests.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("ExecutionRequests: %w", err)
+	}
+	// Field 2: BuilderIndex
+	if err := c.BuilderIndex.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("BuilderIndex: %w", err)
+	}
+	// Field 3: BeaconBlockRoot
+	if len(c.BeaconBlockRoot) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.BeaconBlockRoot)
+	// Field 4: Slot
+	if err := c.Slot.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+	// Field 5: ParentBlockHash
+	if len(c.ParentBlockHash) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.ParentBlockHash)
+	// Field 6: ParentBeaconBlockRoot
+	if len(c.ParentBeaconBlockRoot) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.ParentBeaconBlockRoot)
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *BuilderPQRegistration) SizeSSZ() int {
+	size := 96
+
+	return size
+}
+
+func (c *BuilderPQRegistration) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *BuilderPQRegistration) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: BuilderPubkey
+	if len(c.BuilderPubkey) != 48 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.BuilderPubkey...)
+
+	// Field 1: PqData
+	if len(c.PqData) != 40 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.PqData...)
+
+	// Field 2: Slot
+	if dst, err = c.Slot.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Slot: %w", err)
+	}
+
+	return dst, err
+}
+
+func (c *BuilderPQRegistration) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 96 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:48]  // c.BuilderPubkey
+	sszSlice1 := buf[48:88] // c.PqData
+	sszSlice2 := buf[88:96] // c.Slot
+
+	// Field 0: BuilderPubkey
+	c.BuilderPubkey = make([]byte, 0, 48)
+	c.BuilderPubkey = append(c.BuilderPubkey, sszSlice0...)
+
+	// Field 1: PqData
+	c.PqData = make([]byte, 0, 40)
+	c.PqData = append(c.PqData, sszSlice1...)
+
+	// Field 2: Slot
+	if err = c.Slot.UnmarshalSSZ(sszSlice2); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+	return err
+}
+
+func (c *BuilderPQRegistration) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *BuilderPQRegistration) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: BuilderPubkey
+	if len(c.BuilderPubkey) != 48 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.BuilderPubkey)
+	// Field 1: PqData
+	if len(c.PqData) != 40 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.PqData)
+	// Field 2: Slot
+	if err := c.Slot.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *ExecutionPayloadEnvelopeHeze) SizeSSZ() int {
+	size := 80
+	if c.Payload == nil {
+		c.Payload = new(v1.ExecutionPayloadGloas)
+	}
+	size += c.Payload.SizeSSZ()
+	if c.ExecutionRequests == nil {
+		c.ExecutionRequests = new(v1.ExecutionRequestsHeze)
+	}
+	size += c.ExecutionRequests.SizeSSZ()
+	return size
+}
+
+func (c *ExecutionPayloadEnvelopeHeze) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *ExecutionPayloadEnvelopeHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 80
+
+	// Field 0: Payload
+	if c.Payload == nil {
+		c.Payload = new(v1.ExecutionPayloadGloas)
+	}
+	dst = ssz.WriteOffset(dst, offset)
+	offset += c.Payload.SizeSSZ()
+
+	// Field 1: ExecutionRequests
+	if c.ExecutionRequests == nil {
+		c.ExecutionRequests = new(v1.ExecutionRequestsHeze)
+	}
+	dst = ssz.WriteOffset(dst, offset)
+	offset += c.ExecutionRequests.SizeSSZ()
+
+	// Field 2: BuilderIndex
+	if dst, err = c.BuilderIndex.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("BuilderIndex: %w", err)
+	}
+
+	// Field 3: BeaconBlockRoot
+	if len(c.BeaconBlockRoot) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.BeaconBlockRoot...)
+
+	// Field 4: ParentBeaconBlockRoot
+	if len(c.ParentBeaconBlockRoot) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.ParentBeaconBlockRoot...)
+
+	// Field 0: Payload
+	if dst, err = c.Payload.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Payload: %w", err)
+	}
+
+	// Field 1: ExecutionRequests
+	if dst, err = c.ExecutionRequests.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("ExecutionRequests: %w", err)
+	}
+	return dst, err
+}
+
+func (c *ExecutionPayloadEnvelopeHeze) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 80 {
+		return ssz.ErrSize
+	}
+
+	sszSlice2 := buf[8:16]  // c.BuilderIndex
+	sszSlice3 := buf[16:48] // c.BeaconBlockRoot
+	sszSlice4 := buf[48:80] // c.ParentBeaconBlockRoot
+
+	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.Payload
+	if sszVarOffset0 != 80 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset0 > size {
+		return ssz.ErrOffset
+	}
+	sszVarOffset1 := ssz.ReadOffset(buf[4:8]) // c.ExecutionRequests
+	if sszVarOffset1 > size || sszVarOffset1 < sszVarOffset0 {
+		return ssz.ErrOffset
+	}
+	sszSlice0 := buf[sszVarOffset0:sszVarOffset1] // c.Payload
+	sszSlice1 := buf[sszVarOffset1:]              // c.ExecutionRequests
+
+	// Field 0: Payload
+	c.Payload = new(v1.ExecutionPayloadGloas)
+	if err = c.Payload.UnmarshalSSZ(sszSlice0); err != nil {
+		return fmt.Errorf("Payload: %w", err)
+	}
+
+	// Field 1: ExecutionRequests
+	c.ExecutionRequests = new(v1.ExecutionRequestsHeze)
+	if err = c.ExecutionRequests.UnmarshalSSZ(sszSlice1); err != nil {
+		return fmt.Errorf("ExecutionRequests: %w", err)
+	}
+
+	// Field 2: BuilderIndex
+	if err = c.BuilderIndex.UnmarshalSSZ(sszSlice2); err != nil {
+		return fmt.Errorf("BuilderIndex: %w", err)
+	}
+
+	// Field 3: BeaconBlockRoot
+	c.BeaconBlockRoot = make([]byte, 0, 32)
+	c.BeaconBlockRoot = append(c.BeaconBlockRoot, sszSlice3...)
+
+	// Field 4: ParentBeaconBlockRoot
+	c.ParentBeaconBlockRoot = make([]byte, 0, 32)
+	c.ParentBeaconBlockRoot = append(c.ParentBeaconBlockRoot, sszSlice4...)
+	return err
+}
+
+func (c *ExecutionPayloadEnvelopeHeze) HashTreeRoot() ([32]byte, error) {
+	return c.ProgressiveHashTreeRoot()
+}
+
+func (c *ExecutionPayloadEnvelopeHeze) HashTreeRootWith(hh *ssz.Hasher) error {
+	return c.ProgressiveHashTreeRootWith(hh)
+}
+
+var activeFieldsExecutionPayloadEnvelopeHeze = []byte{0b00011111}
+
+func (c *ExecutionPayloadEnvelopeHeze) ProgressiveHashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.ProgressiveHashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *ExecutionPayloadEnvelopeHeze) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Position 0: Payload
+	if err := c.Payload.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Payload: %w", err)
+	}
+	// Position 1: ExecutionRequests
+	if err := c.ExecutionRequests.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("ExecutionRequests: %w", err)
+	}
+	// Position 2: BuilderIndex
+	if err := c.BuilderIndex.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("BuilderIndex: %w", err)
+	}
+	// Position 3: BeaconBlockRoot
+	if len(c.BeaconBlockRoot) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.BeaconBlockRoot)
+	// Position 4: ParentBeaconBlockRoot
+	if len(c.ParentBeaconBlockRoot) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.ParentBeaconBlockRoot)
+	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsExecutionPayloadEnvelopeHeze)
+	return nil
+}
+
+func (c *ValidatorPQRegistration) SizeSSZ() int {
+	size := 106
+
+	return size
+}
+
+func (c *ValidatorPQRegistration) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *ValidatorPQRegistration) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: ValidatorIndex
+	if dst, err = c.ValidatorIndex.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("ValidatorIndex: %w", err)
+	}
+
+	// Field 1: PqData
+	if len(c.PqData) != 80 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.PqData...)
+
+	// Field 2: TargetIndex
+	if dst, err = c.TargetIndex.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("TargetIndex: %w", err)
+	}
+
+	// Field 3: SweepThreshold
+	if len(c.SweepThreshold) != 2 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.SweepThreshold...)
+
+	// Field 4: Slot
+	if dst, err = c.Slot.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Slot: %w", err)
+	}
+
+	return dst, err
+}
+
+func (c *ValidatorPQRegistration) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 106 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:8]    // c.ValidatorIndex
+	sszSlice1 := buf[8:88]   // c.PqData
+	sszSlice2 := buf[88:96]  // c.TargetIndex
+	sszSlice3 := buf[96:98]  // c.SweepThreshold
+	sszSlice4 := buf[98:106] // c.Slot
+
+	// Field 0: ValidatorIndex
+	if err = c.ValidatorIndex.UnmarshalSSZ(sszSlice0); err != nil {
+		return fmt.Errorf("ValidatorIndex: %w", err)
+	}
+
+	// Field 1: PqData
+	c.PqData = make([]byte, 0, 80)
+	c.PqData = append(c.PqData, sszSlice1...)
+
+	// Field 2: TargetIndex
+	if err = c.TargetIndex.UnmarshalSSZ(sszSlice2); err != nil {
+		return fmt.Errorf("TargetIndex: %w", err)
+	}
+
+	// Field 3: SweepThreshold
+	c.SweepThreshold = make([]byte, 0, 2)
+	c.SweepThreshold = append(c.SweepThreshold, sszSlice3...)
+
+	// Field 4: Slot
+	if err = c.Slot.UnmarshalSSZ(sszSlice4); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+	return err
+}
+
+func (c *ValidatorPQRegistration) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *ValidatorPQRegistration) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: ValidatorIndex
+	if err := c.ValidatorIndex.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("ValidatorIndex: %w", err)
+	}
+	// Field 1: PqData
+	if len(c.PqData) != 80 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.PqData)
+	// Field 2: TargetIndex
+	if err := c.TargetIndex.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("TargetIndex: %w", err)
+	}
+	// Field 3: SweepThreshold
+	if len(c.SweepThreshold) != 2 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.SweepThreshold)
+	// Field 4: Slot
+	if err := c.Slot.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+	hh.Merkleize(indx)
 	return nil
 }
 
@@ -2266,6 +2912,381 @@ func (c *SignedBeaconBlockHeze) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	// Field 0: Block
 	if err := c.Block.HashTreeRootWith(hh); err != nil {
 		return fmt.Errorf("Block: %w", err)
+	}
+	// Field 1: Signature
+	if len(c.Signature) != 96 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.Signature)
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *SignedBlindedExecutionPayloadEnvelopeHeze) SizeSSZ() int {
+	size := 100
+	if c.Message == nil {
+		c.Message = new(BlindedExecutionPayloadEnvelopeHeze)
+	}
+	size += c.Message.SizeSSZ()
+	return size
+}
+
+func (c *SignedBlindedExecutionPayloadEnvelopeHeze) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *SignedBlindedExecutionPayloadEnvelopeHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 100
+
+	// Field 0: Message
+	if c.Message == nil {
+		c.Message = new(BlindedExecutionPayloadEnvelopeHeze)
+	}
+	dst = ssz.WriteOffset(dst, offset)
+	offset += c.Message.SizeSSZ()
+
+	// Field 1: Signature
+	if len(c.Signature) != 96 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.Signature...)
+
+	// Field 0: Message
+	if dst, err = c.Message.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Message: %w", err)
+	}
+	return dst, err
+}
+
+func (c *SignedBlindedExecutionPayloadEnvelopeHeze) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 100 {
+		return ssz.ErrSize
+	}
+
+	sszSlice1 := buf[4:100] // c.Signature
+
+	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.Message
+	if sszVarOffset0 != 100 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset0 > size {
+		return ssz.ErrOffset
+	}
+	sszSlice0 := buf[sszVarOffset0:] // c.Message
+
+	// Field 0: Message
+	c.Message = new(BlindedExecutionPayloadEnvelopeHeze)
+	if err = c.Message.UnmarshalSSZ(sszSlice0); err != nil {
+		return fmt.Errorf("Message: %w", err)
+	}
+
+	// Field 1: Signature
+	c.Signature = make([]byte, 0, 96)
+	c.Signature = append(c.Signature, sszSlice1...)
+	return err
+}
+
+func (c *SignedBlindedExecutionPayloadEnvelopeHeze) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *SignedBlindedExecutionPayloadEnvelopeHeze) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: Message
+	if err := c.Message.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Message: %w", err)
+	}
+	// Field 1: Signature
+	if len(c.Signature) != 96 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.Signature)
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *SignedExecutionPayloadEnvelopeContentsHeze) SizeSSZ() int {
+	size := 12
+	if c.SignedExecutionPayloadEnvelope == nil {
+		c.SignedExecutionPayloadEnvelope = new(SignedExecutionPayloadEnvelopeHeze)
+	}
+	size += c.SignedExecutionPayloadEnvelope.SizeSSZ()
+	size += len(c.KzgProofs) * 48
+	size += len(c.Blobs) * 131072
+	return size
+}
+
+func (c *SignedExecutionPayloadEnvelopeContentsHeze) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *SignedExecutionPayloadEnvelopeContentsHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 12
+
+	// Field 0: SignedExecutionPayloadEnvelope
+	if c.SignedExecutionPayloadEnvelope == nil {
+		c.SignedExecutionPayloadEnvelope = new(SignedExecutionPayloadEnvelopeHeze)
+	}
+	dst = ssz.WriteOffset(dst, offset)
+	offset += c.SignedExecutionPayloadEnvelope.SizeSSZ()
+
+	// Field 1: KzgProofs
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.KzgProofs) * 48
+
+	// Field 2: Blobs
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Blobs) * 131072
+
+	// Field 0: SignedExecutionPayloadEnvelope
+	if dst, err = c.SignedExecutionPayloadEnvelope.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("SignedExecutionPayloadEnvelope: %w", err)
+	}
+
+	// Field 1: KzgProofs
+	if len(c.KzgProofs) > 524288 {
+		return nil, ssz.ErrListTooBig
+	}
+	for _, o := range c.KzgProofs {
+		if len(o) != 48 {
+			return nil, ssz.ErrBytesLength
+		}
+		dst = append(dst, o...)
+	}
+
+	// Field 2: Blobs
+	if len(c.Blobs) > 4096 {
+		return nil, ssz.ErrListTooBig
+	}
+	for _, o := range c.Blobs {
+		if len(o) != 131072 {
+			return nil, ssz.ErrBytesLength
+		}
+		dst = append(dst, o...)
+	}
+	return dst, err
+}
+
+func (c *SignedExecutionPayloadEnvelopeContentsHeze) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 12 {
+		return ssz.ErrSize
+	}
+
+	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.SignedExecutionPayloadEnvelope
+	if sszVarOffset0 != 12 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset0 > size {
+		return ssz.ErrOffset
+	}
+	sszVarOffset1 := ssz.ReadOffset(buf[4:8]) // c.KzgProofs
+	if sszVarOffset1 > size || sszVarOffset1 < sszVarOffset0 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset2 := ssz.ReadOffset(buf[8:12]) // c.Blobs
+	if sszVarOffset2 > size || sszVarOffset2 < sszVarOffset1 {
+		return ssz.ErrOffset
+	}
+	sszSlice0 := buf[sszVarOffset0:sszVarOffset1] // c.SignedExecutionPayloadEnvelope
+	sszSlice1 := buf[sszVarOffset1:sszVarOffset2] // c.KzgProofs
+	sszSlice2 := buf[sszVarOffset2:]              // c.Blobs
+
+	// Field 0: SignedExecutionPayloadEnvelope
+	c.SignedExecutionPayloadEnvelope = new(SignedExecutionPayloadEnvelopeHeze)
+	if err = c.SignedExecutionPayloadEnvelope.UnmarshalSSZ(sszSlice0); err != nil {
+		return fmt.Errorf("SignedExecutionPayloadEnvelope: %w", err)
+	}
+
+	// Field 1: KzgProofs
+	{
+		if len(sszSlice1)%48 != 0 {
+			return fmt.Errorf("misaligned bytes: c.KzgProofs length is %d, which is not a multiple of 48: %w", len(sszSlice1), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice1) / 48
+		if numElem > 524288 {
+			return fmt.Errorf("ssz-max exceeded: c.KzgProofs has %d elements, ssz-max is 524288: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.KzgProofs = make([][]byte, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp []byte
+
+			tmpSlice := sszSlice1[i*48 : (1+i)*48]
+			tmp = make([]byte, 0, 48)
+			tmp = append(tmp, tmpSlice...)
+			c.KzgProofs[i] = tmp
+		}
+	}
+
+	// Field 2: Blobs
+	{
+		if len(sszSlice2)%131072 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Blobs length is %d, which is not a multiple of 131072: %w", len(sszSlice2), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice2) / 131072
+		if numElem > 4096 {
+			return fmt.Errorf("ssz-max exceeded: c.Blobs has %d elements, ssz-max is 4096: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.Blobs = make([][]byte, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp []byte
+
+			tmpSlice := sszSlice2[i*131072 : (1+i)*131072]
+			tmp = make([]byte, 0, 131072)
+			tmp = append(tmp, tmpSlice...)
+			c.Blobs[i] = tmp
+		}
+	}
+	return err
+}
+
+func (c *SignedExecutionPayloadEnvelopeContentsHeze) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *SignedExecutionPayloadEnvelopeContentsHeze) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: SignedExecutionPayloadEnvelope
+	if err := c.SignedExecutionPayloadEnvelope.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("SignedExecutionPayloadEnvelope: %w", err)
+	}
+	// Field 1: KzgProofs
+	{
+		if len(c.KzgProofs) > 524288 {
+			return ssz.ErrListTooBig
+		}
+		subIndx := hh.Index()
+		for _, o := range c.KzgProofs {
+			if len(o) != 48 {
+				return ssz.ErrBytesLength
+			}
+			hh.PutBytes(o)
+		}
+		hh.MerkleizeWithMixin(subIndx, uint64(len(c.KzgProofs)), 524288)
+	}
+	// Field 2: Blobs
+	{
+		if len(c.Blobs) > 4096 {
+			return ssz.ErrListTooBig
+		}
+		subIndx := hh.Index()
+		for _, o := range c.Blobs {
+			if len(o) != 131072 {
+				return ssz.ErrBytesLength
+			}
+			hh.PutBytes(o)
+		}
+		hh.MerkleizeWithMixin(subIndx, uint64(len(c.Blobs)), 4096)
+	}
+	hh.Merkleize(indx)
+	return nil
+}
+
+func (c *SignedExecutionPayloadEnvelopeHeze) SizeSSZ() int {
+	size := 100
+	if c.Message == nil {
+		c.Message = new(ExecutionPayloadEnvelopeHeze)
+	}
+	size += c.Message.SizeSSZ()
+	return size
+}
+
+func (c *SignedExecutionPayloadEnvelopeHeze) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *SignedExecutionPayloadEnvelopeHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 100
+
+	// Field 0: Message
+	if c.Message == nil {
+		c.Message = new(ExecutionPayloadEnvelopeHeze)
+	}
+	dst = ssz.WriteOffset(dst, offset)
+	offset += c.Message.SizeSSZ()
+
+	// Field 1: Signature
+	if len(c.Signature) != 96 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.Signature...)
+
+	// Field 0: Message
+	if dst, err = c.Message.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Message: %w", err)
+	}
+	return dst, err
+}
+
+func (c *SignedExecutionPayloadEnvelopeHeze) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 100 {
+		return ssz.ErrSize
+	}
+
+	sszSlice1 := buf[4:100] // c.Signature
+
+	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.Message
+	if sszVarOffset0 != 100 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset0 > size {
+		return ssz.ErrOffset
+	}
+	sszSlice0 := buf[sszVarOffset0:] // c.Message
+
+	// Field 0: Message
+	c.Message = new(ExecutionPayloadEnvelopeHeze)
+	if err = c.Message.UnmarshalSSZ(sszSlice0); err != nil {
+		return fmt.Errorf("Message: %w", err)
+	}
+
+	// Field 1: Signature
+	c.Signature = make([]byte, 0, 96)
+	c.Signature = append(c.Signature, sszSlice1...)
+	return err
+}
+
+func (c *SignedExecutionPayloadEnvelopeHeze) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *SignedExecutionPayloadEnvelopeHeze) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: Message
+	if err := c.Message.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Message: %w", err)
 	}
 	// Field 1: Signature
 	if len(c.Signature) != 96 {
