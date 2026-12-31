@@ -20,6 +20,7 @@ const consolidationMarkerLength = fieldparams.ValidatorPQDataLength - fieldparam
 
 type (
 	pqPubkey      [fieldparams.PQPubkeyLength]byte
+	builderPubkey [fieldparams.BLSPubkeyLength]byte
 	builderPQData [fieldparams.BuilderPQDataLength]byte
 )
 
@@ -32,6 +33,12 @@ type validatorPQRegistry struct {
 	count   uint64
 	entries map[primitives.ValidatorIndex]validatorPQEntry
 	owners  map[pqPubkey]primitives.ValidatorIndex
+}
+
+type builderPQRegistry struct {
+	registrations []*ethpb.BuilderPQRegistration
+	positions     map[builderPubkey]int
+	keysInUse     map[builderPQData]struct{}
 }
 
 // ProcessValidatorPQRegistrationRequests applies the requests in order, ignoring the invalid
@@ -213,48 +220,66 @@ func ProcessBuilderPQRegistrationRequests(st state.BeaconState, reqs []*enginev1
 		return nil
 	}
 
-	current, err := st.BuilderPQRegistrations()
+	registry, err := loadBuilderPQRegistry(st, registrations)
 	if err != nil {
-		return fmt.Errorf("builder pq registrations: %w", err)
+		return err
 	}
-	positions := make(map[[fieldparams.BLSPubkeyLength]byte]int, len(registrations))
-	registered := make(map[builderPQData]bool, len(registrations))
-	for _, r := range registrations {
-		positions[[fieldparams.BLSPubkeyLength]byte(r.BuilderPubkey)] = -1
-		registered[builderPQData(r.PqData)] = false
-	}
-	for position, r := range current {
-		if _, ok := positions[[fieldparams.BLSPubkeyLength]byte(r.BuilderPubkey)]; ok {
-			positions[[fieldparams.BLSPubkeyLength]byte(r.BuilderPubkey)] = position
-		}
-		if _, ok := registered[builderPQData(r.PqData)]; ok {
-			registered[builderPQData(r.PqData)] = true
-		}
-	}
-
 	changed := false
-	for _, r := range registrations {
-		if registered[builderPQData(r.PqData)] {
-			continue
-		}
-		pubkey := [fieldparams.BLSPubkeyLength]byte(r.BuilderPubkey)
-		if position := positions[pubkey]; position >= 0 {
-			registered[builderPQData(current[position].PqData)] = false
-			current[position] = r
-		} else {
-			positions[pubkey] = len(current)
-			current = append(current, r)
-		}
-		registered[builderPQData(r.PqData)] = true
-		changed = true
+	for _, registration := range registrations {
+		changed = registry.apply(registration) || changed
 	}
 	if !changed {
 		return nil
 	}
-	if err := st.SetBuilderPQRegistrations(current); err != nil {
+	if err := st.SetBuilderPQRegistrations(registry.registrations); err != nil {
 		return fmt.Errorf("set builder pq registrations: %w", err)
 	}
 	return nil
+}
+
+func loadBuilderPQRegistry(st state.ReadOnlyBeaconState, registrations []*ethpb.BuilderPQRegistration) (*builderPQRegistry, error) {
+	current, err := st.BuilderPQRegistrations()
+	if err != nil {
+		return nil, fmt.Errorf("builder pq registrations: %w", err)
+	}
+	builders := make(map[builderPubkey]struct{}, len(registrations))
+	keys := make(map[builderPQData]struct{}, len(registrations))
+	for _, r := range registrations {
+		builders[builderPubkey(r.BuilderPubkey)] = struct{}{}
+		keys[builderPQData(r.PqData)] = struct{}{}
+	}
+
+	registry := &builderPQRegistry{
+		registrations: current,
+		positions:     make(map[builderPubkey]int, len(builders)),
+		keysInUse:     make(map[builderPQData]struct{}, len(keys)),
+	}
+	for position, r := range current {
+		if _, ok := builders[builderPubkey(r.BuilderPubkey)]; ok {
+			registry.positions[builderPubkey(r.BuilderPubkey)] = position
+		}
+		if _, ok := keys[builderPQData(r.PqData)]; ok {
+			registry.keysInUse[builderPQData(r.PqData)] = struct{}{}
+		}
+	}
+	return registry, nil
+}
+
+func (r *builderPQRegistry) apply(registration *ethpb.BuilderPQRegistration) bool {
+	key := builderPQData(registration.PqData)
+	if _, ok := r.keysInUse[key]; ok {
+		return false
+	}
+	builder := builderPubkey(registration.BuilderPubkey)
+	if position, ok := r.positions[builder]; ok {
+		delete(r.keysInUse, builderPQData(r.registrations[position].PqData))
+		r.registrations[position] = registration
+	} else {
+		r.positions[builder] = len(r.registrations)
+		r.registrations = append(r.registrations, registration)
+	}
+	r.keysInUse[key] = struct{}{}
+	return true
 }
 
 func builderPQRegistrationFromRequest(st state.ReadOnlyBeaconState, req *enginev1.BuilderPQRegistrationRequest) (*ethpb.BuilderPQRegistration, error) {
