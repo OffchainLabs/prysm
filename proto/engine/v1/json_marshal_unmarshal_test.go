@@ -688,6 +688,15 @@ func TestJsonMarshalUnmarshal(t *testing.T) {
 	})
 }
 
+func TestExecutionBundle_UnmarshalJSON_MissingPayload(t *testing.T) {
+	for _, input := range []string{`{}`, `{"executionPayload":null}`} {
+		for _, bundle := range []json.Unmarshaler{&enginev1.ExecutionBundleFulu{}, &enginev1.ExecutionBundleGloas{}} {
+			err := json.Unmarshal([]byte(input), bundle)
+			require.ErrorContains(t, "missing required field 'executionPayload'", err, "%T, input %s", bundle, input)
+		}
+	}
+}
+
 func TestPayloadIDBytes_MarshalUnmarshalJSON(t *testing.T) {
 	item := [8]byte{1, 0, 0, 0, 0, 0, 0, 0}
 	enc, err := json.Marshal(enginev1.PayloadIDBytes(item))
