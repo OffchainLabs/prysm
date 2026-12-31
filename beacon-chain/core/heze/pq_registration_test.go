@@ -32,15 +32,12 @@ func blsPubkey(b byte) []byte {
 	return k
 }
 
-// pqData returns n bytes of PQ data whose first and last bytes are b.
 func pqData(n int, b byte) []byte {
 	d := make([]byte, n)
 	d[0], d[n-1] = b, b
 	return d
 }
 
-// selfRequest returns a request of the validator with public key blsPubkey(key), sent from its
-// withdrawal address pqAddress(key), to register the PQ data pqData(80, data) for itself.
 func selfRequest(key, data byte) *enginev1.ValidatorPQRegistrationRequest {
 	return &enginev1.ValidatorPQRegistrationRequest{
 		SourceAddress:   pqAddress(key),
@@ -50,9 +47,6 @@ func selfRequest(key, data byte) *enginev1.ValidatorPQRegistrationRequest {
 	}
 }
 
-// consolidationRequest returns a request of the validator with public key blsPubkey(key), sent
-// from its withdrawal address pqAddress(key), to consolidate into the validator with public key
-// blsPubkey(target).
 func consolidationRequest(key, target byte) *enginev1.ValidatorPQRegistrationRequest {
 	d := make([]byte, fieldparams.ValidatorPQDataLength)
 	copy(d[fieldparams.ValidatorPQDataLength-fieldparams.BLSPubkeyLength:], blsPubkey(target))
@@ -97,23 +91,19 @@ func pqState(t *testing.T) state.BeaconState {
 }
 
 func TestProcessValidatorPQRegistrationRequests(t *testing.T) {
-	// withSource returns req sent from pqAddress(addr).
 	withSource := func(req *enginev1.ValidatorPQRegistrationRequest, addr byte) *enginev1.ValidatorPQRegistrationRequest {
 		req.SourceAddress = pqAddress(addr)
 		return req
 	}
-	// withThreshold returns req with the sweep threshold v.
 	withThreshold := func(req *enginev1.ValidatorPQRegistrationRequest, v uint16) *enginev1.ValidatorPQRegistrationRequest {
 		req.SweepThreshold = []byte{byte(v), byte(v >> 8)}
 		return req
 	}
-	// withByte returns req with byte i of its PQ data set to b.
 	withByte := func(req *enginev1.ValidatorPQRegistrationRequest, i int, b byte) *enginev1.ValidatorPQRegistrationRequest {
 		req.PqData[i] = b
 		return req
 	}
 
-	// self is the registration that selfRequest(key, data) writes for the validator idx.
 	self := func(idx primitives.ValidatorIndex, data byte) *ethpb.ValidatorPQRegistration {
 		return &ethpb.ValidatorPQRegistration{
 			ValidatorIndex: idx,
@@ -123,7 +113,6 @@ func TestProcessValidatorPQRegistrationRequests(t *testing.T) {
 			Slot:           42,
 		}
 	}
-	// into is the registration that consolidates the validator idx into target.
 	into := func(idx, target primitives.ValidatorIndex) *ethpb.ValidatorPQRegistration {
 		return &ethpb.ValidatorPQRegistration{
 			ValidatorIndex: idx,
