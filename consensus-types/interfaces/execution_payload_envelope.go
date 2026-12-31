@@ -23,6 +23,7 @@ type ROSignedExecutionPayloadEnvelope interface {
 type ROSignedBlindedExecutionPayloadEnvelope interface {
 	Envelope() ROBlindedExecutionPayloadEnvelope
 	Unblind(*enginev1.ExecutionPayloadGloas) (ROSignedExecutionPayloadEnvelope, error)
+	Proto() proto.Message
 	ssz.Marshaler
 }
 

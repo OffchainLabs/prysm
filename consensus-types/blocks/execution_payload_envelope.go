@@ -220,6 +220,10 @@ func (s signedBlindedExecutionPayloadEnvelope) Unblind(payload *enginev1.Executi
 	})
 }
 
+func (s signedBlindedExecutionPayloadEnvelope) Proto() proto.Message {
+	return s.s
+}
+
 func (s signedBlindedExecutionPayloadEnvelope) MarshalSSZ() ([]byte, error) {
 	return s.s.MarshalSSZ()
 }

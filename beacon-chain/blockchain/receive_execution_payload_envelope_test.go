@@ -315,11 +315,7 @@ func requireStoredEnvelope(t *testing.T, signed interfaces.ROSignedExecutionPayl
 	t.Helper()
 	blinded, err := signed.Blind()
 	require.NoError(t, err)
-	want, err := blinded.MarshalSSZ()
-	require.NoError(t, err)
-	got, err := stored.MarshalSSZ()
-	require.NoError(t, err)
-	require.DeepEqual(t, want, got)
+	require.DeepSSZEqual(t, blinded.Proto(), stored.Proto())
 }
 
 // TestReceiveExecutionPayloadEnvelope_EmitsHeadV2Event verifies the second head_v2
