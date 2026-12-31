@@ -12,6 +12,7 @@ go_library(
         "conversions_block_gloas.go",
         "conversions_block_heze.go",
         "conversions_gloas.go",
+        "conversions_heze_pq.go",
         "conversions_lightclient.go",
         "conversions_state.go",
         "endpoints_beacon.go",
