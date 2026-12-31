@@ -155,7 +155,7 @@ func TestProcessValidatorPQRegistrationRequests(t *testing.T) {
 		{"consolidation into itself", []*enginev1.ValidatorPQRegistrationRequest{selfRequest(1, 1), consolidationRequest(1, 1)}, []*ethpb.ValidatorPQRegistration{self(0, 1)}},
 		{"consolidation with a sweep threshold", []*enginev1.ValidatorPQRegistrationRequest{selfRequest(4, 1), withThreshold(consolidationRequest(1, 4), 256)}, []*ethpb.ValidatorPQRegistration{self(3, 1)}},
 		{"consolidation into an inactive target", []*enginev1.ValidatorPQRegistrationRequest{selfRequest(6, 1), consolidationRequest(1, 6)}, []*ethpb.ValidatorPQRegistration{self(5, 1)}},
-		{"consolidation into an exited target", []*enginev1.ValidatorPQRegistrationRequest{consolidationRequest(1, 2)}, nil},
+		{"consolidation into an exiting target", []*enginev1.ValidatorPQRegistrationRequest{consolidationRequest(1, 2)}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
