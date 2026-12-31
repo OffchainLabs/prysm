@@ -27,6 +27,7 @@ go_test(
         "gloas__fork_transition__transition_test.go",
         "gloas__forkchoice__forkchoice_test.go",
         "gloas__light_client__single_merkle_proof_test.go",
+        "gloas__light_client__update_ranking_test.go",
         "gloas__networking__custody_groups_test.go",
         "gloas__networking__gossip_test.go",
         "gloas__operations__attestation_test.go",

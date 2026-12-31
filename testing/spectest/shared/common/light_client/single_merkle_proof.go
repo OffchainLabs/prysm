@@ -102,6 +102,11 @@ func runLightClientSingleMerkleProofTestBeaconState(t *testing.T, testFolderPath
 		require.NoError(t, beaconStateBase.UnmarshalSSZ(beaconStateSSZ), "Failed to unmarshal")
 		beaconState, err = state_native.NewUnsafe(beaconStateBase)
 		require.NoError(t, err)
+	case version.Heze:
+		beaconStateBase := &ethpb.BeaconStateHeze{}
+		require.NoError(t, beaconStateBase.UnmarshalSSZ(beaconStateSSZ), "Failed to unmarshal")
+		beaconState, err = state_native.NewUnsafe(beaconStateBase)
+		require.NoError(t, err)
 	default:
 		t.Fatalf("Unsupported version: %d", v)
 	}

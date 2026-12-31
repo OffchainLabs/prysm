@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/electra"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -25,10 +26,12 @@ func RunPendingDepositsChurnTests(t *testing.T, config string, fork int) {
 func runPendingDepositsTestsAt(t *testing.T, config string, fork int, testPath string) {
 	require.NoError(t, utils.SetConfig(t, config))
 
+	base := params.BeaconConfig().Copy()
 	testFolders, testsFolderPath := utils.TestFolders(t, config, version.String(fork), testPath)
 	for _, folder := range testFolders {
 		t.Run(folder.Name(), func(t *testing.T) {
 			folderPath := path.Join(testsFolderPath, folder.Name())
+			params.OverrideBeaconConfig(utils.CaseConfig(t, base, folderPath))
 			RunEpochOperationTest(t, fork, folderPath, processPendingDeposits)
 		})
 	}

@@ -242,8 +242,8 @@
 - name: MAX_ATTESTATION_SIGNATURES_PER_BLOCK#izar
   sources: []
   spec: |
-    <spec preset_var="MAX_ATTESTATION_SIGNATURES_PER_BLOCK" fork="izar" hash="7dcd1cc7">
-    MAX_ATTESTATION_SIGNATURES_PER_BLOCK: Uint64 = 1024
+    <spec preset_var="MAX_ATTESTATION_SIGNATURES_PER_BLOCK" fork="izar" hash="6bff1ba3">
+    MAX_ATTESTATION_SIGNATURES_PER_BLOCK: Uint64 = 576
     </spec>
 
 - name: MAX_ATTESTER_SLASHINGS#phase0
@@ -264,20 +264,6 @@
   spec: |
     <spec preset_var="MAX_ATTESTER_SLASHINGS_ELECTRA" fork="electra" hash="a6c8acd1">
     MAX_ATTESTER_SLASHINGS_ELECTRA: Uint64 = 1
-    </spec>
-
-- name: MAX_ATTESTER_SLASHINGS_IZAR#izar
-  sources: []
-  spec: |
-    <spec preset_var="MAX_ATTESTER_SLASHINGS_IZAR" fork="izar" hash="4b46396d">
-    MAX_ATTESTER_SLASHINGS_IZAR: Uint64 = 64
-    </spec>
-
-- name: MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK#izar
-  sources: []
-  spec: |
-    <spec preset_var="MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK" fork="izar" hash="a66bb816">
-    MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK: Uint64 = 128
     </spec>
 
 - name: MAX_BLOB_COMMITMENTS_PER_BLOCK#deneb
@@ -425,11 +411,18 @@
     MAX_EXTRA_DATA_BYTES: Uint64 = 32
     </spec>
 
+- name: MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD#izar
+  sources: []
+  spec: |
+    <spec preset_var="MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD" fork="izar" hash="671b0c59">
+    MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD: Uint64 = 64
+    </spec>
+
 - name: MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK#izar
   sources: []
   spec: |
-    <spec preset_var="MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK" fork="izar" hash="5b11a5fc">
-    MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK: Uint64 = 128
+    <spec preset_var="MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK" fork="izar" hash="c410460f">
+    MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK: Uint64 = 96
     </spec>
 
 - name: MAX_PAYLOAD_ATTESTATIONS#gloas
@@ -447,6 +440,13 @@
   spec: |
     <spec preset_var="MAX_PENDING_DEPOSITS_PER_EPOCH" fork="electra" hash="7f4802cf">
     MAX_PENDING_DEPOSITS_PER_EPOCH: Uint64 = 16
+    </spec>
+
+- name: MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR#izar
+  sources: []
+  spec: |
+    <spec preset_var="MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR" fork="izar" hash="56e0505a">
+    MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR: Uint64 = 128
     </spec>
 
 - name: MAX_PENDING_PARTIALS_PER_WITHDRAWALS_SWEEP#electra
@@ -477,13 +477,6 @@
   spec: |
     <spec preset_var="MAX_SEED_LOOKAHEAD" fork="phase0" hash="78b09fe1">
     MAX_SEED_LOOKAHEAD: Epoch = 4
-    </spec>
-
-- name: MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD#izar
-  sources: []
-  spec: |
-    <spec preset_var="MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD" fork="izar" hash="c2608ca6">
-    MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD: Uint64 = 16
     </spec>
 
 - name: MAX_TRANSACTIONS_PER_PAYLOAD#bellatrix
@@ -526,6 +519,13 @@
     MAX_VALIDATORS_PER_WITHDRAWALS_SWEEP: Uint64 = 16384
     </spec>
 
+- name: MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD#izar
+  sources: []
+  spec: |
+    <spec preset_var="MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD" fork="izar" hash="de0bec11">
+    MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD: Uint64 = 64
+    </spec>
+
 - name: MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
   sources: []
   spec: |
@@ -541,13 +541,6 @@
   spec: |
     <spec preset_var="MAX_VOLUNTARY_EXITS" fork="phase0" hash="f318373b">
     MAX_VOLUNTARY_EXITS: Uint64 = 16
-    </spec>
-
-- name: MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD#izar
-  sources: []
-  spec: |
-    <spec preset_var="MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD" fork="izar" hash="f4ff9f33">
-    MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD: Uint64 = 16
     </spec>
 
 - name: MAX_WITHDRAWALS_PER_PAYLOAD#capella
@@ -760,8 +753,8 @@
 - name: PTC_SIZE_IZAR#izar
   sources: []
   spec: |
-    <spec preset_var="PTC_SIZE_IZAR" fork="izar" hash="82f4d42d">
-    PTC_SIZE_IZAR: Uint64 = 32
+    <spec preset_var="PTC_SIZE_IZAR" fork="izar" hash="8cb45094">
+    PTC_SIZE_IZAR: Uint64 = 64
     </spec>
 
 - name: SHUFFLE_ROUND_COUNT#phase0

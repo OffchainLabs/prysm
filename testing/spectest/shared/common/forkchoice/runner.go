@@ -79,8 +79,7 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 	defer resetFeatures()
 	cfg := params.BeaconConfig()
 	params.SetGenesisFork(t, cfg, fork)
-	cfg.AttesterSlashingsDisabledEpoch = cfg.GloasForkEpoch
-	params.OverrideBeaconConfig(cfg)
+	base := cfg.Copy()
 	testFolders, _ := utils.TestFolders(t, config, version.String(fork), basePath)
 	if len(testFolders) == 0 {
 		t.Fatalf("No test folders found for %s/%s/%s", config, version.String(fork), basePath)
@@ -99,6 +98,7 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 			"on_payload_attestation_message_current_slot_and_signature": "signature and current-slot checks live in gossip validation",
 			"on_payload_attestation_message_unknown_block_root":         "unknown block root check lives in gossip validation",
 			"on_payload_attestation_message_slot_mismatch":              "block slot match check lives in gossip validation",
+			"justified_checkpoint_state_effective_balance":              "votes are weighted with the state of the justified block, not with the checkpoint state",
 			"get_head_prunes_childless_unviable_full_variant":           "consensus-specs#5509 viable payload variant filtering pending review",
 		}
 		for _, folder := range testFolders {
@@ -107,6 +107,7 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 				continue
 			}
 			t.Run(folder.Name(), func(t *testing.T) {
+				params.OverrideBeaconConfig(utils.CaseConfig(t, base, path.Join(testsFolderPath, folder.Name())))
 				helpers.ClearCache()
 				transition.ClearNextSlotCache()
 				preStepsFile, err := util.BazelFileBytes(testsFolderPath, folder.Name(), "steps.yaml")

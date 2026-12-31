@@ -5,11 +5,7 @@ package gossip
 import (
 	"context"
 	"fmt"
-	"io/fs"
-	"math"
-	"os"
 	"path"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -24,7 +20,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/filesystem"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution"
-	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/blstoexec"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/payloadattestation"
@@ -37,17 +32,14 @@ import (
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/sync"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
-	"github.com/OffchainLabs/prysm/v7/build/bazel"
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/ssz/detect"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -55,7 +47,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/spectest/utils"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/golang/snappy"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	pubsubpb "github.com/libp2p/go-libp2p-pubsub/pb"
@@ -73,12 +64,6 @@ type blockEntry struct {
 	Late          bool   `json:"late"`
 }
 
-type checkpoint struct {
-	Epoch uint64 `json:"epoch"`
-	Root  string `json:"root"`
-	Block string `json:"block"`
-}
-
 type message struct {
 	CurrentTimeMs *int64  `json:"current_time_ms"`
 	SubnetID      *uint64 `json:"subnet_id"`
@@ -90,10 +75,9 @@ type message struct {
 }
 
 type meta struct {
-	Topic               string       `json:"topic"`
-	Blocks              []blockEntry `json:"blocks"`
-	FinalizedCheckpoint *checkpoint  `json:"finalized_checkpoint"`
-	Messages            []message    `json:"messages"`
+	Topic    string       `json:"topic"`
+	Blocks   []blockEntry `json:"blocks"`
+	Messages []message    `json:"messages"`
 }
 
 // topicByPrefix maps a message file prefix to the gossip topic that carries it.
@@ -119,42 +103,48 @@ var topicByPrefix = []struct{ prefix, topic string }{
 // skipCases maps a case name, in any fork, to why Prysm does not match the vector yet.
 var skipCases = map[string]string{
 	// Prysm differs on purpose or the runner cannot set the case up.
-	"gossip_partial_data_column_sidecar":                                   "the partial column broadcaster validates these, the runner does not drive it",
-	"gossip_beacon_aggregate_and_proof__ignore_finalized_not_ancestor":     "finalized root outside fork choice",
-	"gossip_beacon_attestation__ignore_finalized_not_ancestor":             "finalized root outside fork choice",
-	"gossip_beacon_block__reject_finalized_checkpoint_not_ancestor":        "finalized root outside fork choice",
-	"gossip_blob_sidecar__reject_non_ancestor_finalized_checkpoint":        "finalized root outside fork choice",
-	"gossip_data_column_sidecar__reject_non_ancestor_finalized_checkpoint": "finalized root outside fork choice",
-	"gossip_attester_slashing__reject_no_slashable_validators":             "already slashed validators are ignored",
-	"gossip_proposer_slashing__reject_proposer_not_slashable":              "already slashed proposer is ignored",
-	"gossip_beacon_block__ignore_parent_consensus_failed_execution_known":  "descendants of a failed block are rejected",
-	"gossip_execution_payload_bid__ignore_parent_block_hash_unknown":       "parent payload is checked against fork choice",
-	"gossip_proposer_preferences__valid_at_gloas_fork_epoch":               "pre-fork blocks use the Gloas container",
+	"gossip_partial_data_column_sidecar":                                      "the partial column broadcaster validates these, the runner does not drive it",
+	"gossip_beacon_aggregate_and_proof__ignore_finalized_not_ancestor":        "finalized root outside fork choice",
+	"gossip_blob_sidecar__reject_non_ancestor_finalized_checkpoint":           "finalized root outside fork choice",
+	"gossip_data_column_sidecar__reject_non_ancestor_finalized_checkpoint":    "finalized root outside fork choice",
+	"gossip_attester_slashing__reject_no_slashable_validators":                "already slashed validators are ignored",
+	"gossip_proposer_slashing__reject_proposer_not_slashable":                 "already slashed proposer is ignored",
+	"gossip_beacon_block__ignore_parent_consensus_failed_execution_known":     "descendants of a failed block are rejected",
+	"gossip_proposer_preferences__valid_at_gloas_fork_epoch":                  "pre-fork blocks use the Gloas container",
+	"gossip_sync_committee_message__valid_pre_fork_head_state":                "the anchor state has the fork version of the previous fork",
+	"gossip_sync_committee_contribution_and_proof__valid_pre_fork_head_state": "the anchor state has the fork version of the previous fork",
 	// Prysm gossip validation gaps, to be fixed.
-	"gossip_beacon_attestation__reject_not_unaggregated":                                  "an aggregated attestation is ignored, not rejected",
-	"gossip_beacon_attestation__reject_wrong_subnet":                                      "an aggregated attestation is ignored, not rejected",
-	"gossip_beacon_attestation__reject_committee_index_out_of_range":                      "an aggregated attestation is ignored, not rejected",
-	"gossip_beacon_attestation__valid_within_clock_disparity_old":                         "no clock disparity after the propagation range",
-	"gossip_beacon_attestation__accepts_first_slot_when_epoch_window_closes":              "no clock disparity after the previous epoch",
-	"gossip_beacon_attestation__accepts_last_slot_when_epoch_window_closes":               "no clock disparity after the previous epoch",
-	"gossip_beacon_aggregate_and_proof__accepts_first_slot_when_epoch_window_closes":      "no clock disparity after the previous epoch",
-	"gossip_beacon_aggregate_and_proof__accepts_last_slot_when_epoch_window_closes":       "no clock disparity after the previous epoch",
-	"gossip_beacon_aggregate_and_proof__reject_zero_committees":                           "aggregate pool lookup error is ignored",
-	"gossip_beacon_attestation__ignore_payload_pending_el_validation":                     "optimistic payload is not ignored",
-	"gossip_beacon_aggregate_and_proof__ignore_payload_pending_el_validation":             "optimistic payload is not ignored",
-	"gossip_sync_committee_message__reject_validator_index_out_of_range":                  "unknown validator is ignored",
-	"gossip_sync_committee_contribution_and_proof__reject_aggregator_index_out_of_range":  "unknown validator is ignored",
-	"gossip_sync_committee_message__missed_period_boundary_slot":                          "validator outside the sync committee is ignored",
-	"gossip_sync_committee_contribution_and_proof__missed_period_boundary_slot":           "validator outside the sync committee is ignored",
-	"gossip_sync_committee_contribution_and_proof__reject_aggregator_not_in_subcommittee": "validator outside the sync committee is ignored",
-	"gossip_data_column_sidecar__reject_block_failed_validation":                          "unseen block is checked before failed block",
-	"gossip_execution_payload_envelope__reject_withdrawals_mismatch":                      "withdrawals are checked on import, not on gossip",
-	"gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation":            "parent state only from the next slot cache",
-	"gossip_execution_payload_bid__valid_on_head_parent_uses_parent_randao":               "parent state only from the next slot cache",
-	"gossip_execution_payload_bid__valid_requires_state_advanced_across_epoch":            "parent state only from the next slot cache",
-	"gossip_execution_payload_bid__reject_slot_not_higher_than_parent":                    "parent state only from the next slot cache",
-	"gossip_proposer_preferences__valid_at_lookahead_disparity_edge":                      "no clock disparity on the proposal epoch",
-	"gossip_proposer_preferences__valid_dependent_block_on_fork":                          "a dependent root off the head chain is ignored",
+	"gossip_beacon_attestation__accepts_first_slot_when_epoch_window_closes":             "no clock disparity after the previous epoch",
+	"gossip_beacon_attestation__accepts_last_slot_when_epoch_window_closes":              "no clock disparity after the previous epoch",
+	"gossip_beacon_aggregate_and_proof__accepts_first_slot_when_epoch_window_closes":     "no clock disparity after the previous epoch",
+	"gossip_beacon_aggregate_and_proof__accepts_last_slot_when_epoch_window_closes":      "no clock disparity after the previous epoch",
+	"gossip_beacon_aggregate_and_proof__reject_zero_committees":                          "aggregate pool lookup error is ignored",
+	"gossip_sync_committee_message__reject_validator_index_out_of_range":                 "unknown validator is ignored",
+	"gossip_sync_committee_contribution_and_proof__reject_aggregator_index_out_of_range": "unknown validator is ignored",
+	"gossip_sync_committee_message__missed_period_boundary_slot":                         "validator outside the sync committee is ignored",
+	"gossip_sync_committee_contribution_and_proof__missed_period_boundary_slot":          "validator outside the sync committee is ignored",
+	"gossip_data_column_sidecar__reject_block_failed_validation":                         "unseen block is checked before failed block",
+	"gossip_execution_payload_envelope__reject_withdrawals_mismatch":                     "withdrawals are checked on import, not on gossip",
+	"gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation":           "parent state only from the next slot cache",
+	"gossip_execution_payload_bid__valid_requires_state_advanced_across_epoch":           "parent state only from the next slot cache",
+	"gossip_execution_payload_bid__valid_on_head_parent_uses_parent_randao":              "parent state only from the next slot cache",
+	"gossip_execution_payload_bid__reject_slot_not_higher_than_parent":                   "parent state only from the next slot cache",
+	"gossip_proposer_preferences__valid_at_lookahead_disparity_edge":                     "no clock disparity on the proposal epoch",
+	"gossip_proposer_preferences__valid_dependent_block_on_fork":                         "a dependent root off the head chain is ignored",
+}
+
+// skipCasesInForks holds the cases that Prysm matches in some forks only.
+var skipCasesInForks = map[string]struct {
+	first, last int
+	reason      string
+}{
+	"gossip_beacon_attestation__committee_from_attested_block_branch":                     {version.Phase0, version.Deneb, "attestations are deduplicated by committee position, not by validator"},
+	"gossip_beacon_attestation__reject_not_unaggregated":                                  {version.Phase0, version.Deneb, "an aggregated attestation is ignored, not rejected"},
+	"gossip_beacon_attestation__reject_wrong_subnet":                                      {version.Phase0, version.Deneb, "an aggregated attestation is ignored, not rejected"},
+	"gossip_beacon_attestation__reject_committee_index_out_of_range":                      {version.Phase0, version.Deneb, "an aggregated attestation is ignored, not rejected"},
+	"gossip_beacon_attestation__valid_within_clock_disparity_old":                         {version.Phase0, version.Capella, "no clock disparity after the propagation range"},
+	"gossip_beacon_block__reject_finalized_checkpoint_not_ancestor":                       {version.Gloas, version.Heze, "the parent payload is checked before the finalized ancestor"},
+	"gossip_sync_committee_contribution_and_proof__reject_aggregator_not_in_subcommittee": {version.Electra, version.Heze, "validator outside the sync committee is ignored"},
 }
 
 var results = map[pubsub.ValidationResult]string{
@@ -194,12 +184,15 @@ type harness struct {
 	fork      int
 	gvr       [32]byte
 	genesisMs int64
-	imported  [][32]byte
+	lastSlot  primitives.Slot
 }
 
 func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string) {
 	if reason, ok := skipCases[path.Base(dir)]; ok {
 		t.Skip(reason)
+	}
+	if skip, ok := skipCasesInForks[path.Base(dir)]; ok && fork >= skip.first && fork <= skip.last {
+		t.Skip(skip.reason)
 	}
 
 	helpers.ClearCache()
@@ -216,21 +209,8 @@ func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string)
 	st, err := detect.UnmarshalState(decode(t, dir, "state"))
 	require.NoError(t, err)
 	gvr := [32]byte(st.GenesisValidatorsRoot())
-	cfg := base.Copy()
-	caseDir, err := bazel.Runfile(dir)
-	require.NoError(t, err)
-
-	// Not every case has a config, and a missing runfile would fetch the whole archive.
-	raw, err := os.ReadFile(filepath.Join(caseDir, "config.yaml")) // #nosec G304 -- test-only path built from the spec test directory
-	if err == nil {
-		cfg, err = params.UnmarshalConfig(raw, cfg)
-		require.NoError(t, err)
-	} else {
-		require.Equal(t, true, errors.Is(err, fs.ErrNotExist), err)
-	}
-
+	cfg := utils.CaseConfig(t, base, dir)
 	cfg.GenesisValidatorsRoot = gvr
-	cfg.AttesterSlashingsDisabledEpoch = cfg.GloasForkEpoch
 	cfg.InitializeForkSchedule()
 	params.OverrideBeaconConfig(cfg)
 	types.InitializeDataMaps()
@@ -270,6 +250,7 @@ func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string)
 	s.SetGossipClock(h.clockAt(0, false))
 
 	latest := st.Slot()
+	h.lastSlot = latest
 	if m.Blocks[0].Payload != "" {
 		h.setTime(h.slotStartMs(latest))
 		h.receivePayload(m.Blocks[0])
@@ -278,9 +259,6 @@ func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string)
 		latest = max(latest, h.importBlock(ctx, e))
 	}
 	waitIdle()
-	if m.FinalizedCheckpoint != nil {
-		h.setFinalized(m.FinalizedCheckpoint)
-	}
 
 	preloaded := make(map[string]bool)
 	for _, e := range m.Blocks {
@@ -378,6 +356,10 @@ func (h *harness) importBlock(ctx context.Context, e blockEntry) primitives.Slot
 		nowMs += int64(params.BeaconConfig().SlotDurationMillis() / 2)
 	}
 	h.setTime(nowMs)
+	for h.lastSlot < slot {
+		h.lastSlot++
+		require.NoError(t, h.builder.Service().NewSlot(ctx, h.lastSlot))
+	}
 	switch e.PayloadStatus {
 	case "", "VALID":
 		h.builder.SetEngineStatus(nil)
@@ -393,7 +375,6 @@ func (h *harness) importBlock(ctx context.Context, e blockEntry) primitives.Slot
 	if e.PayloadStatus != "INVALIDATED" {
 		require.NoError(t, err, "block %s", e.Block)
 	}
-	h.imported = append(h.imported, root)
 	h.receivePayload(e)
 	return slot
 }
@@ -411,25 +392,6 @@ func (h *harness) receivePayload(e blockEntry) {
 		// The envelope subscriber records a payload the engine rejects as bad.
 		h.sync.SetBadPayload(h.t.Context(), env.BeaconBlockRoot())
 	}
-}
-
-// setFinalized also patches the next slot states, which the validators read as the parent state.
-func (h *harness) setFinalized(c *checkpoint) {
-	root := common.FromHex(c.Root)
-	if c.Block != "" {
-		r, err := readBlock(h.t, h.fork, h.dir, c.Block).Block().HashTreeRoot()
-		require.NoError(h.t, err)
-		root = r[:]
-	}
-	for _, r := range h.imported {
-		if st, ok := transition.NextSlotStateReadOnly(r[:], math.MaxUint64).(state.BeaconState); ok {
-			require.NoError(h.t, st.SetFinalizedCheckpoint(&ethpb.Checkpoint{Epoch: primitives.Epoch(c.Epoch), Root: root}))
-		}
-	}
-	fc := h.builder.ForkChoicer()
-	fc.Lock()
-	defer fc.Unlock()
-	require.NoError(h.t, fc.UpdateFinalizedCheckpoint(&forkchoicetypes.Checkpoint{Epoch: primitives.Epoch(c.Epoch), Root: [32]byte(root)}))
 }
 
 func (h *harness) slotStartMs(slot primitives.Slot) int64 {

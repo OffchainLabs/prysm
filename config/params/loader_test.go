@@ -26,10 +26,12 @@ import (
 // These are variables that we don't use in Prysm. (i.e. future hardfork, light client... etc)
 // IMPORTANT: Use one field per line and sort these alphabetically to reduce conflicts.
 var placeholderFields = []string{
+	"ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR",
 	"ATTESTATION_DEADLINE",
 	"ATTESTATION_SUBNET_COUNT_IZAR",
 	"BLOB_SIDECAR_SUBNET_COUNT_FULU",
 	"CELLS_PER_EXT_BLOB",
+	"CORE_ENTRY_CHURN_LIMIT_QUOTIENT",
 	"CORE_SIZE",
 	"EIP6110_FORK_EPOCH",
 	"EIP6110_FORK_VERSION",

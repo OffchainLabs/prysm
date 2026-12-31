@@ -1,3 +1,10 @@
+- name: ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR#izar
+  sources: []
+  spec: |
+    <spec config_var="ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR" fork="izar" hash="1a4c279a">
+    ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR: Uint64 = 2048
+    </spec>
+
 - name: AGGREGATE_DUE_BPS#phase0
   sources:
     - file: config/params/config.go
@@ -87,6 +94,16 @@
   spec: |
     <spec config_var="ATTESTATION_SUBNET_EXTRA_BITS" fork="phase0" hash="c6453717">
     ATTESTATION_SUBNET_EXTRA_BITS: Uint64 = 0
+    </spec>
+
+- name: ATTESTER_SLASHINGS_DISABLED_EPOCH#fulu
+  sources:
+    - file: config/params/config.go
+      search: AttesterSlashingsDisabledEpoch\s+primitives.Epoch
+      regex: true
+  spec: |
+    <spec config_var="ATTESTER_SLASHINGS_DISABLED_EPOCH" fork="fulu" hash="bf80fd04">
+    ATTESTER_SLASHINGS_DISABLED_EPOCH: Epoch = 501248
     </spec>
 
 - name: BALANCE_PER_ADDITIONAL_CUSTODY_GROUP#fulu
@@ -226,11 +243,18 @@
     CONTRIBUTION_DUE_BPS_GLOAS: Uint64 = 5000
     </spec>
 
+- name: CORE_ENTRY_CHURN_LIMIT_QUOTIENT#izar
+  sources: []
+  spec: |
+    <spec config_var="CORE_ENTRY_CHURN_LIMIT_QUOTIENT" fork="izar" hash="2075acb5">
+    CORE_ENTRY_CHURN_LIMIT_QUOTIENT: Uint64 = 32768
+    </spec>
+
 - name: CORE_SIZE#izar
   sources: []
   spec: |
-    <spec config_var="CORE_SIZE" fork="izar" hash="a58f5525">
-    CORE_SIZE: Uint64 = 7168
+    <spec config_var="CORE_SIZE" fork="izar" hash="a16b2354">
+    CORE_SIZE: Uint64 = 5120
     </spec>
 
 - name: CUSTODY_REQUIREMENT#fulu
@@ -867,8 +891,8 @@
 - name: UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY#izar
   sources: []
   spec: |
-    <spec config_var="UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY" fork="izar" hash="e4f82b0a">
-    UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: Epoch = 16384
+    <spec config_var="UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY" fork="izar" hash="00bdcca6">
+    UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: Epoch = 2048
     </spec>
 
 - name: VALIDATOR_CUSTODY_REQUIREMENT#fulu
