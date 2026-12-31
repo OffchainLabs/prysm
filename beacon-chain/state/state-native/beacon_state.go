@@ -82,8 +82,10 @@ type BeaconState struct {
 	latestBlockHash              []byte
 	payloadExpectedWithdrawals   []*enginev1.Withdrawal
 	ptcWindow                    []*ethpb.PTCs
-	validatorPQRegistrations     []*ethpb.ValidatorPQRegistration
-	builderPQRegistrations       []*ethpb.BuilderPQRegistration
+
+	// Heze fields
+	validatorPQRegistrations []*ethpb.ValidatorPQRegistration
+	builderPQRegistrations   []*ethpb.BuilderPQRegistration
 
 	id                    uint64
 	lock                  sync.RWMutex

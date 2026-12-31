@@ -427,37 +427,44 @@ func GetBuilderRequestAuthSignRequest(v int, request *validatorpb.SignRequest) (
 	}, nil
 }
 
+func requireEnvelopeVersion(objectVersion, signingVersion int) error {
+	if objectVersion != signingVersion {
+		return fmt.Errorf("%s execution payload envelope at a %s signing slot", version.String(objectVersion), version.String(signingVersion))
+	}
+	return nil
+}
+
 // GetExecutionPayloadEnvelopeSignRequest maps the request for signing type EXECUTION_PAYLOAD_ENVELOPE (gloas).
 func GetExecutionPayloadEnvelopeSignRequest(v int, request *validatorpb.SignRequest, genesisValidatorsRoot []byte) (*ExecutionPayloadEnvelopeSignRequest, error) {
 	if request == nil {
 		return nil, errors.New("nil sign request provided")
 	}
 	var (
-		envelope      any
-		objectVersion int
-		err           error
+		envelope any
+		err      error
 	)
 	switch o := request.Object.(type) {
 	case *validatorpb.SignRequest_ExecutionPayloadEnvelope:
 		if o == nil || o.ExecutionPayloadEnvelope == nil {
 			return nil, errors.New("invalid sign request: ExecutionPayloadEnvelope is nil")
 		}
-		objectVersion = version.Gloas
+		if err := requireEnvelopeVersion(version.Gloas, v); err != nil {
+			return nil, err
+		}
 		envelope, err = MapExecutionPayloadEnvelope(o.ExecutionPayloadEnvelope)
 	case *validatorpb.SignRequest_ExecutionPayloadEnvelopeHeze:
 		if o == nil || o.ExecutionPayloadEnvelopeHeze == nil {
 			return nil, errors.New("invalid sign request: ExecutionPayloadEnvelope is nil")
 		}
-		objectVersion = version.Heze
+		if err := requireEnvelopeVersion(version.Heze, v); err != nil {
+			return nil, err
+		}
 		envelope, err = MapExecutionPayloadEnvelopeHeze(o.ExecutionPayloadEnvelopeHeze)
 	default:
 		return nil, errors.New("failed to cast request object to execution payload envelope")
 	}
 	if err != nil {
 		return nil, err
-	}
-	if objectVersion != v {
-		return nil, fmt.Errorf("%s execution payload envelope at a %s signing slot", version.String(objectVersion), version.String(v))
 	}
 	fork, err := MapForkInfo(request.SigningSlot, genesisValidatorsRoot)
 	if err != nil {

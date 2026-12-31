@@ -10,7 +10,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	common "github.com/OffchainLabs/prysm/v7/testing/spectest/shared/common/operations"
@@ -18,19 +17,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/golang/snappy"
 )
-
-func blockWithDepositRequest(ssz []byte) (interfaces.SignedBeaconBlock, error) {
-	dr := &enginev1.DepositRequest{}
-	if err := dr.UnmarshalSSZ(ssz); err != nil {
-		return nil, err
-	}
-	er := &enginev1.ExecutionRequests{
-		Deposits: []*enginev1.DepositRequest{dr},
-	}
-	b := util.NewBeaconBlockElectra()
-	b.Block.Body = &ethpb.BeaconBlockBodyElectra{ExecutionRequests: er}
-	return blocks.NewSignedBeaconBlock(b)
-}
 
 func RunDepositRequestsTest(t *testing.T, config string) {
 	require.NoError(t, utils.SetConfig(t, config))
@@ -42,14 +28,12 @@ func RunDepositRequestsTest(t *testing.T, config string) {
 			require.NoError(t, err)
 			drSSZ, err := snappy.Decode(nil /* dst */, drFile)
 			require.NoError(t, err, "Failed to decompress")
-			blk, err := blockWithDepositRequest(drSSZ)
+			req := &enginev1.DepositRequest{}
+			require.NoError(t, req.UnmarshalSSZ(drSSZ))
+			blk, err := blocks.NewSignedBeaconBlock(util.NewBeaconBlockHeze())
 			require.NoError(t, err)
-			common.RunBlockOperationTest(t, folderPath, blk, sszToState, func(ctx context.Context, s state.BeaconState, b interfaces.ReadOnlySignedBeaconBlock) (state.BeaconState, error) {
-				e, err := b.Block().Body().ExecutionRequests()
-				if err != nil {
-					return nil, err
-				}
-				return s, gloas.ProcessDepositRequests(ctx, s, e.Deposits)
+			common.RunBlockOperationTest(t, folderPath, blk, sszToState, func(ctx context.Context, s state.BeaconState, _ interfaces.ReadOnlySignedBeaconBlock) (state.BeaconState, error) {
+				return s, gloas.ProcessDepositRequests(ctx, s, []*enginev1.DepositRequest{req})
 			})
 		})
 	}

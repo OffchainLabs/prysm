@@ -777,9 +777,7 @@ exceptions:
     - apply_parent_execution_payload#heze
     - get_execution_requests#heze
     - get_execution_requests_list#heze
-    - process_builder_pq_registration_request#heze
     - process_parent_execution_payload#heze
-    - process_validator_pq_registration_request#heze
     # izar
     - add_builder_to_registry#izar
     - add_validator_to_registry#izar

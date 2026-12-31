@@ -192,6 +192,39 @@ func TestBlockBuiltOnParentEnvelope(t *testing.T) {
 	}
 }
 
+func TestExecutionPayloadEnvelope_BuilderExitsAreCopies(t *testing.T) {
+	message := validExecutionPayloadEnvelope()
+	message.ExecutionRequests.BuilderExits = []*enginev1.BuilderExitRequest{
+		{SourceAddress: bytes.Repeat([]byte{0x0C}, 20), Pubkey: bytes.Repeat([]byte{0x0D}, 48)},
+	}
+	full, err := blocks.WrappedROSignedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelope{
+		Message:   message,
+		Signature: bytes.Repeat([]byte{0xEE}, 96),
+	})
+	require.NoError(t, err)
+	env, err := full.Envelope()
+	require.NoError(t, err)
+	blinded, err := full.Blind()
+	require.NoError(t, err)
+	want, err := env.ExecutionRequestsRoot()
+	require.NoError(t, err)
+
+	for _, e := range []interfaces.ROBlindedExecutionPayloadEnvelope{env, blinded.Envelope()} {
+		exits := e.BuilderExits()
+		require.Equal(t, 1, len(exits))
+		exits[0].SourceAddress[0] = 0xFF
+		exits[0].Pubkey[0] = 0xFF
+		exits[0] = nil
+
+		exits = e.BuilderExits()
+		require.DeepEqual(t, bytes.Repeat([]byte{0x0C}, 20), exits[0].SourceAddress)
+		require.DeepEqual(t, bytes.Repeat([]byte{0x0D}, 48), exits[0].Pubkey)
+		got, err := e.ExecutionRequestsRoot()
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+}
+
 func TestSignedExecutionPayloadEnvelope_BlindAndUnblind(t *testing.T) {
 	signed := &ethpb.SignedExecutionPayloadEnvelope{
 		Message:   validExecutionPayloadEnvelope(),

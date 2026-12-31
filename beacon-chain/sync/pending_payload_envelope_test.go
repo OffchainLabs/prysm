@@ -579,7 +579,10 @@ func TestQueuePendingPayloadEnvelope_DoesNotOverwrite(t *testing.T) {
 	env, err := e.Envelope()
 	require.NoError(t, err)
 
-	v := &mockExecutionPayloadEnvelopeVerifier{}
+	v := &mockExecutionPayloadEnvelopeVerifier{
+		errSignature:          errors.New("bad signature"),
+		errExecutionBlockHash: errors.New("bad block hash"),
+	}
 	result, err := s.queuePendingPayloadEnvelope(ctx, "", v, env, wrapEnvelope(t, second))
 	require.NoError(t, err)
 	require.Equal(t, pubsub.ValidationIgnore, result)

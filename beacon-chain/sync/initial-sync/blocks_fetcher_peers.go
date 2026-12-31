@@ -2,10 +2,12 @@ package initialsync
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"sync"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers/scorers"
 	"github.com/OffchainLabs/prysm/v7/cmd/beacon-chain/flags"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -45,33 +47,65 @@ func (f *blocksFetcher) removeStalePeerLocks(age time.Duration) {
 	}
 }
 
-// waitForMinimumPeers spins and waits up until enough peers are available.
+// waitForMinimumPeers waits until enough peers are available.
 func (f *blocksFetcher) waitForMinimumPeers(ctx context.Context) ([]peer.ID, error) {
-	required := min(flags.Get().MinimumSyncPeers, params.BeaconConfig().MaxPeersToSync)
-	for {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		var peers []peer.ID
+	return waitForSuitablePeers(ctx, f.p2p.Peers(), func() []peer.ID {
 		if f.mode == modeStopOnFinalizedEpoch {
-			_, peers = f.p2p.Peers().BestFinalized(f.chain.FinalizedCheckpt().Epoch)
+			_, peers := f.p2p.Peers().BestFinalized(f.chain.FinalizedCheckpt().Epoch)
 			if len(peers) > params.BeaconConfig().MaxPeersToSync {
 				peers = peers[:params.BeaconConfig().MaxPeersToSync]
 			}
-		} else {
-			headEpoch := slots.ToEpoch(f.chain.HeadSlot())
-			_, peers = f.p2p.Peers().BestNonFinalized(flags.Get().MinimumSyncPeers, headEpoch)
+			return peers
 		}
-		if len(peers) >= required {
-			return peers, nil
+
+		headEpoch := slots.ToEpoch(f.chain.HeadSlot())
+		_, peers := f.p2p.Peers().BestNonFinalized(flags.Get().MinimumSyncPeers, headEpoch)
+		return peers
+	})
+}
+
+// waitForSuitablePeers waits until suitablePeers returns enough peers to sync, or until the context is done.
+// It calls suitablePeers again each time the status of a peer is updated.
+func waitForSuitablePeers(ctx context.Context, status *peers.Status, suitablePeers func() []peer.ID) ([]peer.ID, error) {
+	required := min(flags.Get().MinimumSyncPeers, params.BeaconConfig().MaxPeersToSync)
+
+	ticker := time.NewTicker(waitingForPeersLogInterval)
+	defer ticker.Stop()
+
+	waited, shouldLog := false, true
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("context done: %w", err)
 		}
-		log.WithFields(logrus.Fields{
-			"suitable": len(peers),
-			"required": required}).Info("Waiting for enough suitable peers before syncing")
+
+		// Get the channel before reading the peers, to not miss an update in between.
+		updated := status.Updated()
+
+		suitable := suitablePeers()
+		log := log.WithFields(logrus.Fields{
+			"suitable": len(suitable),
+			"required": required,
+		})
+
+		if len(suitable) >= required {
+			if waited {
+				log.Info("Found enough suitable peers, syncing")
+			}
+
+			return suitable, nil
+		}
+
+		waited = true
+		if shouldLog {
+			shouldLog = false
+			log.Info("Waiting for enough suitable peers before syncing")
+		}
+
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(handshakePollingInterval):
+		case <-updated:
+		case <-ticker.C:
+			shouldLog = true
 		}
 	}
 }
