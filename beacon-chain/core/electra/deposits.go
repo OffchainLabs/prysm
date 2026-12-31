@@ -382,13 +382,13 @@ func batchProcessNewPendingDeposits(ctx context.Context, state state.BeaconState
 		return nil
 	}
 
-	// From Heze, a deposit with BLS withdrawal credentials is either a top-up or skipped,
-	// so its signature is never used and is left out of the batch verification.
+	// A deposit that cannot create a validator is either a top-up or skipped, so its
+	// signature is never used and is left out of the batch verification.
 	toVerify := pendingDeposits
 	if state.Version() >= version.Heze {
 		toVerify = make([]*ethpb.PendingDeposit, 0, len(pendingDeposits))
 		for _, pd := range pendingDeposits {
-			if !hasBLSWithdrawalPrefix(pd.WithdrawalCredentials) {
+			if !isDisallowedBLSDeposit(state, pd) {
 				toVerify = append(toVerify, pd)
 			}
 		}
@@ -410,7 +410,7 @@ func batchProcessNewPendingDeposits(ctx context.Context, state state.BeaconState
 		}
 
 		// Do not create validators with BLS withdrawal credentials. [New in Heze:EIP8365]
-		if state.Version() >= version.Heze && hasBLSWithdrawalPrefix(pd.WithdrawalCredentials) {
+		if isDisallowedBLSDeposit(state, pd) {
 			continue
 		}
 
@@ -451,7 +451,8 @@ func batchProcessNewPendingDeposits(ctx context.Context, state state.BeaconState
 //	    # [New in Heze:EIP8365]
 //	    # Do not create validators with BLS withdrawal credentials
 //	    if deposit.withdrawal_credentials[:1] == BLS_WITHDRAWAL_PREFIX:
-//	        return
+//	        if compute_epoch_at_slot(deposit.slot) >= HEZE_FORK_EPOCH:
+//	            return
 //	    # Verify the deposit signature (proof of possession) which is not checked by the deposit contract
 //	    if is_valid_deposit_signature(
 //	        deposit.pubkey,
@@ -470,7 +471,7 @@ func ApplyPendingDeposit(ctx context.Context, st state.BeaconState, deposit *eth
 	index, ok := st.ValidatorIndexByPubkey(bytesutil.ToBytes48(deposit.PublicKey))
 	if !ok {
 		// Do not create validators with BLS withdrawal credentials. [New in Heze:EIP8365]
-		if st.Version() >= version.Heze && hasBLSWithdrawalPrefix(deposit.WithdrawalCredentials) {
+		if isDisallowedBLSDeposit(st, deposit) {
 			return nil
 		}
 		verified, err := helpers.IsValidDepositSignature(&ethpb.Deposit_Data{
@@ -491,6 +492,14 @@ func ApplyPendingDeposit(ctx context.Context, st state.BeaconState, deposit *eth
 		return nil
 	}
 	return helpers.IncreaseBalance(st, index, deposit.Amount)
+}
+
+// isDisallowedBLSDeposit reports whether the deposit carries BLS withdrawal credentials and
+// was processed from Heze on, so it cannot create a validator.
+func isDisallowedBLSDeposit(st state.ReadOnlyBeaconState, deposit *ethpb.PendingDeposit) bool {
+	return st.Version() >= version.Heze &&
+		slots.ToEpoch(deposit.Slot) >= params.BeaconConfig().HezeForkEpoch &&
+		hasBLSWithdrawalPrefix(deposit.WithdrawalCredentials)
 }
 
 // hasBLSWithdrawalPrefix reports whether the withdrawal credentials carry the BLS

@@ -683,6 +683,11 @@ func hezeStateWithActiveBalanceETH(t *testing.T, balETH uint64) state.BeaconStat
 }
 
 func TestApplyPendingDeposit_EIP8365(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.HezeForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
 	var blsCreds [32]byte
 	blsCreds[0] = params.BeaconConfig().BLSWithdrawalPrefixByte
 
@@ -724,6 +729,11 @@ func TestApplyPendingDeposit_EIP8365(t *testing.T) {
 }
 
 func TestProcessPendingDeposits_EIP8365(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.HezeForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
 	var blsCreds, execCreds [32]byte
 	blsCreds[0] = params.BeaconConfig().BLSWithdrawalPrefixByte
 	execCreds[0] = params.BeaconConfig().ETH1AddressWithdrawalPrefixByte
@@ -830,4 +840,65 @@ func TestProcessPendingDeposits_EIP8365(t *testing.T) {
 		// No signature is left to verify, and every deposit is skipped.
 		require.Equal(t, 0, len(st.Validators()))
 	})
+}
+
+func TestPendingDeposits_EIP8365_SlotDecidesAcrossTheFork(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.HezeForkEpoch = 1
+	params.OverrideBeaconConfig(cfg)
+	forkSlot := cfg.SlotsPerEpoch
+	var blsCreds [32]byte
+	blsCreds[0] = cfg.BLSWithdrawalPrefixByte
+
+	newState := func(t *testing.T) state.BeaconState {
+		st := hezeStateWithActiveBalanceETH(t, 0)
+		require.NoError(t, st.SetSlot(4*cfg.SlotsPerEpoch))
+		require.NoError(t, st.SetFinalizedCheckpoint(&eth.Checkpoint{Epoch: 2, Root: make([]byte, 32)}))
+		return st
+	}
+	beforeKey, err := bls.RandKey()
+	require.NoError(t, err)
+	badSigKey, err := bls.RandKey()
+	require.NoError(t, err)
+	afterKey, err := bls.RandKey()
+	require.NoError(t, err)
+	before := stateTesting.GeneratePendingDeposit(t, beforeKey, cfg.MinActivationBalance, blsCreds, forkSlot-1)
+	badSig := stateTesting.GeneratePendingDeposit(t, badSigKey, cfg.EffectiveBalanceIncrement, blsCreds, forkSlot-1)
+	badSig.Signature = make([]byte, fieldparams.BLSSignatureLength)
+	after := stateTesting.GeneratePendingDeposit(t, afterKey, cfg.MinActivationBalance, blsCreds, forkSlot)
+
+	requireOnlyBefore := func(t *testing.T, st state.BeaconState) {
+		require.Equal(t, 1, len(st.Validators()))
+		require.DeepEqual(t, beforeKey.PublicKey().Marshal(), st.Validators()[0].PublicKey)
+		require.DeepEqual(t, blsCreds[:], st.Validators()[0].WithdrawalCredentials)
+	}
+
+	t.Run("ApplyPendingDeposit", func(t *testing.T) {
+		st := newState(t)
+		for _, dep := range []*eth.PendingDeposit{before, badSig, after} {
+			require.NoError(t, electra.ApplyPendingDeposit(t.Context(), st, dep))
+		}
+		requireOnlyBefore(t, st)
+	})
+
+	for _, tt := range []struct {
+		name string
+		deps []*eth.PendingDeposit
+	}{
+		{"batch with valid signatures", []*eth.PendingDeposit{before, after}},
+		{"batch with an invalid signature", []*eth.PendingDeposit{before, badSig, after}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st := newState(t)
+			require.NoError(t, st.SetPendingDeposits(tt.deps))
+			tab, err := helpers.TotalActiveBalance(t.Context(), st)
+			require.NoError(t, err)
+			require.NoError(t, electra.ProcessPendingDeposits(t.Context(), st, primitives.Gwei(tab)))
+			remaining, err := st.PendingDeposits()
+			require.NoError(t, err)
+			require.Equal(t, 0, len(remaining))
+			requireOnlyBefore(t, st)
+		})
+	}
 }
