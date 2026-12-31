@@ -29,10 +29,11 @@ func ProcessParentExecutionPayload(ctx context.Context, st state.BeaconState, bl
 	if reqs == nil {
 		return errors.New("nil parent execution requests")
 	}
+	gloasReqs := reqs.Gloas()
 	hasPQ := len(reqs.ValidatorPqRegistrations)+len(reqs.BuilderPqRegistrations) > 0
 
 	if bid.ParentBlockHash() != parentBid.BlockHash() {
-		if hasPQ || !gloas.IsEmptyExecutionRequests(reqs.Gloas()) {
+		if hasPQ || !gloas.IsEmptyExecutionRequests(gloasReqs) {
 			return errors.New("parent was empty but parent_execution_requests is non-empty")
 		}
 		return nil
@@ -44,7 +45,7 @@ func ProcessParentExecutionPayload(ctx context.Context, st state.BeaconState, bl
 		if hasPQ {
 			return errors.New("parent is from before the fork but parent_execution_requests has pq registrations")
 		}
-		root, err = reqs.Gloas().HashTreeRoot()
+		root, err = gloasReqs.HashTreeRoot()
 	} else {
 		root, err = reqs.HashTreeRoot()
 	}
@@ -54,17 +55,21 @@ func ProcessParentExecutionPayload(ctx context.Context, st state.BeaconState, bl
 	if want := parentBid.ExecutionRequestsRoot(); root != want {
 		return errors.Errorf("parent execution requests root mismatch: block=%#x, bid=%#x", root, want)
 	}
-	return ApplyParentExecutionPayload(ctx, st, reqs)
+	return applyParentExecutionPayload(ctx, st, reqs, gloasReqs)
 }
 
 func ApplyParentExecutionPayload(ctx context.Context, st state.BeaconState, reqs *enginev1.ExecutionRequestsHeze) error {
 	if reqs == nil {
 		return errors.New("nil execution requests")
 	}
+	return applyParentExecutionPayload(ctx, st, reqs, reqs.Gloas())
+}
+
+func applyParentExecutionPayload(ctx context.Context, st state.BeaconState, reqs *enginev1.ExecutionRequestsHeze, gloasReqs *enginev1.ExecutionRequestsGloas) error {
 	if err := validatePQRegistrationRequestLengths(reqs); err != nil {
 		return err
 	}
-	if err := gloas.ApplyParentExecutionPayload(ctx, st, reqs.Gloas()); err != nil {
+	if err := gloas.ApplyParentExecutionPayload(ctx, st, gloasReqs); err != nil {
 		return err
 	}
 	if err := ProcessValidatorPQRegistrationRequests(st, reqs.ValidatorPqRegistrations); err != nil {
