@@ -2,9 +2,12 @@ package backfill
 
 import (
 	"bytes"
+	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
+	"github.com/OffchainLabs/prysm/v7/testing/require"
+	gethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/types/bal"
 )
 
@@ -15,6 +18,15 @@ func balRLPBytes(l bal.BlockAccessList) []byte {
 		panic(err)
 	}
 	return buf.Bytes()
+}
+
+// frameTransaction returns a transaction of the EIP-8141 frame type (0x06), which go-ethereum
+// cannot decode. Transactions are opaque to the consensus layer, so the body is arbitrary.
+func frameTransaction(t *testing.T) []byte {
+	t.Helper()
+	tx := append([]byte{0x06}, []byte("frame-transaction-body")...)
+	require.NotNil(t, new(gethtypes.Transaction).UnmarshalBinary(tx))
+	return tx
 }
 
 func testGloasPayload(slot primitives.Slot, blockHash, parentHash []byte) *enginev1.ExecutionPayloadGloas {
@@ -28,6 +40,7 @@ func testGloasPayload(slot primitives.Slot, blockHash, parentHash []byte) *engin
 		BlockNumber:     uint64(slot),
 		BaseFeePerGas:   make([]byte, 32),
 		BlockHash:       blockHash,
+		Transactions:    &enginev1.ProgressiveTransactionList{},
 		BlockAccessList: balRLPBytes(bal.BlockAccessList{}),
 		SlotNumber:      slot,
 	}

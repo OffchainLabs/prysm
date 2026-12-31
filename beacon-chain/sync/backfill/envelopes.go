@@ -526,8 +526,8 @@ func (es *envelopeSync) processResponse(pid peer.ID, envs []*ethpb.SignedExecuti
 		parentRoot := c.exp.block.Block().ParentRoot()
 		computed, err := executionBlockHashGloas(c.env.Message.Payload, c.env.Message.ExecutionRequests, parentRoot)
 		if err != nil {
-			// A decode failure or a mismatch below is a peer offense; the slot stays unresolved.
-			es.cfg.downscore(pid, "undecodable ExecutionPayloadEnvelope payload", errors.Wrap(errInvalidEnvelopeResponse, err.Error()))
+			// An unhashable payload or a mismatch below is a peer offense; the slot stays unresolved.
+			es.cfg.downscore(pid, "invalid ExecutionPayloadEnvelope payload", errors.Wrap(errInvalidEnvelopeResponse, err.Error()))
 			continue
 		}
 		if computed != c.exp.bid.BlockHash() {

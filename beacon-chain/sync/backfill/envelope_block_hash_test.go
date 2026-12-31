@@ -1,6 +1,7 @@
 package backfill
 
 import (
+	"bytes"
 	"math/big"
 	"testing"
 
@@ -17,18 +18,31 @@ import (
 	"github.com/holiman/uint256"
 )
 
+// rawTransactions feeds the transactions trie the bytes a payload carries, without decoding them.
+type rawTransactions [][]byte
+
+func (r rawTransactions) Len() int                           { return len(r) }
+func (r rawTransactions) EncodeIndex(i int, w *bytes.Buffer) { w.Write(r[i]) }
+
 // handRolledHeaderHash rebuilds the execution header field by field, independently of the
-// payload-to-block conversion that production delegates to geth, so a divergence in either
-// path fails the comparison. The block access list commitment is keccak over the raw committed
-// bytes, deliberately skipping the decode that production performs.
+// production helper, so a divergence in either path fails the comparison. The transactions root
+// and the block access list hash commit to the bytes the payload carries, so the result does not
+// depend on go-ethereum being able to decode them.
 func handRolledHeaderHash(t *testing.T, p *enginev1.ExecutionPayloadGloas, requests *enginev1.ExecutionRequestsGloas, parentBeaconBlockRoot [32]byte) common.Hash {
 	t.Helper()
 	raw := p.Transactions.Slice()
-	txs := make(gethtypes.Transactions, 0, len(raw))
+	txRoot := gethtypes.DeriveSha(rawTransactions(raw), trie.NewStackTrie(nil))
+	// Where go-ethereum can decode every transaction, the root over its decoded form must agree.
+	decoded := make(gethtypes.Transactions, 0, len(raw))
 	for _, r := range raw {
 		tx := &gethtypes.Transaction{}
-		require.NoError(t, tx.UnmarshalBinary(r))
-		txs = append(txs, tx)
+		if err := tx.UnmarshalBinary(r); err != nil {
+			break
+		}
+		decoded = append(decoded, tx)
+	}
+	if len(decoded) == len(raw) {
+		require.Equal(t, gethtypes.DeriveSha(decoded, trie.NewStackTrie(nil)), txRoot)
 	}
 	withdrawals := make(gethtypes.Withdrawals, 0, len(p.Withdrawals))
 	for _, w := range p.Withdrawals {
@@ -57,7 +71,7 @@ func handRolledHeaderHash(t *testing.T, p *enginev1.ExecutionPayloadGloas, reque
 		UncleHash:           gethtypes.EmptyUncleHash,
 		Coinbase:            common.BytesToAddress(p.FeeRecipient),
 		Root:                common.BytesToHash(p.StateRoot),
-		TxHash:              gethtypes.DeriveSha(txs, trie.NewStackTrie(nil)),
+		TxHash:              txRoot,
 		ReceiptHash:         common.BytesToHash(p.ReceiptsRoot),
 		Bloom:               gethtypes.BytesToBloom(p.LogsBloom),
 		Difficulty:          common.Big0,
@@ -93,7 +107,7 @@ func TestExecutionBlockHashGloasMatchesHandRolledHeader(t *testing.T) {
 	dynTxBytes, err := dynTx.MarshalBinary()
 	require.NoError(t, err)
 
-	// A blob transaction exercises the versioned hashes the payload-to-block conversion checks.
+	// A blob transaction adds a second transaction type, one that carries versioned hashes.
 	blobTx, err := gethtypes.SignNewTx(key, signer, &gethtypes.BlobTx{
 		ChainID: uint256.NewInt(11155111), Nonce: 8, GasTipCap: uint256.NewInt(2), GasFeeCap: uint256.NewInt(1_000_000_000),
 		Gas: 21000, To: to, BlobFeeCap: uint256.NewInt(1), BlobHashes: []common.Hash{{0x01, 0xbb}},
@@ -133,8 +147,13 @@ func TestExecutionBlockHashGloasMatchesHandRolledHeader(t *testing.T) {
 		require.Equal(t, handRolledHeaderHash(t, p, requests, pbr), common.Hash(got))
 	})
 
-	t.Run("fixture-shaped empty payload", func(t *testing.T) {
-		p := testGloasPayload(primitives.Slot(10), nil, bytesutil.PadTo([]byte("parent"), 32))
+	t.Run("empty payload as decoded from SSZ", func(t *testing.T) {
+		// SSZ decoding always allocates the transaction list, so an empty payload off the wire
+		// does not trip the nil-list rejection.
+		enc, err := testGloasPayload(primitives.Slot(10), make([]byte, 32), bytesutil.PadTo([]byte("parent"), 32)).MarshalSSZ()
+		require.NoError(t, err)
+		p := &enginev1.ExecutionPayloadGloas{}
+		require.NoError(t, p.UnmarshalSSZ(enc))
 		requests := &enginev1.ExecutionRequestsGloas{}
 		pbr := bytesutil.ToBytes32([]byte("pbr"))
 		got, err := executionBlockHashGloas(p, requests, pbr)
@@ -142,17 +161,39 @@ func TestExecutionBlockHashGloasMatchesHandRolledHeader(t *testing.T) {
 		require.Equal(t, handRolledHeaderHash(t, p, requests, pbr), common.Hash(got))
 	})
 
-	t.Run("undecodable transaction errors", func(t *testing.T) {
+	// Transactions and the block access list are opaque to the consensus layer: the header commits
+	// to their bytes as carried, so the hash must not depend on go-ethereum decoding them.
+	opaque := map[string]func(*testing.T, *enginev1.ExecutionPayloadGloas){
+		"transaction type go-ethereum cannot decode": func(t *testing.T, p *enginev1.ExecutionPayloadGloas) {
+			p.Transactions = util.TransactionList(t, dynTxBytes, frameTransaction(t))
+		},
+		"block access list go-ethereum cannot decode": func(_ *testing.T, p *enginev1.ExecutionPayloadGloas) {
+			p.BlockAccessList = []byte{0xde, 0xad}
+		},
+	}
+	for name, mutate := range opaque {
+		t.Run(name, func(t *testing.T) {
+			p := testGloasPayload(primitives.Slot(10), nil, bytesutil.PadTo([]byte("parent"), 32))
+			mutate(t, p)
+			requests := &enginev1.ExecutionRequestsGloas{}
+			pbr := bytesutil.ToBytes32([]byte("pbr"))
+			got, err := executionBlockHashGloas(p, requests, pbr)
+			require.NoError(t, err)
+			require.Equal(t, handRolledHeaderHash(t, p, requests, pbr), common.Hash(got))
+		})
+	}
+
+	t.Run("zero-length transaction errors", func(t *testing.T) {
+		// The trie builder drops a zero-length value, so this payload would otherwise hash like
+		// the same payload without the transaction.
 		p := testGloasPayload(primitives.Slot(10), nil, bytesutil.PadTo([]byte("parent"), 32))
-		p.Transactions = util.TransactionList(t, []byte{0xde, 0xad})
+		p.Transactions = util.TransactionList(t, []byte{})
 		_, err := executionBlockHashGloas(p, &enginev1.ExecutionRequestsGloas{}, [32]byte{})
 		require.NotNil(t, err)
 	})
 
-	t.Run("undecodable block access list errors", func(t *testing.T) {
-		p := testGloasPayload(primitives.Slot(10), nil, bytesutil.PadTo([]byte("parent"), 32))
-		p.BlockAccessList = []byte{0xde, 0xad}
-		_, err := executionBlockHashGloas(p, &enginev1.ExecutionRequestsGloas{}, [32]byte{})
+	t.Run("nil payload errors", func(t *testing.T) {
+		_, err := executionBlockHashGloas(nil, &enginev1.ExecutionRequestsGloas{}, [32]byte{})
 		require.NotNil(t, err)
 	})
 
@@ -166,6 +207,9 @@ func TestExecutionBlockHashGloasMatchesHandRolledHeader(t *testing.T) {
 			"gas_used":   func(p *enginev1.ExecutionPayloadGloas) { p.GasUsed++ },
 			"timestamp":  func(p *enginev1.ExecutionPayloadGloas) { p.Timestamp++ },
 			"extra_data": func(p *enginev1.ExecutionPayloadGloas) { p.ExtraData = []byte("x") },
+			"transactions": func(p *enginev1.ExecutionPayloadGloas) {
+				p.Transactions = util.TransactionList(t, dynTxBytes)
+			},
 			"block_access_list": func(p *enginev1.ExecutionPayloadGloas) {
 				p.BlockAccessList = balRLPBytes(bal.BlockAccessList{{Address: common.Address{0x01}}})
 			},
