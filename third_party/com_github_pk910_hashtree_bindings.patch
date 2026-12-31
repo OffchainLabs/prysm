@@ -1,0 +1,58 @@
+diff -ruN a/BUILD.bazel b/BUILD.bazel
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -80,3 +80,15 @@
+         "//conditions:default": [],
+     }),
+ )
++
++cc_library(
++    name = "libhashtree",
++    srcs = select({
++        "@io_bazel_rules_go//go/platform:darwin_arm64": ["lib/darwin_arm64/libhashtree.a"],
++        "@io_bazel_rules_go//go/platform:linux_amd64": ["lib/linux_amd64/libhashtree.a"],
++        "@io_bazel_rules_go//go/platform:linux_arm64": ["lib/linux_arm64/libhashtree.a"],
++        "@io_bazel_rules_go//go/platform:windows_amd64": ["lib/windows_amd64/libhashtree.a"],
++        "//conditions:default": [],
++    }),
++    visibility = ["//visibility:public"],
++)
+diff -ruN a/cgo/BUILD.bazel b/cgo/BUILD.bazel
+--- a/cgo/BUILD.bazel
++++ b/cgo/BUILD.bazel
+@@ -9,34 +9,8 @@
+         "cgo_linux_riscv64.go",
+         "cgo_windows_amd64.go",
+     ],
++    cdeps = ["//:libhashtree"],
+     cgo = True,
+-    clinkopts = select({
+-        "@io_bazel_rules_go//go/platform:android_amd64": [
+-            "-Llib/linux_amd64 -lhashtree",
+-        ],
+-        "@io_bazel_rules_go//go/platform:android_arm64": [
+-            "-Llib/linux_arm64 -lhashtree",
+-        ],
+-        "@io_bazel_rules_go//go/platform:darwin_arm64": [
+-            "-Llib/darwin_arm64 -lhashtree",
+-        ],
+-        "@io_bazel_rules_go//go/platform:ios_arm64": [
+-            "-Llib/darwin_arm64 -lhashtree",
+-        ],
+-        "@io_bazel_rules_go//go/platform:linux_amd64": [
+-            "-Llib/linux_amd64 -lhashtree",
+-        ],
+-        "@io_bazel_rules_go//go/platform:linux_arm64": [
+-            "-Llib/linux_arm64 -lhashtree",
+-        ],
+-        "@io_bazel_rules_go//go/platform:linux_riscv64": [
+-            "-Llib/linux_riscv64 -lhashtree",
+-        ],
+-        "@io_bazel_rules_go//go/platform:windows_amd64": [
+-            "-Llib/windows_amd64 -lhashtree",
+-        ],
+-        "//conditions:default": [],
+-    }),
+     importpath = "github.com/pk910/hashtree-bindings/cgo",
+     visibility = ["//visibility:public"],
+ )
