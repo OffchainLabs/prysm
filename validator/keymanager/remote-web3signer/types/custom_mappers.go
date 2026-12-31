@@ -577,7 +577,7 @@ func MapExecutionRequestsGloas(requests *enginev1.ExecutionRequestsGloas) (*Exec
 
 func MapExecutionRequestsHeze(requests *enginev1.ExecutionRequestsHeze) (*ExecutionRequestsHeze, error) {
 	if requests == nil {
-		return nil, fmt.Errorf("execution requests is nil")
+		return nil, errors.New("execution requests is nil")
 	}
 	gloas, err := MapExecutionRequestsGloas(requests.Gloas())
 	if err != nil {
