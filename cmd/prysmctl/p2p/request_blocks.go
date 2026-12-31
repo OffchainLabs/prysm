@@ -46,7 +46,7 @@ var requestBlocksCmd = &cli.Command{
 		cmd.ChainConfigFileFlag,
 		&cli.StringFlag{
 			Name:        "network",
-			Usage:       "network to run on (mainnet, sepolia, holesky)",
+			Usage:       "network to run on (mainnet, sepolia, hoodi)",
 			Destination: &requestBlocksFlags.Network,
 			Value:       "mainnet",
 		},
@@ -100,10 +100,6 @@ func cliActionRequestBlocks(cliCtx *cli.Context) error {
 	switch requestBlocksFlags.Network {
 	case params.SepoliaName:
 		if err := params.SetActive(params.SepoliaConfig()); err != nil {
-			log.Fatal(err)
-		}
-	case params.HoleskyName:
-		if err := params.SetActive(params.HoleskyConfig()); err != nil {
 			log.Fatal(err)
 		}
 	case params.HoodiName:

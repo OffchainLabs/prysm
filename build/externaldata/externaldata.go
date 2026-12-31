@@ -36,7 +36,6 @@ const (
 	ConsensusSpec             = "consensus_spec"
 	CryptographySpecTests     = "cryptography_spec_tests"
 	Mainnet                   = "mainnet"
-	HoleskyTestnet            = "holesky_testnet"
 	SepoliaTestnet            = "sepolia_testnet"
 	HoodiTestnet              = "hoodi_testnet"
 	BLSSpecTests              = "bls_spec_tests"
@@ -69,7 +68,6 @@ func buildManifest() []archive {
 		{ConsensusSpecTestsMainnet, specRel + "/mainnet.tar.gz", specTestHash("mainnet"), ".", 0, ""},
 		{ConsensusSpec, "https://github.com/ethereum/consensus-specs/archive/refs/tags/" + consensusSpecVersion() + ".tar.gz", archiveHash(workspaceContent(), workspaceFile, ConsensusSpec), "external/consensus_spec", 1, ""},
 		{Mainnet, archiveURL(workspaceContent(), workspaceFile, Mainnet), archiveHash(workspaceContent(), workspaceFile, Mainnet), "external/mainnet", 1, ""},
-		{HoleskyTestnet, archiveURL(workspaceContent(), workspaceFile, HoleskyTestnet), archiveHash(workspaceContent(), workspaceFile, HoleskyTestnet), "external/holesky_testnet", 1, ""},
 		{SepoliaTestnet, archiveURL(workspaceContent(), workspaceFile, SepoliaTestnet), archiveHash(workspaceContent(), workspaceFile, SepoliaTestnet), "external/sepolia_testnet", 1, ""},
 		{HoodiTestnet, archiveURL(workspaceContent(), workspaceFile, HoodiTestnet), archiveHash(workspaceContent(), workspaceFile, HoodiTestnet), "external/hoodi_testnet", 1, ""},
 		{CryptographySpecTests, "https://github.com/ethereum/cryptography-specs/releases/download/" + cryptographySpecTestsVersion() + "/tests.zip", archiveHash(workspaceContent(), workspaceFile, CryptographySpecTests), ".", 0, ""},

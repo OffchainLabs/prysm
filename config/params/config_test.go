@@ -74,7 +74,6 @@ func TestConfig_AttesterSlashingsDisabledEpoch(t *testing.T) {
 	require.Equal(t, primitives.Epoch(148672), params.HoodiConfig().AttesterSlashingsDisabledEpoch)
 
 	for _, cfg := range []*params.BeaconChainConfig{
-		params.HoleskyConfig(),
 		params.MinimalSpecConfig(),
 		params.E2ETestConfig(),
 		params.E2EMainnetTestConfig(),

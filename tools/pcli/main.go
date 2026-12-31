@@ -214,10 +214,6 @@ var stateTransitionCommand = &cli.Command{
 				if err := params.SetActive(params.SepoliaConfig()); err != nil {
 					log.Fatal(err)
 				}
-			case params.HoleskyName:
-				if err := params.SetActive(params.HoleskyConfig()); err != nil {
-					log.Fatal(err)
-				}
 			case params.HoodiName:
 				if err := params.SetActive(params.HoodiConfig()); err != nil {
 					log.Fatal(err)
