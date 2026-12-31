@@ -146,6 +146,11 @@ func (p *executionPayloadEnvelope) ExecutionRequestsRoot() ([field_params.RootLe
 	return p.p.ExecutionRequests.HashTreeRoot()
 }
 
+// BuilderExits returns a copy of the builder exit requests of the envelope.
+func (p *executionPayloadEnvelope) BuilderExits() []*enginev1.BuilderExitRequest {
+	return copyBuilderExits(p.p.ExecutionRequests)
+}
+
 // BuilderIndex returns the proposer/builder index for the envelope.
 func (p *executionPayloadEnvelope) BuilderIndex() primitives.BuilderIndex {
 	return p.p.BuilderIndex
@@ -269,6 +274,18 @@ func (p *blindedExecutionPayloadEnvelope) ExecutionRequests() *enginev1.Executio
 
 func (p *blindedExecutionPayloadEnvelope) ExecutionRequestsRoot() ([field_params.RootLength]byte, error) {
 	return p.p.ExecutionRequests.HashTreeRoot()
+}
+
+func (p *blindedExecutionPayloadEnvelope) BuilderExits() []*enginev1.BuilderExitRequest {
+	return copyBuilderExits(p.p.ExecutionRequests)
+}
+
+func copyBuilderExits(requests *enginev1.ExecutionRequestsGloas) []*enginev1.BuilderExitRequest {
+	exits := make([]*enginev1.BuilderExitRequest, len(requests.GetBuilderExits()))
+	for i, exit := range requests.GetBuilderExits() {
+		exits[i] = exit.Copy()
+	}
+	return exits
 }
 
 func (p *blindedExecutionPayloadEnvelope) BuilderIndex() primitives.BuilderIndex {

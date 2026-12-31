@@ -31,6 +31,7 @@ type ROSignedBlindedExecutionPayloadEnvelope interface {
 type ROBlindedExecutionPayloadEnvelope interface {
 	ExecutionRequests() *enginev1.ExecutionRequestsGloas
 	ExecutionRequestsRoot() ([field_params.RootLength]byte, error)
+	BuilderExits() []*enginev1.BuilderExitRequest
 	BuilderIndex() primitives.BuilderIndex
 	BeaconBlockRoot() [field_params.RootLength]byte
 	ParentBeaconBlockRoot() [field_params.RootLength]byte
