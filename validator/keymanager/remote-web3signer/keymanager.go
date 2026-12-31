@@ -269,6 +269,8 @@ func getSignRequestJson(ctx context.Context, validator *validator.Validate, requ
 		return handleBlockV2(ctx, version.Fulu, true, validator, request, genesisValidatorsRoot)
 	case *validatorpb.SignRequest_BlockGloas:
 		return handleBlockV2(ctx, version.Gloas, false, validator, request, genesisValidatorsRoot)
+	case *validatorpb.SignRequest_BlockHeze:
+		return handleBlockV2(ctx, version.Heze, false, validator, request, genesisValidatorsRoot)
 	case *validatorpb.SignRequest_ExecutionPayloadEnvelope, *validatorpb.SignRequest_ExecutionPayloadEnvelopeHeze:
 		return handleExecutionPayloadEnvelope(ctx, ver, validator, request, genesisValidatorsRoot)
 	case *validatorpb.SignRequest_PayloadAttestationData:
@@ -296,8 +298,6 @@ func getSignRequestJson(ctx context.Context, validator *validator.Validate, requ
 		return handleContributionAndProof(ctx, validator, request, genesisValidatorsRoot)
 	case *validatorpb.SignRequest_Registration:
 		return handleRegistration(ctx, validator, request)
-	case *validatorpb.SignRequest_BlockHeze:
-		return handleBlockV2(ctx, version.Heze, false, validator, request, genesisValidatorsRoot)
 	default:
 		return nil, fmt.Errorf("web3signer sign request type %T not supported", request.Object)
 	}
