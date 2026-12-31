@@ -220,7 +220,7 @@ func TestCompute_MatchesGeth(t *testing.T) {
 		f.data.Withdrawals = f.gethWithdrawals()
 		f.data.BlobGasUsed, f.data.ExcessBlobGas = &p.BlobGasUsed, &p.ExcessBlobGas
 		f.data.SlotNumber = &slotNumber
-		f.data.BlockAccessList = accessList
+		f.data.BlockAccessList = balBytes
 		requests := &enginev1.ExecutionRequestsGloas{
 			Withdrawals:     []*enginev1.WithdrawalRequest{{SourceAddress: make([]byte, 20), ValidatorPubkey: make([]byte, 48), Amount: 5}},
 			BuilderDeposits: []*enginev1.BuilderDepositRequest{{Pubkey: make([]byte, 48), WithdrawalCredentials: make([]byte, 32), Amount: 7, Signature: make([]byte, 96)}},
