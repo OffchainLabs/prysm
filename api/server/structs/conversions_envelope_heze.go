@@ -72,7 +72,7 @@ func (e *ExecutionPayloadEnvelopeHeze) ToConsensus() (*eth.ExecutionPayloadEnvel
 	var requests *enginev1.ExecutionRequestsHeze
 	if e.ExecutionRequests != nil {
 		if requests, err = e.ExecutionRequests.ToConsensus(); err != nil {
-			return nil, server.NewDecodeError(err, "ExecutionRequests")
+			return nil, err
 		}
 	}
 	return &eth.ExecutionPayloadEnvelopeHeze{

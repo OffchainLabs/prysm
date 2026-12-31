@@ -35,8 +35,8 @@ const (
 	maxPendingRequests = 64
 	// peersPercentagePerRequest caps percentage of peers to be used in a request.
 	peersPercentagePerRequest = 0.75
-	// handshakePollingInterval is a polling interval for checking the number of received handshakes.
-	handshakePollingInterval = 5 * time.Second
+	// waitingForPeersLogInterval is the time between two logs telling that the node waits for peers.
+	waitingForPeersLogInterval = 30 * time.Second
 	// peerLocksPollingInterval is a polling interval for checking if there are stale peer locks.
 	peerLocksPollingInterval = 5 * time.Minute
 	// peerLockMaxAge is maximum time before stale lock is purged.

@@ -288,6 +288,8 @@ func TestIterationComplete(t *testing.T) {
 	for _, tar := range targets {
 		setupTestBlobFile(t, tar.ident, tar.slotOffset, fs, byEpoch)
 	}
+	// An interrupted prune can leave a period that has only empty epoch directories.
+	require.NoError(t, fs.MkdirAll("by-epoch/0/0", directoryPermissions()))
 	iter, err := byEpoch.iterateIdents(0)
 	require.NoError(t, err)
 	nIdents := 0

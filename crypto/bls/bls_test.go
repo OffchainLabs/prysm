@@ -27,6 +27,6 @@ func TestDisallowZeroPublicKeys(t *testing.T) {
 func TestDisallowZeroPublicKeys_AggregatePubkeys(t *testing.T) {
 	t.Run("blst", func(t *testing.T) {
 		_, err := AggregatePublicKeys([][]byte{common.InfinitePublicKey[:], common.InfinitePublicKey[:]})
-		require.Equal(t, common.ErrInfinitePubKey, err)
+		require.ErrorIs(t, err, common.ErrInfinitePubKey)
 	})
 }

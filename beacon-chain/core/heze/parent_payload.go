@@ -29,10 +29,11 @@ func ProcessParentExecutionPayload(ctx context.Context, st state.BeaconState, bl
 	if reqs == nil {
 		return errors.New("nil parent execution requests")
 	}
+	gloasReqs := reqs.Gloas()
 	hasPQ := len(reqs.ValidatorPqRegistrations)+len(reqs.BuilderPqRegistrations) > 0
 
 	if bid.ParentBlockHash() != parentBid.BlockHash() {
-		if hasPQ || !gloas.IsEmptyExecutionRequests(reqs.Gloas()) {
+		if hasPQ || !gloas.IsEmptyExecutionRequests(gloasReqs) {
 			return errors.New("parent was empty but parent_execution_requests is non-empty")
 		}
 		return nil
@@ -44,7 +45,7 @@ func ProcessParentExecutionPayload(ctx context.Context, st state.BeaconState, bl
 		if hasPQ {
 			return errors.New("parent is from before the fork but parent_execution_requests has pq registrations")
 		}
-		root, err = reqs.Gloas().HashTreeRoot()
+		root, err = gloasReqs.HashTreeRoot()
 	} else {
 		root, err = reqs.HashTreeRoot()
 	}
@@ -54,17 +55,21 @@ func ProcessParentExecutionPayload(ctx context.Context, st state.BeaconState, bl
 	if want := parentBid.ExecutionRequestsRoot(); root != want {
 		return errors.Errorf("parent execution requests root mismatch: block=%#x, bid=%#x", root, want)
 	}
-	return ApplyParentExecutionPayload(ctx, st, reqs)
+	return applyParentExecutionPayload(ctx, st, reqs, gloasReqs)
 }
 
 func ApplyParentExecutionPayload(ctx context.Context, st state.BeaconState, reqs *enginev1.ExecutionRequestsHeze) error {
 	if reqs == nil {
 		return errors.New("nil execution requests")
 	}
-	if err := ValidateExecutionRequestLengths(reqs); err != nil {
+	return applyParentExecutionPayload(ctx, st, reqs, reqs.Gloas())
+}
+
+func applyParentExecutionPayload(ctx context.Context, st state.BeaconState, reqs *enginev1.ExecutionRequestsHeze, gloasReqs *enginev1.ExecutionRequestsGloas) error {
+	if err := validatePQRegistrationRequestLengths(reqs); err != nil {
 		return err
 	}
-	if err := gloas.ApplyParentExecutionPayload(ctx, st, reqs.Gloas()); err != nil {
+	if err := gloas.ApplyParentExecutionPayload(ctx, st, gloasReqs); err != nil {
 		return err
 	}
 	if err := ProcessValidatorPQRegistrationRequests(st, reqs.ValidatorPqRegistrations); err != nil {
@@ -74,6 +79,13 @@ func ApplyParentExecutionPayload(ctx context.Context, st state.BeaconState, reqs
 }
 
 func ValidateExecutionRequestLengths(reqs *enginev1.ExecutionRequestsHeze) error {
+	if err := validatePQRegistrationRequestLengths(reqs); err != nil {
+		return err
+	}
+	return gloas.ValidateExecutionRequestLengths(reqs.Gloas())
+}
+
+func validatePQRegistrationRequestLengths(reqs *enginev1.ExecutionRequestsHeze) error {
 	cfg := params.BeaconConfig()
 	if n := uint64(len(reqs.GetValidatorPqRegistrations())); n > cfg.MaxValidatorPQRegistrationRequestsPerPayload {
 		return errors.Errorf("too many validator pq registration requests: %d > %d", n, cfg.MaxValidatorPQRegistrationRequestsPerPayload)
@@ -81,5 +93,5 @@ func ValidateExecutionRequestLengths(reqs *enginev1.ExecutionRequestsHeze) error
 	if n := uint64(len(reqs.GetBuilderPqRegistrations())); n > cfg.MaxBuilderPQRegistrationRequestsPerPayload {
 		return errors.Errorf("too many builder pq registration requests: %d > %d", n, cfg.MaxBuilderPQRegistrationRequestsPerPayload)
 	}
-	return gloas.ValidateExecutionRequestLengths(reqs.Gloas())
+	return nil
 }

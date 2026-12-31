@@ -3,6 +3,7 @@ package hdiff
 import (
 	"bytes"
 	"encoding/binary"
+	"iter"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -21,29 +22,51 @@ type indexedDiff[T any] struct {
 }
 
 func diffHezeFields(diff *stateDiff, source, target state.ReadOnlyBeaconState) error {
-	targetValidators, err := target.ValidatorPQRegistrations()
-	if err != nil {
-		return errors.Wrap(err, "failed to get target validator pq registrations")
+	var err error
+	if diff.validatorPQRegistrationDiffs, err = diffValidatorPQRegistrations(source, target); err != nil {
+		return errors.Wrap(err, "validator pq registrations")
 	}
 	targetBuilders, err := target.BuilderPQRegistrations()
 	if err != nil {
 		return errors.Wrap(err, "failed to get target builder pq registrations")
 	}
-	var sourceValidators []*ethpb.ValidatorPQRegistration
 	var sourceBuilders []*ethpb.BuilderPQRegistration
 	if source.Version() >= version.Heze {
-		if sourceValidators, err = source.ValidatorPQRegistrations(); err != nil {
-			return errors.Wrap(err, "failed to get source validator pq registrations")
-		}
 		if sourceBuilders, err = source.BuilderPQRegistrations(); err != nil {
 			return errors.Wrap(err, "failed to get source builder pq registrations")
 		}
 	}
-	if diff.validatorPQRegistrationDiffs, err = diffIndexed(sourceValidators, targetValidators, validatorPQRegistrationsEqual); err != nil {
-		return errors.Wrap(err, "validator pq registrations")
-	}
 	diff.builderPQRegistrationDiffs, err = diffIndexed(sourceBuilders, targetBuilders, builderPQRegistrationsEqual)
 	return errors.Wrap(err, "builder pq registrations")
+}
+
+func diffValidatorPQRegistrations(source, target state.ReadOnlyBeaconState) ([]indexedDiff[*ethpb.ValidatorPQRegistration], error) {
+	var sourceCount uint64
+	if source.Version() >= version.Heze {
+		var err error
+		if sourceCount, err = source.NumValidatorPQRegistrations(); err != nil {
+			return nil, errors.Wrap(err, "failed to count the source registrations")
+		}
+	}
+	targetCount, err := target.NumValidatorPQRegistrations()
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to count the target registrations")
+	}
+	if targetCount < sourceCount {
+		return nil, errors.Errorf("target has %d entries, fewer than the %d of the source", targetCount, sourceCount)
+	}
+
+	nextSource, stopSource := iter.Pull2(source.ValidatorPQRegistrationsSeq())
+	defer stopSource()
+
+	var diffs []indexedDiff[*ethpb.ValidatorPQRegistration]
+	for i, t := range target.ValidatorPQRegistrationsSeq() {
+		if _, s, ok := nextSource(); ok && (s == t || validatorPQRegistrationsEqual(s, t)) {
+			continue
+		}
+		diffs = append(diffs, indexedDiff[*ethpb.ValidatorPQRegistration]{index: uint32(i), item: t}) // #nosec G115 -- bounded by the registry length
+	}
+	return diffs, nil
 }
 
 func validatorPQRegistrationsEqual(a, b *ethpb.ValidatorPQRegistration) bool {
@@ -152,11 +175,10 @@ func applyValidatorPQRegistrationDiffs(source state.BeaconState, diffs []indexed
 	if len(diffs) == 0 {
 		return nil
 	}
-	validators, err := source.ValidatorPQRegistrations()
+	count, err := source.NumValidatorPQRegistrations()
 	if err != nil {
-		return errors.Wrap(err, "failed to get validator pq registrations")
+		return errors.Wrap(err, "failed to count the validator pq registrations")
 	}
-	count := uint64(len(validators))
 	for _, d := range diffs {
 		switch idx := uint64(d.index); {
 		case idx < count:
