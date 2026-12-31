@@ -42,6 +42,7 @@ import (
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	"github.com/OffchainLabs/prysm/v7/build/bazel"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -155,15 +156,6 @@ var skipCases = map[string]string{
 	"gossip_proposer_preferences__valid_at_lookahead_disparity_edge":                      "no clock disparity on the proposal epoch",
 }
 
-// realSignatureCases expect a signature failure but lack bls_setting 1, so TestFolders keeps them with fake crypto.
-// Remove this skip when the spec tests include ethereum/consensus-specs#6012 (#18079).
-var realSignatureCases = map[string]bool{
-	"gossip_execution_payload_bid__reject_invalid_signature":       true,
-	"gossip_execution_payload_envelope__reject_invalid_signature":  true,
-	"gossip_payload_attestation_message__reject_invalid_signature": true,
-	"gossip_proposer_preferences__reject_invalid_signature":        true,
-}
-
 var results = map[pubsub.ValidationResult]string{
 	pubsub.ValidationAccept: "valid",
 	pubsub.ValidationIgnore: "ignore",
@@ -173,6 +165,8 @@ var results = map[pubsub.ValidationResult]string{
 // Run executes every networking gossip handler of fork.
 func Run(t *testing.T, config string, fork int) {
 	require.NoError(t, utils.SetConfig(t, config))
+	resetFeatures := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
+	defer resetFeatures()
 	params.SetGenesisFork(t, params.BeaconConfig(), fork)
 	base := params.BeaconConfig().Copy()
 	handlers, _ := utils.TestFolders(t, config, version.String(fork), "networking")
@@ -206,9 +200,6 @@ func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string)
 	if reason, ok := skipCases[path.Base(dir)]; ok {
 		t.Skip(reason)
 	}
-	if utils.FakeCrypto && realSignatureCases[path.Base(dir)] {
-		t.Skip("the case needs real signatures but its vector has no bls_setting")
-	}
 
 	helpers.ClearCache()
 	transition.ClearNextSlotCache()
@@ -238,6 +229,7 @@ func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string)
 	}
 
 	cfg.GenesisValidatorsRoot = gvr
+	cfg.AttesterSlashingsDisabledEpoch = cfg.GloasForkEpoch
 	cfg.InitializeForkSchedule()
 	params.OverrideBeaconConfig(cfg)
 	types.InitializeDataMaps()
