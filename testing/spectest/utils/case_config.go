@@ -12,7 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 )
 
-// Izar cases override config values such as the core size, each case carries the config it ran with.
+// Cases override config values such as the core size, each case carries the config it ran with.
 func SetCaseConfig(t *testing.T, folderPath string) {
 	dir, err := bazel.Runfile(folderPath)
 	require.NoError(t, err)

@@ -273,7 +273,7 @@ func (s *Store) shouldExtendPayload(fn *PayloadNode) bool {
 	if pn == nil {
 		return true
 	}
-	if pn.node.parent.node != fn.node {
+	if pn.node.parent == nil || pn.node.parent.node != fn.node {
 		return true
 	}
 	return pn.node.parent.full
