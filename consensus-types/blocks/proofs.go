@@ -99,9 +99,10 @@ func ComputeBlockBodyFieldRoots(ctx context.Context, blockBody *BeaconBlockBody)
 	// Attester slashings
 	as := blockBody.AttesterSlashings()
 	bodyVersion := blockBody.Version()
-	if bodyVersion < version.Electra {
+	switch {
+	case bodyVersion < version.Electra:
 		root, err = blockBodyListRoot(bodyVersion, as, params.BeaconConfig().MaxAttesterSlashings)
-	} else {
+	default:
 		root, err = blockBodyListRoot(bodyVersion, as, params.BeaconConfig().MaxAttesterSlashingsElectra)
 	}
 	if err != nil {
@@ -259,11 +260,11 @@ func computeGloasBlockBodyFieldRoots(blockBody *BeaconBlockBody, fieldRoots [][]
 	}
 	copy(fieldRoots[11], root[:])
 
-	parentExecutionRequests, err := blockBody.ParentExecutionRequests()
-	if err != nil {
-		return err
+	if blockBody.version >= version.Heze {
+		root, err = blockBody.parentExecutionRequestsHeze.HashTreeRoot()
+	} else {
+		root, err = blockBody.parentExecutionRequests.HashTreeRoot()
 	}
-	root, err = parentExecutionRequests.HashTreeRoot()
 	if err != nil {
 		return err
 	}

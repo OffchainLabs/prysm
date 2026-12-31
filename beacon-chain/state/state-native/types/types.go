@@ -132,6 +132,16 @@ func (f FieldIndex) String() string {
 		return "payloadExpectedWithdrawals"
 	case PTCWindow:
 		return "ptcWindow"
+	case ValidatorPQRegistrations:
+		return "validatorPQRegistrations"
+	case BuilderPQRegistrations:
+		return "builderPQRegistrations"
+	case AttestingSets:
+		return "attestingSets"
+	case PendingValidatorDeposits:
+		return "pendingValidatorDeposits"
+	case CoreEntryBalance:
+		return "coreEntryBalance"
 	default:
 		return fmt.Sprintf("unknown field index number: %d", f)
 	}
@@ -233,6 +243,16 @@ func (f FieldIndex) RealPosition() int {
 		return 44
 	case PTCWindow:
 		return 45
+	case ValidatorPQRegistrations:
+		return 46
+	case BuilderPQRegistrations:
+		return 47
+	case AttestingSets:
+		return 48
+	case CoreEntryBalance:
+		return 49
+	case PendingValidatorDeposits:
+		return 50
 	default:
 		return -1
 	}
@@ -307,6 +327,11 @@ const (
 	LatestBlockHash               // Gloas: EIP-7732
 	PayloadExpectedWithdrawals    // Gloas: EIP-7732
 	PTCWindow                     // Gloas: EIP-7732
+	ValidatorPQRegistrations      // Heze: EIP-8483
+	BuilderPQRegistrations        // Heze: EIP-8483
+	AttestingSets
+	CoreEntryBalance
+	PendingValidatorDeposits
 )
 
 // Enumerator keeps track of the number of states created since the node's start.

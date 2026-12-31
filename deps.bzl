@@ -4600,6 +4600,15 @@ def prysm_deps():
         version = "v1.0.0",
     )
     go_repository(
+        name = "io_github_ethereum_eth_xmss_vrf_go",
+        build_file_generation = "off",
+        importpath = "ethereum.github.io/eth-xmss-vrf/go",
+        patch_args = ["-p1"],
+        patches = ["//third_party:io_github_ethereum_eth_xmss_vrf_go.patch"],
+        sum = "h1:skQqIqXP5ZeC0JSEhtnu2nLmrFB6gyLhdZ20mJAMxc8=",
+        version = "v0.7.0",
+    )
+    go_repository(
         name = "io_k8s_api",
         build_file_proto_mode = "disable_global",
         importpath = "k8s.io/api",
@@ -4694,6 +4703,18 @@ def prysm_deps():
         version = "v1.46.0",
     )
     go_repository(
+        name = "io_opentelemetry_go_otel_exporters_otlp_otlplog_otlploggrpc",
+        importpath = "go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc",
+        sum = "h1:Bu39F5tzJct+f2IZbB8989fwyTps3c8e7EsUQsz+vs8=",
+        version = "v0.22.0",
+    )
+    go_repository(
+        name = "io_opentelemetry_go_otel_exporters_otlp_otlplog_otlploghttp",
+        importpath = "go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp",
+        sum = "h1:lYk7RmxdLK865qLwibroNGldHa1U7SWKYYvNjlK7PIo=",
+        version = "v0.22.0",
+    )
+    go_repository(
         name = "io_opentelemetry_go_otel_exporters_otlp_otlptrace",
         importpath = "go.opentelemetry.io/otel/exporters/otlp/otlptrace",
         sum = "h1:OFnwLJr+pF3iHrlGSzbxyuo6/6HyBlnlN1CWEJmBVcw=",
@@ -4718,6 +4739,12 @@ def prysm_deps():
         version = "v1.45.0",
     )
     go_repository(
+        name = "io_opentelemetry_go_otel_log",
+        importpath = "go.opentelemetry.io/otel/log",
+        sum = "h1:5DBNnfvaJ6CVdkJ+Jle8Tzs50aSSv49TXGj9XRsEYw0=",
+        version = "v0.22.0",
+    )
+    go_repository(
         name = "io_opentelemetry_go_otel_metric",
         importpath = "go.opentelemetry.io/otel/metric",
         sum = "h1:yBnkXvgV7AXFILZc5K6IZe/CBFF3OS7BJ8ov6/lj0K8=",
@@ -4728,6 +4755,18 @@ def prysm_deps():
         importpath = "go.opentelemetry.io/otel/sdk",
         sum = "h1:h5CNQQjEbuQXY/JfZtgt3i7HVFV3aHPO2OAwO2eTYPI=",
         version = "v1.46.0",
+    )
+    go_repository(
+        name = "io_opentelemetry_go_otel_sdk_log",
+        importpath = "go.opentelemetry.io/otel/sdk/log",
+        sum = "h1:PRL+s6P63XT4E/bheEflopPUpVxuvANqZwtt89yhoGk=",
+        version = "v0.22.0",
+    )
+    go_repository(
+        name = "io_opentelemetry_go_otel_sdk_log_logtest",
+        importpath = "go.opentelemetry.io/otel/sdk/log/logtest",
+        sum = "h1:infPnfNrhCNgOUZRs3gWUg8vhoBUHihq02gwK05gzlg=",
+        version = "v0.22.0",
     )
     go_repository(
         name = "io_opentelemetry_go_otel_sdk_metric",

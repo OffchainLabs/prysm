@@ -106,6 +106,9 @@ func consolidationChurnLimitGloas(activeBalance primitives.Gwei) primitives.Gwei
 
 // ActivationChurnLimitForVersion dispatches to the Gloas or pre-Gloas activation churn helper.
 func ActivationChurnLimitForVersion(v int, activeBalance primitives.Gwei) primitives.Gwei {
+	if v == version.PQ {
+		return activationChurnLimitIzar(activeBalance)
+	}
 	if v >= version.Gloas {
 		return activationChurnLimitGloas(activeBalance)
 	}

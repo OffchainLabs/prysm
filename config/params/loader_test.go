@@ -27,10 +27,8 @@ import (
 // IMPORTANT: Use one field per line and sort these alphabetically to reduce conflicts.
 var placeholderFields = []string{
 	"ATTESTATION_DEADLINE",
-	"ATTESTATION_SUBNET_COUNT_IZAR",
 	"BLOB_SIDECAR_SUBNET_COUNT_FULU",
 	"CELLS_PER_EXT_BLOB",
-	"CORE_SIZE",
 	"EIP6110_FORK_EPOCH",
 	"EIP6110_FORK_VERSION",
 	"EIP7002_FORK_EPOCH",
@@ -51,19 +49,15 @@ var placeholderFields = []string{
 	"INCLUSION_LIST_COMMITTEE_SIZE",
 	"INCLUSION_LIST_DUE_BPS",
 	"INCLUSION_LIST_SUBMISSION_DEADLINE",
-	"IZAR_FORK_EPOCH",
-	"IZAR_FORK_VERSION",
 	"KZG_COMMITMENTS_INCLUSION_PROOF_DEPTH", // Configured in proto/ssz_proto_library.bzl
 	"MAX_REQUEST_INCLUSION_LIST",
 	"MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST",
 	"MIN_BLOB_DATA_RETENTION_MS",
 	"MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS",
 	"NUMBER_OF_COLUMNS", // Configured as a constant in config/fieldparams/mainnet.go
-	"ORBIT_SIZE",
 	"SLOT_DURATION_MS_EIP8198",
 	"SUBNETS_PER_NODE_IZAR",
 	"TARGET_NUMBER_OF_PEERS",
-	"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY",
 	"UPDATE_TIMEOUT",
 	"WHISK_EPOCHS_PER_SHUFFLING_PHASE",
 	"WHISK_FORK_EPOCH",
@@ -224,6 +218,10 @@ func TestLoadConfigFile(t *testing.T) {
 		// configs loaded from file get the name 'devnet' unless they specify a specific name in the yaml itself.
 		// since these are partial patches for presets, they do not have the config name
 		mn.ConfigName = params.MainnetName
+		// The preset patches carry no config name, so loading them clears the epoch.
+		mn.AttesterSlashingsDisabledEpoch = params.MainnetConfig().AttesterSlashingsDisabledEpoch
+		// The orbit devnet sweeps the core size, the release keeps a fixed core.
+		mn.CoreSize = 5120
 		mainnetConfigFile := configFilePath(t, "mainnet")
 		mnf, err := params.UnmarshalConfigFile(mainnetConfigFile, nil)
 		require.NoError(t, err)

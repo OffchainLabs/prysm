@@ -17,7 +17,12 @@ func SetConfig(t testing.TB, config string) error {
 		params.OverrideBeaconConfig(params.MinimalSpecConfig().Copy())
 		return nil
 	case "mainnet":
-		params.OverrideBeaconConfig(params.MainnetConfig())
+		// The orbit devnet sweeps the core size, the reference tests of the release keep a fixed core.
+		cfg := params.MainnetConfig().Copy()
+		cfg.CoreSize = 5120
+		cfg.CoreSizeMax = 5120
+		cfg.CoreSizeCycleEpochs = 1
+		params.OverrideBeaconConfig(cfg)
 		return nil
 	case "":
 		return errors.New("no config provided")

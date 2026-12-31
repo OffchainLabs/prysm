@@ -65,6 +65,11 @@ func (s *Server) ProduceBlockV4(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if slotIsPQ(primitives.Slot(slot)) {
+		s.produceBlockPQ(w, r, primitives.Slot(slot), includePayload)
+		return
+	}
+
 	var randaoReveal []byte
 	if skipRandaoVerification(r) {
 		randaoReveal = common.InfiniteSignature[:]
@@ -281,7 +286,8 @@ func (s *Server) ExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Request
 	}
 	envelope := resp.Envelope
 
-	w.Header().Set(api.VersionHeader, version.String(version.Gloas))
+	v := version.String(envelope.Version())
+	w.Header().Set(api.VersionHeader, v)
 
 	if httputil.RespondWithSsz(r) {
 		sszBytes, err := envelope.MarshalSSZ()
@@ -299,7 +305,7 @@ func (s *Server) ExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Request
 		return
 	}
 	httputil.WriteJson(w, &structs.GetValidatorExecutionPayloadEnvelopeResponse{
-		Version: version.String(version.Gloas),
+		Version: v,
 		Data:    jsonEnvelope,
 	})
 }

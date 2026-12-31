@@ -12,6 +12,7 @@ go_library(
         "node.go",
         "on_tick.go",
         "optimistic_sync.go",
+        "pq.go",
         "proposer_boost.go",
         "reorg_late_blocks.go",
         "store.go",

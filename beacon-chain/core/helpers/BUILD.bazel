@@ -8,6 +8,8 @@ go_library(
         "block.go",
         "builder.go",
         "caches.go",
+        "churn_pq.go",
+        "committee_cache_key_pq.go",
         "deposit.go",
         "genesis.go",
         "legacy.go",

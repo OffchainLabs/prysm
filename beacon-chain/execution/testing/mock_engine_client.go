@@ -205,10 +205,11 @@ func (e *EngineClient) ReconstructExecutionPayloadEnvelope(
 	p.SlotNumber = envelope.Message.Slot
 	return &ethpb.SignedExecutionPayloadEnvelope{
 		Message: &ethpb.ExecutionPayloadEnvelope{
-			Payload:           p,
-			ExecutionRequests: envelope.Message.ExecutionRequests,
-			BuilderIndex:      envelope.Message.BuilderIndex,
-			BeaconBlockRoot:   envelope.Message.BeaconBlockRoot,
+			Payload:               p,
+			ExecutionRequests:     envelope.Message.ExecutionRequests,
+			ExecutionRequestsHeze: envelope.Message.ExecutionRequestsHeze,
+			BuilderIndex:          envelope.Message.BuilderIndex,
+			BeaconBlockRoot:       envelope.Message.BeaconBlockRoot,
 		},
 		Signature: envelope.Signature,
 	}, nil

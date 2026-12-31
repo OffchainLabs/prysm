@@ -3,7 +3,9 @@ types:
   - name: "BlobsBundle"
   - name: "BlobsBundleV2"
   - name: "BuilderDepositRequest"
+  - name: "BuilderDepositRequestPQ"
   - name: "BuilderExitRequest"
+  - name: "BuilderPQRegistrationRequest"
   - name: "ConsolidationRequest"
   - name: "DepositRequest"
   - name: "ExecutionPayload"
@@ -37,5 +39,29 @@ types:
       Consolidations: {type: "ProgressiveList"}
       BuilderDeposits: {type: "ProgressiveList"}
       BuilderExits: {type: "ProgressiveList"}
+  - name: "ExecutionRequestsHeze"
+    progressive: {}
+    fields:
+      Deposits: {type: "ProgressiveList", unbounded: true}
+      Withdrawals: {type: "ProgressiveList"}
+      Consolidations: {type: "ProgressiveList"}
+      BuilderDeposits: {type: "ProgressiveList"}
+      BuilderExits: {type: "ProgressiveList"}
+      ValidatorPqRegistrations: {type: "ProgressiveList"}
+      BuilderPqRegistrations: {type: "ProgressiveList"}
+  - name: "ExecutionRequestsPQ"
+    progressive: {}
+    fields:
+      Deposits: {type: "ProgressiveList", unbounded: true}
+      Withdrawals: {type: "ProgressiveList"}
+      Consolidations: {type: "ProgressiveList"}
+      LegacyBuilderDeposits: {type: "ProgressiveList"}
+      BuilderExits: {type: "ProgressiveList"}
+      ValidatorPqRegistrations: {type: "ProgressiveList"}
+      BuilderPqRegistrations: {type: "ProgressiveList"}
+      ValidatorDeposits: {type: "ProgressiveList"}
+      BuilderDeposits: {type: "ProgressiveList"}
+  - name: "ValidatorDepositRequest"
+  - name: "ValidatorPQRegistrationRequest"
   - name: "Withdrawal"
   - name: "WithdrawalRequest"

@@ -60,8 +60,6 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 	defer resetFeatures()
 	cfg := params.BeaconConfig()
 	params.SetGenesisFork(t, cfg, fork)
-	cfg.AttesterSlashingsDisabledEpoch = cfg.GloasForkEpoch
-	params.OverrideBeaconConfig(cfg)
 	testFolders, _ := utils.TestFolders(t, config, version.String(fork), basePath)
 	if len(testFolders) == 0 {
 		t.Fatalf("No test folders found for %s/%s/%s", config, version.String(fork), basePath)
@@ -81,6 +79,7 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 			"on_payload_attestation_message_unknown_block_root":         "unknown block root check lives in gossip validation",
 			"on_payload_attestation_message_slot_mismatch":              "block slot match check lives in gossip validation",
 			"get_head_prunes_childless_unviable_full_variant":           "consensus-specs#5509 viable payload variant filtering pending review",
+			"justified_checkpoint_state_effective_balance":              "consensus-specs#6112 justified balances for an empty epoch start, to be fixed",
 		}
 		for _, folder := range testFolders {
 			if reason, ok := skipTests[folder.Name()]; ok {
@@ -88,6 +87,7 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 				continue
 			}
 			t.Run(folder.Name(), func(t *testing.T) {
+				utils.SetCaseConfig(t, path.Join(testsFolderPath, folder.Name()))
 				helpers.ClearCache()
 				transition.ClearNextSlotCache()
 				preStepsFile, err := util.BazelFileBytes(testsFolderPath, folder.Name(), "steps.yaml")

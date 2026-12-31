@@ -16,6 +16,7 @@ import (
 	payloadattribute "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attribute"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -68,6 +69,9 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 		log.WithField("blockRoot", bytesutil.ShortRoot(root[:])).Debug("Ignoring payload envelope already imported")
 		return nil
 	}
+	object := cltel.Envelope(envelope)
+	imported := cltel.Import(ctx, object)
+	defer func() { imported.Done(err, consensusInvalid || IsInvalidBlock(err)) }()
 
 	blockState, err := s.getPayloadEnvelopePrestate(ctx, envelope)
 	if err != nil {
@@ -98,28 +102,12 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 		return nil
 	})
 	availGroup.Go(func() error {
-		bid, err := blockState.LatestExecutionPayloadBid()
-		if err != nil {
-			return errors.Wrap(err, "could not get latest execution payload bid")
+		err := s.envelopeDataAvailable(availCtx, blockState, root, envelope.Slot())
+		// Outside the retention period the columns are not looked at, which is no decision to report.
+		if err != nil || params.WithinDAPeriod(slots.ToEpoch(envelope.Slot()), slots.ToEpoch(s.CurrentSlot())) {
+			cltel.DataAvailability(ctx, object).Done(err, false)
 		}
-		if bid == nil || len(bid.BlobKzgCommitments()) == 0 {
-			return nil
-		}
-		// Outside the gossip window, check availability synchronously rather than blocking; fail if missing.
-		if !s.canWaitForGossipSidecars(envelope.Slot()) {
-			available, err := s.dataColumnsAvailableNow(availCtx, root, envelope.Slot())
-			if err != nil {
-				return errors.Wrap(err, "data availability check failed for payload envelope")
-			}
-			if !available {
-				return errors.Errorf("data columns unavailable for payload envelope slot %d root %#x", envelope.Slot(), root)
-			}
-			return nil
-		}
-		if err := s.areDataColumnsAvailable(availCtx, root, envelope.Slot()); err != nil {
-			return errors.Wrap(err, "data availability check failed for payload envelope")
-		}
-		return nil
+		return err
 	})
 
 	if err := availGroup.Wait(); err != nil {
@@ -138,6 +126,7 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 		if err := s.savePostPayload(ctx, signed); err != nil {
 			cancelEL()
 			_ = elGroup.Wait()
+			imported.Fail("storage_error")
 			return errors.Wrap(err, "could not save execution payload envelope")
 		}
 	}
@@ -174,6 +163,8 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 		}
 		s.cfg.ForkChoiceStore.Unlock()
 	}
+
+	imported.Done(nil, false)
 
 	// A revealed payload clears any recorded failure for this builder.
 	s.cfg.BuilderCircuitBreaker.RecordSuccess(envelope.BuilderIndex())
@@ -218,6 +209,31 @@ func (s *Service) ReceiveExecutionPayloadEnvelope(ctx context.Context, signed in
 
 	log.WithFields(fields).Info("Synced execution payload envelope")
 
+	return nil
+}
+
+func (s *Service) envelopeDataAvailable(ctx context.Context, blockState state.BeaconState, root [32]byte, slot primitives.Slot) error {
+	bid, err := blockState.LatestExecutionPayloadBid()
+	if err != nil {
+		return errors.Wrap(err, "could not get latest execution payload bid")
+	}
+	if bid == nil || len(bid.BlobKzgCommitments()) == 0 {
+		return nil
+	}
+	// Outside the gossip window, check availability synchronously rather than blocking, fail if missing.
+	if !s.canWaitForGossipSidecars(slot) {
+		available, err := s.dataColumnsAvailableNow(ctx, root, slot)
+		if err != nil {
+			return errors.Wrap(err, "data availability check failed for payload envelope")
+		}
+		if !available {
+			return errors.Errorf("data columns unavailable for payload envelope slot %d root %#x", slot, root)
+		}
+		return nil
+	}
+	if err := s.areDataColumnsAvailable(ctx, root, slot); err != nil {
+		return errors.Wrap(err, "data availability check failed for payload envelope")
+	}
 	return nil
 }
 
@@ -306,10 +322,13 @@ func (s *Service) callNewPayload(
 	payload interfaces.ExecutionData,
 	versionedHashes []common.Hash,
 	parentRoot common.Hash,
-	requests *enginev1.ExecutionRequestsGloas,
-	slot primitives.Slot,
+	requests enginev1.ExecutionRequester,
+	envelope interfaces.ROExecutionPayloadEnvelope,
 ) (bool, error) {
-	_, err := s.cfg.ExecutionEngineCaller.NewPayload(ctx, payload, versionedHashes, &parentRoot, requests)
+	slot := envelope.Slot()
+	executed := cltel.Execution(ctx, cltel.Envelope(envelope))
+	_, err := s.cfg.ExecutionEngineCaller.NewPayload(cltel.WithExecution(ctx, executed), payload, versionedHashes, &parentRoot, requests)
+	executed.Returned(err, errors.Is(err, execution.ErrHTTPTimeout))
 	if err == nil {
 		newPayloadValidNodeCount.Inc()
 		return true, nil
@@ -345,7 +364,7 @@ func (s *Service) notifyNewEnvelopeFromBlock(ctx context.Context, b blocks.ROBlo
 	for i, c := range commitments {
 		versionedHashes[i] = primitives.ConvertKzgCommitmentToVersionedHash(c)
 	}
-	return s.callNewPayload(ctx, payload, versionedHashes, common.Hash(envelope.ParentBeaconBlockRoot()), envelope.ExecutionRequests(), envelope.Slot())
+	return s.callNewPayload(ctx, payload, versionedHashes, common.Hash(envelope.ParentBeaconBlockRoot()), envelope.ExecutionRequester(), envelope)
 }
 
 // The returned boolean indicates whether the payload was valid or if it was accepted as syncing (optimistic).
@@ -369,7 +388,7 @@ func (s *Service) notifyNewEnvelope(ctx context.Context, st state.BeaconState, e
 			versionedHashes[i] = primitives.ConvertKzgCommitmentToVersionedHash(c)
 		}
 	}
-	return s.callNewPayload(ctx, payload, versionedHashes, common.Hash(envelope.ParentBeaconBlockRoot()), envelope.ExecutionRequests(), envelope.Slot())
+	return s.callNewPayload(ctx, payload, versionedHashes, common.Hash(envelope.ParentBeaconBlockRoot()), envelope.ExecutionRequester(), envelope)
 }
 
 func (s *Service) validateExecutionOnEnvelope(ctx context.Context, st state.BeaconState, envelope interfaces.ROExecutionPayloadEnvelope) (bool, error) {
@@ -395,6 +414,9 @@ func (s *Service) savePostPayload(ctx context.Context, signed interfaces.ROSigne
 	ctx, span := trace.StartSpan(ctx, "blockChain.savePostPayload")
 	defer span.End()
 
+	if pqEnv, ok := signed.Proto().(*ethpb.SignedExecutionPayloadEnvelopePQ); ok {
+		return s.cfg.BeaconDB.SaveExecutionPayloadEnvelopePQ(ctx, pqEnv)
+	}
 	protoEnv, ok := signed.Proto().(*ethpb.SignedExecutionPayloadEnvelope)
 	if !ok {
 		return errors.New("could not type assert signed envelope to proto")

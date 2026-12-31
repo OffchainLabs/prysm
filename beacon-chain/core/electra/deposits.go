@@ -261,6 +261,9 @@ func ProcessPendingDeposits(ctx context.Context, st state.BeaconState, activeBal
 	if st == nil || st.IsNil() {
 		return errors.New("nil state")
 	}
+	if st.Version() >= version.PQ {
+		return processPendingDepositsPQ(st)
+	}
 
 	// constants & initializations
 	nextEpoch := slots.ToEpoch(st.Slot()) + 1
@@ -388,7 +391,7 @@ func batchProcessNewPendingDeposits(ctx context.Context, state state.BeaconState
 	if state.Version() >= version.Heze {
 		toVerify = make([]*ethpb.PendingDeposit, 0, len(pendingDeposits))
 		for _, pd := range pendingDeposits {
-			if !hasBLSWithdrawalPrefix(pd.WithdrawalCredentials) {
+			if !blsDepositFromHeze(pd) {
 				toVerify = append(toVerify, pd)
 			}
 		}
@@ -410,7 +413,7 @@ func batchProcessNewPendingDeposits(ctx context.Context, state state.BeaconState
 		}
 
 		// Do not create validators with BLS withdrawal credentials. [New in Heze:EIP8365]
-		if state.Version() >= version.Heze && hasBLSWithdrawalPrefix(pd.WithdrawalCredentials) {
+		if state.Version() >= version.Heze && blsDepositFromHeze(pd) {
 			continue
 		}
 
@@ -470,7 +473,7 @@ func ApplyPendingDeposit(ctx context.Context, st state.BeaconState, deposit *eth
 	index, ok := st.ValidatorIndexByPubkey(bytesutil.ToBytes48(deposit.PublicKey))
 	if !ok {
 		// Do not create validators with BLS withdrawal credentials. [New in Heze:EIP8365]
-		if st.Version() >= version.Heze && hasBLSWithdrawalPrefix(deposit.WithdrawalCredentials) {
+		if st.Version() >= version.Heze && blsDepositFromHeze(deposit) {
 			return nil
 		}
 		verified, err := helpers.IsValidDepositSignature(&ethpb.Deposit_Data{
@@ -493,10 +496,11 @@ func ApplyPendingDeposit(ctx context.Context, st state.BeaconState, deposit *eth
 	return helpers.IncreaseBalance(st, index, deposit.Amount)
 }
 
-// hasBLSWithdrawalPrefix reports whether the withdrawal credentials carry the BLS
-// (0x00) withdrawal prefix.
-func hasBLSWithdrawalPrefix(withdrawalCredentials []byte) bool {
-	return len(withdrawalCredentials) > 0 && withdrawalCredentials[0] == params.BeaconConfig().BLSWithdrawalPrefixByte
+// Spec: apply_pending_deposit, deposits from before Heze are exempt so the outcome does not depend on when they are applied.
+func blsDepositFromHeze(deposit *ethpb.PendingDeposit) bool {
+	creds := deposit.WithdrawalCredentials
+	return len(creds) > 0 && creds[0] == params.BeaconConfig().BLSWithdrawalPrefixByte &&
+		slots.ToEpoch(deposit.Slot) >= params.BeaconConfig().HezeForkEpoch
 }
 
 // AddValidatorToRegistry updates the beacon state with validator information

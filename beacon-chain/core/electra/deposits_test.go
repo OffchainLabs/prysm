@@ -683,6 +683,10 @@ func hezeStateWithActiveBalanceETH(t *testing.T, balETH uint64) state.BeaconStat
 }
 
 func TestApplyPendingDeposit_EIP8365(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.HezeForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
 	var blsCreds [32]byte
 	blsCreds[0] = params.BeaconConfig().BLSWithdrawalPrefixByte
 
@@ -724,6 +728,10 @@ func TestApplyPendingDeposit_EIP8365(t *testing.T) {
 }
 
 func TestProcessPendingDeposits_EIP8365(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.HezeForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
 	var blsCreds, execCreds [32]byte
 	blsCreds[0] = params.BeaconConfig().BLSWithdrawalPrefixByte
 	execCreds[0] = params.BeaconConfig().ETH1AddressWithdrawalPrefixByte

@@ -47,6 +47,11 @@ func (v readOnlyValidator) EffectiveBalance() uint64 {
 	return v.validator.EffectiveBalance
 }
 
+// Zero before the PQ fork, where the limit comes from the withdrawal credentials.
+func (v readOnlyValidator) MaxEffectiveBalance() uint64 {
+	return v.validator.MaxEffectiveBalance
+}
+
 // ActivationEligibilityEpoch returns the activation eligibility epoch of the
 // read only validator.
 func (v readOnlyValidator) ActivationEligibilityEpoch() primitives.Epoch {

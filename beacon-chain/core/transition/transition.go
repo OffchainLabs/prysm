@@ -78,6 +78,11 @@ func ExecuteStateTransition(
 		return nil, errors.Wrap(err, "could not execute state transition")
 	}
 
+	// An empty BLS batch verifies as false.
+	if signed.Block().Version() == version.PQ {
+		return postState, nil
+	}
+
 	var valid bool
 	if features.Get().EnableVerboseSigVerification {
 		valid, err = set.VerifyVerbosely()
@@ -445,6 +450,15 @@ func UpgradeState(ctx context.Context, state state.BeaconState) (state.BeaconSta
 		upgraded = true
 	}
 
+	if time.CanUpgradeTo(slot, cfg.PQForkEpoch) {
+		state, err = gloas.UpgradeToPQ(ctx, state)
+		if err != nil {
+			tracing.AnnotateError(span, err)
+			return nil, fmt.Errorf("upgrade state to PQ: %w", err)
+		}
+		upgraded = true
+	}
+
 	if upgraded {
 		log.WithField("version", version.String(state.Version())).Info("Upgraded state to")
 	}
@@ -482,6 +496,9 @@ func VerifyOperationLengths(_ context.Context, state state.BeaconState, b interf
 	maxAttestations := params.BeaconConfig().MaxAttestations
 	if body.Version() >= version.Electra {
 		maxAttestations = params.BeaconConfig().MaxAttestationsElectra
+	}
+	if body.Version() >= version.PQ {
+		maxAttestations = params.BeaconConfig().MaxAttestationsPQ
 	}
 	if uint64(len(body.Attestations())) > maxAttestations {
 		return nil, fmt.Errorf(

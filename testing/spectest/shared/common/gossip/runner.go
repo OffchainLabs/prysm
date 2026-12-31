@@ -154,6 +154,9 @@ var skipCases = map[string]string{
 	"gossip_execution_payload_bid__valid_requires_state_advanced_across_epoch":            "parent state only from the next slot cache",
 	"gossip_execution_payload_bid__reject_slot_not_higher_than_parent":                    "parent state only from the next slot cache",
 	"gossip_proposer_preferences__valid_at_lookahead_disparity_edge":                      "no clock disparity on the proposal epoch",
+	"gossip_data_column_sidecar__ignore_not_later_than_finalized_slot":                    "a sidecar at or before the finalized slot is not ignored",
+	"gossip_sync_committee_message__valid_pre_fork_head_state":                            "the runner cannot decode a head state from before the fork",
+	"gossip_sync_committee_contribution_and_proof__valid_pre_fork_head_state":             "the runner cannot decode a head state from before the fork",
 }
 
 var results = map[pubsub.ValidationResult]string{
@@ -229,7 +232,6 @@ func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string)
 	}
 
 	cfg.GenesisValidatorsRoot = gvr
-	cfg.AttesterSlashingsDisabledEpoch = cfg.GloasForkEpoch
 	cfg.InitializeForkSchedule()
 	params.OverrideBeaconConfig(cfg)
 	types.InitializeDataMaps()

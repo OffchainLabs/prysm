@@ -11,7 +11,9 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/build/bazel"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
+	"github.com/OffchainLabs/prysm/v7/testing/spectest/utils"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/golang/snappy"
 )
@@ -36,6 +38,9 @@ func RunBlockOperationTest(
 	require.NoError(t, err, "Failed to decompress")
 	preState, err := sszToState(preBeaconStateSSZ)
 	require.NoError(t, err)
+	if preState.Version() == version.PQ {
+		utils.SetCaseConfig(t, folderPath)
+	}
 
 	// If the post.ssz is not present, it means the test should fail on our end.
 	postSSZFilepath, err := bazel.Runfile(path.Join(folderPath, "post.ssz_snappy"))

@@ -16,6 +16,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/attestation"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/pkg/errors"
 )
 
@@ -48,6 +49,9 @@ func ProcessAttestationsNoVerifySignatureWithParentSlot(
 	totalBalance, err := helpers.TotalActiveBalance(ctx, beaconState)
 	if err != nil {
 		return nil, err
+	}
+	if beaconState.Version() == version.PQ {
+		totalBalance = helpers.TotalActiveStake(beaconState)
 	}
 	for idx, att := range body.Attestations() {
 		beaconState, err = ProcessAttestationNoVerifySignature(ctx, beaconState, att, totalBalance, parentSlot)
@@ -130,10 +134,18 @@ func SetParticipationAndRewardProposer(
 	att ethpb.Att) (state.BeaconState, error) {
 	var proposerRewardNumerator uint64
 	currentEpoch := time.CurrentEpoch(beaconState)
+	var set *ethpb.AttestingSet
+	if beaconState.Version() == version.PQ {
+		var err error
+		set, err = beaconState.AttestingSet(targetEpoch)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var stateErr error
 	if targetEpoch == currentEpoch {
 		stateErr = beaconState.ModifyCurrentParticipationBits(func(val []byte) ([]byte, error) {
-			propRewardNum, epochParticipation, err := EpochParticipation(beaconState, indices, val, participatedFlags, totalBalance)
+			propRewardNum, epochParticipation, err := EpochParticipation(beaconState, indices, val, participatedFlags, totalBalance, set)
 			if err != nil {
 				return nil, err
 			}
@@ -142,7 +154,7 @@ func SetParticipationAndRewardProposer(
 		})
 	} else {
 		stateErr = beaconState.ModifyPreviousParticipationBits(func(val []byte) ([]byte, error) {
-			propRewardNum, epochParticipation, err := EpochParticipation(beaconState, indices, val, participatedFlags, totalBalance)
+			propRewardNum, epochParticipation, err := EpochParticipation(beaconState, indices, val, participatedFlags, totalBalance, set)
 			if err != nil {
 				return nil, err
 			}
@@ -187,11 +199,12 @@ func AddValidatorFlag(flag, flagPosition uint8) (uint8, error) {
 //	        if flag_index in participation_flag_indices and not has_flag(epoch_participation[index], flag_index):
 //	            epoch_participation[index] = add_flag(epoch_participation[index], flag_index)
 //	            proposer_reward_numerator += get_base_reward(state, index) * weight
-func EpochParticipation(beaconState state.ReadOnlyBeaconState, indices []uint64, epochParticipation []byte, participatedFlags map[uint8]bool, totalBalance uint64) (uint64, []byte, error) {
+func EpochParticipation(beaconState state.ReadOnlyBeaconState, indices []uint64, epochParticipation []byte, participatedFlags map[uint8]bool, totalBalance uint64, set *ethpb.AttestingSet) (uint64, []byte, error) {
 	cfg := params.BeaconConfig()
 	sourceFlagIndex := cfg.TimelySourceFlagIndex
 	targetFlagIndex := cfg.TimelyTargetFlagIndex
 	headFlagIndex := cfg.TimelyHeadFlagIndex
+	sourceWeight, targetWeight, headWeight := helpers.FlagWeights(beaconState.Version())
 	proposerRewardNumerator := uint64(0)
 	for _, index := range indices {
 		if index >= uint64(len(epochParticipation)) {
@@ -201,6 +214,7 @@ func EpochParticipation(beaconState state.ReadOnlyBeaconState, indices []uint64,
 		if err != nil {
 			return 0, nil, err
 		}
+		br = attesterBaseReward(br, index, set)
 		has, err := HasValidatorFlag(epochParticipation[index], sourceFlagIndex)
 		if err != nil {
 			return 0, nil, err
@@ -210,7 +224,7 @@ func EpochParticipation(beaconState state.ReadOnlyBeaconState, indices []uint64,
 			if err != nil {
 				return 0, nil, err
 			}
-			proposerRewardNumerator += br * cfg.TimelySourceWeight
+			proposerRewardNumerator += br * sourceWeight
 		}
 		has, err = HasValidatorFlag(epochParticipation[index], targetFlagIndex)
 		if err != nil {
@@ -221,7 +235,7 @@ func EpochParticipation(beaconState state.ReadOnlyBeaconState, indices []uint64,
 			if err != nil {
 				return 0, nil, err
 			}
-			proposerRewardNumerator += br * cfg.TimelyTargetWeight
+			proposerRewardNumerator += br * targetWeight
 		}
 		has, err = HasValidatorFlag(epochParticipation[index], headFlagIndex)
 		if err != nil {
@@ -232,7 +246,7 @@ func EpochParticipation(beaconState state.ReadOnlyBeaconState, indices []uint64,
 			if err != nil {
 				return 0, nil, err
 			}
-			proposerRewardNumerator += br * cfg.TimelyHeadWeight
+			proposerRewardNumerator += br * headWeight
 		}
 	}
 
@@ -335,7 +349,11 @@ func AttestationParticipationFlagIndices(beaconState state.ReadOnlyBeaconState, 
 		return nil, err
 	}
 	matchedSrcTgtHead = matchedSrcTgtHead && matchingPayload
-	if matchedSrcTgtHead && delay == cfg.MinAttestationInclusionDelay {
+	minInclusionDelay := cfg.MinAttestationInclusionDelay
+	if beaconState.Version() == version.PQ {
+		minInclusionDelay = cfg.MinAttestationInclusionDelayPQ
+	}
+	if matchedSrcTgtHead && delay == minInclusionDelay {
 		participatedFlags[headFlagIndex] = true
 	}
 	return participatedFlags, nil

@@ -417,3 +417,67 @@ func WriteLinesToFile(lines []string, filename string) error {
 
 	return nil
 }
+
+// WriteFileAtomic durably replaces the content of `path` with `data`:
+// a crash leaves either the previous or the new content, never a partial one.
+func WriteFileAtomic(path string, data []byte) (err error) {
+	dirPath := filepath.Dir(path)
+
+	tmp, err := os.CreateTemp(dirPath, filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("create temporary file: %w", err)
+	}
+
+	tmpPath := tmp.Name()
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmp.Chmod(params.BeaconIoConfig().ReadWritePermissions); err != nil {
+		return fmt.Errorf("chmod %s: %w", tmpPath, err)
+	}
+
+	if _, err := tmp.Write(data); err != nil {
+		return fmt.Errorf("write %s: %w", tmpPath, err)
+	}
+
+	if err := tmp.Sync(); err != nil {
+		return fmt.Errorf("sync %s: %w", tmpPath, err)
+	}
+
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", tmpPath, err)
+	}
+
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("rename %s to %s: %w", tmpPath, path, err)
+	}
+
+	if err := SyncDir(dirPath); err != nil {
+		return fmt.Errorf("sync directory: %w", err)
+	}
+
+	return nil
+}
+
+// SyncDir makes the creations, renames and removals of entries of `dirPath` durable.
+func SyncDir(dirPath string) error {
+	dir, err := os.Open(dirPath) // #nosec G304 -- The path is chosen by the caller.
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dirPath, err)
+	}
+
+	if err := dir.Sync(); err != nil {
+		_ = dir.Close()
+		return fmt.Errorf("sync %s: %w", dirPath, err)
+	}
+
+	if err := dir.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", dirPath, err)
+	}
+
+	return nil
+}

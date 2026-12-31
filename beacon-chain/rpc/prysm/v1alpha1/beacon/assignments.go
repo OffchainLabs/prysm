@@ -122,15 +122,17 @@ func (bs *Server) ListValidatorAssignments(
 			return nil, status.Errorf(codes.OutOfRange, "Validator index %d >= validator count %d",
 				index, requestedState.NumValidators())
 		}
-		a := assignments[index]
 		pubkey := requestedState.PubkeyAtIndex(index)
 		assign := &ethpb.ValidatorAssignments_CommitteeAssignment{
-			BeaconCommittees: a.Committee,
-			CommitteeIndex:   a.CommitteeIndex,
-			AttesterSlot:     a.AttesterSlot,
-			ProposerSlots:    proposalSlots[index],
-			PublicKey:        pubkey[:],
-			ValidatorIndex:   index,
+			ProposerSlots:  proposalSlots[index],
+			PublicKey:      pubkey[:],
+			ValidatorIndex: index,
+		}
+		// At PQ an active validator outside the attesting set has no committee.
+		if a, ok := assignments[index]; ok {
+			assign.BeaconCommittees = a.Committee
+			assign.CommitteeIndex = a.CommitteeIndex
+			assign.AttesterSlot = a.AttesterSlot
 		}
 		res = append(res, assign)
 	}

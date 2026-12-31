@@ -193,6 +193,21 @@ func (mr *MockBeaconNodeValidatorServerMockRecorder) GetExecutionPayloadEnvelope
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExecutionPayloadEnvelope", reflect.TypeOf((*MockBeaconNodeValidatorServer)(nil).GetExecutionPayloadEnvelope), arg0, arg1)
 }
 
+// GetExecutionPayloadEnvelopePQ mocks base method.
+func (m *MockBeaconNodeValidatorServer) GetExecutionPayloadEnvelopePQ(arg0 context.Context, arg1 *eth.ExecutionPayloadEnvelopeRequest) (*eth.ExecutionPayloadEnvelopePQ, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetExecutionPayloadEnvelopePQ", arg0, arg1)
+	ret0, _ := ret[0].(*eth.ExecutionPayloadEnvelopePQ)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetExecutionPayloadEnvelopePQ indicates an expected call of GetExecutionPayloadEnvelopePQ.
+func (mr *MockBeaconNodeValidatorServerMockRecorder) GetExecutionPayloadEnvelopePQ(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExecutionPayloadEnvelopePQ", reflect.TypeOf((*MockBeaconNodeValidatorServer)(nil).GetExecutionPayloadEnvelopePQ), arg0, arg1)
+}
+
 // GetExecutionPayloadEnvelopeV2 mocks base method.
 func (m *MockBeaconNodeValidatorServer) GetExecutionPayloadEnvelopeV2(arg0 context.Context, arg1 *eth.ExecutionPayloadEnvelopeRequest) (*eth.ExecutionPayloadEnvelopeResponse, error) {
 	m.ctrl.T.Helper()
@@ -388,6 +403,21 @@ func (mr *MockBeaconNodeValidatorServerMockRecorder) ProposeAttestationElectra(a
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProposeAttestationElectra", reflect.TypeOf((*MockBeaconNodeValidatorServer)(nil).ProposeAttestationElectra), arg0, arg1)
 }
 
+// ProposeAttestationPQ mocks base method.
+func (m *MockBeaconNodeValidatorServer) ProposeAttestationPQ(arg0 context.Context, arg1 *eth.SingleAttestationPQ) (*eth.AttestResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ProposeAttestationPQ", arg0, arg1)
+	ret0, _ := ret[0].(*eth.AttestResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ProposeAttestationPQ indicates an expected call of ProposeAttestationPQ.
+func (mr *MockBeaconNodeValidatorServerMockRecorder) ProposeAttestationPQ(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProposeAttestationPQ", reflect.TypeOf((*MockBeaconNodeValidatorServer)(nil).ProposeAttestationPQ), arg0, arg1)
+}
+
 // ProposeBeaconBlock mocks base method.
 func (m *MockBeaconNodeValidatorServer) ProposeBeaconBlock(arg0 context.Context, arg1 *eth.GenericSignedBeaconBlock) (*eth.ProposeResponse, error) {
 	m.ctrl.T.Helper()
@@ -431,6 +461,21 @@ func (m *MockBeaconNodeValidatorServer) PublishExecutionPayloadEnvelope(arg0 con
 func (mr *MockBeaconNodeValidatorServerMockRecorder) PublishExecutionPayloadEnvelope(arg0, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishExecutionPayloadEnvelope", reflect.TypeOf((*MockBeaconNodeValidatorServer)(nil).PublishExecutionPayloadEnvelope), arg0, arg1)
+}
+
+// PublishExecutionPayloadEnvelopePQ mocks base method.
+func (m *MockBeaconNodeValidatorServer) PublishExecutionPayloadEnvelopePQ(arg0 context.Context, arg1 *eth.SignedExecutionPayloadEnvelopePQ) (*emptypb.Empty, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PublishExecutionPayloadEnvelopePQ", arg0, arg1)
+	ret0, _ := ret[0].(*emptypb.Empty)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PublishExecutionPayloadEnvelopePQ indicates an expected call of PublishExecutionPayloadEnvelopePQ.
+func (mr *MockBeaconNodeValidatorServerMockRecorder) PublishExecutionPayloadEnvelopePQ(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishExecutionPayloadEnvelopePQ", reflect.TypeOf((*MockBeaconNodeValidatorServer)(nil).PublishExecutionPayloadEnvelopePQ), arg0, arg1)
 }
 
 // PublishExecutionPayloadEnvelopeV2 mocks base method.

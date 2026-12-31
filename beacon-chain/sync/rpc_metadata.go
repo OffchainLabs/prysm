@@ -128,6 +128,14 @@ func (s *Service) metaDataHandler(_ context.Context, _ any, stream libp2pcore.St
 					CustodyGroupCount: 0,
 				})
 		}
+
+	case p2p.SchemaVersionV4:
+		metadata = wrapper.WrappedMetadataV3(
+			&pb.MetaDataV3{
+				Attnets:           metadata.AttnetsBitfield(),
+				SeqNumber:         metadata.SequenceNumber(),
+				CustodyGroupCount: metadata.CustodyGroupCount(),
+			})
 	}
 
 	// Write the METADATA response into the stream.
@@ -197,6 +205,8 @@ func (s *Service) sendMetaDataRequest(ctx context.Context, peerID peer.ID) (meta
 		topicVersion = p2p.SchemaVersionV2
 	case version.Fulu:
 		topicVersion = p2p.SchemaVersionV3
+	case version.PQ:
+		topicVersion = p2p.SchemaVersionV4
 	}
 
 	// Validate the version of the topic.

@@ -50,6 +50,15 @@ func NewBeaconApiValidatorClient(provider rest.RestConnectionProvider, opts ...i
 	if cfg.Stateless {
 		c.envelopeCache = cache.NewExecutionPayloadEnvelopeCache()
 	}
+	if cfg.PQKeys != nil {
+		c.stateValidatorsProvider = pqStateValidatorsProvider{
+			inner:           c.stateValidatorsProvider,
+			genesisProvider: c.genesisProvider,
+			handler:         handler,
+			keys:            cfg.PQKeys,
+		}
+		c.dutiesProvider = pqDutiesProvider{inner: c.dutiesProvider, keys: cfg.PQKeys}
+	}
 	return c
 }
 

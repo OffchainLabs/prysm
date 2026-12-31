@@ -28,7 +28,7 @@ func (v *validator) waitForActivation(ctx context.Context, accountsChanged bool)
 
 	for {
 		// Step 1: Fetch validating public keys.
-		validatingKeys, err := v.km.FetchValidatingPublicKeys(ctx)
+		validatingKeys, err := v.currentKeymanager().FetchValidatingPublicKeys(ctx)
 		if err != nil {
 			return errors.Wrap(err, msgCouldNotFetchKeys)
 		}

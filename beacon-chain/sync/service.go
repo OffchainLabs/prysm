@@ -24,6 +24,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution"
 	lightClient "github.com/OffchainLabs/prysm/v7/beacon-chain/light-client"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/pqpool"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/blstoexec"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/payloadattestation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings"
@@ -44,6 +45,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	leakybucket "github.com/OffchainLabs/prysm/v7/container/leaky-bucket"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
+	cltel "github.com/OffchainLabs/prysm/v7/monitoring/telemetry/cl"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime"
 	prysmTime "github.com/OffchainLabs/prysm/v7/time"
@@ -99,6 +101,7 @@ type config struct {
 	beaconDB                db.NoHeadAccessDatabase
 	attestationCache        *cache.AttestationCache
 	attPool                 attestations.Pool
+	pqAttPool               *pqpool.Pool
 	exitPool                voluntaryexits.PoolManager
 	slashingPool            slashings.PoolManager
 	syncCommsPool           synccommittee.Pool
@@ -215,7 +218,7 @@ type Service struct {
 	digestActions                        perDigestSet
 	subscriptionSpawner                  func(func()) // see Service.spawn for details
 	newExecutionPayloadEnvelopeVerifier  verification.NewExecutionPayloadEnvelopeVerifier
-	pendingPayloadEnvelopes              map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope
+	pendingPayloadEnvelopes              map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope
 	pendingEnvelopeLock                  sync.RWMutex
 	selfBuildSigFailures                 int
 	selfBuildSlot                        primitives.Slot
@@ -241,7 +244,7 @@ func NewService(ctx context.Context, opts ...Option) *Service {
 		reconstructionRandGen:      rand.NewGenerator(),
 		payloadAttestationCache:    &cache.PayloadAttestationCache{},
 		proposerPreferencesCache:   cache.NewProposerPreferencesCache(),
-		pendingPayloadEnvelopes:    make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope),
+		pendingPayloadEnvelopes:    make(map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope),
 		selfBuildSeenProposers:     make(map[primitives.ValidatorIndex]struct{}),
 		pendingPayloadAttestations: make(map[[32]byte][]*ethpb.PayloadAttestationMessage),
 	}
@@ -274,6 +277,7 @@ func NewService(ctx context.Context, opts ...Option) *Service {
 				continue
 			}
 			delete(r.seenPendingBlocks, root)
+			cltel.Released(cltel.Block(b.Block().Slot(), b.Block().ProposerIndex(), root))
 		}
 	})
 	r.subHandler = newSubTopicHandler()

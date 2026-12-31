@@ -15,6 +15,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	v1alpha1 "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
@@ -56,6 +57,9 @@ import (
 //
 //	return ws_period
 func ComputeWeakSubjectivityPeriod(ctx context.Context, st state.ReadOnlyBeaconState, cfg *params.BeaconChainConfig) (primitives.Epoch, error) {
+	if st.Version() == version.PQ {
+		return computeWeakSubjectivityPeriodPQ(st, cfg)
+	}
 	// Weak subjectivity period cannot be smaller than withdrawal delay.
 	wsp := uint64(cfg.MinValidatorWithdrawabilityDelay)
 
@@ -200,4 +204,21 @@ func ParseWeakSubjectivityInputString(wsCheckpointString string) (*v1alpha1.Chec
 		Epoch: primitives.Epoch(epoch),
 		Root:  bRoot,
 	}, nil
+}
+
+// Spec: compute_weak_subjectivity_period
+func computeWeakSubjectivityPeriodPQ(st state.ReadOnlyBeaconState, cfg *params.BeaconChainConfig) (primitives.Epoch, error) {
+	total, err := TotalCoreBalance(st)
+	if err != nil {
+		return 0, err
+	}
+	core := primitives.Gwei(total)
+	delta := 2*uint64(ExitChurnLimitForVersion(st.Version(), core))/3 +
+		uint64(ActivationChurnLimitForVersion(st.Version(), core))/3 +
+		uint64(ConsolidationChurnLimitForVersion(st.Version(), core)) +
+		uint64(CoreEntryChurnLimit(core))/3
+	if delta == 0 {
+		return 0, errors.New("validator churn limit is zero")
+	}
+	return cfg.MinValidatorWithdrawabilityDelay + primitives.Epoch(cfg.SafetyDecay*total/(2*delta*100)), nil
 }
