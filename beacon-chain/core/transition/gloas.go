@@ -70,6 +70,11 @@ func gloasOperations(ctx context.Context, st state.BeaconState, block interfaces
 	if err != nil {
 		return nil, errors.Wrap(ErrProcessAttestationsFailed, err.Error())
 	}
+	if st.Version() >= version.Izar {
+		if err := izar.VerifyOrbitAttestationSignatureCount(ctx, st, bb.Attestations()); err != nil {
+			return nil, errors.Wrap(ErrProcessAttestationsFailed, err.Error())
+		}
+	}
 	if _, err := electra.ProcessDeposits(ctx, st, bb.Deposits()); err != nil {
 		return nil, errors.Wrap(ErrProcessDepositsFailed, err.Error())
 	}

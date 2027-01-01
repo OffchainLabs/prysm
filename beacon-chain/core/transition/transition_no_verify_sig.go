@@ -177,6 +177,10 @@ func processBlockForProposing(ctx context.Context, st state.BeaconState, signed 
 	if err != nil {
 		return nil, err
 	}
+	// Izar block processing leaves nothing for a BLS batch, and an empty batch verifies as false.
+	if signed.Block().Version() >= version.Izar {
+		return st, nil
+	}
 	// We first try to verify all sigantures batched optimistically. We ignore block proposer signature.
 	sigSet := set.Batch()
 	valid, err := sigSet.Verify()
@@ -286,21 +290,25 @@ func ProcessBlockNoVerifyAnySig(
 		return set, nil, err
 	}
 
-	// A VRF proof has no BLS batch to join, so Izar checks it where the other forks collect the signature.
+	// VRF proofs and XMSS signatures have no BLS batch to join, so Izar checks them where the other forks collect signatures.
 	if blk.Version() >= version.Izar {
 		if err := izar.VerifyRandaoReveal(ctx, st, blk.Body()); err != nil {
 			tracing.AnnotateError(span, err)
 			return set, nil, errors.Wrap(ErrRandaoSignatureInvalid, err.Error())
 		}
-	} else {
-		randaoReveal := signed.Block().Body().RandaoReveal()
-		rSet, err := b.RandaoSignatureBatch(ctx, st, randaoReveal[:])
-		if err != nil {
+		if err := izar.VerifyBlockAttestationSignatures(ctx, st, blk.Body().Attestations()); err != nil {
 			tracing.AnnotateError(span, err)
-			return set, nil, errors.Wrap(err, "could not retrieve randao signature set")
+			return set, nil, errors.Wrap(ErrAttestationsSignatureInvalid, err.Error())
 		}
-		set.RandaoSignatures = rSet
+		return set, st, nil
 	}
+	randaoReveal := signed.Block().Body().RandaoReveal()
+	rSet, err := b.RandaoSignatureBatch(ctx, st, randaoReveal[:])
+	if err != nil {
+		tracing.AnnotateError(span, err)
+		return set, nil, errors.Wrap(err, "could not retrieve randao signature set")
+	}
+	set.RandaoSignatures = rSet
 	aSet, err := b.AttestationSignatureBatch(ctx, st, signed.Block().Body().Attestations())
 	if err != nil {
 		return set, nil, errors.Wrap(err, "could not retrieve attestation signature set")

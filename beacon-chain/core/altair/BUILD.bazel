@@ -4,6 +4,7 @@ go_library(
     name = "go_default_library",
     srcs = [
         "attestation.go",
+        "attestation_izar.go",
         "block.go",
         "deposit.go",
         "epoch_precompute.go",
@@ -48,6 +49,7 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
+        "attestation_izar_test.go",
         "attestation_test.go",
         "block_test.go",
         "deposit_fuzz_test.go",
