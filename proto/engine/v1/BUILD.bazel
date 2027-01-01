@@ -65,6 +65,7 @@ go_library(
         "gloas.go",
         "heze.go",
         "json_marshal_unmarshal.go",
+        "izar.go",
         "transaction_list.go",
         ":methodical_engine",  # keep
     ],
@@ -104,6 +105,7 @@ ssz_proto_files(
         "fulu.proto",
 	"gloas.proto",
         "heze.proto",
+        "izar.proto",
     ],
     config = select({
         "//conditions:default": "mainnet",
@@ -120,6 +122,7 @@ go_test(
         "export_test.go",
         "heze_test.go",
         "json_marshal_unmarshal_test.go",
+        "izar_test.go",
         "transaction_list_test.go",
     ],
     embed = [":go_default_library"],

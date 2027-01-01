@@ -437,6 +437,8 @@ func (b *BeaconChainConfig) ExecutionRequestLimits() enginev1.ExecutionRequestLi
 		BuilderExits:             b.MaxBuilderExitRequestsPerPayload,
 		ValidatorPQRegistrations: b.MaxValidatorPQRegistrationRequestsPerPayload,
 		BuilderPQRegistrations:   b.MaxBuilderPQRegistrationRequestsPerPayload,
+		LegacyBuilderDeposits:    b.MaxLegacyBuilderDepositRequestsPerPayload,
+		ValidatorDeposits:        b.MaxValidatorDepositRequestsPerPayload,
 	}
 }
 
