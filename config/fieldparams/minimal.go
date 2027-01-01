@@ -66,5 +66,6 @@ const (
 	PTCSize                = 16 // PTCSize is the size of the payload timeliness committee.
 	PTCSizePQ              = 8
 	AttestingSetEpochs     = 3
+	AttestingSetLimit      = 32768
 	MaxPayloadAttestations = 4 // MaxPayloadAttestations is the maximum number of payload attestations in a block.
 )

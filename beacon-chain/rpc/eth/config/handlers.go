@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -196,6 +197,10 @@ func prepareConfigSpec() (map[string]any, error) {
 	data["MAX_PAYLOAD_ATTESTATIONS"] = convertValueForJSON(reflect.ValueOf(uint64(fieldparams.MaxPayloadAttestations)), "MAX_PAYLOAD_ATTESTATIONS")
 	data["BUILDER_REGISTRY_LIMIT"] = convertValueForJSON(reflect.ValueOf(uint64(fieldparams.BuilderRegistryLimit)), "BUILDER_REGISTRY_LIMIT")
 	data["BUILDER_PENDING_WITHDRAWALS_LIMIT"] = convertValueForJSON(reflect.ValueOf(uint64(fieldparams.BuilderPendingWithdrawalsLimit)), "BUILDER_PENDING_WITHDRAWALS_LIMIT")
+	data["BUILDER_INDEX_FLAG"] = convertValueForJSON(reflect.ValueOf(primitives.BuilderIndexFlag), "BUILDER_INDEX_FLAG")
+	data["PTC_SIZE_IZAR"] = convertValueForJSON(reflect.ValueOf(uint64(fieldparams.PTCSizePQ)), "PTC_SIZE_IZAR")
+	data["ATTESTING_SET_EPOCHS"] = convertValueForJSON(reflect.ValueOf(uint64(fieldparams.AttestingSetEpochs)), "ATTESTING_SET_EPOCHS")
+	data["ATTESTING_SET_LIMIT"] = convertValueForJSON(reflect.ValueOf(uint64(fieldparams.AttestingSetLimit)), "ATTESTING_SET_LIMIT")
 
 	return data, nil
 }
