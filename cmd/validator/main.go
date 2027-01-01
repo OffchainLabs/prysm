@@ -144,6 +144,7 @@ func main() {
 			slashingprotectioncommands.Commands,
 			dbcommands.Commands,
 			authtokencommands.Commands,
+			authtokencommands.WebCommands,
 			cmd.CompletionCommand("validator"),
 		},
 		Flags:                appFlags,

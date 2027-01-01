@@ -23,9 +23,9 @@ AUTHOR:
    {{range .App.Authors}}{{ . }}
    {{end -}}
 {{end -}}
-{{if .App.Commands}}
+{{if .App.VisibleCommands}}
 COMMANDS:
-   {{range .App.Commands}}{{join .Names ", "}}{{ "\t" }}{{.Usage}}
+   {{range .App.VisibleCommands}}{{join .Names ", "}}{{ "\t" }}{{.Usage}}
    {{end -}}
 {{end -}}
 {{if .FlagGroups}}

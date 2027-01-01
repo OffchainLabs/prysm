@@ -37,3 +37,22 @@ var Commands = &cli.Command{
 		return nil
 	},
 }
+
+// WebCommands makes scripts that still call `validator web generate-auth-token` fail.
+var WebCommands = &cli.Command{
+	Name:   "web",
+	Usage:  "Removed: use `validator generate-auth-token`.",
+	Hidden: true,
+	Subcommands: []*cli.Command{
+		{
+			Name:            "generate-auth-token",
+			Usage:           "Removed: use `validator generate-auth-token`.",
+			Flags:           Commands.Flags,
+			SkipFlagParsing: true,
+			Action: func(*cli.Context) error {
+				log.Fatal("`validator web generate-auth-token` was removed. Use `validator generate-auth-token` instead")
+				return nil
+			},
+		},
+	},
+}
