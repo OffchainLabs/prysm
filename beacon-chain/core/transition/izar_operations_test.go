@@ -40,3 +40,18 @@ func TestVerifyOperationLengths_Izar_Attestations(t *testing.T) {
 	require.ErrorContains(t, "number of attestations", verify(attestations(int(cfg.MaxAttestationsIzar)+1, 1)))
 	require.ErrorContains(t, "attestation signatures, the limit is", verify(attestations(int(cfg.MaxAttestationsIzar), cfg.MaxAttestationSignaturesPerBlock/cfg.MaxAttestationsIzar+1)))
 }
+
+func TestVerifyOperationLengths_Izar_ProposerSlashings(t *testing.T) {
+	st, err := util.NewBeaconStateIzar()
+	require.NoError(t, err)
+
+	blk := util.HydrateSignedBeaconBlockIzar(&ethpb.SignedBeaconBlockIzar{})
+	blk.Block.Body.ProposerSlashings = make([]*ethpb.ProposerSlashingIzar, params.BeaconConfig().MaxProposerSlashings+1)
+	for i := range blk.Block.Body.ProposerSlashings {
+		blk.Block.Body.ProposerSlashings[i] = &ethpb.ProposerSlashingIzar{}
+	}
+	signed, err := blocks.NewSignedBeaconBlock(blk)
+	require.NoError(t, err)
+	_, err = transition.VerifyOperationLengths(t.Context(), st, signed.Block())
+	require.ErrorContains(t, "number of proposer slashings", err)
+}
