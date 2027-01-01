@@ -321,21 +321,14 @@ func TestUpdateDuties_Distributed(t *testing.T) {
 	).Return(
 		&ethpb.DomainResponse{SignatureDomain: sigDomain},
 		nil, /*err*/
-	)
+	).Times(2)
 
 	client.EXPECT().AggregatedSelections(
 		gomock.Any(),
 		gomock.Any(),
-	).Return(
-		[]iface.BeaconCommitteeSelection{
-			{
-				SelectionProof: make([]byte, 32),
-				Slot:           slot,
-				ValidatorIndex: 200,
-			},
-		},
-		nil,
-	)
+	).DoAndReturn(func(_ context.Context, sels []iface.BeaconCommitteeSelection) ([]iface.BeaconCommitteeSelection, error) {
+		return sels, nil
+	}).Times(2) // Current and next epoch.
 
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -352,7 +345,10 @@ func TestUpdateDuties_Distributed(t *testing.T) {
 	util.WaitTimeout(&wg, 2*time.Second)
 	dvProvider, ok := v.aggSelector.(*distributedSelector)
 	require.Equal(t, true, ok)
-	require.Equal(t, 1, len(dvProvider.attSelections))
+	require.Eventually(t, func() bool {
+		return dvProvider.isCached(attSelectionKey{slot: slot, index: 200}) &&
+			dvProvider.isCached(attSelectionKey{slot: slot + params.BeaconConfig().SlotsPerEpoch, index: 200})
+	}, 2*time.Second, 10*time.Millisecond)
 }
 
 func TestValidator_CheckDependentRoots(t *testing.T) {
