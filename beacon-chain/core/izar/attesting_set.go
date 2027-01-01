@@ -180,6 +180,10 @@ func ProcessAttestingSetUpdate(st state.BeaconState) error {
 	if err != nil {
 		return errors.Wrap(err, "could not update core")
 	}
+	return setAttestingSet(st, epoch, seed, core, candidates)
+}
+
+func setAttestingSet(st state.BeaconState, epoch primitives.Epoch, seed [32]byte, core []primitives.ValidatorIndex, candidates []candidate) error {
 	pool := make([]primitives.ValidatorIndex, 0, len(candidates))
 	for _, c := range candidates {
 		if _, ok := slices.BinarySearch(core, c.index); !ok {
@@ -196,4 +200,31 @@ func ProcessAttestingSetUpdate(st state.BeaconState) error {
 		Orbit:               orbit,
 		OrbitCandidateCount: uint64(len(pool)),
 	})
+}
+
+// Spec: initialize_attesting_sets
+func InitializeAttestingSets(st state.BeaconState) error {
+	cfg := params.BeaconConfig()
+	current := time.CurrentEpoch(st)
+	if current > 0 {
+		if err := st.SetAttestingSet(&ethpb.AttestingSet{Epoch: current - 1}); err != nil {
+			return err
+		}
+	}
+	var core []primitives.ValidatorIndex
+	for _, epoch := range []primitives.Epoch{current, current + 1} {
+		seed, err := helpers.Seed(st, epoch, cfg.DomainOrbit)
+		if err != nil {
+			return errors.Wrap(err, "could not get orbit seed")
+		}
+		candidates := attestingCandidates(st, epoch)
+		if epoch == current {
+			staying := slices.DeleteFunc(slices.Clone(candidates), func(c candidate) bool { return c.exiting })
+			core = coreIndices(topCandidates(seed, staying, cfg.CoreSize))
+		}
+		if err := setAttestingSet(st, epoch, seed, core, candidates); err != nil {
+			return err
+		}
+	}
+	return nil
 }
