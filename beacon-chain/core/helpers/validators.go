@@ -101,8 +101,12 @@ func ActiveValidatorIndices(ctx context.Context, s state.ReadOnlyBeaconState, ep
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get seed")
 	}
+	key, err := committeeCacheKey(s, epoch, seed)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get committee cache key")
+	}
 	cc := committeeCacheFrom(ctx)
-	activeIndices, err := cc.ActiveIndices(ctx, seed)
+	activeIndices, err := cc.ActiveIndices(ctx, key)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not interface with committee cache")
 	}
@@ -110,7 +114,7 @@ func ActiveValidatorIndices(ctx context.Context, s state.ReadOnlyBeaconState, ep
 		return activeIndices, nil
 	}
 
-	indices, err := scanActiveValidatorIndices(cc, s, epoch, seed)
+	indices, err := scanActiveValidatorIndices(cc, s, epoch, seed, key)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +148,13 @@ func ActiveNonSlashedValidatorIndices(ctx context.Context, s state.ReadOnlyBeaco
 // ActiveValidatorCount returns the number of active validators in the state
 // at the given epoch.
 func ActiveValidatorCount(ctx context.Context, s state.ReadOnlyBeaconState, epoch primitives.Epoch) (uint64, error) {
+	if s.Version() >= version.Izar {
+		set, err := s.AttestingSet(epoch)
+		if err != nil {
+			return 0, err
+		}
+		return uint64(len(set.Core) + len(set.Orbit)), nil
+	}
 	seed, err := Seed(s, epoch, params.BeaconConfig().DomainBeaconAttester)
 	if err != nil {
 		return 0, errors.Wrap(err, "could not get seed")
@@ -158,7 +169,7 @@ func ActiveValidatorCount(ctx context.Context, s state.ReadOnlyBeaconState, epoc
 	}
 
 	if !cc.HasEntry(string(seed[:])) {
-		indices, err := scanActiveValidatorIndices(cc, s, epoch, seed)
+		indices, err := scanActiveValidatorIndices(cc, s, epoch, seed, seed)
 		if err != nil {
 			return 0, fmt.Errorf("scan active validator indices: %w", err)
 		}
@@ -280,7 +291,12 @@ func BeaconProposerIndexAtSlot(ctx context.Context, state state.ReadOnlyBeaconSt
 	seedWithSlot := append(seed[:], bytesutil.Bytes8(uint64(slot))...)
 	seedWithSlotHash := hash.Hash(seedWithSlot)
 
-	indices, err := ActiveValidatorIndices(ctx, state, e)
+	// From Izar proposers are drawn from every attesting candidate, not only the attesting set.
+	activeIndices := ActiveValidatorIndices
+	if state.Version() >= version.Izar {
+		activeIndices = ActiveNonSlashedValidatorIndices
+	}
+	indices, err := activeIndices(ctx, state, e)
 	if err != nil {
 		return 0, errors.Wrap(err, "could not get active indices")
 	}
@@ -321,6 +337,10 @@ func ComputeProposerIndex(bState state.ReadOnlyBeaconState, activeIndices []prim
 	cfg := params.BeaconConfig()
 	seedBuffer := make([]byte, len(seed)+8)
 	copy(seedBuffer, seed[:])
+	maxEffectiveBalance := cfg.MaxEffectiveBalanceElectra
+	if bState.Version() >= version.Izar {
+		maxEffectiveBalance = cfg.MaxEffectiveBalanceIzar
+	}
 
 	for i := uint64(0); ; i++ {
 		candidateIndex, err := ComputeShuffledIndex(primitives.ValidatorIndex(i%length), length, seed, true /* shuffle */)
@@ -343,7 +363,7 @@ func ComputeProposerIndex(bState state.ReadOnlyBeaconState, activeIndices []prim
 			offset := (i % 16) * 2
 			randomValue := uint64(randomBytes[offset]) | uint64(randomBytes[offset+1])<<8
 
-			if effectiveBal*fieldparams.MaxRandomValueElectra >= cfg.MaxEffectiveBalanceElectra*randomValue {
+			if effectiveBal*fieldparams.MaxRandomValueElectra >= maxEffectiveBalance*randomValue {
 				return candidateIndex, nil
 			}
 		} else {
