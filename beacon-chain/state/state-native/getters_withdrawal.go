@@ -224,7 +224,7 @@ func (b *BeaconState) appendValidatorsSweepWithdrawals(withdrawalIndex uint64, w
 				Index:          withdrawalIndex,
 				ValidatorIndex: validatorIndex,
 				Address:        bytesutil.SafeCopyBytes(val.GetWithdrawalCredentials()[ETH1AddressOffset:]),
-				Amount:         balance - helpers.ValidatorMaxEffectiveBalance(val),
+				Amount:         balance - val.MaxEffectiveBalance(),
 			})
 			withdrawalIndex++
 		}

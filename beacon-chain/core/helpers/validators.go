@@ -522,7 +522,7 @@ func IsPartiallyWithdrawableValidator(val state.ReadOnlyValidator, balance uint6
 //	    and has_excess_balance
 //	)
 func isPartiallyWithdrawableValidatorElectra(val state.ReadOnlyValidator, balance uint64, epoch primitives.Epoch) bool {
-	maxEB := ValidatorMaxEffectiveBalance(val)
+	maxEB := val.MaxEffectiveBalance()
 	hasMaxBalance := val.EffectiveBalance() == maxEB
 	hasExcessBalance := balance > maxEB
 
