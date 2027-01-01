@@ -120,6 +120,9 @@ var (
 
 	hezeProgressiveSchema *ProgressiveStateSchema
 	hezeFields            []types.FieldIndex
+
+	izarProgressiveSchema *ProgressiveStateSchema
+	izarFields            []types.FieldIndex
 )
 
 func init() {
@@ -150,6 +153,32 @@ func init() {
 		panic(err)
 	}
 	hezeFields = hezeProgressiveSchema.fields
+
+	izarProgressiveSchema, err = newProgressiveStateFieldsSchema(
+		slices.Concat(gloasFields, []types.FieldIndex{
+			types.ValidatorPQRegistrations,
+			types.BuilderPQRegistrations,
+			types.AttestingSets,
+			types.CoreEntryBalance,
+			types.PendingValidatorDeposits,
+		}),
+		[]types.FieldIndex{
+			types.Eth1Data,
+			types.Eth1DataVotes,
+			types.Eth1DepositIndex,
+			types.CurrentSyncCommittee,
+			types.NextSyncCommittee,
+			types.DepositRequestsStartIndex,
+			types.PendingDeposits,
+			types.ValidatorPQRegistrations,
+			types.BuilderPQRegistrations,
+		},
+		params.BeaconConfig().BeaconStateIzarFieldCount,
+	)
+	if err != nil {
+		panic(err)
+	}
+	izarFields = izarProgressiveSchema.fields
 }
 
 func ProgressiveStateSchemaForVersion(v int) (*ProgressiveStateSchema, bool) {
@@ -158,6 +187,8 @@ func ProgressiveStateSchemaForVersion(v int) (*ProgressiveStateSchema, bool) {
 		return gloasProgressiveSchema, true
 	case version.Heze:
 		return hezeProgressiveSchema, true
+	case version.Izar:
+		return izarProgressiveSchema, true
 	default:
 		return nil, false
 	}

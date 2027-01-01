@@ -7,6 +7,7 @@ import (
 	"fmt"
 	go_bitfield "github.com/OffchainLabs/go-bitfield"
 	ssz "github.com/OffchainLabs/methodical-ssz/ssz"
+	primitives "github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	v1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 )
 
@@ -172,6 +173,171 @@ func (c *AttestationIzar) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error
 	}
 	hh.PutBytes([]byte(c.CommitteeBits))
 	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsAttestationIzar)
+	return nil
+}
+
+func (c *AttestingSet) SizeSSZ() int {
+	size := 24
+	size += len(c.Core) * 8
+	size += len(c.Orbit) * 8
+	return size
+}
+
+func (c *AttestingSet) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *AttestingSet) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 24
+
+	// Field 0: Epoch
+	if dst, err = c.Epoch.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Epoch: %w", err)
+	}
+
+	// Field 1: Core
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Core) * 8
+
+	// Field 2: Orbit
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Orbit) * 8
+
+	// Field 3: OrbitCandidateCount
+	dst = binary.LittleEndian.AppendUint64(dst, c.OrbitCandidateCount)
+
+	// Field 1: Core
+	for _, o := range c.Core {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("Core: %w", err)
+		}
+	}
+
+	// Field 2: Orbit
+	for _, o := range c.Orbit {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("Orbit: %w", err)
+		}
+	}
+	return dst, err
+}
+
+func (c *AttestingSet) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 24 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:8]   // c.Epoch
+	sszSlice3 := buf[16:24] // c.OrbitCandidateCount
+
+	sszVarOffset1 := ssz.ReadOffset(buf[8:12]) // c.Core
+	if sszVarOffset1 != 24 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset1 > size {
+		return ssz.ErrOffset
+	}
+	sszVarOffset2 := ssz.ReadOffset(buf[12:16]) // c.Orbit
+	if sszVarOffset2 > size || sszVarOffset2 < sszVarOffset1 {
+		return ssz.ErrOffset
+	}
+	sszSlice1 := buf[sszVarOffset1:sszVarOffset2] // c.Core
+	sszSlice2 := buf[sszVarOffset2:]              // c.Orbit
+
+	// Field 0: Epoch
+	if err = c.Epoch.UnmarshalSSZ(sszSlice0); err != nil {
+		return fmt.Errorf("Epoch: %w", err)
+	}
+
+	// Field 1: Core
+	{
+		if len(sszSlice1)%8 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Core length is %d, which is not a multiple of 8: %w", len(sszSlice1), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice1) / 8
+		if numElem > 16384 {
+			return fmt.Errorf("ssz-max exceeded: c.Core has %d elements, ssz-max is 16384: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.Core = make([]primitives.ValidatorIndex, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp primitives.ValidatorIndex
+
+			tmpSlice := sszSlice1[i*8 : (1+i)*8]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("Core: %w", err)
+			}
+			c.Core[i] = tmp
+		}
+	}
+
+	// Field 2: Orbit
+	{
+		if len(sszSlice2)%8 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Orbit length is %d, which is not a multiple of 8: %w", len(sszSlice2), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice2) / 8
+		if numElem > 16384 {
+			return fmt.Errorf("ssz-max exceeded: c.Orbit has %d elements, ssz-max is 16384: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.Orbit = make([]primitives.ValidatorIndex, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp primitives.ValidatorIndex
+
+			tmpSlice := sszSlice2[i*8 : (1+i)*8]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("Orbit: %w", err)
+			}
+			c.Orbit[i] = tmp
+		}
+	}
+
+	// Field 3: OrbitCandidateCount
+	c.OrbitCandidateCount = binary.LittleEndian.Uint64(sszSlice3)
+	return err
+}
+
+func (c *AttestingSet) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *AttestingSet) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: Epoch
+	if err := c.Epoch.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Epoch: %w", err)
+	}
+	// Field 1: Core
+	{
+		subIndx := hh.Index()
+		for _, o := range c.Core {
+			hh.AppendUint64(uint64(o))
+		}
+		hh.FillUpTo32()
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.Core)))
+	}
+	// Field 2: Orbit
+	{
+		subIndx := hh.Index()
+		for _, o := range c.Orbit {
+			hh.AppendUint64(uint64(o))
+		}
+		hh.FillUpTo32()
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.Orbit)))
+	}
+	// Field 3: OrbitCandidateCount
+	hh.PutUint64(c.OrbitCandidateCount)
+	hh.Merkleize(indx)
 	return nil
 }
 
@@ -837,6 +1003,1340 @@ func (c *BeaconBlockIzar) HashTreeRootWith(hh *ssz.Hasher) (err error) {
 	return nil
 }
 
+func (c *BeaconStateIzar) SizeSSZ() int {
+	size := 2741453
+	size += len(c.HistoricalRoots) * 32
+	size += len(c.Validators) * 150
+	size += len(c.Balances) * 8
+	size += len(c.PreviousEpochParticipation)
+	size += len(c.CurrentEpochParticipation)
+	size += len(c.InactivityScores) * 8
+	size += len(c.HistoricalSummaries) * 64
+	size += len(c.PendingPartialWithdrawals) * 24
+	size += len(c.PendingConsolidations) * 16
+	size += len(c.Builders) * 85
+	size += len(c.BuilderPendingWithdrawals) * 36
+	if c.LatestExecutionPayloadBid == nil {
+		c.LatestExecutionPayloadBid = new(ExecutionPayloadBid)
+	}
+	size += c.LatestExecutionPayloadBid.SizeSSZ()
+	size += len(c.PayloadExpectedWithdrawals) * 44
+	for _, o := range c.AttestingSets {
+		size += 4
+		size += o.SizeSSZ()
+	}
+	size += len(c.PendingValidatorDeposits) * 124
+	return size
+}
+
+func (c *BeaconStateIzar) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *BeaconStateIzar) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 2741453
+
+	// Field 0: GenesisTime
+	dst = binary.LittleEndian.AppendUint64(dst, c.GenesisTime)
+
+	// Field 1: GenesisValidatorsRoot
+	if len(c.GenesisValidatorsRoot) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.GenesisValidatorsRoot...)
+
+	// Field 2: Slot
+	if dst, err = c.Slot.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Slot: %w", err)
+	}
+
+	// Field 3: Fork
+	if c.Fork == nil {
+		c.Fork = new(Fork)
+	}
+	if dst, err = c.Fork.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("Fork: %w", err)
+	}
+
+	// Field 4: LatestBlockHeader
+	if c.LatestBlockHeader == nil {
+		c.LatestBlockHeader = new(BeaconBlockHeader)
+	}
+	if dst, err = c.LatestBlockHeader.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("LatestBlockHeader: %w", err)
+	}
+
+	// Field 5: BlockRoots
+	if len(c.BlockRoots) != 8192 {
+		return nil, ssz.ErrBytesLength
+	}
+	for _, o := range c.BlockRoots {
+		if len(o) != 32 {
+			return nil, ssz.ErrBytesLength
+		}
+		dst = append(dst, o...)
+	}
+
+	// Field 6: StateRoots
+	if len(c.StateRoots) != 8192 {
+		return nil, ssz.ErrBytesLength
+	}
+	for _, o := range c.StateRoots {
+		if len(o) != 32 {
+			return nil, ssz.ErrBytesLength
+		}
+		dst = append(dst, o...)
+	}
+
+	// Field 7: HistoricalRoots
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.HistoricalRoots) * 32
+
+	// Field 8: Validators
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Validators) * 150
+
+	// Field 9: Balances
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Balances) * 8
+
+	// Field 10: RandaoMixes
+	if len(c.RandaoMixes) != 65536 {
+		return nil, ssz.ErrBytesLength
+	}
+	for _, o := range c.RandaoMixes {
+		if len(o) != 32 {
+			return nil, ssz.ErrBytesLength
+		}
+		dst = append(dst, o...)
+	}
+
+	// Field 11: Slashings
+	if len(c.Slashings) != 8192 {
+		return nil, ssz.ErrBytesLength
+	}
+	for _, o := range c.Slashings {
+		dst = binary.LittleEndian.AppendUint64(dst, o)
+	}
+
+	// Field 12: PreviousEpochParticipation
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.PreviousEpochParticipation)
+
+	// Field 13: CurrentEpochParticipation
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.CurrentEpochParticipation)
+
+	// Field 14: JustificationBits
+	if len([]byte(c.JustificationBits)) != 1 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, []byte(c.JustificationBits)...)
+
+	// Field 15: PreviousJustifiedCheckpoint
+	if c.PreviousJustifiedCheckpoint == nil {
+		c.PreviousJustifiedCheckpoint = new(Checkpoint)
+	}
+	if dst, err = c.PreviousJustifiedCheckpoint.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("PreviousJustifiedCheckpoint: %w", err)
+	}
+
+	// Field 16: CurrentJustifiedCheckpoint
+	if c.CurrentJustifiedCheckpoint == nil {
+		c.CurrentJustifiedCheckpoint = new(Checkpoint)
+	}
+	if dst, err = c.CurrentJustifiedCheckpoint.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("CurrentJustifiedCheckpoint: %w", err)
+	}
+
+	// Field 17: FinalizedCheckpoint
+	if c.FinalizedCheckpoint == nil {
+		c.FinalizedCheckpoint = new(Checkpoint)
+	}
+	if dst, err = c.FinalizedCheckpoint.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("FinalizedCheckpoint: %w", err)
+	}
+
+	// Field 18: InactivityScores
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.InactivityScores) * 8
+
+	// Field 19: LatestBlockHash
+	if len(c.LatestBlockHash) != 32 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.LatestBlockHash...)
+
+	// Field 20: NextWithdrawalIndex
+	dst = binary.LittleEndian.AppendUint64(dst, c.NextWithdrawalIndex)
+
+	// Field 21: NextWithdrawalValidatorIndex
+	if dst, err = c.NextWithdrawalValidatorIndex.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("NextWithdrawalValidatorIndex: %w", err)
+	}
+
+	// Field 22: HistoricalSummaries
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.HistoricalSummaries) * 64
+
+	// Field 23: DepositBalanceToConsume
+	if dst, err = c.DepositBalanceToConsume.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("DepositBalanceToConsume: %w", err)
+	}
+
+	// Field 24: ExitBalanceToConsume
+	if dst, err = c.ExitBalanceToConsume.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("ExitBalanceToConsume: %w", err)
+	}
+
+	// Field 25: EarliestExitEpoch
+	if dst, err = c.EarliestExitEpoch.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("EarliestExitEpoch: %w", err)
+	}
+
+	// Field 26: ConsolidationBalanceToConsume
+	if dst, err = c.ConsolidationBalanceToConsume.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("ConsolidationBalanceToConsume: %w", err)
+	}
+
+	// Field 27: EarliestConsolidationEpoch
+	if dst, err = c.EarliestConsolidationEpoch.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("EarliestConsolidationEpoch: %w", err)
+	}
+
+	// Field 28: PendingPartialWithdrawals
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.PendingPartialWithdrawals) * 24
+
+	// Field 29: PendingConsolidations
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.PendingConsolidations) * 16
+
+	// Field 30: ProposerLookahead
+	if len(c.ProposerLookahead) != 64 {
+		return nil, ssz.ErrBytesLength
+	}
+	for _, o := range c.ProposerLookahead {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("ProposerLookahead: %w", err)
+		}
+	}
+
+	// Field 31: Builders
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Builders) * 85
+
+	// Field 32: NextWithdrawalBuilderIndex
+	if dst, err = c.NextWithdrawalBuilderIndex.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("NextWithdrawalBuilderIndex: %w", err)
+	}
+
+	// Field 33: ExecutionPayloadAvailability
+	if len(c.ExecutionPayloadAvailability) != 1024 {
+		return nil, ssz.ErrBytesLength
+	}
+	dst = append(dst, c.ExecutionPayloadAvailability...)
+
+	// Field 34: BuilderPendingPayments
+	if len(c.BuilderPendingPayments) != 64 {
+		return nil, ssz.ErrBytesLength
+	}
+	for _, o := range c.BuilderPendingPayments {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("BuilderPendingPayments: %w", err)
+		}
+	}
+
+	// Field 35: BuilderPendingWithdrawals
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.BuilderPendingWithdrawals) * 36
+
+	// Field 36: LatestExecutionPayloadBid
+	if c.LatestExecutionPayloadBid == nil {
+		c.LatestExecutionPayloadBid = new(ExecutionPayloadBid)
+	}
+	dst = ssz.WriteOffset(dst, offset)
+	offset += c.LatestExecutionPayloadBid.SizeSSZ()
+
+	// Field 37: PayloadExpectedWithdrawals
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.PayloadExpectedWithdrawals) * 44
+
+	// Field 38: PtcWindow
+	if len(c.PtcWindow) != 96 {
+		return nil, ssz.ErrBytesLength
+	}
+	for _, o := range c.PtcWindow {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("PtcWindow: %w", err)
+		}
+	}
+
+	// Field 39: AttestingSets
+	dst = ssz.WriteOffset(dst, offset)
+	for _, o := range c.AttestingSets {
+		offset += 4
+		offset += o.SizeSSZ()
+	}
+
+	// Field 40: CoreEntryBalance
+	if dst, err = c.CoreEntryBalance.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("CoreEntryBalance: %w", err)
+	}
+
+	// Field 41: PendingValidatorDeposits
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.PendingValidatorDeposits) * 124
+
+	// Field 7: HistoricalRoots
+	if len(c.HistoricalRoots) > 16777216 {
+		return nil, ssz.ErrListTooBig
+	}
+	for _, o := range c.HistoricalRoots {
+		if len(o) != 32 {
+			return nil, ssz.ErrBytesLength
+		}
+		dst = append(dst, o...)
+	}
+
+	// Field 8: Validators
+	for _, o := range c.Validators {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("Validators: %w", err)
+		}
+	}
+
+	// Field 9: Balances
+	for _, o := range c.Balances {
+		dst = binary.LittleEndian.AppendUint64(dst, o)
+	}
+
+	// Field 12: PreviousEpochParticipation
+	dst = append(dst, c.PreviousEpochParticipation...)
+
+	// Field 13: CurrentEpochParticipation
+	dst = append(dst, c.CurrentEpochParticipation...)
+
+	// Field 18: InactivityScores
+	for _, o := range c.InactivityScores {
+		dst = binary.LittleEndian.AppendUint64(dst, o)
+	}
+
+	// Field 22: HistoricalSummaries
+	if len(c.HistoricalSummaries) > 16777216 {
+		return nil, ssz.ErrListTooBig
+	}
+	for _, o := range c.HistoricalSummaries {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("HistoricalSummaries: %w", err)
+		}
+	}
+
+	// Field 28: PendingPartialWithdrawals
+	for _, o := range c.PendingPartialWithdrawals {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("PendingPartialWithdrawals: %w", err)
+		}
+	}
+
+	// Field 29: PendingConsolidations
+	for _, o := range c.PendingConsolidations {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("PendingConsolidations: %w", err)
+		}
+	}
+
+	// Field 31: Builders
+	for _, o := range c.Builders {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("Builders: %w", err)
+		}
+	}
+
+	// Field 35: BuilderPendingWithdrawals
+	for _, o := range c.BuilderPendingWithdrawals {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("BuilderPendingWithdrawals: %w", err)
+		}
+	}
+
+	// Field 36: LatestExecutionPayloadBid
+	if dst, err = c.LatestExecutionPayloadBid.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("LatestExecutionPayloadBid: %w", err)
+	}
+
+	// Field 37: PayloadExpectedWithdrawals
+	for _, o := range c.PayloadExpectedWithdrawals {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("PayloadExpectedWithdrawals: %w", err)
+		}
+	}
+
+	// Field 39: AttestingSets
+	if len(c.AttestingSets) != 3 {
+		return nil, ssz.ErrBytesLength
+	}
+	{
+		offset = 4 * len(c.AttestingSets)
+		for _, o := range c.AttestingSets {
+			dst = ssz.WriteOffset(dst, offset)
+			offset += o.SizeSSZ()
+		}
+	}
+	for _, o := range c.AttestingSets {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("AttestingSets: %w", err)
+		}
+	}
+
+	// Field 41: PendingValidatorDeposits
+	for _, o := range c.PendingValidatorDeposits {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("PendingValidatorDeposits: %w", err)
+		}
+	}
+	return dst, err
+}
+
+func (c *BeaconStateIzar) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 2741453 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:8]              // c.GenesisTime
+	sszSlice1 := buf[8:40]             // c.GenesisValidatorsRoot
+	sszSlice2 := buf[40:48]            // c.Slot
+	sszSlice3 := buf[48:64]            // c.Fork
+	sszSlice4 := buf[64:176]           // c.LatestBlockHeader
+	sszSlice5 := buf[176:262320]       // c.BlockRoots
+	sszSlice6 := buf[262320:524464]    // c.StateRoots
+	sszSlice10 := buf[524476:2621628]  // c.RandaoMixes
+	sszSlice11 := buf[2621628:2687164] // c.Slashings
+	sszSlice14 := buf[2687172:2687173] // c.JustificationBits
+	sszSlice15 := buf[2687173:2687213] // c.PreviousJustifiedCheckpoint
+	sszSlice16 := buf[2687213:2687253] // c.CurrentJustifiedCheckpoint
+	sszSlice17 := buf[2687253:2687293] // c.FinalizedCheckpoint
+	sszSlice19 := buf[2687297:2687329] // c.LatestBlockHash
+	sszSlice20 := buf[2687329:2687337] // c.NextWithdrawalIndex
+	sszSlice21 := buf[2687337:2687345] // c.NextWithdrawalValidatorIndex
+	sszSlice23 := buf[2687349:2687357] // c.DepositBalanceToConsume
+	sszSlice24 := buf[2687357:2687365] // c.ExitBalanceToConsume
+	sszSlice25 := buf[2687365:2687373] // c.EarliestExitEpoch
+	sszSlice26 := buf[2687373:2687381] // c.ConsolidationBalanceToConsume
+	sszSlice27 := buf[2687381:2687389] // c.EarliestConsolidationEpoch
+	sszSlice30 := buf[2687397:2687909] // c.ProposerLookahead
+	sszSlice32 := buf[2687913:2687921] // c.NextWithdrawalBuilderIndex
+	sszSlice33 := buf[2687921:2688945] // c.ExecutionPayloadAvailability
+	sszSlice34 := buf[2688945:2692273] // c.BuilderPendingPayments
+	sszSlice38 := buf[2692285:2741437] // c.PtcWindow
+	sszSlice40 := buf[2741441:2741449] // c.CoreEntryBalance
+
+	sszVarOffset7 := ssz.ReadOffset(buf[524464:524468]) // c.HistoricalRoots
+	if sszVarOffset7 != 2741453 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset7 > size {
+		return ssz.ErrOffset
+	}
+	sszVarOffset8 := ssz.ReadOffset(buf[524468:524472]) // c.Validators
+	if sszVarOffset8 > size || sszVarOffset8 < sszVarOffset7 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset9 := ssz.ReadOffset(buf[524472:524476]) // c.Balances
+	if sszVarOffset9 > size || sszVarOffset9 < sszVarOffset8 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset12 := ssz.ReadOffset(buf[2687164:2687168]) // c.PreviousEpochParticipation
+	if sszVarOffset12 > size || sszVarOffset12 < sszVarOffset9 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset13 := ssz.ReadOffset(buf[2687168:2687172]) // c.CurrentEpochParticipation
+	if sszVarOffset13 > size || sszVarOffset13 < sszVarOffset12 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset18 := ssz.ReadOffset(buf[2687293:2687297]) // c.InactivityScores
+	if sszVarOffset18 > size || sszVarOffset18 < sszVarOffset13 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset22 := ssz.ReadOffset(buf[2687345:2687349]) // c.HistoricalSummaries
+	if sszVarOffset22 > size || sszVarOffset22 < sszVarOffset18 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset28 := ssz.ReadOffset(buf[2687389:2687393]) // c.PendingPartialWithdrawals
+	if sszVarOffset28 > size || sszVarOffset28 < sszVarOffset22 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset29 := ssz.ReadOffset(buf[2687393:2687397]) // c.PendingConsolidations
+	if sszVarOffset29 > size || sszVarOffset29 < sszVarOffset28 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset31 := ssz.ReadOffset(buf[2687909:2687913]) // c.Builders
+	if sszVarOffset31 > size || sszVarOffset31 < sszVarOffset29 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset35 := ssz.ReadOffset(buf[2692273:2692277]) // c.BuilderPendingWithdrawals
+	if sszVarOffset35 > size || sszVarOffset35 < sszVarOffset31 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset36 := ssz.ReadOffset(buf[2692277:2692281]) // c.LatestExecutionPayloadBid
+	if sszVarOffset36 > size || sszVarOffset36 < sszVarOffset35 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset37 := ssz.ReadOffset(buf[2692281:2692285]) // c.PayloadExpectedWithdrawals
+	if sszVarOffset37 > size || sszVarOffset37 < sszVarOffset36 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset39 := ssz.ReadOffset(buf[2741437:2741441]) // c.AttestingSets
+	if sszVarOffset39 > size || sszVarOffset39 < sszVarOffset37 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset41 := ssz.ReadOffset(buf[2741449:2741453]) // c.PendingValidatorDeposits
+	if sszVarOffset41 > size || sszVarOffset41 < sszVarOffset39 {
+		return ssz.ErrOffset
+	}
+	sszSlice7 := buf[sszVarOffset7:sszVarOffset8]    // c.HistoricalRoots
+	sszSlice8 := buf[sszVarOffset8:sszVarOffset9]    // c.Validators
+	sszSlice9 := buf[sszVarOffset9:sszVarOffset12]   // c.Balances
+	sszSlice12 := buf[sszVarOffset12:sszVarOffset13] // c.PreviousEpochParticipation
+	sszSlice13 := buf[sszVarOffset13:sszVarOffset18] // c.CurrentEpochParticipation
+	sszSlice18 := buf[sszVarOffset18:sszVarOffset22] // c.InactivityScores
+	sszSlice22 := buf[sszVarOffset22:sszVarOffset28] // c.HistoricalSummaries
+	sszSlice28 := buf[sszVarOffset28:sszVarOffset29] // c.PendingPartialWithdrawals
+	sszSlice29 := buf[sszVarOffset29:sszVarOffset31] // c.PendingConsolidations
+	sszSlice31 := buf[sszVarOffset31:sszVarOffset35] // c.Builders
+	sszSlice35 := buf[sszVarOffset35:sszVarOffset36] // c.BuilderPendingWithdrawals
+	sszSlice36 := buf[sszVarOffset36:sszVarOffset37] // c.LatestExecutionPayloadBid
+	sszSlice37 := buf[sszVarOffset37:sszVarOffset39] // c.PayloadExpectedWithdrawals
+	sszSlice39 := buf[sszVarOffset39:sszVarOffset41] // c.AttestingSets
+	sszSlice41 := buf[sszVarOffset41:]               // c.PendingValidatorDeposits
+
+	// Field 0: GenesisTime
+	c.GenesisTime = binary.LittleEndian.Uint64(sszSlice0)
+
+	// Field 1: GenesisValidatorsRoot
+	c.GenesisValidatorsRoot = make([]byte, 0, 32)
+	c.GenesisValidatorsRoot = append(c.GenesisValidatorsRoot, sszSlice1...)
+
+	// Field 2: Slot
+	if err = c.Slot.UnmarshalSSZ(sszSlice2); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+
+	// Field 3: Fork
+	c.Fork = new(Fork)
+	if err = c.Fork.UnmarshalSSZ(sszSlice3); err != nil {
+		return fmt.Errorf("Fork: %w", err)
+	}
+
+	// Field 4: LatestBlockHeader
+	c.LatestBlockHeader = new(BeaconBlockHeader)
+	if err = c.LatestBlockHeader.UnmarshalSSZ(sszSlice4); err != nil {
+		return fmt.Errorf("LatestBlockHeader: %w", err)
+	}
+
+	// Field 5: BlockRoots
+	{
+		c.BlockRoots = make([][]byte, 8192)
+		for i := 0; i < 8192; i++ {
+			var tmp []byte
+
+			tmpSlice := sszSlice5[i*32 : (1+i)*32]
+			tmp = make([]byte, 0, 32)
+			tmp = append(tmp, tmpSlice...)
+			c.BlockRoots[i] = tmp
+		}
+	}
+
+	// Field 6: StateRoots
+	{
+		c.StateRoots = make([][]byte, 8192)
+		for i := 0; i < 8192; i++ {
+			var tmp []byte
+
+			tmpSlice := sszSlice6[i*32 : (1+i)*32]
+			tmp = make([]byte, 0, 32)
+			tmp = append(tmp, tmpSlice...)
+			c.StateRoots[i] = tmp
+		}
+	}
+
+	// Field 7: HistoricalRoots
+	{
+		if len(sszSlice7)%32 != 0 {
+			return fmt.Errorf("misaligned bytes: c.HistoricalRoots length is %d, which is not a multiple of 32: %w", len(sszSlice7), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice7) / 32
+		if numElem > 16777216 {
+			return fmt.Errorf("ssz-max exceeded: c.HistoricalRoots has %d elements, ssz-max is 16777216: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.HistoricalRoots = make([][]byte, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp []byte
+
+			tmpSlice := sszSlice7[i*32 : (1+i)*32]
+			tmp = make([]byte, 0, 32)
+			tmp = append(tmp, tmpSlice...)
+			c.HistoricalRoots[i] = tmp
+		}
+	}
+
+	// Field 8: Validators
+	{
+		if len(sszSlice8)%150 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Validators length is %d, which is not a multiple of 150: %w", len(sszSlice8), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice8) / 150
+		if numElem > 1099511627776 {
+			return fmt.Errorf("ssz-max exceeded: c.Validators has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.Validators = make([]*ValidatorIzar, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *ValidatorIzar
+			tmp = new(ValidatorIzar)
+			tmpSlice := sszSlice8[i*150 : (1+i)*150]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("Validators: %w", err)
+			}
+			c.Validators[i] = tmp
+		}
+	}
+
+	// Field 9: Balances
+	{
+		if len(sszSlice9)%8 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Balances length is %d, which is not a multiple of 8: %w", len(sszSlice9), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice9) / 8
+		if numElem > 1099511627776 {
+			return fmt.Errorf("ssz-max exceeded: c.Balances has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.Balances = make([]uint64, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp uint64
+
+			tmpSlice := sszSlice9[i*8 : (1+i)*8]
+			tmp = binary.LittleEndian.Uint64(tmpSlice)
+			c.Balances[i] = tmp
+		}
+	}
+
+	// Field 10: RandaoMixes
+	{
+		c.RandaoMixes = make([][]byte, 65536)
+		for i := 0; i < 65536; i++ {
+			var tmp []byte
+
+			tmpSlice := sszSlice10[i*32 : (1+i)*32]
+			tmp = make([]byte, 0, 32)
+			tmp = append(tmp, tmpSlice...)
+			c.RandaoMixes[i] = tmp
+		}
+	}
+
+	// Field 11: Slashings
+	{
+		c.Slashings = make([]uint64, 8192)
+		for i := 0; i < 8192; i++ {
+			var tmp uint64
+
+			tmpSlice := sszSlice11[i*8 : (1+i)*8]
+			tmp = binary.LittleEndian.Uint64(tmpSlice)
+			c.Slashings[i] = tmp
+		}
+	}
+
+	// Field 12: PreviousEpochParticipation
+	c.PreviousEpochParticipation = append([]byte{}, sszSlice12...)
+
+	// Field 13: CurrentEpochParticipation
+	c.CurrentEpochParticipation = append([]byte{}, sszSlice13...)
+
+	// Field 14: JustificationBits
+	c.JustificationBits = make([]byte, 0, 1)
+	c.JustificationBits = append(c.JustificationBits, go_bitfield.Bitvector4(sszSlice14)...)
+
+	// Field 15: PreviousJustifiedCheckpoint
+	c.PreviousJustifiedCheckpoint = new(Checkpoint)
+	if err = c.PreviousJustifiedCheckpoint.UnmarshalSSZ(sszSlice15); err != nil {
+		return fmt.Errorf("PreviousJustifiedCheckpoint: %w", err)
+	}
+
+	// Field 16: CurrentJustifiedCheckpoint
+	c.CurrentJustifiedCheckpoint = new(Checkpoint)
+	if err = c.CurrentJustifiedCheckpoint.UnmarshalSSZ(sszSlice16); err != nil {
+		return fmt.Errorf("CurrentJustifiedCheckpoint: %w", err)
+	}
+
+	// Field 17: FinalizedCheckpoint
+	c.FinalizedCheckpoint = new(Checkpoint)
+	if err = c.FinalizedCheckpoint.UnmarshalSSZ(sszSlice17); err != nil {
+		return fmt.Errorf("FinalizedCheckpoint: %w", err)
+	}
+
+	// Field 18: InactivityScores
+	{
+		if len(sszSlice18)%8 != 0 {
+			return fmt.Errorf("misaligned bytes: c.InactivityScores length is %d, which is not a multiple of 8: %w", len(sszSlice18), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice18) / 8
+		if numElem > 1099511627776 {
+			return fmt.Errorf("ssz-max exceeded: c.InactivityScores has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.InactivityScores = make([]uint64, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp uint64
+
+			tmpSlice := sszSlice18[i*8 : (1+i)*8]
+			tmp = binary.LittleEndian.Uint64(tmpSlice)
+			c.InactivityScores[i] = tmp
+		}
+	}
+
+	// Field 19: LatestBlockHash
+	c.LatestBlockHash = make([]byte, 0, 32)
+	c.LatestBlockHash = append(c.LatestBlockHash, sszSlice19...)
+
+	// Field 20: NextWithdrawalIndex
+	c.NextWithdrawalIndex = binary.LittleEndian.Uint64(sszSlice20)
+
+	// Field 21: NextWithdrawalValidatorIndex
+	if err = c.NextWithdrawalValidatorIndex.UnmarshalSSZ(sszSlice21); err != nil {
+		return fmt.Errorf("NextWithdrawalValidatorIndex: %w", err)
+	}
+
+	// Field 22: HistoricalSummaries
+	{
+		if len(sszSlice22)%64 != 0 {
+			return fmt.Errorf("misaligned bytes: c.HistoricalSummaries length is %d, which is not a multiple of 64: %w", len(sszSlice22), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice22) / 64
+		if numElem > 16777216 {
+			return fmt.Errorf("ssz-max exceeded: c.HistoricalSummaries has %d elements, ssz-max is 16777216: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.HistoricalSummaries = make([]*HistoricalSummary, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *HistoricalSummary
+			tmp = new(HistoricalSummary)
+			tmpSlice := sszSlice22[i*64 : (1+i)*64]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("HistoricalSummaries: %w", err)
+			}
+			c.HistoricalSummaries[i] = tmp
+		}
+	}
+
+	// Field 23: DepositBalanceToConsume
+	if err = c.DepositBalanceToConsume.UnmarshalSSZ(sszSlice23); err != nil {
+		return fmt.Errorf("DepositBalanceToConsume: %w", err)
+	}
+
+	// Field 24: ExitBalanceToConsume
+	if err = c.ExitBalanceToConsume.UnmarshalSSZ(sszSlice24); err != nil {
+		return fmt.Errorf("ExitBalanceToConsume: %w", err)
+	}
+
+	// Field 25: EarliestExitEpoch
+	if err = c.EarliestExitEpoch.UnmarshalSSZ(sszSlice25); err != nil {
+		return fmt.Errorf("EarliestExitEpoch: %w", err)
+	}
+
+	// Field 26: ConsolidationBalanceToConsume
+	if err = c.ConsolidationBalanceToConsume.UnmarshalSSZ(sszSlice26); err != nil {
+		return fmt.Errorf("ConsolidationBalanceToConsume: %w", err)
+	}
+
+	// Field 27: EarliestConsolidationEpoch
+	if err = c.EarliestConsolidationEpoch.UnmarshalSSZ(sszSlice27); err != nil {
+		return fmt.Errorf("EarliestConsolidationEpoch: %w", err)
+	}
+
+	// Field 28: PendingPartialWithdrawals
+	{
+		if len(sszSlice28)%24 != 0 {
+			return fmt.Errorf("misaligned bytes: c.PendingPartialWithdrawals length is %d, which is not a multiple of 24: %w", len(sszSlice28), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice28) / 24
+		if numElem > 134217728 {
+			return fmt.Errorf("ssz-max exceeded: c.PendingPartialWithdrawals has %d elements, ssz-max is 134217728: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.PendingPartialWithdrawals = make([]*PendingPartialWithdrawal, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *PendingPartialWithdrawal
+			tmp = new(PendingPartialWithdrawal)
+			tmpSlice := sszSlice28[i*24 : (1+i)*24]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("PendingPartialWithdrawals: %w", err)
+			}
+			c.PendingPartialWithdrawals[i] = tmp
+		}
+	}
+
+	// Field 29: PendingConsolidations
+	{
+		if len(sszSlice29)%16 != 0 {
+			return fmt.Errorf("misaligned bytes: c.PendingConsolidations length is %d, which is not a multiple of 16: %w", len(sszSlice29), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice29) / 16
+		if numElem > 262144 {
+			return fmt.Errorf("ssz-max exceeded: c.PendingConsolidations has %d elements, ssz-max is 262144: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.PendingConsolidations = make([]*PendingConsolidation, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *PendingConsolidation
+			tmp = new(PendingConsolidation)
+			tmpSlice := sszSlice29[i*16 : (1+i)*16]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("PendingConsolidations: %w", err)
+			}
+			c.PendingConsolidations[i] = tmp
+		}
+	}
+
+	// Field 30: ProposerLookahead
+	{
+		c.ProposerLookahead = make([]primitives.ValidatorIndex, 64)
+		for i := 0; i < 64; i++ {
+			var tmp primitives.ValidatorIndex
+
+			tmpSlice := sszSlice30[i*8 : (1+i)*8]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("ProposerLookahead: %w", err)
+			}
+			c.ProposerLookahead[i] = tmp
+		}
+	}
+
+	// Field 31: Builders
+	{
+		if len(sszSlice31)%85 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Builders length is %d, which is not a multiple of 85: %w", len(sszSlice31), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice31) / 85
+		if numElem > 1099511627776 {
+			return fmt.Errorf("ssz-max exceeded: c.Builders has %d elements, ssz-max is 1099511627776: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.Builders = make([]*BuilderIzar, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *BuilderIzar
+			tmp = new(BuilderIzar)
+			tmpSlice := sszSlice31[i*85 : (1+i)*85]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("Builders: %w", err)
+			}
+			c.Builders[i] = tmp
+		}
+	}
+
+	// Field 32: NextWithdrawalBuilderIndex
+	if err = c.NextWithdrawalBuilderIndex.UnmarshalSSZ(sszSlice32); err != nil {
+		return fmt.Errorf("NextWithdrawalBuilderIndex: %w", err)
+	}
+
+	// Field 33: ExecutionPayloadAvailability
+	c.ExecutionPayloadAvailability = make([]byte, 0, 1024)
+	c.ExecutionPayloadAvailability = append(c.ExecutionPayloadAvailability, sszSlice33...)
+
+	// Field 34: BuilderPendingPayments
+	{
+		c.BuilderPendingPayments = make([]*BuilderPendingPayment, 64)
+		for i := 0; i < 64; i++ {
+			var tmp *BuilderPendingPayment
+			tmp = new(BuilderPendingPayment)
+			tmpSlice := sszSlice34[i*52 : (1+i)*52]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("BuilderPendingPayments: %w", err)
+			}
+			c.BuilderPendingPayments[i] = tmp
+		}
+	}
+
+	// Field 35: BuilderPendingWithdrawals
+	{
+		if len(sszSlice35)%36 != 0 {
+			return fmt.Errorf("misaligned bytes: c.BuilderPendingWithdrawals length is %d, which is not a multiple of 36: %w", len(sszSlice35), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice35) / 36
+		if numElem > 1048576 {
+			return fmt.Errorf("ssz-max exceeded: c.BuilderPendingWithdrawals has %d elements, ssz-max is 1048576: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.BuilderPendingWithdrawals = make([]*BuilderPendingWithdrawal, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *BuilderPendingWithdrawal
+			tmp = new(BuilderPendingWithdrawal)
+			tmpSlice := sszSlice35[i*36 : (1+i)*36]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("BuilderPendingWithdrawals: %w", err)
+			}
+			c.BuilderPendingWithdrawals[i] = tmp
+		}
+	}
+
+	// Field 36: LatestExecutionPayloadBid
+	c.LatestExecutionPayloadBid = new(ExecutionPayloadBid)
+	if err = c.LatestExecutionPayloadBid.UnmarshalSSZ(sszSlice36); err != nil {
+		return fmt.Errorf("LatestExecutionPayloadBid: %w", err)
+	}
+
+	// Field 37: PayloadExpectedWithdrawals
+	{
+		if len(sszSlice37)%44 != 0 {
+			return fmt.Errorf("misaligned bytes: c.PayloadExpectedWithdrawals length is %d, which is not a multiple of 44: %w", len(sszSlice37), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice37) / 44
+		if numElem > 16 {
+			return fmt.Errorf("ssz-max exceeded: c.PayloadExpectedWithdrawals has %d elements, ssz-max is 16: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.PayloadExpectedWithdrawals = make([]*v1.Withdrawal, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *v1.Withdrawal
+			tmp = new(v1.Withdrawal)
+			tmpSlice := sszSlice37[i*44 : (1+i)*44]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("PayloadExpectedWithdrawals: %w", err)
+			}
+			c.PayloadExpectedWithdrawals[i] = tmp
+		}
+	}
+
+	// Field 38: PtcWindow
+	{
+		c.PtcWindow = make([]*PTCsIzar, 96)
+		for i := 0; i < 96; i++ {
+			var tmp *PTCsIzar
+			tmp = new(PTCsIzar)
+			tmpSlice := sszSlice38[i*512 : (1+i)*512]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("PtcWindow: %w", err)
+			}
+			c.PtcWindow[i] = tmp
+		}
+	}
+
+	// Field 39: AttestingSets
+	{
+		if len(sszSlice39) < 4*3 {
+			return fmt.Errorf("vector bytes too short to contain offsets when decoding c.AttestingSets: %w", ssz.ErrSize)
+		}
+		startOffset := ssz.ReadOffset(sszSlice39[0:4])
+		if startOffset != 4*3 {
+			return fmt.Errorf("invalid initial offset %d when decoding c.AttestingSets, expected %d: %w", startOffset, 4*3, ssz.ErrInvalidVariableOffset)
+		}
+		totalVarBytes := uint64(len(sszSlice39))
+		c.AttestingSets = make([]*AttestingSet, 3)
+		var tmpSlice []byte
+		for i := uint64(0); i < 3; i++ {
+			var tmp *AttestingSet
+			tmp = new(AttestingSet)
+			endOffset := totalVarBytes
+			if i+1 != 3 {
+				endOffset = ssz.ReadOffset(sszSlice39[(i+1)*4 : (i+2)*4])
+				if totalVarBytes < endOffset {
+					return fmt.Errorf("offset %d points past the end of buffer when decoding c.AttestingSets", endOffset)
+				}
+			}
+			if endOffset < startOffset {
+				return fmt.Errorf("offset %d is not greater than start offset %d when decoding c.AttestingSets", endOffset, startOffset)
+			}
+			tmpSlice = sszSlice39[startOffset:endOffset]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("AttestingSets: %w", err)
+			}
+			c.AttestingSets[i] = tmp
+			startOffset = endOffset
+		}
+	}
+
+	// Field 40: CoreEntryBalance
+	if err = c.CoreEntryBalance.UnmarshalSSZ(sszSlice40); err != nil {
+		return fmt.Errorf("CoreEntryBalance: %w", err)
+	}
+
+	// Field 41: PendingValidatorDeposits
+	{
+		if len(sszSlice41)%124 != 0 {
+			return fmt.Errorf("misaligned bytes: c.PendingValidatorDeposits length is %d, which is not a multiple of 124: %w", len(sszSlice41), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice41) / 124
+		if numElem > 134217728 {
+			return fmt.Errorf("ssz-max exceeded: c.PendingValidatorDeposits has %d elements, ssz-max is 134217728: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.PendingValidatorDeposits = make([]*PendingValidatorDeposit, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp *PendingValidatorDeposit
+			tmp = new(PendingValidatorDeposit)
+			tmpSlice := sszSlice41[i*124 : (1+i)*124]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("PendingValidatorDeposits: %w", err)
+			}
+			c.PendingValidatorDeposits[i] = tmp
+		}
+	}
+	return err
+}
+
+func (c *BeaconStateIzar) HashTreeRoot() ([32]byte, error) {
+	return c.ProgressiveHashTreeRoot()
+}
+
+func (c *BeaconStateIzar) HashTreeRootWith(hh *ssz.Hasher) error {
+	return c.ProgressiveHashTreeRootWith(hh)
+}
+
+var activeFieldsBeaconStateIzar = []byte{0b11111111, 0b11111000, 0b00111111, 0b11101111, 0b11111011, 0b00111111, 0b00000111}
+
+func (c *BeaconStateIzar) ProgressiveHashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.ProgressiveHashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *BeaconStateIzar) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Position 0: GenesisTime
+	hh.PutUint64(c.GenesisTime)
+	// Position 1: GenesisValidatorsRoot
+	if len(c.GenesisValidatorsRoot) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.GenesisValidatorsRoot)
+	// Position 2: Slot
+	if err := c.Slot.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Slot: %w", err)
+	}
+	// Position 3: Fork
+	if err := c.Fork.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("Fork: %w", err)
+	}
+	// Position 4: LatestBlockHeader
+	if err := c.LatestBlockHeader.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("LatestBlockHeader: %w", err)
+	}
+	// Position 5: BlockRoots
+	{
+		if len(c.BlockRoots) != 8192 {
+			return ssz.ErrVectorLength
+		}
+		subIndx := hh.Index()
+		for _, o := range c.BlockRoots {
+			if len(o) != 32 {
+				return ssz.ErrBytesLength
+			}
+			hh.Append(o)
+		}
+		hh.Merkleize(subIndx)
+	}
+	// Position 6: StateRoots
+	{
+		if len(c.StateRoots) != 8192 {
+			return ssz.ErrVectorLength
+		}
+		subIndx := hh.Index()
+		for _, o := range c.StateRoots {
+			if len(o) != 32 {
+				return ssz.ErrBytesLength
+			}
+			hh.Append(o)
+		}
+		hh.Merkleize(subIndx)
+	}
+	// Position 7: HistoricalRoots
+	{
+		if len(c.HistoricalRoots) > 16777216 {
+			return ssz.ErrListTooBig
+		}
+		subIndx := hh.Index()
+		for _, o := range c.HistoricalRoots {
+			if len(o) != 32 {
+				return ssz.ErrBytesLength
+			}
+			hh.Append(o)
+		}
+		hh.MerkleizeWithMixin(subIndx, uint64(len(c.HistoricalRoots)), 16777216)
+	}
+	// Position 8: inactive (zero chunk)
+	hh.PutBool(false)
+	// Position 9: inactive (zero chunk)
+	hh.PutBool(false)
+	// Position 10: inactive (zero chunk)
+	hh.PutBool(false)
+	// Position 11: Validators
+	{
+		subIndx := hh.Index()
+		for _, o := range c.Validators {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("Validators: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.Validators)))
+	}
+	// Position 12: Balances
+	{
+		subIndx := hh.Index()
+		for _, o := range c.Balances {
+			hh.AppendUint64(o)
+		}
+		hh.FillUpTo32()
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.Balances)))
+	}
+	// Position 13: RandaoMixes
+	{
+		if len(c.RandaoMixes) != 65536 {
+			return ssz.ErrVectorLength
+		}
+		subIndx := hh.Index()
+		for _, o := range c.RandaoMixes {
+			if len(o) != 32 {
+				return ssz.ErrBytesLength
+			}
+			hh.Append(o)
+		}
+		hh.Merkleize(subIndx)
+	}
+	// Position 14: Slashings
+	{
+		if len(c.Slashings) != 8192 {
+			return ssz.ErrVectorLength
+		}
+		subIndx := hh.Index()
+		for _, o := range c.Slashings {
+			hh.AppendUint64(o)
+		}
+		hh.Merkleize(subIndx)
+	}
+	// Position 15: PreviousEpochParticipation
+	{
+		subIndx := hh.Index()
+		hh.AppendBytes32(c.PreviousEpochParticipation)
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.PreviousEpochParticipation)))
+	}
+	// Position 16: CurrentEpochParticipation
+	{
+		subIndx := hh.Index()
+		hh.AppendBytes32(c.CurrentEpochParticipation)
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.CurrentEpochParticipation)))
+	}
+	// Position 17: JustificationBits
+	if len([]byte(c.JustificationBits)) != 1 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes([]byte(c.JustificationBits))
+	// Position 18: PreviousJustifiedCheckpoint
+	if err := c.PreviousJustifiedCheckpoint.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("PreviousJustifiedCheckpoint: %w", err)
+	}
+	// Position 19: CurrentJustifiedCheckpoint
+	if err := c.CurrentJustifiedCheckpoint.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("CurrentJustifiedCheckpoint: %w", err)
+	}
+	// Position 20: FinalizedCheckpoint
+	if err := c.FinalizedCheckpoint.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("FinalizedCheckpoint: %w", err)
+	}
+	// Position 21: InactivityScores
+	{
+		subIndx := hh.Index()
+		for _, o := range c.InactivityScores {
+			hh.AppendUint64(o)
+		}
+		hh.FillUpTo32()
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.InactivityScores)))
+	}
+	// Position 22: inactive (zero chunk)
+	hh.PutBool(false)
+	// Position 23: inactive (zero chunk)
+	hh.PutBool(false)
+	// Position 24: LatestBlockHash
+	if len(c.LatestBlockHash) != 32 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.LatestBlockHash)
+	// Position 25: NextWithdrawalIndex
+	hh.PutUint64(c.NextWithdrawalIndex)
+	// Position 26: NextWithdrawalValidatorIndex
+	if err := c.NextWithdrawalValidatorIndex.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("NextWithdrawalValidatorIndex: %w", err)
+	}
+	// Position 27: HistoricalSummaries
+	{
+		if len(c.HistoricalSummaries) > 16777216 {
+			return ssz.ErrListTooBig
+		}
+		subIndx := hh.Index()
+		for _, o := range c.HistoricalSummaries {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("HistoricalSummaries: %w", err)
+			}
+		}
+		hh.MerkleizeWithMixin(subIndx, uint64(len(c.HistoricalSummaries)), 16777216)
+	}
+	// Position 28: inactive (zero chunk)
+	hh.PutBool(false)
+	// Position 29: DepositBalanceToConsume
+	if err := c.DepositBalanceToConsume.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("DepositBalanceToConsume: %w", err)
+	}
+	// Position 30: ExitBalanceToConsume
+	if err := c.ExitBalanceToConsume.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("ExitBalanceToConsume: %w", err)
+	}
+	// Position 31: EarliestExitEpoch
+	if err := c.EarliestExitEpoch.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("EarliestExitEpoch: %w", err)
+	}
+	// Position 32: ConsolidationBalanceToConsume
+	if err := c.ConsolidationBalanceToConsume.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("ConsolidationBalanceToConsume: %w", err)
+	}
+	// Position 33: EarliestConsolidationEpoch
+	if err := c.EarliestConsolidationEpoch.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("EarliestConsolidationEpoch: %w", err)
+	}
+	// Position 34: inactive (zero chunk)
+	hh.PutBool(false)
+	// Position 35: PendingPartialWithdrawals
+	{
+		subIndx := hh.Index()
+		for _, o := range c.PendingPartialWithdrawals {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("PendingPartialWithdrawals: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.PendingPartialWithdrawals)))
+	}
+	// Position 36: PendingConsolidations
+	{
+		subIndx := hh.Index()
+		for _, o := range c.PendingConsolidations {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("PendingConsolidations: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.PendingConsolidations)))
+	}
+	// Position 37: ProposerLookahead
+	{
+		if len(c.ProposerLookahead) != 64 {
+			return ssz.ErrVectorLength
+		}
+		subIndx := hh.Index()
+		for _, o := range c.ProposerLookahead {
+			hh.AppendUint64(uint64(o))
+		}
+		hh.Merkleize(subIndx)
+	}
+	// Position 38: Builders
+	{
+		subIndx := hh.Index()
+		for _, o := range c.Builders {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("Builders: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.Builders)))
+	}
+	// Position 39: NextWithdrawalBuilderIndex
+	if err := c.NextWithdrawalBuilderIndex.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("NextWithdrawalBuilderIndex: %w", err)
+	}
+	// Position 40: ExecutionPayloadAvailability
+	if len(c.ExecutionPayloadAvailability) != 1024 {
+		return ssz.ErrBytesLength
+	}
+	hh.PutBytes(c.ExecutionPayloadAvailability)
+	// Position 41: BuilderPendingPayments
+	{
+		if len(c.BuilderPendingPayments) != 64 {
+			return ssz.ErrVectorLength
+		}
+		subIndx := hh.Index()
+		for _, o := range c.BuilderPendingPayments {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("BuilderPendingPayments: %w", err)
+			}
+		}
+		hh.Merkleize(subIndx)
+	}
+	// Position 42: BuilderPendingWithdrawals
+	{
+		subIndx := hh.Index()
+		for _, o := range c.BuilderPendingWithdrawals {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("BuilderPendingWithdrawals: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.BuilderPendingWithdrawals)))
+	}
+	// Position 43: LatestExecutionPayloadBid
+	if err := c.LatestExecutionPayloadBid.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("LatestExecutionPayloadBid: %w", err)
+	}
+	// Position 44: PayloadExpectedWithdrawals
+	{
+		subIndx := hh.Index()
+		for _, o := range c.PayloadExpectedWithdrawals {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("PayloadExpectedWithdrawals: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.PayloadExpectedWithdrawals)))
+	}
+	// Position 45: PtcWindow
+	{
+		if len(c.PtcWindow) != 96 {
+			return ssz.ErrVectorLength
+		}
+		subIndx := hh.Index()
+		for _, o := range c.PtcWindow {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("PtcWindow: %w", err)
+			}
+		}
+		hh.Merkleize(subIndx)
+	}
+	// Position 46: inactive (zero chunk)
+	hh.PutBool(false)
+	// Position 47: inactive (zero chunk)
+	hh.PutBool(false)
+	// Position 48: AttestingSets
+	{
+		if len(c.AttestingSets) != 3 {
+			return ssz.ErrVectorLength
+		}
+		subIndx := hh.Index()
+		for _, o := range c.AttestingSets {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("AttestingSets: %w", err)
+			}
+		}
+		hh.Merkleize(subIndx)
+	}
+	// Position 49: CoreEntryBalance
+	if err := c.CoreEntryBalance.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("CoreEntryBalance: %w", err)
+	}
+	// Position 50: PendingValidatorDeposits
+	{
+		subIndx := hh.Index()
+		for _, o := range c.PendingValidatorDeposits {
+			if err := o.HashTreeRootWith(hh); err != nil {
+				return fmt.Errorf("PendingValidatorDeposits: %w", err)
+			}
+		}
+		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.PendingValidatorDeposits)))
+	}
+	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsBeaconStateIzar)
+	return nil
+}
+
 func (c *BlindedExecutionPayloadEnvelopeIzar) SizeSSZ() int {
 	size := 148
 	if c.ExecutionRequests == nil {
@@ -1477,6 +2977,86 @@ func (c *IndexedAttestationIzar) ProgressiveHashTreeRootWith(hh *ssz.Hasher) (er
 		hh.MerkleizeProgressiveWithMixin(subIndx, uint64(len(c.Signatures)))
 	}
 	hh.MerkleizeProgressiveWithActiveFields(indx, activeFieldsIndexedAttestationIzar)
+	return nil
+}
+
+func (c *PTCsIzar) SizeSSZ() int {
+	size := 512
+
+	return size
+}
+
+func (c *PTCsIzar) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *PTCsIzar) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+
+	// Field 0: ValidatorIndices
+	if len(c.ValidatorIndices) != 64 {
+		return nil, ssz.ErrBytesLength
+	}
+	for _, o := range c.ValidatorIndices {
+		if dst, err = o.MarshalSSZTo(dst); err != nil {
+			return nil, fmt.Errorf("ValidatorIndices: %w", err)
+		}
+	}
+
+	return dst, err
+}
+
+func (c *PTCsIzar) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size != 512 {
+		return ssz.ErrSize
+	}
+
+	sszSlice0 := buf[0:512] // c.ValidatorIndices
+
+	// Field 0: ValidatorIndices
+	{
+		c.ValidatorIndices = make([]primitives.ValidatorIndex, 64)
+		for i := 0; i < 64; i++ {
+			var tmp primitives.ValidatorIndex
+
+			tmpSlice := sszSlice0[i*8 : (1+i)*8]
+			if err = tmp.UnmarshalSSZ(tmpSlice); err != nil {
+				return fmt.Errorf("ValidatorIndices: %w", err)
+			}
+			c.ValidatorIndices[i] = tmp
+		}
+	}
+	return err
+}
+
+func (c *PTCsIzar) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *PTCsIzar) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: ValidatorIndices
+	{
+		if len(c.ValidatorIndices) != 64 {
+			return ssz.ErrVectorLength
+		}
+		subIndx := hh.Index()
+		for _, o := range c.ValidatorIndices {
+			hh.AppendUint64(uint64(o))
+		}
+		hh.Merkleize(subIndx)
+	}
+	hh.Merkleize(indx)
 	return nil
 }
 

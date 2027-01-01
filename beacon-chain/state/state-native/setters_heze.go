@@ -15,7 +15,7 @@ import (
 // AppendValidatorPQRegistration appends a validator PQ registration. The state takes
 // ownership of the registration, which must not be modified afterwards.
 func (b *BeaconState) AppendValidatorPQRegistration(reg *ethpb.ValidatorPQRegistration) error {
-	if b.version < version.Heze {
+	if b.version < version.Heze || b.version >= version.Izar {
 		return errNotSupported("AppendValidatorPQRegistration", b.version)
 	}
 	if err := validateValidatorPQRegistration(reg); err != nil {
@@ -40,7 +40,7 @@ func (b *BeaconState) AppendValidatorPQRegistration(reg *ethpb.ValidatorPQRegist
 // position of the list. The state takes ownership of the registration, which must not be
 // modified afterwards.
 func (b *BeaconState) UpdateValidatorPQRegistrationAtIndex(idx uint64, reg *ethpb.ValidatorPQRegistration) error {
-	if b.version < version.Heze {
+	if b.version < version.Heze || b.version >= version.Izar {
 		return errNotSupported("UpdateValidatorPQRegistrationAtIndex", b.version)
 	}
 	if err := validateValidatorPQRegistration(reg); err != nil {
@@ -79,7 +79,7 @@ func validateValidatorPQRegistration(reg *ethpb.ValidatorPQRegistration) error {
 // SetBuilderPQRegistrations replaces the builder PQ registrations. The state takes
 // ownership of the slice and of its entries, which must not be modified afterwards.
 func (b *BeaconState) SetBuilderPQRegistrations(regs []*ethpb.BuilderPQRegistration) error {
-	if b.version < version.Heze {
+	if b.version < version.Heze || b.version >= version.Izar {
 		return errNotSupported("SetBuilderPQRegistrations", b.version)
 	}
 	for i, reg := range regs {

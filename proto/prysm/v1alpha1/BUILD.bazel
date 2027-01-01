@@ -164,6 +164,7 @@ go_proto_library(
 go_library(
     name = "beacon_state_go",
     srcs = [
+        "attesting_set.go",
         "beacon_state_mainnet.go",
         "beacon_state_minimal.go",  # keep
         "beacon_state_types.go",

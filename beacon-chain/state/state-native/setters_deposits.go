@@ -14,7 +14,7 @@ import (
 // balance deposit object on to the state. This method requires access to the Lock on the state and
 // only applies in electra or later.
 func (b *BeaconState) AppendPendingDeposit(pd *ethpb.PendingDeposit) error {
-	if b.version < version.Electra {
+	if b.version < version.Electra || b.version >= version.Izar {
 		return errNotSupported("AppendPendingDeposit", b.version)
 	}
 	if pd == nil {
@@ -41,7 +41,7 @@ func (b *BeaconState) AppendPendingDeposit(pd *ethpb.PendingDeposit) error {
 // balance deposit slice with the provided value. This method requires access to the Lock on the
 // state and only applies in electra or later.
 func (b *BeaconState) SetPendingDeposits(val []*ethpb.PendingDeposit) error {
-	if b.version < version.Electra {
+	if b.version < version.Electra || b.version >= version.Izar {
 		return errNotSupported("SetPendingDeposits", b.version)
 	}
 	b.lock.Lock()

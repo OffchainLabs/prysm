@@ -216,6 +216,18 @@ filegroup(
 )
 
 filegroup(
+    name = "mainnet_izar_tests",
+    srcs = glob(["tests/mainnet/izar/**/*.yaml", "tests/mainnet/izar/**/*.ssz_snappy"]),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "minimal_izar_tests",
+    srcs = glob(["tests/minimal/izar/**/*.yaml", "tests/minimal/izar/**/*.ssz_snappy"]),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
     name = "test_data",
     srcs = [
         ":general_tests",

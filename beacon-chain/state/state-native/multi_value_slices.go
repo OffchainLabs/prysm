@@ -166,6 +166,13 @@ func (b *BeaconState) Defragment() {
 		multiValueCountGauge.WithLabelValues(types.Validators.String()).Inc()
 		runtime.SetFinalizer(b.validatorsMultiValue, validatorsFinalizer)
 	}
+	if b.validatorsIzarMultiValue != nil && b.validatorsIzarMultiValue.IsFragmented() {
+		initialMVslice := b.validatorsIzarMultiValue
+		b.validatorsIzarMultiValue = b.validatorsIzarMultiValue.Reset(b)
+		initialMVslice.Detach(b)
+		multiValueCountGauge.WithLabelValues(types.Validators.String()).Inc()
+		runtime.SetFinalizer(b.validatorsIzarMultiValue, validatorsIzarFinalizer)
+	}
 	if b.inactivityScoresMultiValue != nil && b.inactivityScoresMultiValue.IsFragmented() {
 		initialMVslice := b.inactivityScoresMultiValue
 		b.inactivityScoresMultiValue = b.inactivityScoresMultiValue.Reset(b)

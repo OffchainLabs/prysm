@@ -3,11 +3,14 @@ load("@prysm//tools/go:def.bzl", "go_library", "go_test")
 go_library(
     name = "go_default_library",
     srcs = [
+        "attesting_sets_root.go",
         "block_header_root.go",
         "builder_pending_payments_root.go",
         "builder_pending_withdrawals_root.go",
+        "builders_izar.go",
         "builders_root.go",
         "compact_validator.go",
+        "compact_validator_izar.go",
         "eth1_root.go",
         "execution_payload_availability_root.go",
         "field_root_attestation.go",
@@ -41,6 +44,7 @@ go_library(
         "//config/params:go_default_library",
         "//consensus-types/primitives:go_default_library",
         "//container/multi-value-slice:go_default_library",
+        "//container/trie:go_default_library",
         "//crypto/hash:go_default_library",
         "//crypto/hash/htr:go_default_library",
         "//encoding/bytesutil:go_default_library",
@@ -59,6 +63,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "benchmark_test.go",
+        "compact_validator_izar_test.go",
         "compact_validator_test.go",
         "field_root_test.go",
         "field_root_validator_test.go",

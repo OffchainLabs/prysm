@@ -87,6 +87,12 @@ type BeaconState struct {
 	validatorPQRegistrations []*ethpb.ValidatorPQRegistration
 	builderPQRegistrations   []*ethpb.BuilderPQRegistration
 
+	// Izar fields
+	validatorsIzarMultiValue *MultiValueValidatorsIzar
+	attestingSets            []*ethpb.AttestingSet
+	coreEntryBalance         primitives.Gwei
+	pendingValidatorDeposits []*ethpb.PendingValidatorDeposit
+
 	id                    uint64
 	lock                  sync.RWMutex
 	dirtyFields           map[types.FieldIndex]bool
@@ -162,7 +168,6 @@ func (b *BeaconState) MarshalJSON() ([]byte, error) {
 	mixes := b.randaoMixesMultiValue.Value(b)
 	balances := b.balancesMultiValue.Value(b)
 	inactivityScores := b.inactivityScoresMultiValue.Value(b)
-	vals := b.validatorsMultiValue.Value(b)
 
 	marshalable := &beaconStateMarshalable{
 		Version:                             b.version,
@@ -177,7 +182,7 @@ func (b *BeaconState) MarshalJSON() ([]byte, error) {
 		Eth1Data:                            b.eth1Data,
 		Eth1DataVotes:                       b.eth1DataVotes,
 		Eth1DepositIndex:                    b.eth1DepositIndex,
-		Validators:                          stateutil.CompactValidatorsToProto(vals),
+		Validators:                          b.validatorsVal(),
 		Balances:                            balances,
 		RandaoMixes:                         mixes,
 		Slashings:                           b.slashings,
