@@ -171,6 +171,8 @@ func forkEpochForVersion(cfg *params.BeaconChainConfig, v int) primitives.Epoch 
 		return cfg.GloasForkEpoch
 	case version.Heze:
 		return cfg.HezeForkEpoch
+	case version.Izar:
+		return cfg.IzarForkEpoch
 	default:
 		panic("forkEpochForVersion missing version " + version.String(v))
 	}

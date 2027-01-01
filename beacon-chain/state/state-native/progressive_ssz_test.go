@@ -38,7 +38,7 @@ func TestValidateFieldIndex_AllForks(t *testing.T) {
 	}
 
 	for _, stateVersion := range versions {
-		if stateVersion < version.Gloas {
+		if _, ok := ProgressiveStateSchemaForVersion(stateVersion); !ok {
 			continue
 		}
 		t.Run("Post-Gloas rejects replaced field", func(t *testing.T) {

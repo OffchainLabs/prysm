@@ -50,6 +50,7 @@ func HoodiConfig() *BeaconChainConfig {
 	cfg.GloasForkVersion = []byte{0x80, 0x00, 0x09, 0x10}
 	cfg.AttesterSlashingsDisabledEpoch = 148672 // 2027-01-07 06:30:48 UTC
 	cfg.HezeForkVersion = []byte{0x90, 0x00, 0x09, 0x10}
+	cfg.IzarForkVersion = []byte{0xe0, 0x00, 0x09, 0x10}
 	cfg.TerminalTotalDifficulty = "0"
 	cfg.DepositContractAddress = "0x00000000219ab540356cBB839Cbe05303d7705Fa"
 	cfg.BlobSchedule = []BlobScheduleEntry{

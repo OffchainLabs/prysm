@@ -359,7 +359,7 @@ func TestGetBaseAndDiffChain_Errors(t *testing.T) {
 }
 
 func TestGetBaseAndDiffChain_ForkTransitions(t *testing.T) {
-	forks := version.AllIncludingUnreleased()
+	forks := version.All()
 	for i, fork := range forks {
 		t.Run(version.String(fork), func(t *testing.T) {
 			original := flags.Get()
