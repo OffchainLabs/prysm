@@ -169,17 +169,6 @@ service BeaconChain {
     };
   }
 
-  // Retrieve validator balances for a given set of public keys at a specific
-  // epoch in time. This endpoint allows for retrieval of genesis information
-  // via a boolean query filter.
-  rpc ListValidatorBalances(ListValidatorBalancesRequest)
-      returns (ValidatorBalances) {
-    option deprecated = true;
-    option (google.api.http) = {
-      get : "/eth/v1alpha1/validators/balances"
-    };
-  }
-
   // Retrieve the current validator registry.
   //
   // The request may include an optional historical epoch to retrieve a
@@ -624,75 +613,6 @@ message BeaconCommittees {
 
   // The number of active validators at the given epoch.
   uint64 active_validator_count = 3;
-}
-
-message ListValidatorBalancesRequest {
-  option deprecated = true;
-
-  oneof query_filter {
-    // Optional criteria to retrieve balances at a specific epoch.
-    uint64 epoch = 1 [
-      (ethereum.eth.ext.cast_type) =
-          "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Epoch"
-    ];
-
-    // Optional criteria to retrieve the genesis list of balances.
-    bool genesis = 2;
-  }
-
-  // Validator 48 byte BLS public keys to filter validators for the given
-  // epoch.
-  repeated bytes public_keys = 3 [ (ethereum.eth.ext.ssz_size) = "?,48" ];
-  // Validator indices to filter validators for the given epoch.
-  repeated uint64 indices = 4
-      [ (ethereum.eth.ext.cast_type) =
-            "github.com/OffchainLabs/prysm/v7/consensus-types/"
-            "primitives.ValidatorIndex" ];
-
-  // The maximum number of Validators to return in the response.
-  // This field is optional.
-  int32 page_size = 5;
-
-  // A pagination token returned from a previous call to `GetValidators`
-  // that indicates where this listing should continue from.
-  // This field is optional.
-  string page_token = 6;
-}
-
-message ValidatorBalances {
-  option deprecated = true;
-
-  // Epoch which the state was considered to determine the validator balances.
-  uint64 epoch = 1 [
-    (ethereum.eth.ext.cast_type) =
-        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Epoch"
-  ];
-
-  message Balance {
-    // Validator's 48 byte BLS public key.
-    bytes public_key = 1 [ (ethereum.eth.ext.ssz_size) = "48" ];
-
-    // Validator's index in the validator set.
-    uint64 index = 2 [ (ethereum.eth.ext.cast_type) =
-                           "github.com/OffchainLabs/prysm/v7/consensus-types/"
-                           "primitives.ValidatorIndex" ];
-
-    // Validator's balance in gwei.
-    uint64 balance = 3;
-
-    // Validator's status, UNKNOWN if not found.
-    string status = 4;
-  }
-
-  repeated Balance balances = 2;
-
-  // A pagination token returned from a previous call to
-  // `GetListValidatorBalances` that indicates from where listing should
-  // continue.
-  string next_page_token = 3;
-
-  // Total count of items matching the request filter.
-  int32 total_size = 4;
 }
 
 message ListValidatorsRequest {
