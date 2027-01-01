@@ -68,6 +68,13 @@ func (s stubBlockBody) ParentExecutionRequests() (*enginev1.ExecutionRequestsGlo
 func (s stubBlockBody) ParentExecutionRequestsHeze() (*enginev1.ExecutionRequestsHeze, error) {
 	return nil, nil
 }
+func (s stubBlockBody) VRFProof() ([]byte, error) { return nil, nil }
+func (s stubBlockBody) ProposerSlashingsIzar() ([]*ethpb.ProposerSlashingIzar, error) {
+	return nil, nil
+}
+func (s stubBlockBody) ParentExecutionRequestsIzar() (*enginev1.ExecutionRequestsIzar, error) {
+	return nil, nil
+}
 func (s stubBlockBody) MarshalSSZ() ([]byte, error)         { return nil, nil }
 func (s stubBlockBody) MarshalSSZTo([]byte) ([]byte, error) { return nil, nil }
 func (s stubBlockBody) UnmarshalSSZ([]byte) error           { return nil }

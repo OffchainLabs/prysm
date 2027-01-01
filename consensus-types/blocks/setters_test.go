@@ -49,6 +49,7 @@ type stubSignedBid struct{}
 
 func (stubSignedBid) Bid() interfaces.ROExecutionPayloadBid { return nil }
 func (stubSignedBid) Signature() [96]byte                   { return [96]byte{} }
+func (stubSignedBid) XMSSSignature() []byte                 { return nil }
 func (stubSignedBid) SigningRoot([]byte) ([32]byte, error)  { return [32]byte{}, nil }
 func (stubSignedBid) HashTreeRoot() ([32]byte, error)       { return [32]byte{}, nil }
 func (stubSignedBid) IsNil() bool                           { return false }

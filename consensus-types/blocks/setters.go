@@ -6,6 +6,7 @@ import (
 	consensus_types "github.com/OffchainLabs/prysm/v7/consensus-types"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -14,6 +15,10 @@ import (
 // SetSignature sets the signature of the signed beacon block.
 // This function is not thread safe, it is only used during block creation.
 func (b *SignedBeaconBlock) SetSignature(sig []byte) {
+	if b.version >= version.Izar {
+		b.xmssSignature = bytesutil.SafeCopyBytes(sig)
+		return
+	}
 	copy(b.signature[:], sig)
 }
 
@@ -44,6 +49,10 @@ func (b *SignedBeaconBlock) SetStateRoot(root []byte) {
 // SetRandaoReveal sets the randao reveal in the block body.
 // This function is not thread safe, it is only used during block creation.
 func (b *SignedBeaconBlock) SetRandaoReveal(r []byte) {
+	if b.version >= version.Izar {
+		b.block.body.vrfProof = bytesutil.SafeCopyBytes(r)
+		return
+	}
 	copy(b.block.body.randaoReveal[:], r)
 }
 
@@ -68,6 +77,18 @@ func (b *SignedBeaconBlock) SetProposerSlashings(p []*eth.ProposerSlashing) {
 // SetAttesterSlashings sets the attester slashings in the block.
 // This function is not thread safe, it is only used during block creation.
 func (b *SignedBeaconBlock) SetAttesterSlashings(slashings []eth.AttSlashing) error {
+	if b.version >= version.Izar {
+		blockSlashings := make([]*eth.AttesterSlashingIzar, 0, len(slashings))
+		for _, slashing := range slashings {
+			s, ok := slashing.(*eth.AttesterSlashingIzar)
+			if !ok {
+				return fmt.Errorf("slashing of type %T is not *eth.AttesterSlashingIzar", slashing)
+			}
+			blockSlashings = append(blockSlashings, s)
+		}
+		b.block.body.attesterSlashingsIzar = blockSlashings
+		return nil
+	}
 	if b.version >= version.Gloas {
 		blockSlashings := make([]*eth.AttesterSlashingGloas, 0, len(slashings))
 		for _, slashing := range slashings {
@@ -105,6 +126,18 @@ func (b *SignedBeaconBlock) SetAttesterSlashings(slashings []eth.AttSlashing) er
 // SetAttestations sets the attestations in the block.
 // This function is not thread safe, it is only used during block creation.
 func (b *SignedBeaconBlock) SetAttestations(atts []eth.Att) error {
+	if b.version >= version.Izar {
+		blockAtts := make([]*eth.AttestationIzar, 0, len(atts))
+		for _, att := range atts {
+			a, ok := att.(*eth.AttestationIzar)
+			if !ok {
+				return fmt.Errorf("attestation of type %T is not *eth.AttestationIzar", att)
+			}
+			blockAtts = append(blockAtts, a)
+		}
+		b.block.body.attestationsIzar = blockAtts
+		return nil
+	}
 	if b.version >= version.Gloas {
 		blockAtts := make([]*eth.AttestationGloas, 0, len(atts))
 		for _, att := range atts {
@@ -154,7 +187,7 @@ func (b *SignedBeaconBlock) SetVoluntaryExits(v []*eth.SignedVoluntaryExit) {
 // SetSyncAggregate sets the sync aggregate in the block.
 // This function is not thread safe, it is only used during block creation.
 func (b *SignedBeaconBlock) SetSyncAggregate(s *eth.SyncAggregate) error {
-	if b.version == version.Phase0 {
+	if b.version == version.Phase0 || b.version >= version.Izar {
 		return consensus_types.ErrNotSupported("SyncAggregate", b.version)
 	}
 	b.block.body.syncAggregate = s
@@ -178,7 +211,7 @@ func (b *SignedBeaconBlock) SetExecution(e interfaces.ExecutionData) error {
 // SetBLSToExecutionChanges sets the BLS to execution changes in the block.
 // This function is not thread safe, it is only used during block creation.
 func (b *SignedBeaconBlock) SetBLSToExecutionChanges(blsToExecutionChanges []*eth.SignedBLSToExecutionChange) error {
-	if b.version < version.Capella {
+	if b.version < version.Capella || b.version >= version.Izar {
 		return consensus_types.ErrNotSupported("BLSToExecutionChanges", b.version)
 	}
 	b.block.body.blsToExecutionChanges = blsToExecutionChanges
@@ -205,7 +238,7 @@ func (b *SignedBeaconBlock) SetExecutionRequests(req *enginev1.ExecutionRequests
 
 // SetPayloadAttestations sets the payload attestations in the block.
 func (b *SignedBeaconBlock) SetPayloadAttestations(pa []*eth.PayloadAttestation) error {
-	if b.version < version.Gloas {
+	if b.version < version.Gloas || b.version >= version.Izar {
 		return consensus_types.ErrNotSupported("SetPayloadAttestations", b.version)
 	}
 	b.block.body.payloadAttestations = pa
@@ -222,7 +255,7 @@ func (b *SignedBeaconBlock) SetParentExecutionRequests(r *enginev1.ExecutionRequ
 }
 
 func (b *SignedBeaconBlock) SetParentExecutionRequestsHeze(r *enginev1.ExecutionRequestsHeze) error {
-	if b.version < version.Heze {
+	if b.version < version.Heze || b.version >= version.Izar {
 		return consensus_types.ErrNotSupported("SetParentExecutionRequestsHeze", b.version)
 	}
 	b.block.body.parentExecutionRequestsHeze = r
@@ -236,6 +269,14 @@ func (b *SignedBeaconBlock) SetSignedExecutionPayloadBid(bid interfaces.ROSigned
 	}
 	if bid == nil || bid.IsNil() {
 		return consensus_types.ErrNilObjectWrapped
+	}
+	if b.version >= version.Izar {
+		w, ok := bid.(signedExecutionPayloadBidIzar)
+		if !ok {
+			return fmt.Errorf("unsupported signed execution payload bid type %T", bid)
+		}
+		b.block.body.signedExecutionPayloadBidIzar = w.bid
+		return nil
 	}
 	w, ok := bid.(signedExecutionPayloadBid)
 	if !ok {

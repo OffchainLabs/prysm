@@ -93,6 +93,10 @@ func (s signedExecutionPayloadBid) Signature() [96]byte {
 	return [96]byte(s.bid.Signature)
 }
 
+func (signedExecutionPayloadBid) XMSSSignature() []byte {
+	return nil
+}
+
 // HashTreeRoot returns the hash tree root of the signed execution payload bid.
 func (s signedExecutionPayloadBid) HashTreeRoot() ([32]byte, error) {
 	return s.bid.HashTreeRoot()

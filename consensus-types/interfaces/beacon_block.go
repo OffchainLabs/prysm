@@ -18,6 +18,7 @@ var ErrIncompatibleFork = errors.New("Can't convert to fork-specific interface")
 type ReadOnlySignedBeaconBlock interface {
 	Block() ReadOnlyBeaconBlock
 	Signature() [field_params.BLSSignatureLength]byte
+	XMSSSignature() []byte
 	IsNil() bool
 	Copy() (SignedBeaconBlock, error)
 	Proto() (proto.Message, error)
@@ -74,6 +75,9 @@ type ReadOnlyBeaconBlockBody interface {
 	ExecutionPayloadBid() (ROExecutionPayloadBid, error)
 	ParentExecutionRequests() (*enginev1.ExecutionRequestsGloas, error)
 	ParentExecutionRequestsHeze() (*enginev1.ExecutionRequestsHeze, error)
+	VRFProof() ([]byte, error)
+	ProposerSlashingsIzar() ([]*ethpb.ProposerSlashingIzar, error)
+	ParentExecutionRequestsIzar() (*enginev1.ExecutionRequestsIzar, error)
 }
 
 type SignedBeaconBlock interface {
@@ -100,6 +104,8 @@ type SignedBeaconBlock interface {
 	SetSignedExecutionPayloadBid(bid ROSignedExecutionPayloadBid) error
 	SetParentExecutionRequests(r *enginev1.ExecutionRequestsGloas) error
 	SetParentExecutionRequestsHeze(r *enginev1.ExecutionRequestsHeze) error
+	SetProposerSlashingsIzar(p []*ethpb.ProposerSlashingIzar) error
+	SetParentExecutionRequestsIzar(r *enginev1.ExecutionRequestsIzar) error
 	Unblind(e ExecutionData) error
 }
 
