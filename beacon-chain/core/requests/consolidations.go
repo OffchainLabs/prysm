@@ -143,7 +143,7 @@ func ProcessConsolidationRequests(ctx context.Context, st state.BeaconState, req
 			continue
 		}
 
-		activeBal, err := helpers.TotalActiveBalance(ctx, st)
+		activeBal, err := helpers.ChurnBalance(ctx, st)
 		if err != nil {
 			return err
 		}

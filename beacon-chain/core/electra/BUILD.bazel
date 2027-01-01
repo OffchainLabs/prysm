@@ -49,6 +49,7 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
+        "churn_izar_test.go",
         "churn_test.go",
         "consolidations_test.go",
         "deposit_fuzz_test.go",
