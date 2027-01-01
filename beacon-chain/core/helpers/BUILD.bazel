@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "attestation.go",
         "beacon_committee.go",
+        "beacon_committee_izar.go",
         "block.go",
         "builder.go",
         "caches.go",
@@ -57,6 +58,7 @@ go_test(
     size = "medium",
     srcs = [
         "attestation_test.go",
+        "beacon_committee_izar_test.go",
         "beacon_committee_test.go",
         "block_test.go",
         "churn_izar_test.go",
