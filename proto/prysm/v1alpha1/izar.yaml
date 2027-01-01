@@ -1,0 +1,37 @@
+package: "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+types:
+  - name: "AttestationIzar"
+    progressive: {}
+    fields:
+      AggregationBits: {type: "ProgressiveBitlist"}
+      Signatures:      {type: "ProgressiveList"}
+  - name: "AttesterSlashingIzar"
+  - name: "BeaconBlockBodyIzar"
+    progressive:
+      inactive_indices: [1, 6, 7, 8, 9, 11]
+    fields:
+      ProposerSlashings: {type: "ProgressiveList"}
+      AttesterSlashings: {type: "ProgressiveList"}
+      Attestations:      {type: "ProgressiveList"}
+  - name: "BeaconBlockIzar"
+  - name: "BlindedExecutionPayloadEnvelopeIzar"
+  - name: "BuilderIzar"
+  - name: "ExecutionPayloadEnvelopeIzar"
+    progressive: {}
+  - name: "IndexedAttestationIzar"
+    progressive: {}
+    fields:
+      AttestingIndices: {type: "ProgressiveList"}
+      Signatures:       {type: "ProgressiveList"}
+  - name: "PayloadAttestationMessageIzar"
+  - name: "PendingValidatorDeposit"
+  - name: "ProposerSlashingIzar"
+  - name: "SignedBeaconBlockHeaderIzar"
+  - name: "SignedBeaconBlockIzar"
+  - name: "SignedBlindedExecutionPayloadEnvelopeIzar"
+  - name: "SignedExecutionPayloadBidIzar"
+  - name: "SignedExecutionPayloadEnvelopeIzar"
+  - name: "SignedProposerPreferencesIzar"
+  - name: "SingleAttestationIzar"
+  - name: "ValidatorIzar"
+    progressive: {}

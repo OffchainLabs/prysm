@@ -118,6 +118,14 @@ ssz_methodical(
 )
 
 ssz_methodical(
+    name = "methodical_izar",
+    deps = [":beacon_state_go"],
+    config_file = "izar.yaml",
+    override_package_name = "eth",
+    out = "izar.ssz.go",
+)
+
+ssz_methodical(
     name = "methodical_non_core",
     deps = [":go_proto"],
     config_file = "non-core.yaml",
@@ -181,6 +189,7 @@ go_library(
         "gloas.go",
         "heze.go",
         "log.go",
+        "izar.go",
         "p2p_messages.go",
         "sync_committee_mainnet.go",
         "sync_committee_minimal.go",  # keep
@@ -194,6 +203,7 @@ go_library(
         ":methodical_fulu", # keep
         ":methodical_gloas", # keep
         ":methodical_heze", # keep
+        ":methodical_izar", # keep
         ":methodical_non_core", # keep
         ":methodical_phase0", # keep
         "validator.go",
@@ -244,6 +254,7 @@ ssz_proto_files(
 	"gloas_builder_api.proto",
         "heze.proto",
         "light_client.proto",
+        "izar.proto",
         "partial_data_columns.proto",
         "sync_committee.proto",
         "withdrawals.proto",
@@ -268,6 +279,7 @@ go_test(
         "fuzz_test.go",
         "gloas_test.go",
         "partial_data_columns_proto_test.go",
+        "izar_test.go",
     ],
     data = ["partial_data_columns.proto"],
     embed = [":go_default_library"],
