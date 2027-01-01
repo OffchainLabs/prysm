@@ -9,6 +9,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/epoch/precompute"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/izar"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -189,6 +190,11 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 	}
 	if err := gloas.ProcessProposerLookahead(ctx, state); err != nil {
 		return err
+	}
+	if state.Version() >= version.Izar {
+		if err := izar.ProcessAttestingSetUpdate(state); err != nil {
+			return errors.Wrap(err, "could not process attesting set update")
+		}
 	}
 	return gloas.ProcessPTCWindow(ctx, state)
 }
