@@ -74,3 +74,54 @@ func NewBeaconStateIzar(options ...func(state *ethpb.BeaconStateIzar) error) (st
 
 	return state_native.NewUnsafe(seed)
 }
+
+// Spec: VRFProof holds VRF_TREE_DEPTH + 1 nodes.
+const vrfProofNodes = 33
+
+func HydrateSignedBeaconBlockIzar(b *ethpb.SignedBeaconBlockIzar) *ethpb.SignedBeaconBlockIzar {
+	if b == nil {
+		b = &ethpb.SignedBeaconBlockIzar{}
+	}
+	if b.Signature == nil {
+		b.Signature = make([]byte, fieldparams.XMSSSignatureLength)
+	}
+	b.Block = HydrateBeaconBlockIzar(b.Block)
+	return b
+}
+
+func HydrateBeaconBlockIzar(b *ethpb.BeaconBlockIzar) *ethpb.BeaconBlockIzar {
+	if b == nil {
+		b = &ethpb.BeaconBlockIzar{}
+	}
+	if b.ParentRoot == nil {
+		b.ParentRoot = make([]byte, fieldparams.RootLength)
+	}
+	if b.StateRoot == nil {
+		b.StateRoot = make([]byte, fieldparams.RootLength)
+	}
+	b.Body = HydrateBeaconBlockBodyIzar(b.Body)
+	return b
+}
+
+func HydrateBeaconBlockBodyIzar(b *ethpb.BeaconBlockBodyIzar) *ethpb.BeaconBlockBodyIzar {
+	if b == nil {
+		b = &ethpb.BeaconBlockBodyIzar{}
+	}
+	if b.RandaoReveal == nil {
+		b.RandaoReveal = filledByteSlice2D(vrfProofNodes, fieldparams.VRFNodeLength)
+	}
+	if b.Graffiti == nil {
+		b.Graffiti = make([]byte, fieldparams.RootLength)
+	}
+	if b.SignedExecutionPayloadBid == nil {
+		b.SignedExecutionPayloadBid = &ethpb.SignedExecutionPayloadBidIzar{}
+	}
+	if b.SignedExecutionPayloadBid.Signature == nil {
+		b.SignedExecutionPayloadBid.Signature = make([]byte, fieldparams.XMSSSignatureLength)
+	}
+	b.SignedExecutionPayloadBid.Message = HydrateExecutionPayloadBid(b.SignedExecutionPayloadBid.Message)
+	if b.ParentExecutionRequests == nil {
+		b.ParentExecutionRequests = &enginev1.ExecutionRequestsIzar{}
+	}
+	return b
+}

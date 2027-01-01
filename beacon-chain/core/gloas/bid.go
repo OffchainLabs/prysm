@@ -1,19 +1,25 @@
 package gloas
 
 import (
+	"bytes"
 	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/izar"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
+
+var emptyXMSSSignature [fieldparams.XMSSSignatureLength]byte
 
 // ProcessExecutionPayloadBid processes a signed execution payload bid in the Gloas fork.
 //
@@ -92,7 +98,11 @@ func ProcessExecutionPayloadBid(st state.BeaconState, block interfaces.ReadOnlyB
 		if amount != 0 {
 			return fmt.Errorf("self-build amount must be zero, got %d", amount)
 		}
-		if signedBid.Signature() != common.InfiniteSignature {
+		if st.Version() >= version.Izar {
+			if !bytes.Equal(signedBid.XMSSSignature(), emptyXMSSSignature[:]) {
+				return errors.New("self-build signature must be empty")
+			}
+		} else if signedBid.Signature() != common.InfiniteSignature {
 			return errors.New("self-build signature must be point at infinity")
 		}
 	} else {
@@ -201,6 +211,10 @@ func validateBidConsistency(st state.BeaconState, bid interfaces.ROExecutionPayl
 // It validates that the signature was created by the builder specified in the bid
 // using the appropriate domain for the beacon builder.
 func ValidatePayloadBidSignature(st state.ReadOnlyBeaconState, signedBid interfaces.ROSignedExecutionPayloadBid) error {
+	if st.Version() >= version.Izar {
+		return izar.VerifyExecutionPayloadBidSignature(st, signedBid)
+	}
+
 	bid := signedBid.Bid()
 
 	pubkey, err := st.BuilderPubkey(bid.BuilderIndex())
