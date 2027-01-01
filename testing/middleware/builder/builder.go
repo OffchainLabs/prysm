@@ -23,7 +23,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
-	types "github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/network"
@@ -48,23 +47,13 @@ const (
 	registerPath     = "/eth/v1/builder/validators"
 	headerPath       = "/eth/v1/builder/header/{slot}/{parent_hash}/{pubkey}"
 	headerPathPrefix = "/eth/v1/builder/header/"
-	blindedPath      = "/eth/v1/builder/blinded_blocks"
-	fuluBlindedPath  = "/eth/v2/builder/blinded_blocks"
+	blindedPath      = "/eth/v2/builder/blinded_blocks"
+	publishPath      = "/eth/v2/beacon/blocks"
 
-	// ForkchoiceUpdatedMethod v1 request string for JSON-RPC.
-	ForkchoiceUpdatedMethod = "engine_forkchoiceUpdatedV1"
-	// ForkchoiceUpdatedMethodV2 v2 request string for JSON-RPC.
-	ForkchoiceUpdatedMethodV2 = "engine_forkchoiceUpdatedV2"
 	// ForkchoiceUpdatedMethodV3 v3 request string for JSON-RPC.
 	ForkchoiceUpdatedMethodV3 = "engine_forkchoiceUpdatedV3"
-	// GetPayloadMethod v1 request string for JSON-RPC.
-	GetPayloadMethod = "engine_getPayloadV1"
-	// GetPayloadMethodV2 v2 request string for JSON-RPC.
-	GetPayloadMethodV2 = "engine_getPayloadV2"
-	// GetPayloadMethodV3 v3 request string for JSON-RPC.
-	GetPayloadMethodV3 = "engine_getPayloadV3"
-	// GetPayloadMethodV4 v4 request string for JSON-RPC.
-	GetPayloadMethodV4 = "engine_getPayloadV4"
+	// GetPayloadMethodV5 v5 request string for JSON-RPC.
+	GetPayloadMethodV5 = "engine_getPayloadV5"
 )
 
 var (
@@ -101,9 +90,8 @@ type Builder struct {
 	execClient     *gethRPC.Client
 	currId         *v1.PayloadIDBytes
 	prevBeaconRoot []byte
-	currVersion    int
 	currPayload    interfaces.ExecutionData
-	blobBundle     *v1.BlobsBundle
+	blobBundle     *v1.BlobsBundleV2
 	mux            *http.ServeMux
 	validatorMap   map[string]*eth.ValidatorRegistrationV1
 	valLock        sync.RWMutex
@@ -127,6 +115,9 @@ func New(opts ...Option) (*Builder, error) {
 	if p.cfg.destinationUrl == nil {
 		return nil, errors.New("must provide a destination address for request proxying")
 	}
+	if p.cfg.beaconNodeURL == "" {
+		return nil, errors.New("must provide a beacon node URL for block publishing")
+	}
 	endpoint := network.HttpEndpoint(p.cfg.destinationUrl.String())
 	endpoint.Auth.Method = authorization.Bearer
 	endpoint.Auth.Value = p.cfg.secret
@@ -141,7 +132,6 @@ func New(opts ...Option) (*Builder, error) {
 	router.HandleFunc(http.MethodPost+" "+registerPath, p.registerValidators)
 	router.HandleFunc(http.MethodGet+" "+headerPath, p.handleHeaderRequest)
 	router.HandleFunc(http.MethodPost+" "+blindedPath, p.handleBlindedBlock)
-	router.HandleFunc(http.MethodPost+" "+fuluBlindedPath, p.handleBlindedBlockPostFulu)
 	addr := net.JoinHostPort(p.cfg.builderHost, strconv.Itoa(p.cfg.builderPort))
 	srv := &http.Server{
 		Handler:           p,
@@ -233,7 +223,7 @@ func (p *Builder) handleEngineCalls(req, resp []byte) {
 	}
 	p.cfg.logger.Infof("Received engine call %s", rpcObj.Method)
 	switch rpcObj.Method {
-	case ForkchoiceUpdatedMethod, ForkchoiceUpdatedMethodV2, ForkchoiceUpdatedMethodV3:
+	case ForkchoiceUpdatedMethodV3:
 		result := &ForkchoiceUpdatedResponse{}
 		err = json.Unmarshal(resp, result)
 		if err != nil {
@@ -243,19 +233,17 @@ func (p *Builder) handleEngineCalls(req, resp []byte) {
 		if result.Result.PayloadId != nil && *result.Result.PayloadId != [8]byte{} {
 			p.currId = result.Result.PayloadId
 		}
-		if rpcObj.Method == ForkchoiceUpdatedMethodV3 {
-			attr := &v1.PayloadAttributesV3{}
-			obj, err := json.Marshal(rpcObj.Params[1])
-			if err != nil {
-				p.cfg.logger.Errorf("Could not marshal attr: %v", err)
-				return
-			}
-			if err := json.Unmarshal(obj, attr); err != nil {
-				p.cfg.logger.Errorf("Could not unmarshal attr: %v", err)
-				return
-			}
-			p.prevBeaconRoot = attr.ParentBeaconBlockRoot
+		attr := &v1.PayloadAttributesV3{}
+		obj, err := json.Marshal(rpcObj.Params[1])
+		if err != nil {
+			p.cfg.logger.Errorf("Could not marshal attr: %v", err)
+			return
 		}
+		if err := json.Unmarshal(obj, attr); err != nil {
+			p.cfg.logger.Errorf("Could not unmarshal attr: %v", err)
+			return
+		}
+		p.prevBeaconRoot = attr.ParentBeaconBlockRoot
 		payloadID := [8]byte{}
 		status := ""
 		var lastValHash []byte
@@ -272,7 +260,7 @@ func (p *Builder) handleEngineCalls(req, resp []byte) {
 
 func (p *Builder) isBuilderCall(req *http.Request) bool {
 	switch req.URL.Path {
-	case statusPath, registerPath, blindedPath, fuluBlindedPath:
+	case statusPath, registerPath, blindedPath:
 		return true
 	default:
 		return isHeaderCall(req.URL.Path)
@@ -361,8 +349,8 @@ func decodeSingleJSON[T any](reader io.Reader) (T, error) {
 	return value, nil
 }
 
-func writeBuilderResponse(w http.ResponseWriter, req *http.Request, forkVersion int, jsonResponse any, sszResponse ssz.Marshaler) error {
-	w.Header().Set(api.VersionHeader, version.String(forkVersion))
+func writeBuilderResponse(w http.ResponseWriter, req *http.Request, jsonResponse any, sszResponse ssz.Marshaler) error {
+	w.Header().Set(api.VersionHeader, version.String(version.Fulu))
 	if httputil.RespondWithSsz(req) {
 		body, err := sszResponse.MarshalSSZ()
 		if err != nil {
@@ -394,8 +382,7 @@ func (p *Builder) handleHeaderRequest(w http.ResponseWriter, req *http.Request) 
 		http.Error(w, "no valid slot provided", http.StatusBadRequest)
 		return
 	}
-	slot, err := strconv.Atoi(reqSlot)
-	if err != nil {
+	if _, err = strconv.Atoi(reqSlot); err != nil {
 		http.Error(w, "invalid slot provided", http.StatusBadRequest)
 		return
 	}
@@ -409,275 +396,7 @@ func (p *Builder) handleHeaderRequest(w http.ResponseWriter, req *http.Request) 
 		http.Error(w, "invalid pubkey", http.StatusBadRequest)
 		return
 	}
-	ax := types.Slot(slot)
-	currEpoch := types.Epoch(ax / params.BeaconConfig().SlotsPerEpoch)
-	if currEpoch >= params.BeaconConfig().ElectraForkEpoch {
-		p.handleHeaderRequestElectra(w, req)
-		return
-	}
-
-	if currEpoch >= params.BeaconConfig().DenebForkEpoch {
-		p.handleHeaderRequestDeneb(w, req)
-		return
-	}
-
-	if currEpoch >= params.BeaconConfig().CapellaForkEpoch {
-		p.handleHeaderRequestCapella(w, req)
-		return
-	}
-
 	b, err := p.retrievePendingBlock()
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not retrieve pending block")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	secKey, err := bls.RandKey()
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not retrieve secret key")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	wObj, err := blocks.WrappedExecutionPayload(b)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not wrap execution payload")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	hdr, err := blocks.PayloadToHeader(wObj)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not make payload into header")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	gEth := big.NewInt(int64(params.BeaconConfig().GweiPerEth))
-	weiEth := gEth.Mul(gEth, gEth)
-	val := builderAPI.Uint256{Int: weiEth}
-
-	wrappedHdr, err := structs.ExecutionPayloadHeaderFromConsensus(hdr)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not convert wrapped header")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	bid := &builderAPI.BuilderBid{
-		Header: wrappedHdr,
-		Value:  val,
-		Pubkey: secKey.PublicKey().Marshal(),
-	}
-	sszBid := &eth.BuilderBid{
-		Header: hdr,
-		Value:  val.SSZBytes(),
-		Pubkey: secKey.PublicKey().Marshal(),
-	}
-	d, err := signing.ComputeDomain(params.BeaconConfig().DomainApplicationBuilder,
-		nil, /* fork version */
-		nil /* genesis val root */)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not compute the domain")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	rt, err := signing.ComputeSigningRoot(sszBid, d)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not compute the signing root")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	sig := secKey.Sign(rt[:])
-	hdrResp := &builderAPI.ExecHeaderResponse{
-		Version: "bellatrix",
-		Data: struct {
-			Signature hexutil.Bytes          `json:"signature"`
-			Message   *builderAPI.BuilderBid `json:"message"`
-		}{
-			Signature: sig.Marshal(),
-			Message:   bid,
-		},
-	}
-	err = writeBuilderResponse(w, req, version.Bellatrix, hdrResp, &eth.SignedBuilderBid{Message: sszBid, Signature: sig.Marshal()})
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not encode response")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	p.currVersion = version.Bellatrix
-	p.currPayload = wObj
-}
-
-func (p *Builder) handleHeaderRequestCapella(w http.ResponseWriter, req *http.Request) {
-	b, err := p.retrievePendingBlockCapella()
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not retrieve pending block")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	secKey, err := bls.RandKey()
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not retrieve secret key")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	v := big.NewInt(0).SetBytes(bytesutil.ReverseByteOrder(b.Value))
-	// we set the payload value as twice its actual one so that it always chooses builder payloads vs local payloads
-	v = v.Mul(v, big.NewInt(2))
-	wObj, err := blocks.WrappedExecutionPayloadCapella(b.Payload)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not wrap execution payload")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	hdr, err := blocks.PayloadToHeaderCapella(wObj)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not make payload into header")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	val := builderAPI.Uint256{Int: v}
-	wrappedHdr, err := structs.ExecutionPayloadHeaderCapellaFromConsensus(hdr)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not make execution payload")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	bid := &builderAPI.BuilderBidCapella{
-		Header: wrappedHdr,
-		Value:  val,
-		Pubkey: secKey.PublicKey().Marshal(),
-	}
-	sszBid := &eth.BuilderBidCapella{
-		Header: hdr,
-		Value:  val.SSZBytes(),
-		Pubkey: secKey.PublicKey().Marshal(),
-	}
-	d, err := signing.ComputeDomain(params.BeaconConfig().DomainApplicationBuilder,
-		nil, /* fork version */
-		nil /* genesis val root */)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not compute the domain")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	rt, err := signing.ComputeSigningRoot(sszBid, d)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not compute the signing root")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	sig := secKey.Sign(rt[:])
-	hdrResp := &builderAPI.ExecHeaderResponseCapella{
-		Version: "capella",
-		Data: struct {
-			Signature hexutil.Bytes                 `json:"signature"`
-			Message   *builderAPI.BuilderBidCapella `json:"message"`
-		}{
-			Signature: sig.Marshal(),
-			Message:   bid,
-		},
-	}
-	err = writeBuilderResponse(w, req, version.Capella, hdrResp, &eth.SignedBuilderBidCapella{Message: sszBid, Signature: sig.Marshal()})
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not encode response")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	p.currVersion = version.Capella
-	p.currPayload = wObj
-}
-
-func (p *Builder) handleHeaderRequestDeneb(w http.ResponseWriter, req *http.Request) {
-	b, err := p.retrievePendingBlockDeneb()
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not retrieve pending block")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	secKey, err := bls.RandKey()
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not retrieve secret key")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	v := big.NewInt(0).SetBytes(bytesutil.ReverseByteOrder(b.Value))
-	// we set the payload value as twice its actual one so that it always chooses builder payloads vs local payloads
-	v = v.Mul(v, big.NewInt(2))
-	wObj, err := blocks.WrappedExecutionPayloadDeneb(b.Payload)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not wrap execution payload")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	hdr, err := blocks.PayloadToHeaderDeneb(wObj)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not make payload into header")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	val := builderAPI.Uint256{Int: v}
-	var commitments []hexutil.Bytes
-	for _, c := range b.BlobsBundle.KzgCommitments {
-		copiedC := c
-		commitments = append(commitments, copiedC)
-	}
-	wrappedHdr, err := structs.ExecutionPayloadHeaderDenebFromConsensus(hdr)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not make execution payload")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	bid := &builderAPI.BuilderBidDeneb{
-		Header:             wrappedHdr,
-		BlobKzgCommitments: commitments,
-		Value:              val,
-		Pubkey:             secKey.PublicKey().Marshal(),
-	}
-	sszBid := &eth.BuilderBidDeneb{
-		Header:             hdr,
-		BlobKzgCommitments: b.BlobsBundle.KzgCommitments,
-		Value:              val.SSZBytes(),
-		Pubkey:             secKey.PublicKey().Marshal(),
-	}
-	d, err := signing.ComputeDomain(params.BeaconConfig().DomainApplicationBuilder,
-		nil, /* fork version */
-		nil /* genesis val root */)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not compute the domain")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	rt, err := signing.ComputeSigningRoot(sszBid, d)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not compute the signing root")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	sig := secKey.Sign(rt[:])
-	hdrResp := &builderAPI.ExecHeaderResponseDeneb{
-		Version: "deneb",
-		Data: struct {
-			Signature hexutil.Bytes               `json:"signature"`
-			Message   *builderAPI.BuilderBidDeneb `json:"message"`
-		}{
-			Signature: sig.Marshal(),
-			Message:   bid,
-		},
-	}
-	err = writeBuilderResponse(w, req, version.Deneb, hdrResp, &eth.SignedBuilderBidDeneb{Message: sszBid, Signature: sig.Marshal()})
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not encode response")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	p.currVersion = version.Deneb
-	p.currPayload = wObj
-	p.blobBundle = b.BlobsBundle
-}
-
-func (p *Builder) handleHeaderRequestElectra(w http.ResponseWriter, req *http.Request) {
-	b, err := p.retrievePendingBlockElectra()
 	if err != nil {
 		p.cfg.logger.WithError(err).Error("Could not retrieve pending block")
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -757,7 +476,7 @@ func (p *Builder) handleHeaderRequestElectra(w http.ResponseWriter, req *http.Re
 	}
 	sig := secKey.Sign(rt[:])
 	hdrResp := &builderAPI.ExecHeaderResponseElectra{
-		Version: "electra",
+		Version: version.String(version.Fulu),
 		Data: struct {
 			Signature hexutil.Bytes                 `json:"signature"`
 			Message   *builderAPI.BuilderBidElectra `json:"message"`
@@ -766,21 +485,22 @@ func (p *Builder) handleHeaderRequestElectra(w http.ResponseWriter, req *http.Re
 			Message:   bid,
 		},
 	}
-	err = writeBuilderResponse(w, req, version.Electra, hdrResp, &eth.SignedBuilderBidElectra{Message: sszBid, Signature: sig.Marshal()})
+	err = writeBuilderResponse(w, req, hdrResp, &eth.SignedBuilderBidElectra{Message: sszBid, Signature: sig.Marshal()})
 	if err != nil {
 		p.cfg.logger.WithError(err).Error("Could not encode response")
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	p.currVersion = version.Electra
 	p.currPayload = wObj
 	p.blobBundle = b.BlobsBundle
 }
 
+// handleBlindedBlock unblinds the block with the cached payload and publishes it through the
+// beacon node, because the beacon node does not publish a blinded block itself from Fulu on.
 func (p *Builder) handleBlindedBlock(w http.ResponseWriter, req *http.Request) {
-	err := p.decodeBlindedBlockRequest(req)
+	block, err := decodeBlindedBlock(req)
 	if err != nil {
-		p.cfg.logger.WithError(err).WithField("version", version.String(p.currVersion)).Error("Could not decode blinded block")
+		p.cfg.logger.WithError(err).Error("Could not decode blinded block")
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -789,250 +509,90 @@ func (p *Builder) handleBlindedBlock(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "payload not found", http.StatusInternalServerError)
 		return
 	}
-
-	resp, err := ExecutionPayloadResponseFromData(p.currVersion, p.currPayload, p.blobBundle)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not convert the payload")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if err := block.Unblind(p.currPayload); err != nil {
+		p.cfg.logger.WithError(err).Error("Could not unblind block")
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	sszResponse, err := executionPayloadSSZResponse(p.currVersion, p.currPayload, p.blobBundle)
-	if err != nil {
-		p.cfg.logger.WithError(err).Error("Could not encode full payload SSZ response")
+	if err := p.publishBlock(req.Context(), block); err != nil {
+		p.cfg.logger.WithError(err).Error("Could not publish block")
 		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err = writeBuilderResponse(w, req, p.currVersion, resp, sszResponse); err != nil {
-		p.cfg.logger.WithError(err).Error("Could not encode full payload response")
-	}
-}
-
-func (p *Builder) handleBlindedBlockPostFulu(w http.ResponseWriter, req *http.Request) {
-	if err := decodeBlindedBlockFuluRequest(req); err != nil {
-		p.cfg.logger.WithError(err).Error("Could not decode Fulu blinded block")
-		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
 }
 
-func (p *Builder) decodeBlindedBlockRequest(req *http.Request) error {
+func decodeBlindedBlock(req *http.Request) (interfaces.SignedBeaconBlock, error) {
 	if httputil.IsRequestSsz(req) {
 		body, err := io.ReadAll(req.Body)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		switch p.currVersion {
-		case version.Electra:
-			return (&eth.SignedBlindedBeaconBlockElectra{}).UnmarshalSSZ(body)
-		case version.Deneb:
-			return (&eth.SignedBlindedBeaconBlockDeneb{}).UnmarshalSSZ(body)
-		case version.Capella:
-			return (&eth.SignedBlindedBeaconBlockCapella{}).UnmarshalSSZ(body)
-		default:
-			return (&eth.SignedBlindedBeaconBlockBellatrix{}).UnmarshalSSZ(body)
+		block := &eth.SignedBlindedBeaconBlockFulu{}
+		if err := block.UnmarshalSSZ(body); err != nil {
+			return nil, err
 		}
+		return blocks.NewSignedBeaconBlock(block)
 	}
-	switch p.currVersion {
-	case version.Electra:
-		block, err := decodeSingleJSON[structs.SignedBlindedBeaconBlockElectra](req.Body)
-		if err != nil || block.Message == nil {
-			return errors.New("invalid blinded block")
-		}
-		_, err = block.ToConsensus()
-		return err
-	case version.Deneb:
-		block, err := decodeSingleJSON[structs.SignedBlindedBeaconBlockDeneb](req.Body)
-		if err != nil || block.Message == nil {
-			return errors.New("invalid blinded block")
-		}
-		_, err = block.ToConsensus()
-		return err
-	case version.Capella:
-		block, err := decodeSingleJSON[structs.SignedBlindedBeaconBlockCapella](req.Body)
-		if err != nil || block.Message == nil {
-			return errors.New("invalid blinded block")
-		}
-		_, err = block.ToGeneric()
-		return err
-	default:
-		block, err := decodeSingleJSON[structs.SignedBlindedBeaconBlockBellatrix](req.Body)
-		if err != nil || block.Message == nil {
-			return errors.New("invalid blinded block")
-		}
-		_, err = block.ToGeneric()
-		return err
+	jsonBlock, err := decodeSingleJSON[structs.SignedBlindedBeaconBlockFulu](req.Body)
+	if err != nil || jsonBlock.Message == nil {
+		return nil, errors.New("invalid blinded block")
 	}
+	block, err := jsonBlock.ToConsensus()
+	if err != nil {
+		return nil, err
+	}
+	return blocks.NewSignedBeaconBlock(block)
 }
 
-func decodeBlindedBlockFuluRequest(req *http.Request) error {
-	if httputil.IsRequestSsz(req) {
-		body, err := io.ReadAll(req.Body)
+func (p *Builder) publishBlock(ctx context.Context, block interfaces.SignedBeaconBlock) error {
+	pb, err := block.Proto()
+	if err != nil {
+		return err
+	}
+	fuluBlock, ok := pb.(*eth.SignedBeaconBlockFulu)
+	if !ok {
+		return fmt.Errorf("unexpected block type %T", pb)
+	}
+	body, err := (&eth.SignedBeaconBlockContentsFulu{
+		Block:     fuluBlock,
+		KzgProofs: p.blobBundle.GetProofs(),
+		Blobs:     p.blobBundle.GetBlobs(),
+	}).MarshalSSZ()
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.beaconNodeURL+publishPath, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", api.OctetStreamMediaType)
+	req.Header.Set(api.VersionHeader, version.String(version.Fulu))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			p.cfg.logger.WithError(err).Error("Could not close response body")
+		}
+	}()
+	if resp.StatusCode != http.StatusOK {
+		msg, err := io.ReadAll(resp.Body)
 		if err != nil {
 			return err
 		}
-		return (&eth.SignedBlindedBeaconBlockFulu{}).UnmarshalSSZ(body)
+		return fmt.Errorf("beacon node returned status %d: %s", resp.StatusCode, msg)
 	}
-	block, err := decodeSingleJSON[structs.SignedBlindedBeaconBlockFulu](req.Body)
-	if err != nil || block.Message == nil {
-		return errors.New("invalid Fulu blinded block")
-	}
-	_, err = block.ToConsensus()
-	return err
+	return nil
 }
 
-func executionPayloadSSZResponse(v int, data interfaces.ExecutionData, bundle *v1.BlobsBundle) (ssz.Marshaler, error) {
-	switch v {
-	case version.Bellatrix:
-		payload, ok := data.Proto().(*v1.ExecutionPayload)
-		if !ok {
-			return nil, errInvalidTypeConversion
-		}
-		return payload, nil
-	case version.Capella:
-		payload, ok := data.Proto().(*v1.ExecutionPayloadCapella)
-		if !ok {
-			return nil, errInvalidTypeConversion
-		}
-		return payload, nil
-	case version.Deneb, version.Electra:
-		payload, ok := data.Proto().(*v1.ExecutionPayloadDeneb)
-		if !ok {
-			return nil, errInvalidTypeConversion
-		}
-		return &v1.ExecutionPayloadDenebAndBlobsBundle{Payload: payload, BlobsBundle: bundle}, nil
-	default:
-		return nil, errInvalidTypeConversion
-	}
-}
-
-var errInvalidTypeConversion = errors.New("unable to translate between api and foreign type")
-
-// ExecutionPayloadResponseFromData converts an ExecutionData interface value to a payload response.
-// This involves serializing the execution payload value so that the abstract payload envelope can be used.
-func ExecutionPayloadResponseFromData(v int, ed interfaces.ExecutionData, bundle *v1.BlobsBundle) (*builderAPI.ExecutionPayloadResponse, error) {
-	pb := ed.Proto()
-	var data any
-	var err error
-	ver := version.String(v)
-	switch pbStruct := pb.(type) {
-	case *v1.ExecutionPayloadDeneb:
-		payloadStruct, err := structs.ExecutionPayloadDenebFromConsensus(pbStruct)
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to convert a Deneb ExecutionPayload to an API response")
-		}
-		data = &builderAPI.ExecutionPayloadDenebAndBlobsBundle{
-			ExecutionPayload: payloadStruct,
-			BlobsBundle:      builderAPI.FromBundleProto(bundle),
-		}
-	case *v1.ExecutionPayloadCapella:
-		data, err = structs.ExecutionPayloadCapellaFromConsensus(pbStruct)
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to convert a Capella ExecutionPayload to an API response")
-		}
-	case *v1.ExecutionPayload:
-		data, err = structs.ExecutionPayloadFromConsensus(pbStruct)
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to convert a Bellatrix ExecutionPayload to an API response")
-		}
-	default:
-		return nil, errInvalidTypeConversion
-	}
-	encoded, err := json.Marshal(data)
-	if err != nil {
-		return nil, errors.Wrapf(err, "failed to marshal execution payload version=%s", ver)
-	}
-	return &builderAPI.ExecutionPayloadResponse{
-		Version: ver,
-		Data:    encoded,
-	}, nil
-}
-
-func (p *Builder) retrievePendingBlock() (*v1.ExecutionPayload, error) {
-	result := &engine.ExecutableData{}
-	if p.currId == nil {
-		return nil, errors.New("no payload id is cached")
-	}
-	err := p.execClient.CallContext(context.Background(), result, GetPayloadMethod, *p.currId)
-	if err != nil {
-		return nil, err
-	}
-	payloadEnv, err := modifyExecutionPayload(*result, big.NewInt(0), nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	marshalledOutput, err := payloadEnv.ExecutionPayload.MarshalJSON()
-	if err != nil {
-		return nil, err
-	}
-	bellatrixPayload := &v1.ExecutionPayload{}
-	if err = json.Unmarshal(marshalledOutput, bellatrixPayload); err != nil {
-		return nil, err
-	}
-	p.currId = nil
-	return bellatrixPayload, nil
-}
-
-func (p *Builder) retrievePendingBlockCapella() (*v1.ExecutionPayloadCapellaWithValue, error) {
+func (p *Builder) retrievePendingBlock() (*v1.ExecutionBundleFulu, error) {
 	result := &engine.ExecutionPayloadEnvelope{}
 	if p.currId == nil {
 		return nil, errors.New("no payload id is cached")
 	}
-	err := p.execClient.CallContext(context.Background(), result, GetPayloadMethodV2, *p.currId)
-	if err != nil {
-		return nil, err
-	}
-	payloadEnv, err := modifyExecutionPayload(*result.ExecutionPayload, result.BlockValue, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	marshalledOutput, err := payloadEnv.MarshalJSON()
-	if err != nil {
-		return nil, err
-	}
-	capellaPayload := &v1.ExecutionPayloadCapellaWithValue{}
-	if err = json.Unmarshal(marshalledOutput, capellaPayload); err != nil {
-		return nil, err
-	}
-	p.currId = nil
-	return capellaPayload, nil
-}
-
-func (p *Builder) retrievePendingBlockDeneb() (*v1.ExecutionPayloadDenebWithValueAndBlobsBundle, error) {
-	result := &engine.ExecutionPayloadEnvelope{}
-	if p.currId == nil {
-		return nil, errors.New("no payload id is cached")
-	}
-	err := p.execClient.CallContext(context.Background(), result, GetPayloadMethodV3, *p.currId)
-	if err != nil {
-		return nil, err
-	}
-	if p.prevBeaconRoot == nil {
-		p.cfg.logger.Errorf("previous root is nil")
-	}
-	payloadEnv, err := modifyExecutionPayload(*result.ExecutionPayload, result.BlockValue, p.prevBeaconRoot, nil)
-	if err != nil {
-		return nil, err
-	}
-	payloadEnv.BlobsBundle = result.BlobsBundle
-	marshalledOutput, err := payloadEnv.MarshalJSON()
-	if err != nil {
-		return nil, err
-	}
-	denebPayload := &v1.ExecutionPayloadDenebWithValueAndBlobsBundle{}
-	if err = json.Unmarshal(marshalledOutput, denebPayload); err != nil {
-		return nil, err
-	}
-	p.currId = nil
-	return denebPayload, nil
-}
-
-func (p *Builder) retrievePendingBlockElectra() (*v1.ExecutionBundleElectra, error) {
-	result := &engine.ExecutionPayloadEnvelope{}
-	if p.currId == nil {
-		return nil, errors.New("no payload id is cached")
-	}
-	err := p.execClient.CallContext(context.Background(), result, GetPayloadMethodV4, *p.currId)
+	err := p.execClient.CallContext(context.Background(), result, GetPayloadMethodV5, *p.currId)
 	if err != nil {
 		return nil, err
 	}
@@ -1049,12 +609,12 @@ func (p *Builder) retrievePendingBlockElectra() (*v1.ExecutionBundleElectra, err
 	if err != nil {
 		return nil, err
 	}
-	electraPayload := &v1.ExecutionBundleElectra{}
-	if err = json.Unmarshal(marshalledOutput, electraPayload); err != nil {
+	payload := &v1.ExecutionBundleFulu{}
+	if err = json.Unmarshal(marshalledOutput, payload); err != nil {
 		return nil, err
 	}
 	p.currId = nil
-	return electraPayload, nil
+	return payload, nil
 }
 
 func (p *Builder) sendHttpRequest(req *http.Request, requestBytes []byte) (*http.Response, error) {

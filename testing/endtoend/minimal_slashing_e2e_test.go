@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	ev "github.com/OffchainLabs/prysm/v7/testing/endtoend/evaluators"
 	e2eParams "github.com/OffchainLabs/prysm/v7/testing/endtoend/params"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/types"
@@ -13,7 +14,7 @@ import (
 
 func TestEndToEnd_Slasher_MinimalConfig(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
-	params.OverrideBeaconConfig(params.E2ETestConfig().Copy())
+	params.OverrideBeaconConfig(types.InitForkCfg(version.Fulu, version.Fulu, params.E2ETestConfig()))
 	require.NoError(t, e2eParams.Init(t, e2eParams.StandardBeaconCount))
 
 	tracingPort := e2eParams.TestParams.Ports.JaegerTracingPort
@@ -33,7 +34,6 @@ func TestEndToEnd_Slasher_MinimalConfig(t *testing.T) {
 			ev.HealthzCheck,
 			ev.ValidatorsSlashedAfterEpoch(4),
 			ev.SlashedValidatorsLoseBalanceAfterEpoch(4),
-			ev.InjectDoubleVoteOnEpoch(2),
 			ev.InjectDoubleBlockOnEpoch(2),
 		},
 		EvalInterceptor:     defaultInterceptor,

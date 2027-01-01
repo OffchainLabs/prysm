@@ -190,6 +190,7 @@ func (node *LighthouseBeaconNode) Start(ctx context.Context) error {
 		"--metrics",
 		"--http",
 		"--enable-private-discovery",
+		"--supernode",
 		"--debug-level=debug",
 		"--suggested-fee-recipient=0x878705ba3f8bc32fcf7f4caa1a35e72af65cf766",
 	}

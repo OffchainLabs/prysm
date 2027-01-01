@@ -9,7 +9,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
-	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/grpc"
 )
@@ -118,30 +117,6 @@ type E2EConfig struct {
 	ValidatorFlags          []string
 	PeerIDs                 []string
 	ExtraEpochs             uint64
-}
-
-func GenesisFork() int {
-	cfg := params.BeaconConfig()
-	// Check from highest fork to lowest to find the genesis fork.
-	if cfg.FuluForkEpoch == 0 {
-		return version.Fulu
-	}
-	if cfg.ElectraForkEpoch == 0 {
-		return version.Electra
-	}
-	if cfg.DenebForkEpoch == 0 {
-		return version.Deneb
-	}
-	if cfg.CapellaForkEpoch == 0 {
-		return version.Capella
-	}
-	if cfg.BellatrixForkEpoch == 0 {
-		return version.Bellatrix
-	}
-	if cfg.AltairForkEpoch == 0 {
-		return version.Altair
-	}
-	return version.Phase0
 }
 
 // Evaluator defines the structure of the evaluators used to

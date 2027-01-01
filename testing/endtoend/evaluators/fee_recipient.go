@@ -1,12 +1,11 @@
 package evaluators
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/interop"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/components"
@@ -24,11 +23,8 @@ import (
 )
 
 var FeeRecipientIsPresent = types.Evaluator{
-	Name: "fee_recipient_is_present_%d",
-	Policy: func(e primitives.Epoch) bool {
-		fEpoch := params.BeaconConfig().BellatrixForkEpoch
-		return policies.AfterNthEpoch(fEpoch)(e)
-	},
+	Name:       "fee_recipient_is_present_%d",
+	Policy:     policies.AfterNthEpoch(0),
 	Evaluation: feeRecipientIsPresent,
 }
 
@@ -98,58 +94,61 @@ func feeRecipientIsPresent(_ *types.EvaluationContext, conns ...*grpc.ClientConn
 	}
 
 	for _, ctr := range blks.BlockContainers {
-		if ctr.GetBellatrixBlock() != nil {
-			bb := ctr.GetBellatrixBlock().Block
-			payload := bb.Body.ExecutionPayload
-			// If the beacon chain has transitioned to Bellatrix, but the EL hasn't hit TTD, we could see a few slots
-			// of blocks with empty payloads.
-			if bytes.Equal(payload.BlockHash, make([]byte, 32)) {
-				continue
-			}
-			if len(payload.FeeRecipient) == 0 || hexutil.Encode(payload.FeeRecipient) == params.BeaconConfig().EthBurnAddressHex {
-				log.WithField("proposerIndex", bb.ProposerIndex).WithField("slot", bb.Slot).Error("Fee recipient eval bug")
-				return errors.New("fee recipient is not set")
-			}
+		blk, err := blocks.BeaconBlockContainerToSignedBeaconBlock(ctr)
+		if err != nil {
+			return errors.Wrap(err, "failed to convert block")
+		}
+		b := blk.Block()
+		if b.Slot() == 0 {
+			continue
+		}
+		payload, err := b.Body().Execution()
+		if err != nil {
+			return errors.Wrapf(err, "failed to get payload at slot %d", b.Slot())
+		}
+		fr := common.BytesToAddress(payload.FeeRecipient())
+		if fr == common.HexToAddress(params.BeaconConfig().EthBurnAddressHex) {
+			log.WithField("proposerIndex", b.ProposerIndex()).WithField("slot", b.Slot()).Error("Fee recipient eval bug")
+			return errors.New("fee recipient is not set")
+		}
 
-			fr := common.BytesToAddress(payload.FeeRecipient)
-			gvr := &ethpb.GetValidatorRequest{
-				QueryFilter: &ethpb.GetValidatorRequest_Index{
-					Index: ctr.GetBellatrixBlock().Block.ProposerIndex,
-				},
-			}
-			validator, err := client.GetValidator(context.Background(), gvr)
-			if err != nil {
-				return errors.Wrap(err, "failed to get validators")
-			}
-			pk := hexutil.Encode(validator.GetPublicKey())
+		gvr := &ethpb.GetValidatorRequest{
+			QueryFilter: &ethpb.GetValidatorRequest_Index{
+				Index: b.ProposerIndex(),
+			},
+		}
+		validator, err := client.GetValidator(context.Background(), gvr)
+		if err != nil {
+			return errors.Wrap(err, "failed to get validators")
+		}
+		pk := hexutil.Encode(validator.GetPublicKey())
 
-			if _, ok := lhkeys[pk]; ok {
-				// Don't check lighthouse keys.
-				continue
-			}
+		if _, ok := lhkeys[pk]; ok {
+			// Don't check lighthouse keys.
+			continue
+		}
 
-			// In e2e we generate deterministic keys by validator index, and then use a slice of their public key bytes
-			// as the fee recipient, so that this will also be deterministic, so this test can statelessly verify it.
-			// These should be the only keys we see.
-			// Otherwise, something has changed in e2e and this test needs to be updated.
-			_, knownKey := valkeys[pk]
-			if !knownKey {
-				log.WithField("pubkey", pk).
-					WithField("slot", bb.Slot).
-					WithField("proposerIndex", bb.ProposerIndex).
-					WithField("feeRecipient", fr.Hex()).
-					Warn("Unknown key observed, not a deterministically generated key")
-				return errors.New("unknown key observed, not a deterministically generated key")
-			}
+		// In e2e we generate deterministic keys by validator index, and then use a slice of their public key bytes
+		// as the fee recipient, so that this will also be deterministic, so this test can statelessly verify it.
+		// These should be the only keys we see.
+		// Otherwise, something has changed in e2e and this test needs to be updated.
+		_, knownKey := valkeys[pk]
+		if !knownKey {
+			log.WithField("pubkey", pk).
+				WithField("slot", b.Slot()).
+				WithField("proposerIndex", b.ProposerIndex()).
+				WithField("feeRecipient", fr.Hex()).
+				Warn("Unknown key observed, not a deterministically generated key")
+			return errors.New("unknown key observed, not a deterministically generated key")
+		}
 
-			if components.FeeRecipientFromPubkey(pk) != fr.Hex() {
-				return fmt.Errorf("publickey %s, fee recipient %s does not match the proposer settings fee recipient %s",
-					pk, fr.Hex(), components.FeeRecipientFromPubkey(pk))
-			}
+		if components.FeeRecipientFromPubkey(pk) != fr.Hex() {
+			return fmt.Errorf("publickey %s, fee recipient %s does not match the proposer settings fee recipient %s",
+				pk, fr.Hex(), components.FeeRecipientFromPubkey(pk))
+		}
 
-			if err := checkRecipientBalance(rpcclient, common.BytesToHash(payload.BlockHash), common.BytesToHash(payload.ParentHash), fr); err != nil {
-				return err
-			}
+		if err := checkRecipientBalance(rpcclient, common.BytesToHash(payload.BlockHash()), common.BytesToHash(payload.ParentHash()), fr); err != nil {
+			return err
 		}
 	}
 
@@ -176,7 +175,7 @@ func checkRecipientBalance(c *rpc.Client, block, parent common.Hash, account com
 	if err != nil {
 		return err
 	}
-	if b.GasUsed() > 0 && bal.Uint64() <= pBal.Uint64() {
+	if b.GasUsed() > 0 && bal.Cmp(pBal) <= 0 {
 		return errors.Errorf("account balance didn't change after applying fee recipient for account: %s", account.Hex())
 	}
 

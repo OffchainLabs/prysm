@@ -150,6 +150,7 @@ func (node *Builder) Start(ctx context.Context) error {
 	}
 	opts := []builder.Option{
 		builder.WithDestinationAddress(fmt.Sprintf("http://127.0.0.1:%d", e2e.TestParams.Ports.Eth1AuthRPCPort+node.index)),
+		builder.WithBeaconNodeURL(fmt.Sprintf("http://127.0.0.1:%d", e2e.TestParams.Ports.PrysmBeaconNodeHTTPPort+node.index)),
 		builder.WithPort(e2e.TestParams.Ports.Eth1ProxyPort + node.index),
 		builder.WithLogger(logrus.New()),
 		builder.WithLogFile(f),

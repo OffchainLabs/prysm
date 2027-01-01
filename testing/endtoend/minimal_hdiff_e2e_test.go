@@ -9,8 +9,10 @@ import (
 )
 
 func TestEndToEnd_MinimalConfig_WithStateDiff(t *testing.T) {
-	r := e2eMinimal(t, types.InitForkCfg(version.Bellatrix, version.Electra, params.E2ETestConfig()),
+	r := e2eMinimal(t, types.InitForkCfg(version.Fulu, version.Fulu, params.E2ETestConfig()),
 		types.WithStateDiff(),
+		types.WithEpochs(10),
+		types.WithExitEpoch(4),
 	)
 	r.run()
 }

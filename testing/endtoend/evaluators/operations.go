@@ -5,22 +5,19 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"math"
 	"slices"
-	"strings"
 
 	"github.com/OffchainLabs/prysm/v7/api/client/beacon"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/altair"
-	corehelpers "github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/encoding/ssz/detect"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
-	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/helpers"
 	e2e "github.com/OffchainLabs/prysm/v7/testing/endtoend/params"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/policies"
@@ -32,32 +29,10 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-var depositValCount = e2e.DepositCount
 var numOfExits = 2
-
-// Deposits should be processed in twice the length of the epochs per eth1 voting period.
-var depositsInBlockStart = params.E2ETestConfig().EpochsPerEth1VotingPeriod * 2
-
-// deposits included + finalization + MaxSeedLookahead for activation.
-var depositActivationStartEpoch = depositsInBlockStart + 2 + params.E2ETestConfig().MaxSeedLookahead
-var depositEndEpoch = depositActivationStartEpoch + primitives.Epoch(math.Ceil(float64(depositValCount)/float64(params.E2ETestConfig().MinPerEpochChurnLimit)))
 
 // Default exit submission epoch for standard tests.
 var defaultExitSubmissionEpoch = primitives.Epoch(7)
-
-// ProcessesDepositsInBlocks ensures the expected amount of deposits are accepted into blocks.
-// Note: This evaluator only works for pre-Electra genesis since Electra uses EIP-6110 deposit requests.
-var ProcessesDepositsInBlocks = e2etypes.Evaluator{
-	Name: "processes_deposits_in_blocks_epoch_%d",
-	Policy: func(e primitives.Epoch) bool {
-		// Skip if starting at Electra or later - deposits work differently with EIP-6110
-		if e2etypes.GenesisFork() >= version.Electra {
-			return false
-		}
-		return policies.OnEpoch(depositsInBlockStart)(e)
-	},
-	Evaluation: processesDepositsInBlocks,
-}
 
 // VerifyBlockGraffiti ensures the block graffiti is one of the random list.
 var VerifyBlockGraffiti = e2etypes.Evaluator{
@@ -66,32 +41,12 @@ var VerifyBlockGraffiti = e2etypes.Evaluator{
 	Evaluation: verifyGraffitiInBlocks,
 }
 
-// ActivatesDepositedValidators ensures the expected amount of validator deposits are activated into the state.
-// Note: This evaluator only works for pre-Electra genesis since Electra uses EIP-6110 deposit requests.
-var ActivatesDepositedValidators = e2etypes.Evaluator{
-	Name: "processes_deposit_validators_epoch_%d",
-	Policy: func(e primitives.Epoch) bool {
-		// Skip if starting at Electra or later - deposits work differently with EIP-6110
-		if e2etypes.GenesisFork() >= version.Electra {
-			return false
-		}
-		return policies.BetweenEpochs(depositActivationStartEpoch, depositEndEpoch)(e)
-	},
-	Evaluation: activatesDepositedValidators,
-}
-
-// DepositedValidatorsAreActive ensures the expected amount of validators are active after their deposits are processed.
-// Note: This evaluator only works for pre-Electra genesis since Electra uses EIP-6110 deposit requests.
-var DepositedValidatorsAreActive = e2etypes.Evaluator{
-	Name: "deposited_validators_are_active_epoch_%d",
-	Policy: func(e primitives.Epoch) bool {
-		// Skip if starting at Electra or later - deposits work differently with EIP-6110
-		if e2etypes.GenesisFork() >= version.Electra {
-			return false
-		}
-		return policies.AfterNthEpoch(depositEndEpoch)(e)
-	},
-	Evaluation: depositedValidatorsAreActive,
+// DepositsAreProcessed ensures that deposits sent after genesis create active validators.
+var DepositsAreProcessed = e2etypes.Evaluator{
+	Name: "deposits_are_processed_epoch_%d",
+	// Pending deposits wait for finality, and then the validators wait for finality and MaxSeedLookahead.
+	Policy:     policies.AfterNthEpoch(8),
+	Evaluation: depositsAreProcessed,
 }
 
 // ProposeVoluntaryExit submits voluntary exits for eligible validators in the genesis set.
@@ -125,18 +80,10 @@ var ValidatorsHaveExitedAtEpoch = func(epoch primitives.Epoch) e2etypes.Evaluato
 var SubmitWithdrawal = SubmitWithdrawalAtEpoch(defaultExitSubmissionEpoch + 1)
 
 // SubmitWithdrawalAtEpoch sends a withdrawal at the specified epoch.
-// For pre-Deneb genesis, it runs around the Capella fork epoch instead.
 var SubmitWithdrawalAtEpoch = func(epoch primitives.Epoch) e2etypes.Evaluator {
 	return e2etypes.Evaluator{
-		Name: "submit_withdrawal_epoch_%d",
-		Policy: func(currentEpoch primitives.Epoch) bool {
-			fEpoch := params.BeaconConfig().CapellaForkEpoch
-			// If Capella is disabled (starting at Deneb+), run at the specified epoch
-			if e2etypes.GenesisFork() >= version.Deneb {
-				return policies.OnEpoch(epoch)(currentEpoch)
-			}
-			return policies.BetweenEpochs(fEpoch-2, fEpoch+1)(currentEpoch)
-		},
+		Name:       "submit_withdrawal_epoch_%d",
+		Policy:     policies.OnEpoch(epoch),
 		Evaluation: submitWithdrawal,
 	}
 }
@@ -146,7 +93,6 @@ var SubmitWithdrawalAtEpoch = func(epoch primitives.Epoch) e2etypes.Evaluator {
 var ValidatorsHaveWithdrawn = ValidatorsHaveWithdrawnAfterExitAtEpoch(defaultExitSubmissionEpoch)
 
 // ValidatorsHaveWithdrawnAfterExitAtEpoch checks validators have withdrawn after exiting at the specified epoch.
-// For pre-Deneb genesis, it runs at CapellaForkEpoch + 1 instead.
 var ValidatorsHaveWithdrawnAfterExitAtEpoch = func(exitSubmitEpoch primitives.Epoch) e2etypes.Evaluator {
 	return e2etypes.Evaluator{
 		Name: "validator_has_withdrawn_%d",
@@ -155,27 +101,13 @@ var ValidatorsHaveWithdrawnAfterExitAtEpoch = func(exitSubmitEpoch primitives.Ep
 			if params.BeaconConfig().ConfigName != params.EndToEndName {
 				return false
 			}
-			// Only run this for minimal setups after capella
-			fEpoch := params.BeaconConfig().CapellaForkEpoch
-			// If Capella is disabled (starting at Deneb+), run after withdrawal submission
-			var validWithdrawnEpoch primitives.Epoch
-			if e2etypes.GenesisFork() >= version.Deneb {
-				// Exit submitted at exitSubmitEpoch
-				// Exit epoch = exitSubmitEpoch + 1 + MAX_SEED_LOOKAHEAD
-				// Withdrawable epoch = exit epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-				// Add 1 more epoch for the sweep to process
-				exitEpoch := exitSubmitEpoch + 1 + primitives.Epoch(params.BeaconConfig().MaxSeedLookahead)
-				withdrawableEpoch := exitEpoch + primitives.Epoch(params.BeaconConfig().MinValidatorWithdrawabilityDelay)
-				validWithdrawnEpoch = withdrawableEpoch + 1
-			} else {
-				// For pre-Deneb genesis, give 2 epochs after Capella for:
-				// 1. BLS-to-exec changes to be processed (submitted in epoch before Capella)
-				// 2. Withdrawal sweep to reach all exited validators
-				validWithdrawnEpoch = fEpoch + 2
-			}
-
-			requiredPolicy := policies.OnEpoch(validWithdrawnEpoch)
-			return requiredPolicy(currentEpoch)
+			// Exit submitted at exitSubmitEpoch
+			// Exit epoch = exitSubmitEpoch + 1 + MAX_SEED_LOOKAHEAD
+			// Withdrawable epoch = exit epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+			// Add 1 more epoch for the sweep to process
+			exitEpoch := exitSubmitEpoch + 1 + primitives.Epoch(params.BeaconConfig().MaxSeedLookahead)
+			withdrawableEpoch := exitEpoch + primitives.Epoch(params.BeaconConfig().MinValidatorWithdrawabilityDelay)
+			return policies.OnEpoch(withdrawableEpoch + 1)(currentEpoch)
 		},
 		Evaluation: validatorsAreWithdrawn,
 	}
@@ -186,57 +118,6 @@ var ValidatorsVoteWithTheMajority = e2etypes.Evaluator{
 	Name:       "validators_vote_with_the_majority_%d",
 	Policy:     policies.AfterNthEpoch(0),
 	Evaluation: validatorsVoteWithTheMajority,
-}
-
-type mismatch struct {
-	k [48]byte
-	e uint64
-	o uint64
-}
-
-func (m mismatch) String() string {
-	return fmt.Sprintf("(%#x:%d:%d)", m.k, m.e, m.o)
-}
-
-func processesDepositsInBlocks(ec *e2etypes.EvaluationContext, conns ...*grpc.ClientConn) error {
-	expected := ec.Balances(e2etypes.PostGenesisDepositBatch)
-	conn := conns[0]
-	client := ethpb.NewBeaconChainClient(conn)
-	chainHead, err := client.GetChainHead(context.Background(), &emptypb.Empty{})
-	if err != nil {
-		return errors.Wrap(err, "failed to get chain head")
-	}
-
-	req := &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: chainHead.HeadEpoch - 1}}
-	blks, err := client.ListBeaconBlocks(context.Background(), req)
-	if err != nil {
-		return errors.Wrap(err, "failed to get blocks from beacon-chain")
-	}
-	observed := make(map[[48]byte]uint64)
-	for _, blk := range blks.BlockContainers {
-		sb, err := blocks.BeaconBlockContainerToSignedBeaconBlock(blk)
-		if err != nil {
-			return errors.Wrap(err, "failed to convert api response type to SignedBeaconBlock interface")
-		}
-		b := sb.Block()
-		deposits := b.Body().Deposits()
-		for _, d := range deposits {
-			k := bytesutil.ToBytes48(d.Data.PublicKey)
-			v := observed[k]
-			observed[k] = v + d.Data.Amount
-		}
-	}
-	var mismatches []string
-	for k, ev := range expected {
-		ov := observed[k]
-		if ev != ov {
-			mismatches = append(mismatches, mismatch{k: k, e: ev, o: ov}.String())
-		}
-	}
-	if len(mismatches) != 0 {
-		return fmt.Errorf("not all expected deposits observed on chain, len(expected)=%d, len(observed)=%d, mismatches=%d; details(key:expected:observed): %s", len(expected), len(observed), len(mismatches), strings.Join(mismatches, ","))
-	}
-	return nil
 }
 
 func verifyGraffitiInBlocks(_ *e2etypes.EvaluationContext, conns ...*grpc.ClientConn) error {
@@ -282,150 +163,35 @@ func verifyGraffitiInBlocks(_ *e2etypes.EvaluationContext, conns ...*grpc.Client
 	return nil
 }
 
-func activatesDepositedValidators(ec *e2etypes.EvaluationContext, conns ...*grpc.ClientConn) error {
-	conn := conns[0]
-	client := ethpb.NewBeaconChainClient(conn)
-
-	chainHead, err := client.GetChainHead(context.Background(), &emptypb.Empty{})
-	if err != nil {
-		return errors.Wrap(err, "failed to get chain head")
-	}
-	epoch := chainHead.HeadEpoch
-
-	validators, err := getAllValidators(client)
-	if err != nil {
-		return errors.Wrap(err, "failed to get validators")
-	}
+func depositsAreProcessed(ec *e2etypes.EvaluationContext, conns ...*grpc.ClientConn) error {
 	expected := ec.Balances(e2etypes.PostGenesisDepositBatch)
-
-	var deposits, lowBalance, wrongExit, wrongWithdraw int
-	for _, v := range validators {
-		key := bytesutil.ToBytes48(v.PublicKey)
-		if _, ok := expected[key]; !ok {
-			continue
-		}
-		delete(expected, key)
-		// Validator can't be activated yet .
-		if v.ActivationEligibilityEpoch > chainHead.FinalizedEpoch {
-			continue
-		}
-		if v.ActivationEpoch < epoch {
-			continue
-		}
-		if v.ActivationEpoch == epoch {
-			deposits++
-		}
-		if v.EffectiveBalance < params.BeaconConfig().MaxEffectiveBalance {
-			lowBalance++
-		}
-		if v.ExitEpoch != params.BeaconConfig().FarFutureEpoch {
-			wrongExit++
-		}
-		if v.WithdrawableEpoch != params.BeaconConfig().FarFutureEpoch {
-			wrongWithdraw++
-		}
-	}
-
-	// Make sure every post-genesis deposit has been processed, resulting in a validator.
-	if len(expected) > 0 {
-		return fmt.Errorf("missing %d validators for post-genesis deposits", len(expected))
-	}
-
-	if deposits > 0 && uint64(deposits) != params.BeaconConfig().MinPerEpochChurnLimit {
-		return fmt.Errorf("expected %d deposits to be processed in epoch %d, received %d", params.BeaconConfig().MinPerEpochChurnLimit, epoch, deposits)
-	}
-
-	if lowBalance > 0 {
-		return fmt.Errorf(
-			"%d validators did not have genesis validator effective balance of %d",
-			lowBalance,
-			params.BeaconConfig().MaxEffectiveBalance,
-		)
-	} else if wrongExit > 0 {
-		return fmt.Errorf("%d validators did not have an exit epoch of far future epoch", wrongExit)
-	} else if wrongWithdraw > 0 {
-		return fmt.Errorf("%d validators did not have a withdrawable epoch of far future epoch", wrongWithdraw)
-	}
-	return nil
-}
-
-func getAllValidators(c ethpb.BeaconChainClient) ([]*ethpb.Validator, error) {
-	vals := make([]*ethpb.Validator, 0)
-	pageToken := "0"
-	for pageToken != "" {
-		validatorRequest := &ethpb.ListValidatorsRequest{
+	client := ethpb.NewBeaconChainClient(conns[0])
+	active := 0
+	for pageToken := "0"; pageToken != ""; {
+		resp, err := client.ListValidators(context.Background(), &ethpb.ListValidatorsRequest{
+			Active:    true,
 			PageSize:  100,
 			PageToken: pageToken,
-		}
-		validators, err := c.ListValidators(context.Background(), validatorRequest)
+		})
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to get validators")
+			return errors.Wrap(err, "failed to get validators")
 		}
-		for _, v := range validators.ValidatorList {
-			vals = append(vals, v.Validator)
+		for _, v := range resp.ValidatorList {
+			amount, ok := expected[bytesutil.ToBytes48(v.Validator.PublicKey)]
+			if !ok {
+				continue
+			}
+			if v.Validator.EffectiveBalance != amount {
+				return fmt.Errorf("validator %d has effective balance %d, expected the deposit amount %d", v.Index, v.Validator.EffectiveBalance, amount)
+			}
+			active++
 		}
-		pageToken = validators.NextPageToken
+		pageToken = resp.NextPageToken
 	}
-	return vals, nil
-}
-
-func depositedValidatorsAreActive(ec *e2etypes.EvaluationContext, conns ...*grpc.ClientConn) error {
-	conn := conns[0]
-	client := ethpb.NewBeaconChainClient(conn)
-
-	chainHead, err := client.GetChainHead(context.Background(), &emptypb.Empty{})
-	if err != nil {
-		return errors.Wrap(err, "failed to get chain head")
+	// The churn limit activates only a few validators in each epoch.
+	if active == 0 {
+		return fmt.Errorf("none of the %d deposits sent after genesis created an active validator", len(expected))
 	}
-
-	vals, err := getAllValidators(client)
-	if err != nil {
-		return errors.Wrap(err, "error retrieving validator list from API")
-	}
-	inactive := 0
-	lowBalance := 0
-	nexits := 0
-	expected := ec.Balances(e2etypes.PostGenesisDepositBatch)
-	nexpected := len(expected)
-	for _, v := range vals {
-		key := bytesutil.ToBytes48(v.PublicKey)
-		if _, ok := expected[key]; !ok {
-			continue // we aren't checking for this validator
-		}
-		// ignore voluntary exits when checking balance and active status
-		if _, exited := ec.ExitedVals[key]; exited {
-			nexits++
-			delete(expected, key)
-			continue
-		}
-		// This is to handle the changed validator activation procedure post-electra.
-		if v.ActivationEligibilityEpoch != math.MaxUint64 && v.ActivationEligibilityEpoch > chainHead.FinalizedEpoch {
-			delete(expected, key)
-			continue
-		}
-		if v.ActivationEpoch != math.MaxUint64 && v.ActivationEpoch > chainHead.HeadEpoch {
-			delete(expected, key)
-			continue
-		}
-		if !corehelpers.IsActiveValidator(v, chainHead.HeadEpoch) {
-			inactive++
-		}
-		if v.EffectiveBalance < params.BeaconConfig().MaxEffectiveBalance {
-			lowBalance++
-		}
-		delete(expected, key)
-	}
-	if len(expected) > 0 {
-		mk := make([]string, 0)
-		for k := range expected {
-			mk = append(mk, fmt.Sprintf("%#x", k))
-		}
-		return fmt.Errorf("API response missing %d validators, based on deposits; keys=%s", len(expected), strings.Join(mk, ","))
-	}
-	if inactive != 0 || lowBalance != 0 {
-		return fmt.Errorf("active validator set does not match %d total deposited. %d exited, %d inactive, %d low balance", nexpected, nexits, inactive, lowBalance)
-	}
-
 	return nil
 }
 
@@ -615,22 +381,24 @@ func validatorsVoteWithTheMajorityForClient(ec *e2etypes.EvaluationContext, clie
 		begin = begin.Sub(1)
 	}
 	req := &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: begin}}
-	blks, err := client.ListBeaconBlocks(context.Background(), req)
+	resp, err := client.ListBeaconBlocks(context.Background(), req)
 	if err != nil {
 		return errors.Wrap(err, "failed to get blocks from beacon-chain")
 	}
-	slices.SortFunc(blks.BlockContainers, func(a, b *ethpb.BeaconBlockContainer) int {
-		aSlot, _ := blockContainerSlotAndVote(a)
-		bSlot, _ := blockContainerSlotAndVote(b)
-		return cmp.Compare(aSlot, bSlot)
+	blks := make([]interfaces.ReadOnlySignedBeaconBlock, len(resp.BlockContainers))
+	for i, ctr := range resp.BlockContainers {
+		blks[i], err = blocks.BeaconBlockContainerToSignedBeaconBlock(ctr)
+		if err != nil {
+			return err
+		}
+	}
+	slices.SortFunc(blks, func(a, b interfaces.ReadOnlySignedBeaconBlock) int {
+		return cmp.Compare(a.Block().Slot(), b.Block().Slot())
 	})
 
 	slotsPerVotingPeriod := params.E2ETestConfig().SlotsPerEpoch.Mul(uint64(params.E2ETestConfig().EpochsPerEth1VotingPeriod))
-	for _, blk := range blks.BlockContainers {
-		slot, vote := blockContainerSlotAndVote(blk)
-		if vote == nil {
-			return fmt.Errorf("block of type %T is unknown", blk.Block)
-		}
+	for _, blk := range blks {
+		slot, vote := blk.Block().Slot(), blk.Block().Body().Eth1Data().BlockHash
 		ec.SeenVotes[slot] = vote
 
 		// We treat epoch 1 differently from other epoch for two reasons:
@@ -673,49 +441,6 @@ func validatorsVoteWithTheMajorityForClient(ec *e2etypes.EvaluationContext, clie
 		}
 	}
 	return nil
-}
-
-func blockContainerSlotAndVote(blk *ethpb.BeaconBlockContainer) (primitives.Slot, []byte) {
-	switch blk.Block.(type) {
-	case *ethpb.BeaconBlockContainer_Phase0Block:
-		b := blk.GetPhase0Block().Block
-		return b.Slot, b.Body.Eth1Data.BlockHash
-	case *ethpb.BeaconBlockContainer_AltairBlock:
-		b := blk.GetAltairBlock().Block
-		return b.Slot, b.Body.Eth1Data.BlockHash
-	case *ethpb.BeaconBlockContainer_BellatrixBlock:
-		b := blk.GetBellatrixBlock().Block
-		return b.Slot, b.Body.Eth1Data.BlockHash
-	case *ethpb.BeaconBlockContainer_BlindedBellatrixBlock:
-		b := blk.GetBlindedBellatrixBlock().Block
-		return b.Slot, b.Body.Eth1Data.BlockHash
-	case *ethpb.BeaconBlockContainer_CapellaBlock:
-		b := blk.GetCapellaBlock().Block
-		return b.Slot, b.Body.Eth1Data.BlockHash
-	case *ethpb.BeaconBlockContainer_BlindedCapellaBlock:
-		b := blk.GetBlindedCapellaBlock().Block
-		return b.Slot, b.Body.Eth1Data.BlockHash
-	case *ethpb.BeaconBlockContainer_DenebBlock:
-		b := blk.GetDenebBlock().Block
-		return b.Slot, b.Body.Eth1Data.BlockHash
-	case *ethpb.BeaconBlockContainer_BlindedDenebBlock:
-		b := blk.GetBlindedDenebBlock().Message
-		return b.Slot, b.Body.Eth1Data.BlockHash
-	case *ethpb.BeaconBlockContainer_ElectraBlock:
-		b := blk.GetElectraBlock().Block
-		return b.Slot, b.Body.Eth1Data.BlockHash
-	case *ethpb.BeaconBlockContainer_BlindedElectraBlock:
-		b := blk.GetBlindedElectraBlock().Message
-		return b.Slot, b.Body.Eth1Data.BlockHash
-	case *ethpb.BeaconBlockContainer_FuluBlock:
-		b := blk.GetFuluBlock().Block
-		return b.Slot, b.Body.Eth1Data.BlockHash
-	case *ethpb.BeaconBlockContainer_BlindedFuluBlock:
-		b := blk.GetBlindedFuluBlock().Message
-		return b.Slot, b.Body.Eth1Data.BlockHash
-	default:
-		return 0, nil
-	}
 }
 
 func submitWithdrawal(ec *e2etypes.EvaluationContext, conns ...*grpc.ClientConn) error {

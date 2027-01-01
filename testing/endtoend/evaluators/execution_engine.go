@@ -9,7 +9,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
-	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/params"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/policies"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/types"
@@ -84,65 +83,11 @@ func optimisticSyncEnabled(_ *types.EvaluationContext, conns ...*grpc.ClientConn
 }
 
 func retrieveHeadSlot(resp *structs.GetBlockV2Response) (uint64, error) {
-	var headSlot uint64
-	var err error
-	switch resp.Version {
-	case version.String(version.Phase0):
-		b := &structs.BeaconBlock{}
-		if err := json.Unmarshal(resp.Data.Message, b); err != nil {
-			return 0, err
-		}
-		headSlot, err = strconv.ParseUint(b.Slot, 10, 64)
-		if err != nil {
-			return 0, err
-		}
-	case version.String(version.Altair):
-		b := &structs.BeaconBlockAltair{}
-		if err := json.Unmarshal(resp.Data.Message, b); err != nil {
-			return 0, err
-		}
-		headSlot, err = strconv.ParseUint(b.Slot, 10, 64)
-		if err != nil {
-			return 0, err
-		}
-	case version.String(version.Bellatrix):
-		b := &structs.BeaconBlockBellatrix{}
-		if err := json.Unmarshal(resp.Data.Message, b); err != nil {
-			return 0, err
-		}
-		headSlot, err = strconv.ParseUint(b.Slot, 10, 64)
-		if err != nil {
-			return 0, err
-		}
-	case version.String(version.Capella):
-		b := &structs.BeaconBlockCapella{}
-		if err := json.Unmarshal(resp.Data.Message, b); err != nil {
-			return 0, err
-		}
-		headSlot, err = strconv.ParseUint(b.Slot, 10, 64)
-		if err != nil {
-			return 0, err
-		}
-	case version.String(version.Deneb):
-		b := &structs.BeaconBlockDeneb{}
-		if err := json.Unmarshal(resp.Data.Message, b); err != nil {
-			return 0, err
-		}
-		headSlot, err = strconv.ParseUint(b.Slot, 10, 64)
-		if err != nil {
-			return 0, err
-		}
-	case version.String(version.Electra):
-		b := &structs.BeaconBlockElectra{}
-		if err := json.Unmarshal(resp.Data.Message, b); err != nil {
-			return 0, err
-		}
-		headSlot, err = strconv.ParseUint(b.Slot, 10, 64)
-		if err != nil {
-			return 0, err
-		}
-	default:
-		return 0, errors.New("no valid block type retrieved")
+	msg := struct {
+		Slot string `json:"slot"`
+	}{}
+	if err := json.Unmarshal(resp.Data.Message, &msg); err != nil {
+		return 0, err
 	}
-	return headSlot, nil
+	return strconv.ParseUint(msg.Slot, 10, 64)
 }

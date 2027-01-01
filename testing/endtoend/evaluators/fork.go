@@ -21,108 +21,13 @@ import (
 
 var forkDeadline = 1 * time.Minute
 
-// AltairForkTransition ensures that the Altair hard fork has occurred successfully.
-var AltairForkTransition = e2etypes.Evaluator{
-	Name: "altair_fork_transition_%d",
-	Policy: func(e primitives.Epoch) bool {
-		// Only run if we started before Altair
-		if e2etypes.GenesisFork() >= version.Altair {
-			return false
-		}
-		altair := policies.OnEpoch(params.BeaconConfig().AltairForkEpoch)
-		return altair(e)
-	},
-	Evaluation: altairForkOccurs,
-}
-
-// BellatrixForkTransition ensures that the Bellatrix hard fork has occurred successfully.
-var BellatrixForkTransition = e2etypes.Evaluator{
-	Name: "bellatrix_fork_transition_%d",
-	Policy: func(e primitives.Epoch) bool {
-		// Only run if we started before Bellatrix
-		if e2etypes.GenesisFork() >= version.Bellatrix {
-			return false
-		}
-		fEpoch := params.BeaconConfig().BellatrixForkEpoch
-		return policies.OnEpoch(fEpoch)(e)
-	},
-	Evaluation: bellatrixForkOccurs,
-}
-
-// CapellaForkTransition ensures that the Capella hard fork has occurred successfully.
-var CapellaForkTransition = e2etypes.Evaluator{
-	Name: "capella_fork_transition_%d",
-	Policy: func(e primitives.Epoch) bool {
-		// Only run if we started before Capella
-		if e2etypes.GenesisFork() >= version.Capella {
-			return false
-		}
-		fEpoch := params.BeaconConfig().CapellaForkEpoch
-		return policies.OnEpoch(fEpoch)(e)
-	},
-	Evaluation: capellaForkOccurs,
-}
-
-// DenebForkTransition ensures that the Deneb hard fork has occurred successfully
-var DenebForkTransition = e2etypes.Evaluator{
-	Name: "deneb_fork_transition_%d",
-	Policy: func(e primitives.Epoch) bool {
-		// Only run if we started before Deneb
-		if e2etypes.GenesisFork() >= version.Deneb {
-			return false
-		}
-		fEpoch := params.BeaconConfig().DenebForkEpoch
-		return policies.OnEpoch(fEpoch)(e)
-	},
-	Evaluation: denebForkOccurs,
-}
-
-// ElectraForkTransition ensures that the electra hard fork has occurred successfully
-var ElectraForkTransition = e2etypes.Evaluator{
-	Name: "electra_fork_transition_%d",
-	Policy: func(e primitives.Epoch) bool {
-		// Only run if we started before Electra
-		if e2etypes.GenesisFork() >= version.Electra {
-			return false
-		}
-		fEpoch := params.BeaconConfig().ElectraForkEpoch
-		return policies.OnEpoch(fEpoch)(e)
-	},
-	Evaluation: electraForkOccurs,
-}
-
 // FuluForkTransition ensures that the fulu hard fork has occurred successfully
 var FuluForkTransition = e2etypes.Evaluator{
 	Name: "fulu_fork_transition_%d",
 	Policy: func(e primitives.Epoch) bool {
-		// Only run if we started before Fulu
-		if e2etypes.GenesisFork() >= version.Fulu {
-			return false
-		}
-		fEpoch := params.BeaconConfig().FuluForkEpoch
-		return policies.OnEpoch(fEpoch)(e)
+		return policies.OnEpoch(params.BeaconConfig().FuluForkEpoch)(e)
 	},
 	Evaluation: fuluForkOccurs,
-}
-
-func altairForkOccurs(_ *e2etypes.EvaluationContext, _ ...*grpc.ClientConn) error {
-	return forkOccurs(params.BeaconConfig().AltairForkEpoch, version.Altair)
-}
-
-func bellatrixForkOccurs(_ *e2etypes.EvaluationContext, _ ...*grpc.ClientConn) error {
-	return forkOccurs(params.BeaconConfig().BellatrixForkEpoch, version.Bellatrix)
-}
-
-func capellaForkOccurs(_ *e2etypes.EvaluationContext, _ ...*grpc.ClientConn) error {
-	return forkOccurs(params.BeaconConfig().CapellaForkEpoch, version.Capella)
-}
-
-func denebForkOccurs(_ *e2etypes.EvaluationContext, _ ...*grpc.ClientConn) error {
-	return forkOccurs(params.BeaconConfig().DenebForkEpoch, version.Deneb)
-}
-
-func electraForkOccurs(_ *e2etypes.EvaluationContext, _ ...*grpc.ClientConn) error {
-	return forkOccurs(params.BeaconConfig().ElectraForkEpoch, version.Electra)
 }
 
 func fuluForkOccurs(_ *e2etypes.EvaluationContext, _ ...*grpc.ClientConn) error {

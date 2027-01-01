@@ -15,11 +15,9 @@ go_library(
     importpath = "github.com/OffchainLabs/prysm/v7/testing/endtoend/components/eth1",
     visibility = ["//testing/endtoend:__subpackages__"],
     deps = [
-        "//beacon-chain/startup:go_default_library",
         "//build/bazel:go_default_library",
         "//config/fieldparams:go_default_library",
         "//config/params:go_default_library",
-        "//consensus-types/primitives:go_default_library",
         "//contracts/deposit:go_default_library",
         "//crypto/rand:go_default_library",
         "//encoding/bytesutil:go_default_library",
@@ -49,10 +47,7 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = [
-        "depositor_test.go",
-        "transactions_test.go",
-    ],
+    srcs = ["depositor_test.go"],
     embed = [":go_default_library"],
     deps = [
         "//config/params:go_default_library",

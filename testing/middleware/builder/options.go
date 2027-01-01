@@ -12,6 +12,7 @@ type config struct {
 	builderPort    int
 	builderHost    string
 	destinationUrl *url.URL
+	beaconNodeURL  string
 	logger         *logrus.Logger
 	secret         string
 }
@@ -45,6 +46,14 @@ func WithDestinationAddress(addr string) Option {
 			return errors.Wrapf(err, "could not parse URL for destination address: %s", addr)
 		}
 		p.cfg.destinationUrl = u
+		return nil
+	}
+}
+
+// WithBeaconNodeURL sets the beacon node that publishes the unblinded blocks.
+func WithBeaconNodeURL(url string) Option {
+	return func(p *Builder) error {
+		p.cfg.beaconNodeURL = url
 		return nil
 	}
 }

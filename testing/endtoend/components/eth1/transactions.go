@@ -9,12 +9,11 @@ import (
 	mathRand "math/rand"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/rand"
 	e2e "github.com/OffchainLabs/prysm/v7/testing/endtoend/params"
 	"github.com/ethereum/go-ethereum"
@@ -34,20 +33,6 @@ import (
 const txCount = 20
 
 var fundedAccount *keystore.Key
-
-// blobV0Account sends pre-Fulu V0 sidecar blob transactions when Fulu is
-// scheduled. V0 sidecars left in the pool at the Osaka boundary become invalid
-// under geth >= v1.17, so they must not share an account with post-Fulu V1
-// cell-proof transactions.
-var blobV0Account *keystore.Key
-
-type blobTransactionMode uint8
-
-const (
-	blobTransactionsDisabled blobTransactionMode = iota
-	blobTransactionsWithSidecars
-	blobTransactionsWithCellProofs
-)
 
 type TransactionGenerator struct {
 	keystore      string
@@ -103,14 +88,6 @@ func (t *TransactionGenerator) Start(ctx context.Context) error {
 	}
 	fundedAccount = newKey
 	cfg := params.BeaconConfig()
-	needsBlobV0Account := needsDedicatedBlobV0Account(cfg)
-	if needsBlobV0Account {
-		v0Key := keystore.NewKeyForDirectICAP(newGen)
-		if err := fundAccount(client, mineKey, v0Key); err != nil {
-			return err
-		}
-		blobV0Account = v0Key
-	}
 	// Mine one block to confirm pending account funding before generating transactions.
 	backend := ethclient.NewClient(client)
 	defer backend.Close()
@@ -124,11 +101,6 @@ func (t *TransactionGenerator) Start(ctx context.Context) error {
 	minWei.Mul(minWei, big.NewInt(1e9)) // 1000 ETH in wei
 	if err := ensureMinBalance(ctx, client, backend, mineKey, fundedAccount, minWei); err != nil {
 		return err
-	}
-	if needsBlobV0Account {
-		if err := ensureMinBalance(ctx, client, backend, mineKey, blobV0Account, minWei); err != nil {
-			return err
-		}
 	}
 	// Broadcast Transactions every slot
 	txPeriod := params.BeaconConfig().SlotDuration()
@@ -175,66 +147,28 @@ func SendTransaction(client *rpc.Client, key *ecdsa.PrivateKey, gasPrice *big.In
 		gasPrice = expectedPrice
 	}
 
-	cfg := params.BeaconConfig()
-	clock := startup.NewClock(e2e.TestParams.CLGenesisTime, [32]byte{})
-	blobMode := blobTransactionModeAtEpoch(clock.CurrentEpoch(), cfg)
-
 	g, _ := errgroup.WithContext(context.Background())
-	var txs []*types.Transaction
-
-	switch blobMode {
-	case blobTransactionsWithCellProofs:
-		logrus.Info("Sending blob transactions with cell proofs")
-		txs = make([]*types.Transaction, 5)
-		for index := range uint64(5) {
-			g.Go(func() error {
-				tx, err := RandomBlobCellTx(client, fundedAccount.Address, nonce+index, gasPrice, chainid, al, useLargeBlobs)
-				if err != nil {
-					return errors.Wrap(err, "Could not create blob cell tx")
-				}
-				signedTx, err := types.SignTx(tx, types.NewCancunSigner(chainid), fundedAccount.PrivateKey)
-				if err != nil {
-					return errors.Wrap(err, "Could not sign blob cell tx")
-				}
-				txs[index] = signedTx
-				return nil
-			})
-		}
-	case blobTransactionsWithSidecars:
-		blobSender := fundedAccount
-		if useDedicatedBlobV0Account(blobMode, cfg) {
-			blobSender = blobV0Account
-			nonce, err = backend.PendingNonceAt(context.Background(), blobSender.Address)
+	logrus.Info("Sending blob transactions with cell proofs")
+	txs := make([]*types.Transaction, 5)
+	for index := range uint64(5) {
+		g.Go(func() error {
+			tx, err := RandomBlobCellTx(client, fundedAccount.Address, nonce+index, gasPrice, chainid, al, useLargeBlobs)
 			if err != nil {
-				return err
+				return errors.Wrap(err, "Could not create blob cell tx")
 			}
-		}
-		logrus.Info("Sending blob transactions with sidecars")
-		txs = make([]*types.Transaction, 5)
-		for index := range uint64(5) {
-			g.Go(func() error {
-				tx, err := RandomBlobTx(client, blobSender.Address, nonce+index, gasPrice, chainid, al, useLargeBlobs)
-				if err != nil {
-					logrus.WithError(err).Error("Could not create blob tx")
-					//nolint:nilerr
-					return nil
-				}
-				signedTx, err := types.SignTx(tx, types.NewCancunSigner(chainid), blobSender.PrivateKey)
-				if err != nil {
-					logrus.WithError(err).Error("Could not sign blob tx")
-					//nolint:nilerr
-					return nil
-				}
-				txs[index] = signedTx
-				return nil
-			})
-		}
-	case blobTransactionsDisabled:
+			signedTx, err := types.SignTx(tx, types.NewCancunSigner(chainid), fundedAccount.PrivateKey)
+			if err != nil {
+				return errors.Wrap(err, "Could not sign blob cell tx")
+			}
+			txs[index] = signedTx
+			return nil
+		})
 	}
 
 	if err := g.Wait(); err != nil {
 		return err
 	}
+	var accepted []*types.Transaction
 	// Stop on first failure: any nonce gap trips geth's gapped-queue
 	// allowance=log10(nonce+1), which rejects every subsequent nonce.
 	for i, tx := range txs {
@@ -250,7 +184,9 @@ func SendTransaction(client *rpc.Client, key *ecdsa.PrivateKey, gasPrice *big.In
 			}
 			break
 		}
+		accepted = append(accepted, tx)
 	}
+	sendToOtherNodes(accepted)
 
 	nonce, err = backend.PendingNonceAt(context.Background(), sender)
 	if err != nil {
@@ -298,24 +234,6 @@ func SendTransaction(client *rpc.Client, key *ecdsa.PrivateKey, gasPrice *big.In
 	return nil
 }
 
-func blobTransactionModeAtEpoch(epoch primitives.Epoch, cfg *params.BeaconChainConfig) blobTransactionMode {
-	if epoch < cfg.DenebForkEpoch {
-		return blobTransactionsDisabled
-	}
-	if epoch >= cfg.FuluForkEpoch {
-		return blobTransactionsWithCellProofs
-	}
-	return blobTransactionsWithSidecars
-}
-
-func useDedicatedBlobV0Account(mode blobTransactionMode, cfg *params.BeaconChainConfig) bool {
-	return mode == blobTransactionsWithSidecars && needsDedicatedBlobV0Account(cfg)
-}
-
-func needsDedicatedBlobV0Account(cfg *params.BeaconChainConfig) bool {
-	return cfg.FuluForkEpoch != cfg.FarFutureEpoch
-}
-
 // Pause pauses the component and its underlying process.
 func (t *TransactionGenerator) Pause() error {
 	t.paused = true
@@ -332,6 +250,32 @@ func (t *TransactionGenerator) Resume() error {
 func (t *TransactionGenerator) Stop() error {
 	t.cancel()
 	return nil
+}
+
+// sendToOtherNodes sends blob transactions to all execution nodes except the miner. Geth does not
+// reliably get the full blobs from its peers, and it cannot build blocks with blobs that it does not have.
+func sendToOtherNodes(txs []*types.Transaction) {
+	nodes := e2e.TestParams.BeaconNodeCount + e2e.TestParams.LighthouseBeaconNodeCount
+	var wg sync.WaitGroup
+	for i := e2e.MinerComponentOffset + 1; i < nodes; i++ {
+		wg.Go(func() {
+			// A scenario can pause the node.
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			client, err := ethclient.DialContext(ctx, e2e.TestParams.Eth1RPCURL(i).String())
+			if err != nil {
+				logrus.WithError(err).WithField("node", i).Debug("Could not connect to execution node")
+				return
+			}
+			defer client.Close()
+			for _, tx := range txs {
+				if err := client.SendTransaction(ctx, tx); err != nil {
+					logrus.WithError(err).WithField("node", i).WithField("nonce", tx.Nonce()).Debug("Could not send blob tx to execution node")
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func RandomBlobCellTx(rpc *rpc.Client, sender common.Address, nonce uint64, gasPrice, chainID *big.Int, al bool, useLargeBlobs bool) (*types.Transaction, error) {
@@ -431,98 +375,6 @@ func RandomBlobCellTx(rpc *rpc.Client, sender common.Address, nonce uint64, gasP
 	return nil, nil
 }
 
-func RandomBlobTx(rpc *rpc.Client, sender common.Address, nonce uint64, gasPrice, chainID *big.Int, al bool, useLargeBlobs bool) (*types.Transaction, error) {
-	// Set fields if non-nil
-	if rpc != nil {
-		client := ethclient.NewClient(rpc)
-		var err error
-		if gasPrice == nil {
-			gasPrice, err = client.SuggestGasPrice(context.Background())
-			if err != nil {
-				gasPrice = big.NewInt(1)
-			}
-		}
-
-		if chainID == nil {
-			chainID, err = client.ChainID(context.Background())
-			if err != nil {
-				chainID = big.NewInt(1)
-			}
-		}
-	}
-	gas := uint64(100000)
-	to := randomAddress()
-	// Generate random EVM bytecode (similar to what tx-fuzz RandomCode did)
-	code := generateRandomEVMCode(mathRand.Intn(128)) // #nosec G404
-	value := big.NewInt(0)
-	mod := 2
-	if al {
-		mod = 1
-	}
-
-	// Helper to get blob data based on config
-	getBlobData := func() ([]byte, error) {
-		if useLargeBlobs {
-			return randomBlobDataLarge()
-		}
-		return randomBlobData()
-	}
-
-	// #nosec G404 -- Test code uses deterministic randomness
-	switch mathRand.Intn(mod) {
-	case 0:
-		// 4844 transaction without AL
-
-		tip, feecap, err := getCaps(rpc, gasPrice)
-		if err != nil {
-			return nil, errors.Wrap(err, "getCaps")
-		}
-
-		data, err := getBlobData()
-		if err != nil {
-			return nil, errors.Wrap(err, "getBlobData")
-		}
-		return New4844Tx(nonce, &to, gas, chainID, tip, feecap, value, code, big.NewInt(1000000), data, make(types.AccessList, 0)), nil
-	case 1:
-		// 4844 transaction with AL nonce, to, value, gas, gasPrice, code
-		tx := types.NewTx(&types.LegacyTx{
-			Nonce:    nonce,
-			To:       &to,
-			Value:    value,
-			Gas:      gas,
-			GasPrice: gasPrice,
-			Data:     code,
-		})
-
-		// Use legacy GasPrice for access list simulation to satisfy post-London requirement.
-		msg := ethereum.CallMsg{
-			From:       sender,
-			To:         tx.To(),
-			Gas:        tx.Gas(),
-			GasPrice:   gasPrice,
-			Value:      tx.Value(),
-			Data:       tx.Data(),
-			AccessList: nil,
-		}
-		geth := gethclient.New(rpc)
-
-		al, _, _, err := geth.CreateAccessList(context.Background(), msg)
-		if err != nil {
-			return nil, errors.Wrap(err, "CreateAccessList")
-		}
-		tip, feecap, err := getCaps(rpc, gasPrice)
-		if err != nil {
-			return nil, errors.Wrap(err, "getCaps")
-		}
-		data, err := getBlobData()
-		if err != nil {
-			return nil, errors.Wrap(err, "getBlobData")
-		}
-		return New4844Tx(nonce, &to, gas, chainID, tip, feecap, value, code, big.NewInt(1000000), data, *al), nil
-	}
-	return nil, errors.New("asdf")
-}
-
 func New4844CellTx(nonce uint64, to *common.Address, gasLimit uint64, chainID, tip, feeCap, value *big.Int, code []byte, blobFeeCap *big.Int, blobData []byte, al types.AccessList) (*types.Transaction, error) {
 	blobs, comms, _, versionedHashes, err := EncodeBlobs(blobData)
 	if err != nil {
@@ -558,32 +410,6 @@ func New4844CellTx(nonce uint64, to *common.Address, gasLimit uint64, chainID, t
 	})
 
 	return tx, nil
-}
-
-func New4844Tx(nonce uint64, to *common.Address, gasLimit uint64, chainID, tip, feeCap, value *big.Int, code []byte, blobFeeCap *big.Int, blobData []byte, al types.AccessList) *types.Transaction {
-	blobs, comms, proofs, versionedHashes, err := EncodeBlobs(blobData)
-	if err != nil {
-		panic(err) // lint:nopanic -- Test code.
-	}
-	tx := types.NewTx(&types.BlobTx{
-		ChainID:    uint256.MustFromBig(chainID),
-		Nonce:      nonce,
-		GasTipCap:  uint256.MustFromBig(tip),
-		GasFeeCap:  uint256.MustFromBig(feeCap),
-		Gas:        gasLimit,
-		To:         *to,
-		Value:      uint256.MustFromBig(value),
-		Data:       code,
-		AccessList: al,
-		BlobFeeCap: uint256.MustFromBig(blobFeeCap),
-		BlobHashes: versionedHashes,
-		Sidecar: &types.BlobTxSidecar{
-			Blobs:       blobs,
-			Commitments: comms,
-			Proofs:      proofs,
-		},
-	})
-	return tx
 }
 
 // clampTxGas returns a copy of tx with Gas reduced to cap if it exceeds cap.

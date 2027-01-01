@@ -11,7 +11,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/altair"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
@@ -51,11 +50,8 @@ var ValidatorsParticipatingAtEpoch = func(epoch primitives.Epoch) types.Evaluato
 // ValidatorSyncParticipation ensures the expected amount of sync committee participants
 // are active.
 var ValidatorSyncParticipation = types.Evaluator{
-	Name: "validator_sync_participation_%d",
-	Policy: func(e primitives.Epoch) bool {
-		fEpoch := params.BeaconConfig().AltairForkEpoch
-		return policies.OnwardsNthEpoch(fEpoch)(e)
-	},
+	Name:       "validator_sync_participation_%d",
+	Policy:     policies.AllEpochs,
 	Evaluation: validatorsSyncParticipation,
 }
 
@@ -136,18 +132,6 @@ func validatorsParticipating(_ *types.EvaluationContext, conns ...*grpc.ClientCo
 	if e2eparams.TestParams.LighthouseBeaconNodeCount != 0 {
 		expected = float32(expectedMulticlientParticipation)
 	}
-	if participation.Epoch == params.BeaconConfig().ElectraForkEpoch {
-		// The first slot of Electra will be missed due to the switching of attestation types
-		// 5/6 slots =~0.83
-		// validator REST always is slightly reduced at ~0.82
-		expected = 0.82
-	}
-	if participation.Epoch > 0 && participation.Epoch.Sub(1) == params.BeaconConfig().BellatrixForkEpoch {
-		// Reduce Participation requirement to 95% to account for longer EE calls for
-		// the merge block. Target and head will likely be missed for a few validators at
-		// slot 0.
-		expected = 0.95
-	}
 	if partRate < expected {
 		path := fmt.Sprintf("http://localhost:%d/eth/v2/debug/beacon/states/head", e2eparams.TestParams.Ports.PrysmBeaconNodeHTTPPort)
 		resp := structs.GetBeaconStateV2Response{}
@@ -201,38 +185,6 @@ func validatorsParticipating(_ *types.EvaluationContext, conns ...*grpc.ClientCo
 
 func previousEpochParticipation(v string, data json.RawMessage) ([]string, error) {
 	switch v {
-	case version.String(version.Phase0):
-		return nil, nil
-	case version.String(version.Altair):
-		st := &structs.BeaconStateAltair{}
-		if err := json.Unmarshal(data, st); err != nil {
-			return nil, err
-		}
-		return st.PreviousEpochParticipation, nil
-	case version.String(version.Bellatrix):
-		st := &structs.BeaconStateBellatrix{}
-		if err := json.Unmarshal(data, st); err != nil {
-			return nil, err
-		}
-		return st.PreviousEpochParticipation, nil
-	case version.String(version.Capella):
-		st := &structs.BeaconStateCapella{}
-		if err := json.Unmarshal(data, st); err != nil {
-			return nil, err
-		}
-		return st.PreviousEpochParticipation, nil
-	case version.String(version.Deneb):
-		st := &structs.BeaconStateDeneb{}
-		if err := json.Unmarshal(data, st); err != nil {
-			return nil, err
-		}
-		return st.PreviousEpochParticipation, nil
-	case version.String(version.Electra):
-		st := &structs.BeaconStateElectra{}
-		if err := json.Unmarshal(data, st); err != nil {
-			return nil, err
-		}
-		return st.PreviousEpochParticipation, nil
 	case version.String(version.Fulu):
 		st := &structs.BeaconStateFulu{}
 		if err := json.Unmarshal(data, st); err != nil {
@@ -249,7 +201,7 @@ func previousEpochParticipation(v string, data json.RawMessage) ([]string, error
 func validatorsSyncParticipation(_ *types.EvaluationContext, conns ...*grpc.ClientConn) error {
 	conn := conns[0]
 	client := ethpb.NewNodeClient(conn)
-	altairClient := ethpb.NewBeaconChainClient(conn)
+	beaconClient := ethpb.NewBeaconChainClient(conn)
 	genesis, err := client.GetGenesis(context.Background(), &emptypb.Empty{})
 	if err != nil {
 		return errors.Wrap(err, "failed to get genesis data")
@@ -261,104 +213,30 @@ func validatorsSyncParticipation(_ *types.EvaluationContext, conns ...*grpc.Clie
 		lowestBound = currEpoch - 1
 	}
 
-	if lowestBound < params.BeaconConfig().AltairForkEpoch {
-		lowestBound = params.BeaconConfig().AltairForkEpoch
-	}
-	blockCtrs, err := altairClient.ListBeaconBlocks(context.Background(), &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: lowestBound}})
-	if err != nil {
-		return errors.Wrap(err, "failed to get validator participation")
-	}
-	for _, ctr := range blockCtrs.BlockContainers {
-		b, err := syncCompatibleBlockFromCtr(ctr)
+	for epoch := lowestBound; epoch <= currEpoch; epoch++ {
+		blockCtrs, err := beaconClient.ListBeaconBlocks(context.Background(), &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: epoch}})
 		if err != nil {
-			return errors.Wrapf(err, "block type doesn't exist for block at epoch %d", lowestBound)
+			return errors.Wrap(err, "failed to get beacon blocks")
 		}
-
-		if b == nil || b.IsNil() {
-			return errors.New("nil block provided")
-		}
-		forkStartSlot, err := slots.EpochStart(params.BeaconConfig().AltairForkEpoch)
-		if err != nil {
-			return err
-		}
-		if forkStartSlot == b.Block().Slot() {
-			// Skip fork slot.
-			continue
-		}
-		// Skip slots 0-3 at genesis - validators need time to ramp up after chain start
-		// due to doppelganger protection. This is a startup timing issue, not a fork transition issue.
-		if skipStartupSyncParticipationSlot(b.Block().Slot()) {
-			continue
-		}
-		expectedParticipation := expectedSyncParticipation
-		switch slots.ToEpoch(b.Block().Slot()) {
-		case params.BeaconConfig().AltairForkEpoch:
-			// Drop expected sync participation figure.
-			expectedParticipation = 0.90
-		default:
-			// no-op
-		}
-		syncAgg, err := b.Block().Body().SyncAggregate()
-		if err != nil {
-			return err
-		}
-		threshold := uint64(float64(syncAgg.SyncCommitteeBits.Len()) * expectedParticipation)
-		if syncAgg.SyncCommitteeBits.Count() < threshold {
-			return errors.Errorf("In block of slot %d ,the aggregate bitvector with length of %d only got a count of %d", b.Block().Slot(), threshold, syncAgg.SyncCommitteeBits.Count())
-		}
-	}
-	if lowestBound == currEpoch {
-		return nil
-	}
-	blockCtrs, err = altairClient.ListBeaconBlocks(context.Background(), &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: currEpoch}})
-	if err != nil {
-		return errors.Wrap(err, "failed to get validator participation")
-	}
-	for _, ctr := range blockCtrs.BlockContainers {
-		b, err := syncCompatibleBlockFromCtr(ctr)
-		if err != nil {
-			return errors.Wrapf(err, "block type doesn't exist for block at epoch %d", lowestBound)
-		}
-
-		if b == nil || b.IsNil() {
-			return errors.New("nil block provided")
-		}
-		// Skip evaluation of fork transition slots as sync participation
-		// tends to drop briefly when transitioning between forks.
-		forkEpochs := []primitives.Epoch{
-			params.BeaconConfig().AltairForkEpoch,
-			params.BeaconConfig().BellatrixForkEpoch,
-			params.BeaconConfig().CapellaForkEpoch,
-			params.BeaconConfig().DenebForkEpoch,
-			params.BeaconConfig().ElectraForkEpoch,
-			params.BeaconConfig().FuluForkEpoch,
-		}
-		skipSlot := false
-		for _, forkEpoch := range forkEpochs {
-			// Skip fork epochs set to far future (not scheduled).
-			if forkEpoch == params.BeaconConfig().FarFutureEpoch {
+		for _, ctr := range blockCtrs.BlockContainers {
+			b, err := blocks.BeaconBlockContainerToSignedBeaconBlock(ctr)
+			if err != nil {
+				return errors.Wrapf(err, "failed to convert block at epoch %d", epoch)
+			}
+			slot := b.Block().Slot()
+			// Skip slots 0-3 at genesis - validators need time to ramp up after chain start
+			// due to doppelganger protection. This is a startup timing issue, not a fork transition issue.
+			if skipStartupSyncParticipationSlot(slot) {
 				continue
 			}
-			forkSlot, err := slots.EpochStart(forkEpoch)
+			syncAgg, err := b.Block().Body().SyncAggregate()
 			if err != nil {
 				return err
 			}
-			// Skip the first two slots of each fork epoch.
-			if b.Block().Slot() == forkSlot || b.Block().Slot() == forkSlot+1 {
-				skipSlot = true
-				break
+			threshold := uint64(float64(syncAgg.SyncCommitteeBits.Len()) * expectedSyncParticipation)
+			if count := syncAgg.SyncCommitteeBits.Count(); count < threshold {
+				return errors.Errorf("block at slot %d has %d sync committee bits, expected at least %d", slot, count, threshold)
 			}
-		}
-		if skipSlot {
-			continue
-		}
-		syncAgg, err := b.Block().Body().SyncAggregate()
-		if err != nil {
-			return err
-		}
-		threshold := uint64(float64(syncAgg.SyncCommitteeBits.Len()) * expectedSyncParticipation)
-		if syncAgg.SyncCommitteeBits.Count() < threshold {
-			return errors.Errorf("In block of slot %d ,the aggregate bitvector with length of %d only got a count of %d", b.Block().Slot(), threshold, syncAgg.SyncCommitteeBits.Count())
 		}
 	}
 	return nil
@@ -366,48 +244,6 @@ func validatorsSyncParticipation(_ *types.EvaluationContext, conns ...*grpc.Clie
 
 func skipStartupSyncParticipationSlot(slot primitives.Slot) bool {
 	return slot <= 3
-}
-
-func syncCompatibleBlockFromCtr(container *ethpb.BeaconBlockContainer) (interfaces.ReadOnlySignedBeaconBlock, error) {
-	if container.GetPhase0Block() != nil {
-		return nil, errors.New("block doesn't support sync committees")
-	}
-	if container.GetAltairBlock() != nil {
-		return blocks.NewSignedBeaconBlock(container.GetAltairBlock())
-	}
-	if container.GetBellatrixBlock() != nil {
-		return blocks.NewSignedBeaconBlock(container.GetBellatrixBlock())
-	}
-	if container.GetBlindedBellatrixBlock() != nil {
-		return blocks.NewSignedBeaconBlock(container.GetBlindedBellatrixBlock())
-	}
-	if container.GetCapellaBlock() != nil {
-		return blocks.NewSignedBeaconBlock(container.GetCapellaBlock())
-	}
-	if container.GetBlindedCapellaBlock() != nil {
-		return blocks.NewSignedBeaconBlock(container.GetBlindedCapellaBlock())
-	}
-	if container.GetDenebBlock() != nil {
-		return blocks.NewSignedBeaconBlock(container.GetDenebBlock())
-	}
-	if container.GetBlindedDenebBlock() != nil {
-		return blocks.NewSignedBeaconBlock(container.GetBlindedDenebBlock())
-	}
-	if container.GetElectraBlock() != nil {
-		return blocks.NewSignedBeaconBlock(container.GetElectraBlock())
-	}
-	if container.GetBlindedElectraBlock() != nil {
-		return blocks.NewSignedBeaconBlock(container.GetBlindedElectraBlock())
-	}
-
-	if container.GetFuluBlock() != nil {
-		return blocks.NewSignedBeaconBlock(container.GetFuluBlock())
-	}
-
-	if container.GetBlindedFuluBlock() != nil {
-		return blocks.NewSignedBeaconBlock(container.GetBlindedFuluBlock())
-	}
-	return nil, errors.New("no supported block type in container")
 }
 
 func findMissingValidators(participation []byte) ([]uint64, []uint64, []uint64, error) {
