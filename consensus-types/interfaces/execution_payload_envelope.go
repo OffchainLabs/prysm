@@ -11,6 +11,7 @@ import (
 type ROSignedExecutionPayloadEnvelope interface {
 	Envelope() (ROExecutionPayloadEnvelope, error)
 	Signature() [field_params.BLSSignatureLength]byte
+	XMSSSignature() []byte
 	SigningRoot([]byte) ([32]byte, error)
 	Blind() (ROSignedBlindedExecutionPayloadEnvelope, error)
 	IsNil() bool

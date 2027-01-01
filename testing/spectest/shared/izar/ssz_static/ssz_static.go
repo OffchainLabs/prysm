@@ -8,6 +8,7 @@ import (
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -21,21 +22,54 @@ func RunSSZStaticTests(t *testing.T, config string) {
 }
 
 func customHtr(t *testing.T, htrs []common.HTR, object any) []common.HTR {
-	if _, ok := object.(*ethpb.BeaconStateIzar); !ok {
-		return htrs
+	switch object.(type) {
+	case *ethpb.BeaconStateIzar:
+		return append(htrs, func(s any) ([32]byte, error) {
+			beaconState, err := state_native.New(s.(*ethpb.BeaconStateIzar))
+			require.NoError(t, err)
+			roundTrip, ok := beaconState.ToContainer().(*ethpb.BeaconStateIzar)
+			require.Equal(t, true, ok)
+			want, err := s.(*ethpb.BeaconStateIzar).MarshalSSZ()
+			require.NoError(t, err)
+			got, err := roundTrip.MarshalSSZ()
+			require.NoError(t, err)
+			require.DeepEqual(t, want, got)
+			return beaconState.HashTreeRoot(context.Background())
+		})
+	case *ethpb.SignedBeaconBlockIzar:
+		return append(htrs, func(s any) ([32]byte, error) {
+			signed, err := blocks.NewSignedBeaconBlock(s)
+			require.NoError(t, err)
+			roundTrip, err := signed.Proto()
+			require.NoError(t, err)
+			return roundTrip.(*ethpb.SignedBeaconBlockIzar).HashTreeRoot()
+		})
+	case *ethpb.BeaconBlockIzar:
+		return append(htrs, func(s any) ([32]byte, error) {
+			block, err := blocks.NewBeaconBlock(s)
+			require.NoError(t, err)
+			return block.HashTreeRoot()
+		})
+	case *ethpb.BeaconBlockBodyIzar:
+		return append(htrs, func(s any) ([32]byte, error) {
+			body, err := blocks.NewBeaconBlockBody(s)
+			require.NoError(t, err)
+			return body.HashTreeRoot()
+		})
+	case *ethpb.SignedExecutionPayloadBidIzar:
+		return append(htrs, func(s any) ([32]byte, error) {
+			bid, err := blocks.WrappedROSignedExecutionPayloadBidIzar(s.(*ethpb.SignedExecutionPayloadBidIzar))
+			require.NoError(t, err)
+			return bid.HashTreeRoot()
+		})
+	case *ethpb.ExecutionPayloadEnvelopeIzar:
+		return append(htrs, func(s any) ([32]byte, error) {
+			envelope, err := blocks.WrappedROExecutionPayloadEnvelope(s)
+			require.NoError(t, err)
+			return envelope.HashTreeRoot()
+		})
 	}
-	return append(htrs, func(s any) ([32]byte, error) {
-		beaconState, err := state_native.New(s.(*ethpb.BeaconStateIzar))
-		require.NoError(t, err)
-		roundTrip, ok := beaconState.ToContainer().(*ethpb.BeaconStateIzar)
-		require.Equal(t, true, ok)
-		want, err := s.(*ethpb.BeaconStateIzar).MarshalSSZ()
-		require.NoError(t, err)
-		got, err := roundTrip.MarshalSSZ()
-		require.NoError(t, err)
-		require.DeepEqual(t, want, got)
-		return beaconState.HashTreeRoot(context.Background())
-	})
+	return htrs
 }
 
 // unmarshalledSSZ unmarshalls serialized input.

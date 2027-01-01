@@ -40,29 +40,35 @@ var (
 
 // BeaconBlockBody is the main beacon block body structure. It can represent any block type.
 type BeaconBlockBody struct {
-	version                     int
-	randaoReveal                [field_params.BLSSignatureLength]byte
-	eth1Data                    *eth.Eth1Data
-	graffiti                    [field_params.RootLength]byte
-	proposerSlashings           []*eth.ProposerSlashing
-	attesterSlashings           []*eth.AttesterSlashing
-	attesterSlashingsElectra    []*eth.AttesterSlashingElectra
-	attesterSlashingsGloas      []*eth.AttesterSlashingGloas
-	attestations                []*eth.Attestation
-	attestationsElectra         []*eth.AttestationElectra
-	attestationsGloas           []*eth.AttestationGloas
-	deposits                    []*eth.Deposit
-	voluntaryExits              []*eth.SignedVoluntaryExit
-	syncAggregate               *eth.SyncAggregate
-	executionPayload            interfaces.ExecutionData
-	executionPayloadHeader      interfaces.ExecutionData
-	blsToExecutionChanges       []*eth.SignedBLSToExecutionChange
-	blobKzgCommitments          [][]byte
-	executionRequests           *enginev1.ExecutionRequests
-	signedExecutionPayloadBid   *eth.SignedExecutionPayloadBid
-	payloadAttestations         []*eth.PayloadAttestation
-	parentExecutionRequests     *enginev1.ExecutionRequestsGloas
-	parentExecutionRequestsHeze *enginev1.ExecutionRequestsHeze
+	version                       int
+	randaoReveal                  [field_params.BLSSignatureLength]byte
+	eth1Data                      *eth.Eth1Data
+	graffiti                      [field_params.RootLength]byte
+	proposerSlashings             []*eth.ProposerSlashing
+	attesterSlashings             []*eth.AttesterSlashing
+	attesterSlashingsElectra      []*eth.AttesterSlashingElectra
+	attesterSlashingsGloas        []*eth.AttesterSlashingGloas
+	attestations                  []*eth.Attestation
+	attestationsElectra           []*eth.AttestationElectra
+	attestationsGloas             []*eth.AttestationGloas
+	deposits                      []*eth.Deposit
+	voluntaryExits                []*eth.SignedVoluntaryExit
+	syncAggregate                 *eth.SyncAggregate
+	executionPayload              interfaces.ExecutionData
+	executionPayloadHeader        interfaces.ExecutionData
+	blsToExecutionChanges         []*eth.SignedBLSToExecutionChange
+	blobKzgCommitments            [][]byte
+	executionRequests             *enginev1.ExecutionRequests
+	signedExecutionPayloadBid     *eth.SignedExecutionPayloadBid
+	payloadAttestations           []*eth.PayloadAttestation
+	parentExecutionRequests       *enginev1.ExecutionRequestsGloas
+	parentExecutionRequestsHeze   *enginev1.ExecutionRequestsHeze
+	vrfProof                      []byte
+	proposerSlashingsIzar         []*eth.ProposerSlashingIzar
+	attesterSlashingsIzar         []*eth.AttesterSlashingIzar
+	attestationsIzar              []*eth.AttestationIzar
+	signedExecutionPayloadBidIzar *eth.SignedExecutionPayloadBidIzar
+	parentExecutionRequestsIzar   *enginev1.ExecutionRequestsIzar
 }
 
 var _ interfaces.ReadOnlyBeaconBlockBody = &BeaconBlockBody{}
@@ -79,7 +85,8 @@ type BeaconBlock struct {
 
 // SignedBeaconBlock is the main signed beacon block structure. It can represent any block type.
 type SignedBeaconBlock struct {
-	version   int
-	block     *BeaconBlock
-	signature [field_params.BLSSignatureLength]byte
+	version       int
+	block         *BeaconBlock
+	signature     [field_params.BLSSignatureLength]byte
+	xmssSignature []byte
 }
