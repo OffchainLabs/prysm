@@ -4,14 +4,17 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/OffchainLabs/prysm/v7/api/client/beacon"
 	"github.com/OffchainLabs/prysm/v7/config/params"
-	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/interop"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/components"
 	e2e "github.com/OffchainLabs/prysm/v7/testing/endtoend/params"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/policies"
 	"github.com/OffchainLabs/prysm/v7/testing/endtoend/types"
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient"
@@ -72,10 +75,15 @@ func feeRecipientIsPresent(_ *types.EvaluationContext, conns ...*grpc.ClientConn
 	if epoch > 0 {
 		epoch--
 	}
-	req := &ethpb.ListBlocksRequest{QueryFilter: &ethpb.ListBlocksRequest_Epoch{Epoch: epoch}}
-	blks, err := client.ListBeaconBlocks(context.Background(), req)
+
+	beaconAPIClient, err := beacon.NewClient(fmt.Sprintf("http://localhost:%d", e2e.TestParams.Ports.PrysmBeaconNodeHTTPPort))
 	if err != nil {
-		return errors.Wrap(err, "failed to list blocks")
+		return fmt.Errorf("create beacon API client: %w", err)
+	}
+
+	blks, err := getBlocksForEpoch(context.Background(), beaconAPIClient, epoch)
+	if err != nil {
+		return errors.Wrap(err, "failed to get blocks")
 	}
 
 	rpcclient, err := rpc.DialHTTP(fmt.Sprintf("http://127.0.0.1:%d", e2e.TestParams.Ports.Eth1RPCPort))
@@ -93,20 +101,16 @@ func feeRecipientIsPresent(_ *types.EvaluationContext, conns ...*grpc.ClientConn
 		return err
 	}
 
-	for _, ctr := range blks.BlockContainers {
-		blk, err := blocks.BeaconBlockContainerToSignedBeaconBlock(ctr)
-		if err != nil {
-			return errors.Wrap(err, "failed to convert block")
-		}
+	for _, blk := range blks {
 		b := blk.Block()
 		if b.Slot() == 0 {
 			continue
 		}
-		payload, err := b.Body().Execution()
+		p, err := payloadInfoFromBlock(b)
 		if err != nil {
 			return errors.Wrapf(err, "failed to get payload at slot %d", b.Slot())
 		}
-		fr := common.BytesToAddress(payload.FeeRecipient())
+		fr := p.feeRecipient
 		if fr == common.HexToAddress(params.BeaconConfig().EthBurnAddressHex) {
 			log.WithField("proposerIndex", b.ProposerIndex()).WithField("slot", b.Slot()).Error("Fee recipient eval bug")
 			return errors.New("fee recipient is not set")
@@ -147,12 +151,45 @@ func feeRecipientIsPresent(_ *types.EvaluationContext, conns ...*grpc.ClientConn
 				pk, fr.Hex(), components.FeeRecipientFromPubkey(pk))
 		}
 
-		if err := checkRecipientBalance(rpcclient, common.BytesToHash(payload.BlockHash()), common.BytesToHash(payload.ParentHash()), fr); err != nil {
-			return err
+		err = checkRecipientBalance(rpcclient, p.blockHash, p.parentHash, fr)
+		if blk.Version() >= version.Gloas && errors.Is(err, ethereum.NotFound) {
+			// The payload was not delivered. PayloadsArePresent limits how often this can happen.
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("check fee recipient balance at slot %d: %w", b.Slot(), err)
 		}
 	}
 
 	return nil
+}
+
+type payloadInfo struct {
+	feeRecipient          common.Address
+	blockHash, parentHash common.Hash
+}
+
+// payloadInfoFromBlock reads the payload from the block body, or from the bid since Gloas.
+func payloadInfoFromBlock(b interfaces.ReadOnlyBeaconBlock) (payloadInfo, error) {
+	if b.Version() >= version.Gloas {
+		bid, err := b.Body().ExecutionPayloadBid()
+		if err != nil {
+			return payloadInfo{}, fmt.Errorf("get bid: %w", err)
+		}
+
+		return payloadInfo{feeRecipient: bid.FeeRecipient(), blockHash: bid.BlockHash(), parentHash: bid.ParentBlockHash()}, nil
+	}
+
+	payload, err := b.Body().Execution()
+	if err != nil {
+		return payloadInfo{}, fmt.Errorf("get payload: %w", err)
+	}
+
+	return payloadInfo{
+		feeRecipient: common.BytesToAddress(payload.FeeRecipient()),
+		blockHash:    common.BytesToHash(payload.BlockHash()),
+		parentHash:   common.BytesToHash(payload.ParentHash()),
+	}, nil
 }
 
 func checkRecipientBalance(c *rpc.Client, block, parent common.Hash, account common.Address) error {

@@ -21,17 +21,17 @@ import (
 
 var forkDeadline = 1 * time.Minute
 
-// FuluForkTransition ensures that the fulu hard fork has occurred successfully
-var FuluForkTransition = e2etypes.Evaluator{
-	Name: "fulu_fork_transition_%d",
+// GloasForkTransition ensures that the gloas hard fork has occurred successfully
+var GloasForkTransition = e2etypes.Evaluator{
+	Name: "gloas_fork_transition_%d",
 	Policy: func(e primitives.Epoch) bool {
-		return policies.OnEpoch(params.BeaconConfig().FuluForkEpoch)(e)
+		return policies.OnEpoch(params.BeaconConfig().GloasForkEpoch)(e)
 	},
-	Evaluation: fuluForkOccurs,
+	Evaluation: gloasForkOccurs,
 }
 
-func fuluForkOccurs(_ *e2etypes.EvaluationContext, _ ...*grpc.ClientConn) error {
-	return forkOccurs(params.BeaconConfig().FuluForkEpoch, version.Fulu)
+func gloasForkOccurs(_ *e2etypes.EvaluationContext, _ ...*grpc.ClientConn) error {
+	return forkOccurs(params.BeaconConfig().GloasForkEpoch, version.Gloas)
 }
 
 // forkOccurs polls the head block over the beacon API until the head reaches the fork's first

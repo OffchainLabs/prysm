@@ -58,6 +58,8 @@ func e2eMinimal(t *testing.T, cfg *params.BeaconChainConfig, cfgo ...types.E2ECo
 		ev.FeeRecipientIsPresent,
 		ev.BlobsIncludedInBlocks,
 		ev.BlobLimitsRespected,
+		ev.GloasForkTransition,
+		ev.PayloadsArePresent,
 	}
 
 	testConfig := &types.E2EConfig{
