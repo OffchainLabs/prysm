@@ -3,8 +3,14 @@ load("@prysm//tools/go:def.bzl", "go_test")
 go_test(
     name = "go_default_test",
     size = "large",
-    srcs = ["izar__ssz_static__ssz_static_test.go"],
+    srcs = [
+        "izar__operations__randao_test.go",
+        "izar__ssz_static__ssz_static_test.go",
+    ],
     data = ["@consensus_spec_tests//:mainnet_izar_tests"],
     tags = ["spectest"],
-    deps = ["//testing/spectest/shared/izar/ssz_static:go_default_library"],
+    deps = [
+        "//testing/spectest/shared/izar/operations:go_default_library",
+        "//testing/spectest/shared/izar/ssz_static:go_default_library",
+    ],
 )
