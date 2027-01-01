@@ -9,6 +9,7 @@ import (
 	b "github.com/OffchainLabs/prysm/v7/beacon-chain/core/blocks"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/izar"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/validators"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/features"
@@ -285,13 +286,21 @@ func ProcessBlockNoVerifyAnySig(
 		return set, nil, err
 	}
 
-	randaoReveal := signed.Block().Body().RandaoReveal()
-	rSet, err := b.RandaoSignatureBatch(ctx, st, randaoReveal[:])
-	if err != nil {
-		tracing.AnnotateError(span, err)
-		return set, nil, errors.Wrap(err, "could not retrieve randao signature set")
+	// A VRF proof has no BLS batch to join, so Izar checks it where the other forks collect the signature.
+	if blk.Version() >= version.Izar {
+		if err := izar.VerifyRandaoReveal(ctx, st, blk.Body()); err != nil {
+			tracing.AnnotateError(span, err)
+			return set, nil, errors.Wrap(ErrRandaoSignatureInvalid, err.Error())
+		}
+	} else {
+		randaoReveal := signed.Block().Body().RandaoReveal()
+		rSet, err := b.RandaoSignatureBatch(ctx, st, randaoReveal[:])
+		if err != nil {
+			tracing.AnnotateError(span, err)
+			return set, nil, errors.Wrap(err, "could not retrieve randao signature set")
+		}
+		set.RandaoSignatures = rSet
 	}
-	set.RandaoSignatures = rSet
 	aSet, err := b.AttestationSignatureBatch(ctx, st, signed.Block().Body().Attestations())
 	if err != nil {
 		return set, nil, errors.Wrap(err, "could not retrieve attestation signature set")
@@ -490,8 +499,12 @@ func ProcessBlockForStateRoot(
 		}
 	}
 
-	randaoReveal := signed.Block().Body().RandaoReveal()
-	state, err = b.ProcessRandaoNoVerify(state, randaoReveal[:])
+	if state.Version() >= version.Izar {
+		err = izar.ProcessRandaoNoVerify(state, signed.Block().Body())
+	} else {
+		randaoReveal := signed.Block().Body().RandaoReveal()
+		state, err = b.ProcessRandaoNoVerify(state, randaoReveal[:])
+	}
 	if err != nil {
 		tracing.AnnotateError(span, err)
 		return nil, errors.Wrap(ErrProcessRandaoFailed, err.Error())
