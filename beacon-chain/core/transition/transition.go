@@ -464,10 +464,18 @@ func VerifyOperationLengths(_ context.Context, state state.BeaconState, b interf
 	}
 	body := b.Body()
 
-	if uint64(len(body.ProposerSlashings())) > params.BeaconConfig().MaxProposerSlashings {
+	proposerSlashings := len(body.ProposerSlashings())
+	if body.Version() >= version.Izar {
+		slashings, err := body.ProposerSlashingsIzar()
+		if err != nil {
+			return nil, errors.Wrap(err, "could not get proposer slashings")
+		}
+		proposerSlashings = len(slashings)
+	}
+	if uint64(proposerSlashings) > params.BeaconConfig().MaxProposerSlashings {
 		return nil, fmt.Errorf(
 			"number of proposer slashings (%d) in block body exceeds allowed threshold of %d",
-			len(body.ProposerSlashings()),
+			proposerSlashings,
 			params.BeaconConfig().MaxProposerSlashings,
 		)
 	}
