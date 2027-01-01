@@ -17,6 +17,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/io/file"
+	"github.com/OffchainLabs/prysm/v7/runtime"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/validator/accounts"
@@ -536,6 +537,38 @@ func TestRegisterValidatorService_DistributedFlag(t *testing.T) {
 
 			require.NotNil(t, err)
 			require.ErrorContains(t, tt.wantErrMsg, err)
+		})
+	}
+}
+
+func TestRegisterRPCService_Flags(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		enabled bool
+	}{
+		{name: "no flags"},
+		{name: "rpc", args: []string{"--rpc"}, enabled: true},
+		{name: "rpc=false", args: []string{"--rpc=false"}},
+		{name: "web", args: []string{"--web"}, enabled: true},
+		{name: "web=false", args: []string{"--web=false"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			set := flag.NewFlagSet("test", 0)
+			require.NoError(t, flags.EnableRPCFlag.Apply(set))
+			require.NoError(t, flags.WebFlag.Apply(set))
+			require.NoError(t, set.Parse(tt.args))
+
+			// The registry is empty, so an enabled server fails on the validator service lookup.
+			c := &ValidatorClient{services: runtime.NewServiceRegistry()}
+			err := c.registerRPCService(cli.NewContext(&cli.App{}, set, nil))
+			if tt.enabled {
+				require.ErrorContains(t, "unknown service", err)
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
 }

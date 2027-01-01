@@ -590,7 +590,7 @@ func proposerSettings(cliCtx *cli.Context, db iface.ValidatorDB) (*proposer.Sett
 }
 
 func (c *ValidatorClient) registerRPCService(cliCtx *cli.Context) error {
-	if !cliCtx.IsSet(flags.EnableRPCFlag.Name) && !cliCtx.Bool(flags.WebFlag.Name) {
+	if !cliCtx.Bool(flags.EnableRPCFlag.Name) && !cliCtx.Bool(flags.WebFlag.Name) {
 		return nil
 	}
 	if cliCtx.Bool(flags.WebFlag.Name) {
