@@ -172,7 +172,12 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 			return err
 		}
 	}
-	if err = electra.ProcessPendingDeposits(ctx, state, primitives.Gwei(bp.ActiveCurrentEpoch)); err != nil {
+	if state.Version() >= version.Izar {
+		err = izar.ProcessPendingDeposits(state)
+	} else {
+		err = electra.ProcessPendingDeposits(ctx, state, primitives.Gwei(bp.ActiveCurrentEpoch))
+	}
+	if err != nil {
 		return err
 	}
 	if err = electra.ProcessPendingConsolidations(ctx, state); err != nil {
