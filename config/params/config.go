@@ -350,6 +350,8 @@ type BeaconChainConfig struct {
 	AttestationSubnetCountIzar                uint64           `yaml:"ATTESTATION_SUBNET_COUNT_IZAR" spec:"true"`
 	MaxAttestationSignaturesPerBlock          uint64           `yaml:"MAX_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
 	MaxOrbitAttestationSignaturesPerBlock     uint64           `yaml:"MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
+	TimelySourceWeightIzar                    uint64           `yaml:"TIMELY_SOURCE_WEIGHT_IZAR" spec:"true"`
+	TimelyHeadWeightIzar                      uint64           `yaml:"TIMELY_HEAD_WEIGHT_IZAR" spec:"true"`
 	CoreSize                                  uint64           `yaml:"CORE_SIZE" spec:"true"`
 	MaxEffectiveBalanceIzar                   uint64           `yaml:"MAX_EFFECTIVE_BALANCE_IZAR" spec:"true"`
 	OrbitSize                                 uint64           `yaml:"ORBIT_SIZE" spec:"true"`

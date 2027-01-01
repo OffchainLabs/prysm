@@ -46,6 +46,13 @@ func ConvertToIndexed(_ context.Context, attestation ethpb.Att, committees ...[]
 
 	slices.Sort(attIndices)
 
+	if a, ok := attestation.(*ethpb.AttestationIzar); ok {
+		return &ethpb.IndexedAttestationIzar{
+			Data:             a.Data,
+			Signatures:       a.Signatures,
+			AttestingIndices: attIndices,
+		}, nil
+	}
 	if attestation.Version() >= version.Electra {
 		return &ethpb.IndexedAttestationElectra{
 			Data:             attestation.GetData(),

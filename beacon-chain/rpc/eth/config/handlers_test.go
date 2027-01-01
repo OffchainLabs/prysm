@@ -111,6 +111,8 @@ func TestGetSpec(t *testing.T) {
 	config.MaxPendingDepositsPerEpochIzar = 151
 	config.MaxLegacyBuilderDepositRequestsPerPayload = 152
 	config.MaxValidatorDepositRequestsPerPayload = 153
+	config.TimelySourceWeightIzar = 154
+	config.TimelyHeadWeightIzar = 155
 	config.BLSWithdrawalPrefixByte = byte('b')
 	config.ETH1AddressWithdrawalPrefixByte = byte('c')
 	config.BuilderWithdrawalPrefixByte = byte('e')
@@ -268,7 +270,7 @@ func TestGetSpec(t *testing.T) {
 	require.NoError(t, json.Unmarshal(writer.Body.Bytes(), &resp))
 	data, ok := resp.Data.(map[string]any)
 	require.Equal(t, true, ok)
-	assert.Equal(t, 238, len(data))
+	assert.Equal(t, 240, len(data))
 	for k, v := range data {
 		t.Run(k, func(t *testing.T) {
 			switch k {
@@ -400,6 +402,10 @@ func TestGetSpec(t *testing.T) {
 				assert.Equal(t, "152", v)
 			case "MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD":
 				assert.Equal(t, "153", v)
+			case "TIMELY_SOURCE_WEIGHT_IZAR":
+				assert.Equal(t, "154", v)
+			case "TIMELY_HEAD_WEIGHT_IZAR":
+				assert.Equal(t, "155", v)
 			case "MIN_ANCHOR_POW_BLOCK_DIFFICULTY":
 				assert.Equal(t, "1000", v)
 			case "BLS_WITHDRAWAL_PREFIX":
