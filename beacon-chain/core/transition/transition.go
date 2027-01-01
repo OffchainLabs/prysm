@@ -450,6 +450,15 @@ func UpgradeState(ctx context.Context, state state.BeaconState) (state.BeaconSta
 		upgraded = true
 	}
 
+	if time.CanUpgradeTo(slot, cfg.IzarForkEpoch) {
+		state, err = gloas.UpgradeToIzar(ctx, state)
+		if err != nil {
+			tracing.AnnotateError(span, err)
+			return nil, fmt.Errorf("upgrade state to Izar: %w", err)
+		}
+		upgraded = true
+	}
+
 	if upgraded {
 		log.WithField("version", version.String(state.Version())).Info("Upgraded state to")
 	}

@@ -21,6 +21,8 @@ go_test(
         "izar__epoch_processing__slashings_reset_test.go",
         "izar__epoch_processing__slashings_test.go",
         "izar__finality__finality_test.go",
+        "izar__fork__upgrade_to_izar_test.go",
+        "izar__fork_transition__transition_test.go",
         "izar__operations__attestation_test.go",
         "izar__operations__attester_slashing_test.go",
         "izar__operations__block_header_test.go",
@@ -43,6 +45,7 @@ go_test(
     tags = ["spectest"],
     deps = [
         "//testing/spectest/shared/izar/epoch_processing:go_default_library",
+        "//testing/spectest/shared/izar/fork:go_default_library",
         "//testing/spectest/shared/izar/operations:go_default_library",
         "//testing/spectest/shared/izar/rewards:go_default_library",
         "//testing/spectest/shared/izar/sanity:go_default_library",

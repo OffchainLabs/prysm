@@ -102,6 +102,52 @@ func TestBeaconCommittees_Izar_SameSeedDifferentAttestingSet(t *testing.T) {
 	require.DeepEqual(t, []primitives.ValidatorIndex{10, 20, 30, 40, 50}, epochCommitteeMembers(t, second))
 }
 
+func TestBeaconCommittees_Izar_IgnoresCommitteesCachedBeforeTheFork(t *testing.T) {
+	helpers.ClearCache()
+	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+	start := slotsPerEpoch.Mul(uint64(committeeTestEpoch))
+	before, err := util.NewBeaconStateHeze(func(s *ethpb.BeaconStateHeze) error {
+		s.Slot = start
+		s.Validators = make([]*ethpb.Validator, 128)
+		s.Balances = make([]uint64, 128)
+		for i := range s.Validators {
+			s.Validators[i] = &ethpb.Validator{
+				PublicKey:             make([]byte, 48),
+				WithdrawalCredentials: make([]byte, 32),
+				EffectiveBalance:      params.BeaconConfig().MaxEffectiveBalance,
+				ExitEpoch:             params.BeaconConfig().FarFutureEpoch,
+				WithdrawableEpoch:     params.BeaconConfig().FarFutureEpoch,
+			}
+			s.Balances[i] = params.BeaconConfig().MaxEffectiveBalance
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	attesting := []primitives.ValidatorIndex{1, 2, 3, 4, 5}
+	after := stateWithAttestingSetIzar(t, attesting[:4], attesting[4:], 1)
+
+	attester := params.BeaconConfig().DomainBeaconAttester
+	seedBefore, err := helpers.Seed(before, committeeTestEpoch, attester)
+	require.NoError(t, err)
+	seedAfter, err := helpers.Seed(after, committeeTestEpoch, attester)
+	require.NoError(t, err)
+	require.Equal(t, seedBefore, seedAfter)
+	require.NoError(t, helpers.UpdateCommitteeCache(t.Context(), before, committeeTestEpoch))
+
+	require.DeepEqual(t, attesting, epochCommitteeMembers(t, after))
+
+	helpers.ClearCache()
+	require.NoError(t, helpers.UpdateCommitteeCache(t.Context(), before, committeeTestEpoch))
+	var members []primitives.ValidatorIndex
+	for slot := start; slot < start+slotsPerEpoch; slot++ {
+		committee, err := helpers.BeaconCommitteeFromState(t.Context(), after, slot, 0)
+		require.NoError(t, err)
+		members = append(members, committee...)
+	}
+	slices.Sort(members)
+	require.DeepEqual(t, attesting, members)
+}
+
 func TestCommitteeCacheKey(t *testing.T) {
 	seed := [32]byte{9}
 	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch

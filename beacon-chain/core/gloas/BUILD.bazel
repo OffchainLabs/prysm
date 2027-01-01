@@ -18,11 +18,13 @@ go_library(
         "pending_payment.go",
         "proposer_lookahead.go",
         "upgrade.go",
+        "upgrade_izar.go",
         "withdrawals.go",
     ],
     importpath = "github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas",
     visibility = ["//visibility:public"],
     deps = [
+        "//beacon-chain/core/electra:go_default_library",
         "//beacon-chain/core/helpers:go_default_library",
         "//beacon-chain/core/izar:go_default_library",
         "//beacon-chain/core/requests:go_default_library",

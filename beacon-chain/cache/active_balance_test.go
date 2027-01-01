@@ -76,3 +76,19 @@ func TestBalanceCache_BalanceKey(t *testing.T) {
 	_, err = cache.BalanceCacheKey(st)
 	require.NoError(t, err)
 }
+
+func TestBalanceCache_KeyedByFork(t *testing.T) {
+	blockRoots := make([][]byte, params.BeaconConfig().SlotsPerHistoricalRoot)
+	for i := range blockRoots {
+		blockRoots[i] = make([]byte, 32)
+	}
+	before, err := state_native.New(&ethpb.BeaconState{BlockRoots: blockRoots})
+	require.NoError(t, err)
+	after, err := state_native.New(&ethpb.BeaconStateAltair{BlockRoots: blockRoots})
+	require.NoError(t, err)
+
+	cc := cache.NewEffectiveBalanceCache()
+	require.NoError(t, cc.AddTotalEffectiveBalance(before, 100))
+	_, err = cc.Get(after)
+	require.ErrorContains(t, cache.ErrNotFound.Error(), err)
+}
