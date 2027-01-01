@@ -7,9 +7,11 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
+	"github.com/pkg/errors"
 )
 
 // The returned set is shared with the state and must not be modified.
@@ -112,4 +114,47 @@ func (b *BeaconState) SetPendingValidatorDeposits(deposits []*ethpb.PendingValid
 	b.pendingValidatorDeposits = deposits
 	b.markFieldAsDirty(types.PendingValidatorDeposits)
 	return nil
+}
+
+// Spec: get_total_core_balance and get_core_target_balance
+func (b *BeaconState) unrealizedCheckpointBalancesIzar(cp, pp []byte, currentEpoch primitives.Epoch) (uint64, uint64, uint64, error) {
+	current, err := b.attestingSetVal(currentEpoch)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	previous := current
+	if currentEpoch > 0 {
+		if previous, err = b.attestingSetVal(currentEpoch - 1); err != nil {
+			return 0, 0, 0, err
+		}
+	}
+	total, currentTarget, err := b.coreBalancesIzar(current.Core, cp)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	_, prevTarget, err := b.coreBalancesIzar(previous.Core, pp)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	increment := params.BeaconConfig().EffectiveBalanceIncrement
+	return max(increment, total), max(increment, prevTarget), max(increment, currentTarget), nil
+}
+
+func (b *BeaconState) coreBalancesIzar(core []primitives.ValidatorIndex, participation []byte) (uint64, uint64, error) {
+	var total, target uint64
+	targetIdx := params.BeaconConfig().TimelyTargetFlagIndex
+	for _, idx := range core {
+		if uint64(idx) >= uint64(len(participation)) {
+			return 0, 0, errors.New("participation does not match validator set")
+		}
+		v, err := b.validatorAtIzar(uint64(idx))
+		if err != nil {
+			return 0, 0, err
+		}
+		total += v.EffectiveBalance
+		if !v.Slashed && (participation[idx]>>targetIdx)&1 == 1 {
+			target += v.EffectiveBalance
+		}
+	}
+	return total, target, nil
 }

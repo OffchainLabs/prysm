@@ -64,4 +64,6 @@ type Balance struct {
 	// PrevEpochHeadAttested is the total effective balance of all validators who attested
 	// correctly for head block during prev epoch.
 	PrevEpochHeadAttested uint64
+	// TotalActiveStake is the total effective balance of all active validators, set from Izar where the active fields count only the attesting set.
+	TotalActiveStake uint64
 }

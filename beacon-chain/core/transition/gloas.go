@@ -200,9 +200,10 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 	if err != nil {
 		return err
 	}
-	_, err = electra.ProcessSyncCommitteeUpdates(ctx, state)
-	if err != nil {
-		return err
+	if state.Version() < version.Izar {
+		if _, err = electra.ProcessSyncCommitteeUpdates(ctx, state); err != nil {
+			return err
+		}
 	}
 	if err := gloas.ProcessProposerLookahead(ctx, state); err != nil {
 		return err

@@ -150,7 +150,7 @@ func (a proposerAtts) selectByMarginalReward(ctx context.Context, st state.ReadO
 		return proposerAtts{}, nil
 	}
 
-	totalBalance, err := helpers.TotalActiveBalance(ctx, st)
+	totalBalance, err := helpers.TotalActiveStake(ctx, st)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get total active balance")
 	}

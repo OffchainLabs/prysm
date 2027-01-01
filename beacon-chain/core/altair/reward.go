@@ -27,7 +27,7 @@ import (
 //	  increments = state.validators[index].effective_balance // EFFECTIVE_BALANCE_INCREMENT
 //	  return Gwei(increments * get_base_reward_per_increment(state))
 func BaseReward(ctx context.Context, s state.ReadOnlyBeaconState, index primitives.ValidatorIndex) (uint64, error) {
-	totalBalance, err := helpers.TotalActiveBalance(ctx, s)
+	totalBalance, err := helpers.TotalActiveStake(ctx, s)
 	if err != nil {
 		return 0, errors.Wrap(err, "could not calculate active balance")
 	}

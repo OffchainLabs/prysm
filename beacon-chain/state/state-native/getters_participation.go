@@ -67,7 +67,7 @@ func (b *BeaconState) PreviousEpochParticipationReadOnly() (customtypes.ReadOnly
 // current epoch and target attested in previous epoch. This function is used to
 // compute the "unrealized justification" that a synced Beacon Block will have.
 func (b *BeaconState) UnrealizedCheckpointBalances() (uint64, uint64, uint64, error) {
-	if b.version == version.Phase0 || b.version >= version.Izar {
+	if b.version == version.Phase0 {
 		return 0, 0, 0, errNotSupported("UnrealizedCheckpointBalances", b.version)
 	}
 
@@ -79,6 +79,9 @@ func (b *BeaconState) UnrealizedCheckpointBalances() (uint64, uint64, uint64, er
 	pp := b.previousEpochParticipation
 	if cp == nil || pp == nil {
 		return 0, 0, 0, ErrNilParticipation
+	}
+	if b.version >= version.Izar {
+		return b.unrealizedCheckpointBalancesIzar(cp, pp, currentEpoch)
 	}
 
 	return stateutil.UnrealizedCheckpointBalances(cp, pp, stateutil.NewValMultiValueSliceReader(b.validatorsMultiValue, b), currentEpoch)
