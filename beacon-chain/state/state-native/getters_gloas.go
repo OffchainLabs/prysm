@@ -523,6 +523,10 @@ func (b *BeaconState) ExpectedWithdrawalsGloas() (state.ExpectedWithdrawalsGloas
 func (b *BeaconState) appendBuilderWithdrawals(withdrawalIndex uint64, withdrawals *[]*enginev1.Withdrawal) (uint64, uint64, error) {
 	cfg := params.BeaconConfig()
 	withdrawalsLimit := int(cfg.MaxWithdrawalsPerPayload - 1)
+	// Spec: get_builder_withdrawals, half a payload keeps legacy deposit refunds from crowding out other withdrawals.
+	if b.version >= version.Izar {
+		withdrawalsLimit = int(cfg.MaxWithdrawalsPerPayload / 2)
+	}
 	ws := *withdrawals
 	if len(ws) > withdrawalsLimit {
 		return withdrawalIndex, 0, fmt.Errorf("prior withdrawals length %d exceeds limit %d", len(ws), withdrawalsLimit)
@@ -620,6 +624,10 @@ func (b *BeaconState) appendBuildersSweepWithdrawals(withdrawalIndex uint64, wit
 		}
 		// Subtracts this payload's earlier withdrawals for the builder, get_builder_balance_after_withdrawals in v1.7.0-beta.3+.
 		balance := builderBalanceAfterWithdrawals(builder, builderIndex.ToValidatorIndex(), ws)
+		if b.version >= version.Izar {
+			// Spec: get_builders_sweep_withdrawals, payments that did not fit in this payload stay covered.
+			balance = uint64(decreaseBalanceWithVal(builder.Balance, primitives.Gwei(b.builderPendingBalanceToWithdraw(builderIndex))))
+		}
 		if builder.WithdrawableEpoch <= epoch && balance > 0 {
 			ws = append(ws, &enginev1.Withdrawal{
 				Index:          withdrawalIndex,

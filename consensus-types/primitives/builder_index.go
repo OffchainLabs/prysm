@@ -13,6 +13,9 @@ var _ ssz.Unmarshaler = (*BuilderIndex)(nil)
 // BuilderIndex is an index into the builder registry.
 type BuilderIndex uint64
 
+// Spec: BUILDER_INDEX_DEPOSIT_REFUND
+const BuilderIndexDepositRefund = BuilderIndex(BuilderIndexFlag - 1)
+
 // ToValidatorIndex sets the builder flag on a builder index.
 //
 // Spec v1.6.1 (pseudocode):

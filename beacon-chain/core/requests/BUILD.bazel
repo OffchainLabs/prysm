@@ -34,8 +34,10 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
+        "consolidations_izar_test.go",
         "consolidations_test.go",
         "deposits_test.go",
+        "withdrawals_izar_test.go",
         "withdrawals_test.go",
     ],
     deps = [
@@ -43,6 +45,7 @@ go_test(
         "//beacon-chain/core/signing:go_default_library",
         "//beacon-chain/state:go_default_library",
         "//beacon-chain/state/state-native:go_default_library",
+        "//config/fieldparams:go_default_library",
         "//config/params:go_default_library",
         "//consensus-types/primitives:go_default_library",
         "//crypto/bls:go_default_library",
