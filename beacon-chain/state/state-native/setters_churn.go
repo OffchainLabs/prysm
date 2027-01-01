@@ -41,7 +41,7 @@ func (b *BeaconState) ExitEpochAndUpdateChurn(ctx context.Context, exitBalance p
 	}
 
 	// This helper requires access to the RLock and cannot be called from within the write Lock.
-	activeBal, err := helpers.TotalActiveBalance(ctx, b)
+	activeBal, err := helpers.ChurnBalance(ctx, b)
 	if err != nil {
 		return 0, err
 	}
