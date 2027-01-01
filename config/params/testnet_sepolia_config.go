@@ -50,6 +50,7 @@ func SepoliaConfig() *BeaconChainConfig {
 	cfg.GloasForkVersion = []byte{0x90, 0x00, 0x00, 0x76}
 	cfg.AttesterSlashingsDisabledEpoch = 373880 // 2027-01-07 06:32:00 UTC
 	cfg.HezeForkVersion = []byte{0x90, 0x00, 0x00, 0x77}
+	cfg.IzarForkVersion = []byte{0xe0, 0x00, 0x00, 0x77}
 	cfg.TerminalTotalDifficulty = "17000000000000000"
 	cfg.DepositContractAddress = "0x7f02C3E3c98b133055B8B348B2Ac625669Ed295D"
 	cfg.DefaultBuilderGasLimit = uint64(60000000)

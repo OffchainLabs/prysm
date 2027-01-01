@@ -203,6 +203,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	DomainBLSToExecutionChange:        bytesutil.Uint32ToBytes4(0x0A000000),
 	DomainBeaconBuilder:               bytesutil.Uint32ToBytes4(0x0B000000),
 	DomainPTCAttester:                 bytesutil.Uint32ToBytes4(0x0C000000),
+	DomainOrbit:                       bytesutil.Uint32ToBytes4(0x12000000),
 	DomainProposerPreferences:         bytesutil.Uint32ToBytes4(0x0D000000),
 	DomainBuilderRequestAuth:          bytesutil.Uint32ToBytes4(0x0B000001),
 	DomainBuilderDeposit:              bytesutil.Uint32ToBytes4(0x0E000000),
@@ -260,6 +261,8 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	GloasForkEpoch:       mainnetGloasForkEpoch,
 	HezeForkVersion:      []byte{8, 0, 0, 0},
 	HezeForkEpoch:        mainnetHezeForkEpoch,
+	IzarForkVersion:      []byte{9, 0, 0, 0},
+	IzarForkEpoch:        math.MaxUint64,
 
 	AttesterSlashingsDisabledEpoch: mainnetAttesterSlashingsDisabledEpoch,
 
@@ -377,6 +380,21 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	ValidatorCustodyRequirement:           8,
 	BalancePerAdditionalCustodyGroup:      32_000_000_000,
 
+	// Values related to izar
+	MaxAttestationsIzar:                       16,
+	UnregisteredValidatorWithdrawabilityDelay: 2048,
+	AttestationSubnetCountIzar:                1,
+	MaxAttestationSignaturesPerBlock:          576,
+	MaxOrbitAttestationSignaturesPerBlock:     96,
+	CoreSize:                                  5120,
+	MaxEffectiveBalanceIzar:                   8192_000_000_000,
+	OrbitSize:                                 1024,
+	CoreEntryChurnLimitQuotient:               32_768,
+	ActivationChurnLimitQuotientIzar:          2048,
+	MaxPendingDepositsPerEpochIzar:            128,
+	MaxLegacyBuilderDepositRequestsPerPayload: 64,
+	MaxValidatorDepositRequestsPerPayload:     64,
+
 	// Values related to gloas
 	BuilderPaymentThresholdNumerator:             6,
 	BuilderPaymentThresholdDenominator:           10,
@@ -450,6 +468,7 @@ func FillTestVersions(c *BeaconChainConfig, b byte) {
 	c.FuluForkVersion = make([]byte, fieldparams.VersionLength)
 	c.GloasForkVersion = make([]byte, fieldparams.VersionLength)
 	c.HezeForkVersion = make([]byte, fieldparams.VersionLength)
+	c.IzarForkVersion = make([]byte, fieldparams.VersionLength)
 
 	c.GenesisForkVersion[fieldparams.VersionLength-1] = b
 	c.AltairForkVersion[fieldparams.VersionLength-1] = b
@@ -460,6 +479,7 @@ func FillTestVersions(c *BeaconChainConfig, b byte) {
 	c.FuluForkVersion[fieldparams.VersionLength-1] = b
 	c.GloasForkVersion[fieldparams.VersionLength-1] = b
 	c.HezeForkVersion[fieldparams.VersionLength-1] = b
+	c.IzarForkVersion[fieldparams.VersionLength-1] = b
 
 	c.GenesisForkVersion[0] = 0
 	c.AltairForkVersion[0] = 1
@@ -470,4 +490,5 @@ func FillTestVersions(c *BeaconChainConfig, b byte) {
 	c.FuluForkVersion[0] = 6
 	c.GloasForkVersion[0] = 7
 	c.HezeForkVersion[0] = 8
+	c.IzarForkVersion[0] = 9
 }

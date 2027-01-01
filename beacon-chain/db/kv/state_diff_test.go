@@ -1341,7 +1341,7 @@ func TestStateDiffCache_AnchorAccess(t *testing.T) {
 func TestStateDiff_AnchorCache(t *testing.T) {
 	setDefaultStateDiffExponents()
 
-	for _, v := range version.AllIncludingUnreleased() {
+	for _, v := range version.All() {
 		t.Run(version.String(v), func(t *testing.T) {
 			exponents := flags.Get().StateDiffExponents
 			localCache := make([]state.ReadOnlyBeaconState, len(exponents)-1)
