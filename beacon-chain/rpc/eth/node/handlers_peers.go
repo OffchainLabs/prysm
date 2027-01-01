@@ -132,8 +132,8 @@ func (s *Server) GetPeers(w http.ResponseWriter, r *http.Request) {
 	if emptyStateFilter {
 		stateIds = peerStatus.All()
 	} else {
-		for _, stateFilter := range states {
-			switch strings.ToUpper(stateFilter) {
+		for _, stateFilter := range uniqueUpper(states) {
+			switch stateFilter {
 			case stateConnecting:
 				ids := peerStatus.Connecting()
 				stateIds = append(stateIds, ids...)
@@ -154,8 +154,8 @@ func (s *Server) GetPeers(w http.ResponseWriter, r *http.Request) {
 	if emptyDirectionFilter {
 		directionIds = peerStatus.All()
 	} else {
-		for _, directionFilter := range directions {
-			switch strings.ToUpper(directionFilter) {
+		for _, directionFilter := range uniqueUpper(directions) {
+			switch directionFilter {
 			case directionInbound:
 				ids := peerStatus.Inbound()
 				directionIds = append(directionIds, ids...)
@@ -166,13 +166,14 @@ func (s *Server) GetPeers(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	directionSet := make(map[peer.ID]struct{}, len(directionIds))
+	for _, id := range directionIds {
+		directionSet[id] = struct{}{}
+	}
 	var filteredIds []peer.ID
-	for _, stateId := range stateIds {
-		for _, directionId := range directionIds {
-			if stateId.String() == directionId.String() {
-				filteredIds = append(filteredIds, stateId)
-				break
-			}
+	for _, id := range stateIds {
+		if _, ok := directionSet[id]; ok {
+			filteredIds = append(filteredIds, id)
 		}
 	}
 	filteredPeers := make([]*structs.Peer, 0, len(filteredIds))
@@ -238,6 +239,20 @@ func handleEmptyFilters(states []string, directions []string) (emptyState, empty
 	}
 
 	return emptyState, emptyDirection
+}
+
+// uniqueUpper returns the upper-cased filter values without repeats, so each filter is applied once.
+func uniqueUpper(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	unique := make([]string, 0, len(values))
+	for _, v := range values {
+		v = strings.ToUpper(v)
+		if !seen[v] {
+			seen[v] = true
+			unique = append(unique, v)
+		}
+	}
+	return unique
 }
 
 func peerInfo(peerStatus *peers.Status, id peer.ID) (*structs.Peer, error) {

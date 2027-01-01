@@ -230,6 +230,12 @@ func TestGetPeers(t *testing.T) {
 			directions: []string{"foo"},
 			wantIds:    ids[:len(ids)-1], // Excluding last peer as it is not connected.
 		},
+		{
+			name:       "Repeated filters return each peer once",
+			states:     []string{"connected", "connected", "CONNECTED"},
+			directions: []string{"outbound", "outbound"},
+			wantIds:    []peer.ID{ids[3]},
+		},
 	}
 	for _, tt := range filterTests {
 		t.Run(tt.name, func(t *testing.T) {
