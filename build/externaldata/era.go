@@ -81,7 +81,8 @@ func FetchEras(o EraOptions) error {
 	if err != nil {
 		return fmt.Errorf("fetch era index: %w", err)
 	}
-	c, err := pickStartEra(o.Fork, o.Count, last, o.Boundary, o.Era, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())))
+	rnd := rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())) // #nosec G404 -- the choice of an era is not a secret
+	c, err := pickStartEra(o.Fork, o.Count, last, o.Boundary, o.Era, rnd)
 	if err != nil {
 		return fmt.Errorf("pick start era: %w", err)
 	}
