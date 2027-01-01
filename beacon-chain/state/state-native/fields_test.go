@@ -47,6 +47,26 @@ func TestHezeProgressiveStateSchema(t *testing.T) {
 	}
 }
 
+func TestIzarProgressiveStateSchema(t *testing.T) {
+	schema, ok := ProgressiveStateSchemaForVersion(version.Izar)
+	require.Equal(t, true, ok)
+	require.Equal(t, params.BeaconConfig().BeaconStateIzarFieldCount, len(schema.fields))
+	require.DeepEqual(t, izarFields, schema.fields)
+
+	// Spec: active_fields(width=51, gaps=(8, 9, 10, 22, 23, 28, 34, 46, 47)).
+	gaps := map[int]bool{8: true, 9: true, 10: true, 22: true, 23: true, 28: true, 34: true, 46: true, 47: true}
+	require.Equal(t, 51, len(schema.activeFields))
+	for i, active := range schema.activeFields {
+		require.Equal(t, !gaps[i], active, "unexpected active flag at position %d", i)
+	}
+	for _, field := range schema.fields {
+		require.Equal(t, false, gaps[field.RealPosition()], "removed field %s should be inactive", field.String())
+		index, found := schema.GetFieldIndex(field)
+		require.Equal(t, true, found)
+		require.Equal(t, field.RealPosition(), index, "field %s should keep its position", field.String())
+	}
+}
+
 func TestNewProgressiveStateFieldsSchema(t *testing.T) {
 	t.Run("MaximumFields", func(t *testing.T) {
 		allFields := make([]types.FieldIndex, ssz.MaxProgressiveActiveFields)
@@ -189,7 +209,7 @@ func TestNewProgressiveStateFieldsSchema(t *testing.T) {
 }
 
 func TestProgressiveStateSchemaForVersion_Unsupported(t *testing.T) {
-	schema, ok := ProgressiveStateSchemaForVersion(version.Heze + 1)
+	schema, ok := ProgressiveStateSchemaForVersion(version.Izar + 1)
 	require.Equal(t, false, ok)
 	require.IsNil(t, schema)
 }

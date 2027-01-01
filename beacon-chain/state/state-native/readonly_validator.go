@@ -47,6 +47,14 @@ func (v readOnlyValidator) EffectiveBalance() uint64 {
 	return v.validator.EffectiveBalance
 }
 
+// Before Izar the limit is not stored and follows the Electra rule on withdrawal credentials.
+func (v readOnlyValidator) MaxEffectiveBalance() uint64 {
+	if v.HasCompoundingWithdrawalCredentials() {
+		return params.BeaconConfig().MaxEffectiveBalanceElectra
+	}
+	return params.BeaconConfig().MinActivationBalance
+}
+
 // ActivationEligibilityEpoch returns the activation eligibility epoch of the
 // read only validator.
 func (v readOnlyValidator) ActivationEligibilityEpoch() primitives.Epoch {

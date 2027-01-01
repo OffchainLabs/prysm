@@ -314,3 +314,70 @@ func (st *BeaconStateHeze) Copy() *BeaconStateHeze {
 	cp.BuilderPqRegistrations = CopySlice(st.BuilderPqRegistrations)
 	return &cp
 }
+
+func (st *BeaconStateIzar) Copy() *BeaconStateIzar {
+	if st == nil {
+		return nil
+	}
+	cp := *st
+	cp.GenesisValidatorsRoot = bytesutil.SafeCopyBytes(st.GenesisValidatorsRoot)
+	cp.Fork = st.Fork.Copy()
+	cp.LatestBlockHeader = st.LatestBlockHeader.Copy()
+	cp.BlockRoots = bytesutil.SafeCopy2dBytes(st.BlockRoots)
+	cp.StateRoots = bytesutil.SafeCopy2dBytes(st.StateRoots)
+	cp.HistoricalRoots = bytesutil.SafeCopy2dBytes(st.HistoricalRoots)
+	cp.Validators = CopySlice(st.Validators)
+	cp.Balances = slices.Clone(st.Balances)
+	cp.RandaoMixes = bytesutil.SafeCopy2dBytes(st.RandaoMixes)
+	cp.Slashings = slices.Clone(st.Slashings)
+	cp.PreviousEpochParticipation = bytesutil.SafeCopyBytes(st.PreviousEpochParticipation)
+	cp.CurrentEpochParticipation = bytesutil.SafeCopyBytes(st.CurrentEpochParticipation)
+	cp.JustificationBits = bytesutil.SafeCopyBytes(st.JustificationBits)
+	cp.PreviousJustifiedCheckpoint = st.PreviousJustifiedCheckpoint.Copy()
+	cp.CurrentJustifiedCheckpoint = st.CurrentJustifiedCheckpoint.Copy()
+	cp.FinalizedCheckpoint = st.FinalizedCheckpoint.Copy()
+	cp.InactivityScores = slices.Clone(st.InactivityScores)
+	cp.LatestBlockHash = bytesutil.SafeCopyBytes(st.LatestBlockHash)
+	cp.HistoricalSummaries = CopySlice(st.HistoricalSummaries)
+	cp.PendingValidatorDeposits = CopySlice(st.PendingValidatorDeposits)
+	cp.PendingPartialWithdrawals = CopySlice(st.PendingPartialWithdrawals)
+	cp.PendingConsolidations = CopySlice(st.PendingConsolidations)
+	cp.ProposerLookahead = slices.Clone(st.ProposerLookahead)
+	cp.Builders = CopySlice(st.Builders)
+	cp.ExecutionPayloadAvailability = bytesutil.SafeCopyBytes(st.ExecutionPayloadAvailability)
+	cp.BuilderPendingPayments = CopySlice(st.BuilderPendingPayments)
+	cp.BuilderPendingWithdrawals = CopySlice(st.BuilderPendingWithdrawals)
+	cp.LatestExecutionPayloadBid = st.LatestExecutionPayloadBid.Copy()
+	cp.PayloadExpectedWithdrawals = CopySlice(st.PayloadExpectedWithdrawals)
+	cp.PtcWindow = CopySlice(st.PtcWindow)
+	cp.AttestingSets = CopySlice(st.AttestingSets)
+	return &cp
+}
+
+func (p *PTCsIzar) Copy() *PTCsIzar {
+	if p == nil {
+		return nil
+	}
+	return &PTCsIzar{ValidatorIndices: slices.Clone(p.ValidatorIndices)}
+}
+
+// The state keeps the window in the Gloas type so the PTC accessors serve both sizes.
+func PTCWindowToIzar(window []*PTCs) []*PTCsIzar {
+	out := make([]*PTCsIzar, len(window))
+	for i, ptc := range window {
+		if ptc != nil {
+			out[i] = &PTCsIzar{ValidatorIndices: ptc.ValidatorIndices}
+		}
+	}
+	return out
+}
+
+func PTCWindowFromIzar(window []*PTCsIzar) []*PTCs {
+	out := make([]*PTCs, len(window))
+	for i, ptc := range window {
+		if ptc != nil {
+			out[i] = &PTCs{ValidatorIndices: ptc.ValidatorIndices}
+		}
+	}
+	return out
+}

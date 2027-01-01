@@ -30,6 +30,9 @@ func (b *BeaconState) ValidatorsReadOnly() []state.ReadOnlyValidator {
 }
 
 func (b *BeaconState) validatorsVal() []*ethpb.Validator {
+	if b.version >= version.Izar {
+		return b.validatorsLegacyValIzar()
+	}
 	if b.validatorsMultiValue == nil {
 		return nil
 	}
@@ -38,6 +41,9 @@ func (b *BeaconState) validatorsVal() []*ethpb.Validator {
 }
 
 func (b *BeaconState) validatorsReadOnlyVal() []state.ReadOnlyValidator {
+	if b.version >= version.Izar {
+		return b.validatorsReadOnlyValIzar()
+	}
 	if b.validatorsMultiValue == nil {
 		return nil
 	}
@@ -61,6 +67,9 @@ func (b *BeaconState) validatorsCompactVal() []stateutil.CompactValidator {
 }
 
 func (b *BeaconState) validatorsLen() int {
+	if b.version >= version.Izar {
+		return b.validatorsLenIzar()
+	}
 	if b.validatorsMultiValue == nil {
 		return 0
 	}
@@ -80,6 +89,9 @@ func (b *BeaconState) ValidatorAtIndex(idx primitives.ValidatorIndex) (*ethpb.Va
 func (b *BeaconState) EffectiveBalanceSum(idxs []primitives.ValidatorIndex) (uint64, error) {
 	b.lock.RLock()
 	defer b.lock.RUnlock()
+	if b.version >= version.Izar {
+		return b.effectiveBalanceSumIzar(idxs)
+	}
 	var sum uint64
 	for i := range idxs {
 		if b.validatorsMultiValue == nil {
@@ -99,6 +111,10 @@ func (b *BeaconState) EffectiveBalanceSum(idxs []primitives.ValidatorIndex) (uin
 func (b *BeaconState) EffectiveBalanceAtIndex(idx primitives.ValidatorIndex) (uint64, error) {
 	b.lock.RLock()
 	defer b.lock.RUnlock()
+	if b.version >= version.Izar {
+		v, err := b.validatorAtIzar(uint64(idx))
+		return v.EffectiveBalance, err
+	}
 	if b.validatorsMultiValue == nil {
 		return 0, state.ErrNilValidatorsInState
 	}
@@ -110,6 +126,13 @@ func (b *BeaconState) EffectiveBalanceAtIndex(idx primitives.ValidatorIndex) (ui
 }
 
 func (b *BeaconState) validatorAtIndex(idx primitives.ValidatorIndex) (*ethpb.Validator, error) {
+	if b.version >= version.Izar {
+		v, err := b.validatorAtIzar(uint64(idx))
+		if err != nil {
+			return nil, err
+		}
+		return v.ToLegacyProto(), nil
+	}
 	if b.validatorsMultiValue == nil {
 		return &ethpb.Validator{}, nil
 	}
@@ -130,6 +153,13 @@ func (b *BeaconState) ValidatorAtIndexReadOnly(idx primitives.ValidatorIndex) (s
 }
 
 func (b *BeaconState) validatorAtIndexReadOnly(idx primitives.ValidatorIndex) (state.ReadOnlyValidator, error) {
+	if b.version >= version.Izar {
+		v, err := b.validatorAtIzar(uint64(idx))
+		if err != nil {
+			return nil, err
+		}
+		return readOnlyValidatorIzar{validator: v}, nil
+	}
 	if b.validatorsMultiValue == nil {
 		return nil, state.ErrNilValidatorsInState
 	}
@@ -153,7 +183,7 @@ func (b *BeaconState) ValidatorIndexByPubkey(key [fieldparams.BLSPubkeyLength]by
 
 // Lock free version of ValidatorIndexByPubkey. This assumes that a lock is already held on BeaconState.
 func (b *BeaconState) validatorIndexByPubkey(key [fieldparams.BLSPubkeyLength]byte) (primitives.ValidatorIndex, bool) {
-	numOfVals := b.validatorsMultiValue.Len(b)
+	numOfVals := b.validatorsLen()
 
 	idx, ok := b.valMapHandler.Get(key)
 	if ok && primitives.ValidatorIndex(numOfVals) <= idx {
@@ -168,6 +198,14 @@ func (b *BeaconState) PubkeyAtIndex(idx primitives.ValidatorIndex) [fieldparams.
 	b.lock.RLock()
 	defer b.lock.RUnlock()
 
+	if b.version >= version.Izar {
+		v, err := b.validatorAtIzar(uint64(idx))
+		if err != nil {
+			return [fieldparams.BLSPubkeyLength]byte{}
+		}
+		return stateutil.PadXMSSPubkey(v.PublicKey[:])
+	}
+
 	v, err := b.validatorsMultiValue.At(b, uint64(idx))
 	if err != nil {
 		return [fieldparams.BLSPubkeyLength]byte{}
@@ -179,6 +217,10 @@ func (b *BeaconState) PubkeyAtIndex(idx primitives.ValidatorIndex) [fieldparams.
 // AggregateKeyFromIndices builds an aggregated public key from the provided
 // validator indices.
 func (b *BeaconState) AggregateKeyFromIndices(idxs []uint64) (bls.PublicKey, error) {
+	if b.version >= version.Izar {
+		return nil, errNotSupported("AggregateKeyFromIndices", b.version)
+	}
+
 	b.lock.RLock()
 	defer b.lock.RUnlock()
 
@@ -203,6 +245,16 @@ func (b *BeaconState) PublicKeys() ([][fieldparams.BLSPubkeyLength]byte, error) 
 
 	l := b.validatorsLen()
 	res := make([][fieldparams.BLSPubkeyLength]byte, l)
+	if b.version >= version.Izar {
+		for i := range l {
+			val, err := b.validatorAtIzar(uint64(i))
+			if err != nil {
+				return nil, err
+			}
+			res[i] = stateutil.PadXMSSPubkey(val.PublicKey[:])
+		}
+		return res, nil
+	}
 	for i := range l {
 		val, err := b.validatorsMultiValue.At(b, uint64(i))
 		if err != nil {
@@ -226,6 +278,9 @@ func (b *BeaconState) NumValidators() int {
 // must not call mutating state methods from inside the loop. Each read-only validator is valid
 // only until yield returns and must not be retained.
 func (b *BeaconState) ValidatorsReadOnlySeq() iter.Seq2[primitives.ValidatorIndex, state.ReadOnlyValidator] {
+	if b.version >= version.Izar {
+		return b.validatorsReadOnlySeqIzar()
+	}
 	return func(yield func(primitives.ValidatorIndex, state.ReadOnlyValidator) bool) {
 		b.lock.RLock()
 		defer b.lock.RUnlock()

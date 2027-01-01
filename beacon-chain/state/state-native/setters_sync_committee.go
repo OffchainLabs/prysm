@@ -11,7 +11,7 @@ func (b *BeaconState) SetCurrentSyncCommittee(val *ethpb.SyncCommittee) error {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 
-	if b.version == version.Phase0 {
+	if b.version == version.Phase0 || b.version >= version.Izar {
 		return errNotSupported("SetCurrentSyncCommittee", b.version)
 	}
 
@@ -25,7 +25,7 @@ func (b *BeaconState) SetNextSyncCommittee(val *ethpb.SyncCommittee) error {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 
-	if b.version == version.Phase0 {
+	if b.version == version.Phase0 || b.version >= version.Izar {
 		return errNotSupported("SetNextSyncCommittee", b.version)
 	}
 

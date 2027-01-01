@@ -19,6 +19,8 @@ const (
 	BLSSignatureLength                    = 96                // BLSSignatureLength defines the byte length of a BLSSignature.
 	BLSPubkeyLength                       = 48                // BLSPubkeyLength defines the byte length of a BLSSignature.
 	XMSSSignatureLength                   = 2264              // XMSS_SIGNATURE_SIZE
+	XMSSPubkeyLength                      = 40                // XMSSPubkey
+	VRFNodeLength                         = 40                // VRFNode
 	PQPubkeyLength                        = 40                // PQPubkeyLength defines the byte length of a post-quantum public key, the first bytes of PQ data.
 	ValidatorPQDataLength                 = 80                // ValidatorPQDataLength defines the byte length of validator PQ data (EIP-8483).
 	BuilderPQDataLength                   = 40                // BuilderPQDataLength defines the byte length of builder PQ data (EIP-8483).
@@ -62,6 +64,8 @@ const (
 	// Introduced in Gloas network upgrade.
 	PTCSize                = 512 // PTCSize is the size of the payload timeliness committee.
 	MaxPayloadAttestations = 4   // MaxPayloadAttestations is the maximum number of payload attestations in a block.
+	PTCSizeIzar            = 64  // PTC_SIZE_IZAR
+	AttestingSetEpochs     = 3   // ATTESTING_SET_EPOCHS
 
 	// Type-specific SSZ bounds, introduced in Gloas network upgrade.
 	MaxSignedAggregateAndProofSize   = 16829   // MaxSignedAggregateAndProofSize is the maximum size of a signed aggregate and proof, ~16 KiB.

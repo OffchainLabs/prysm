@@ -1,0 +1,14 @@
+load("@prysm//tools/go:def.bzl", "go_test")
+
+go_test(
+    name = "go_default_test",
+    size = "large",
+    srcs = ["izar__ssz_static__ssz_static_test.go"],
+    data = ["@consensus_spec_tests//:minimal_izar_tests"],
+    eth_network = "minimal",
+    tags = [
+        "minimal",
+        "spectest",
+    ],
+    deps = ["//testing/spectest/shared/izar/ssz_static:go_default_library"],
+)

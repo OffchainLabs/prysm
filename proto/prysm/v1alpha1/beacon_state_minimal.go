@@ -340,3 +340,53 @@ type BeaconStateHeze struct {
 	ValidatorPqRegistrations      []*ValidatorPQRegistration `ssz-max:"1099511627776"`
 	BuilderPqRegistrations        []*BuilderPQRegistration   `ssz-max:"1099511627776"`
 }
+
+// Spec: PayloadTimelinessCommittee at Izar
+type PTCsIzar struct {
+	ValidatorIndices []primitives.ValidatorIndex `ssz-size:"8"`
+}
+
+type BeaconStateIzar struct {
+	GenesisTime                   uint64
+	GenesisValidatorsRoot         []byte `ssz-size:"32"`
+	Slot                          primitives.Slot
+	Fork                          *Fork
+	LatestBlockHeader             *BeaconBlockHeader
+	BlockRoots                    [][]byte            `ssz-size:"64,32"`
+	StateRoots                    [][]byte            `ssz-size:"64,32"`
+	HistoricalRoots               [][]byte            `ssz-max:"16777216" ssz-size:"?,32"`
+	Validators                    []*ValidatorIzar    `ssz-max:"1099511627776"`
+	Balances                      []uint64            `ssz-max:"1099511627776"`
+	RandaoMixes                   [][]byte            `ssz-size:"64,32"`
+	Slashings                     []uint64            `ssz-size:"64"`
+	PreviousEpochParticipation    []byte              `ssz-max:"1099511627776"`
+	CurrentEpochParticipation     []byte              `ssz-max:"1099511627776"`
+	JustificationBits             bitfield.Bitvector4 `ssz-size:"1"`
+	PreviousJustifiedCheckpoint   *Checkpoint
+	CurrentJustifiedCheckpoint    *Checkpoint
+	FinalizedCheckpoint           *Checkpoint
+	InactivityScores              []uint64 `ssz-max:"1099511627776"`
+	LatestBlockHash               []byte   `ssz-size:"32"`
+	NextWithdrawalIndex           uint64
+	NextWithdrawalValidatorIndex  primitives.ValidatorIndex
+	HistoricalSummaries           []*HistoricalSummary `ssz-max:"16777216"`
+	DepositBalanceToConsume       primitives.Gwei
+	ExitBalanceToConsume          primitives.Gwei
+	EarliestExitEpoch             primitives.Epoch
+	ConsolidationBalanceToConsume primitives.Gwei
+	EarliestConsolidationEpoch    primitives.Epoch
+	PendingPartialWithdrawals     []*PendingPartialWithdrawal `ssz-max:"64"`
+	PendingConsolidations         []*PendingConsolidation     `ssz-max:"64"`
+	ProposerLookahead             []primitives.ValidatorIndex `ssz-size:"16"`
+	Builders                      []*BuilderIzar              `ssz-max:"1099511627776"`
+	NextWithdrawalBuilderIndex    primitives.BuilderIndex
+	ExecutionPayloadAvailability  []byte                      `ssz-size:"8"`
+	BuilderPendingPayments        []*BuilderPendingPayment    `ssz-size:"16"`
+	BuilderPendingWithdrawals     []*BuilderPendingWithdrawal `ssz-max:"1048576"`
+	LatestExecutionPayloadBid     *ExecutionPayloadBid
+	PayloadExpectedWithdrawals    []*enginev1.Withdrawal `ssz-max:"4"`
+	PtcWindow                     []*PTCsIzar            `ssz-size:"24"`
+	AttestingSets                 []*AttestingSet        `ssz-size:"3"`
+	CoreEntryBalance              primitives.Gwei
+	PendingValidatorDeposits      []*PendingValidatorDeposit `ssz-max:"134217728"`
+}
