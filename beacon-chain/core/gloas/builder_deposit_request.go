@@ -6,6 +6,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -97,25 +98,7 @@ func processBuilderDepositRequest(ctx context.Context, st state.BeaconState, req
 
 	pubkey := bytesutil.ToBytes48(request.Pubkey)
 	if idx, isBuilder := st.BuilderIndexByPubkey(pubkey); isBuilder {
-		builder, err := st.Builder(idx)
-		if err != nil {
-			return err
-		}
-		if builder == nil {
-			return errors.Errorf("builder at index %d is nil", idx)
-		}
-		// Reset only when exited and fully swept, checked before the top-up is credited.
-		if builder.WithdrawableEpoch != params.BeaconConfig().FarFutureEpoch && builder.Balance == 0 {
-			builder.WithdrawableEpoch = slots.ToEpoch(st.Slot()) + params.BeaconConfig().MinBuilderWithdrawabilityDelay
-			if err := st.UpdateBuilderAtIndex(idx, builder); err != nil {
-				return err
-			}
-		}
-		if err := st.IncreaseBuilderBalance(idx, request.Amount); err != nil {
-			return err
-		}
-		builderDepositsProcessedTotal.Inc()
-		return nil
+		return topUpBuilder(st, idx, request.Amount)
 	}
 
 	// An in-batch index reuse can evict a pubkey that was a top-up at classification time, so
@@ -137,6 +120,28 @@ func processBuilderDepositRequest(ctx context.Context, st state.BeaconState, req
 	}
 
 	if err := st.AddBuilderFromDeposit(pubkey, bytesutil.ToBytes32(request.WithdrawalCredentials), request.Amount); err != nil {
+		return err
+	}
+	builderDepositsProcessedTotal.Inc()
+	return nil
+}
+
+func topUpBuilder(st state.BeaconState, idx primitives.BuilderIndex, amount uint64) error {
+	builder, err := st.Builder(idx)
+	if err != nil {
+		return err
+	}
+	if builder == nil {
+		return errors.Errorf("builder at index %d is nil", idx)
+	}
+	// Reset only when exited and fully swept, checked before the top-up is credited.
+	if builder.WithdrawableEpoch != params.BeaconConfig().FarFutureEpoch && builder.Balance == 0 {
+		builder.WithdrawableEpoch = slots.ToEpoch(st.Slot()) + params.BeaconConfig().MinBuilderWithdrawabilityDelay
+		if err := st.UpdateBuilderAtIndex(idx, builder); err != nil {
+			return err
+		}
+	}
+	if err := st.IncreaseBuilderBalance(idx, amount); err != nil {
 		return err
 	}
 	builderDepositsProcessedTotal.Inc()

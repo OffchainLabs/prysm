@@ -85,6 +85,8 @@ func gloasOperations(ctx context.Context, st state.BeaconState, block interfaces
 		if err := izar.VerifyOrbitAttestationSignatureCount(ctx, st, bb.Attestations()); err != nil {
 			return nil, errors.Wrap(ErrProcessAttestationsFailed, err.Error())
 		}
+		// Spec: process_operations, the Izar block body carries none of the operations below.
+		return st, nil
 	}
 	if _, err := electra.ProcessDeposits(ctx, st, bb.Deposits()); err != nil {
 		return nil, errors.Wrap(ErrProcessDepositsFailed, err.Error())
@@ -222,6 +224,9 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 }
 
 func ProcessParentExecutionPayload(ctx context.Context, st state.BeaconState, blk interfaces.ReadOnlyBeaconBlock) error {
+	if st.Version() >= version.Izar {
+		return gloas.ProcessParentExecutionPayloadIzar(ctx, st, blk)
+	}
 	if st.Version() >= version.Heze {
 		return heze.ProcessParentExecutionPayload(ctx, st, blk)
 	}
@@ -237,6 +242,9 @@ func ApplyParentExecutionPayload(ctx context.Context, st state.BeaconState, requ
 		if r == nil {
 			return errors.New("nil execution requests")
 		}
+		if st.Version() >= version.Izar {
+			return gloas.ApplyParentExecutionPayloadIzar(ctx, st, enginev1.ExecutionRequestsIzarFromHeze(r.Heze()))
+		}
 		if st.Version() >= version.Heze {
 			return heze.ApplyParentExecutionPayload(ctx, st, r.Heze())
 		}
@@ -245,7 +253,15 @@ func ApplyParentExecutionPayload(ctx context.Context, st state.BeaconState, requ
 		if st.Version() < version.Heze {
 			return errors.Errorf("heze execution requests cannot be applied to a %s state", version.String(st.Version()))
 		}
+		if st.Version() >= version.Izar {
+			return gloas.ApplyParentExecutionPayloadIzar(ctx, st, enginev1.ExecutionRequestsIzarFromHeze(r))
+		}
 		return heze.ApplyParentExecutionPayload(ctx, st, r)
+	case *enginev1.ExecutionRequestsIzar:
+		if st.Version() < version.Izar {
+			return errors.Errorf("izar execution requests cannot be applied to a %s state", version.String(st.Version()))
+		}
+		return gloas.ApplyParentExecutionPayloadIzar(ctx, st, r)
 	default:
 		return errors.Errorf("unsupported execution requests type %T", requests)
 	}

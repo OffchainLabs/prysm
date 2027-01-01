@@ -533,7 +533,8 @@ func ProcessBlockForStateRoot(
 		return nil, errors.Wrap(err, "could not process block operation")
 	}
 
-	if signed.Block().Version() == version.Phase0 {
+	// Spec: process_block, Izar removes process_sync_aggregate.
+	if signed.Block().Version() == version.Phase0 || signed.Block().Version() >= version.Izar {
 		return state, nil
 	}
 

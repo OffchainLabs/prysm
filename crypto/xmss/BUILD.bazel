@@ -2,7 +2,10 @@ load("@prysm//tools/go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "go_default_library",
-    srcs = ["xmss.go"],
+    srcs = [
+        "fake.go",  # keep
+        "xmss.go",
+    ],
     importpath = "github.com/OffchainLabs/prysm/v7/crypto/xmss",
     visibility = ["//visibility:public"],
     deps = [
