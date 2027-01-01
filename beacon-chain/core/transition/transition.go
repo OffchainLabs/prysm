@@ -510,6 +510,8 @@ func VerifyOperationLengths(_ context.Context, state state.BeaconState, b interf
 		if err := izar.VerifyAttestationSignatureCount(body.Attestations()); err != nil {
 			return nil, err
 		}
+		// Spec: BeaconBlockBody, Izar carries none of the operations checked below.
+		return state, nil
 	}
 
 	if uint64(len(body.VoluntaryExits())) > params.BeaconConfig().MaxVoluntaryExits {
