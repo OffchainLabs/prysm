@@ -94,9 +94,6 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 	if err := helpers.ValidateSlotTargetEpoch(data); err != nil {
 		return pubsub.ValidationReject, wrapAttestationError(err, att)
 	}
-	if err := validateAttestationDataIndex(att); err != nil {
-		return pubsub.ValidationReject, wrapAttestationError(err, att)
-	}
 
 	committeeIndex := att.GetCommitteeIndex()
 
@@ -119,6 +116,10 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 			attBadBlockCount.Inc()
 			return pubsub.ValidationReject, wrapAttestationError(errors.New("attestation data references bad block root"), att)
 		}
+	}
+
+	if err := validateAttestationDataIndex(att); err != nil {
+		return pubsub.ValidationReject, wrapAttestationError(err, att)
 	}
 
 	// Verify the block being voted and the processed state is in beaconDB and the block has passed validation if it's in the beaconDB.

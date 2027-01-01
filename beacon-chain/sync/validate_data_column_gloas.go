@@ -48,6 +48,13 @@ func (s *Service) validateDataColumnGloas(
 	// data_column_sidecar_{subnet_id}
 	// [Modified in Gloas:EIP7732]
 	//
+	// [REJECT] The sidecar is for the correct subnet.
+	actualSubnet := peerdas.ComputeSubnetForDataColumnSidecar(roDataColumn.Index())
+	expectedSubTopic := fmt.Sprintf(dataColumnSidecarSubTopic, actualSubnet)
+	if msg.Topic == nil || !strings.Contains(*msg.Topic+"/", expectedSubTopic) {
+		return blocks.VerifiedRODataColumn{}, errors.New("gloas data column on wrong subnet")
+	}
+
 	// [IGNORE] The sidecar is from a slot greater than the latest finalized slot.
 	if s.cfg.chain != nil {
 		if err := s.gloasColumnAfterFinalizedSlot(roDataColumn.Slot()); err != nil {
@@ -62,11 +69,6 @@ func (s *Service) validateDataColumnGloas(
 		// The slot is attacker controlled, a far-future slot would make the queued entry unprunable.
 		if err := s.gloasColumnNotFromFutureSlot(roDataColumn.Slot()); err != nil {
 			return blocks.VerifiedRODataColumn{}, ignoreValidation(err)
-		}
-		actualSubnet := peerdas.ComputeSubnetForDataColumnSidecar(roDataColumn.Index())
-		expectedSubTopic := fmt.Sprintf(dataColumnSidecarSubTopic, actualSubnet)
-		if msg.Topic == nil || !strings.Contains(*msg.Topic+"/", expectedSubTopic) {
-			return blocks.VerifiedRODataColumn{}, errors.New("gloas data column on wrong subnet")
 		}
 		if err := s.queuePendingGloasColumn(roDataColumn, pid); err != nil {
 			return blocks.VerifiedRODataColumn{}, err

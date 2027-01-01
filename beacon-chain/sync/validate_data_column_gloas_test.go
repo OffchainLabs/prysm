@@ -174,6 +174,11 @@ func TestValidateDataColumnGloas(t *testing.T) {
 		require.ErrorContains(t, "is not after the finalized slot", err)
 		require.Equal(t, pubsub.ValidationIgnore, result)
 		require.Equal(t, 0, len(service.pendingGloasColumns))
+
+		_, message = serviceAndMessage(t, testNewDataColumnSidecarsVerifier(verification.MockDataColumnsVerifier{ErrValidFields: genericError}), sidecar, sidecar.Index+1)
+		result, err = service.validateDataColumn(ctx, "aDummyPID", message)
+		require.ErrorContains(t, "gloas data column on wrong subnet", err)
+		require.Equal(t, pubsub.ValidationReject, result)
 	})
 
 	t.Run("validates against bid commitments", func(t *testing.T) {

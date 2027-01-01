@@ -1207,4 +1207,11 @@ func TestService_validateCommitteeIndexBeaconAttestation_GloasPayloadPresentVote
 	require.ErrorIs(t, err, errGloasCommitteeIndex)
 	require.Equal(t, pubsub.ValidationReject, res)
 	require.Equal(t, 1, len(s.blkRootToPendingAtts))
+
+	attKey, err := generateUnaggregatedAttCacheKey(att)
+	require.NoError(t, err)
+	require.Equal(t, true, s.setSeenUnaggregatedAtt(attKey))
+	res, err = s.validateCommitteeIndexBeaconAttestation(ctx, sender.PeerID(), msg)
+	require.NoError(t, err)
+	require.Equal(t, pubsub.ValidationIgnore, res)
 }
