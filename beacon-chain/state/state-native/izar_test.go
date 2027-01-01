@@ -185,8 +185,46 @@ func TestIzarState_RemovedFieldWritesUnsupported(t *testing.T) {
 	require.ErrorContains(t, "is not supported", st.AppendValidator(&ethpb.Validator{}))
 	_, err := st.AggregateKeyFromIndices([]uint64{0})
 	require.ErrorContains(t, "is not supported", err)
-	_, _, _, err = st.UnrealizedCheckpointBalances()
-	require.ErrorContains(t, "is not supported", err)
+}
+
+func TestIzarState_UnrealizedCheckpointBalances(t *testing.T) {
+	const balance = 32_000_000_000
+	target := byte(1) << params.BeaconConfig().TimelyTargetFlagIndex
+	st, err := util.NewBeaconStateIzar(util.WithActiveValidatorsIzar(5, balance), func(s *ethpb.BeaconStateIzar) error {
+		s.Slot = params.BeaconConfig().SlotsPerEpoch
+		s.Validators[2].Slashed = true
+		s.AttestingSets[0].Core = []primitives.ValidatorIndex{0, 1}
+		s.AttestingSets[0].Orbit = []primitives.ValidatorIndex{4}
+		s.AttestingSets[1].Core = []primitives.ValidatorIndex{1, 2, 3}
+		s.AttestingSets[1].Orbit = []primitives.ValidatorIndex{0}
+		s.PreviousEpochParticipation = []byte{target, target, 0, 0, target}
+		s.CurrentEpochParticipation = []byte{target, 0, target, target, 0}
+		return nil
+	})
+	require.NoError(t, err)
+
+	active, previous, current, err := st.UnrealizedCheckpointBalances()
+	require.NoError(t, err)
+	require.Equal(t, uint64(3*balance), active)
+	require.Equal(t, uint64(2*balance), previous)
+	require.Equal(t, uint64(balance), current)
+
+	t.Run("empty core", func(t *testing.T) {
+		st, err := util.NewBeaconStateIzar(util.WithActiveValidatorsIzar(2, balance))
+		require.NoError(t, err)
+		active, previous, current, err := st.UnrealizedCheckpointBalances()
+		require.NoError(t, err)
+		increment := params.BeaconConfig().EffectiveBalanceIncrement
+		require.Equal(t, increment, active)
+		require.Equal(t, increment, previous)
+		require.Equal(t, increment, current)
+	})
+
+	t.Run("state without the attesting set of its epoch", func(t *testing.T) {
+		require.NoError(t, st.SetSlot(fieldparams.AttestingSetEpochs*params.BeaconConfig().SlotsPerEpoch))
+		_, _, _, err := st.UnrealizedCheckpointBalances()
+		require.ErrorContains(t, "does not hold the attesting set", err)
+	})
 }
 
 func TestIzarState_AttestingSet(t *testing.T) {

@@ -526,7 +526,7 @@ func (s *Service) updateEpochBoundaryCaches(ctx context.Context, st state.ReadOn
 		slotCtx, cancel := context.WithTimeout(s.ctx, slotDeadline)
 		defer cancel()
 
-		if _, err := helpers.TotalActiveBalance(slotCtx, st); err != nil {
+		if _, err := helpers.TotalActiveStake(slotCtx, st); err != nil {
 			log.WithError(err).Warning("Could not prime total active balance cache")
 		}
 	}()

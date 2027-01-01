@@ -46,7 +46,7 @@ func ProcessAttestationsNoVerifySignatureWithParentSlot(
 	body := b.Body()
 	span.SetAttributes(trace.Int64Attribute("count", int64(len(body.Attestations()))))
 
-	totalBalance, err := helpers.TotalActiveBalance(ctx, beaconState)
+	totalBalance, err := helpers.TotalActiveStake(ctx, beaconState)
 	if err != nil {
 		return nil, err
 	}
