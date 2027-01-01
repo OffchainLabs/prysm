@@ -27,6 +27,11 @@ import (
 )
 
 func TestUpdateDuties_ReturnsError(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = cfg.FarFutureEpoch
+	params.OverrideBeaconConfig(cfg)
+
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	client := validatormock.NewMockValidatorClient(ctrl)
@@ -53,6 +58,11 @@ func TestUpdateDuties_ReturnsError(t *testing.T) {
 }
 
 func TestUpdateDuties_OK(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = cfg.FarFutureEpoch
+	params.OverrideBeaconConfig(cfg)
+
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	client := validatormock.NewMockValidatorClient(ctrl)
@@ -143,6 +153,11 @@ func TestUpdateDuties_OK_FilterBlacklistedPublicKeys(t *testing.T) {
 }
 
 func TestUpdateDuties_AllValidatorsExited(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = cfg.FarFutureEpoch
+	params.OverrideBeaconConfig(cfg)
+
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	client := validatormock.NewMockValidatorClient(ctrl)
@@ -341,6 +356,11 @@ func TestUpdateDuties_Distributed(t *testing.T) {
 }
 
 func TestValidator_CheckDependentRoots(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = cfg.FarFutureEpoch
+	params.OverrideBeaconConfig(cfg)
+
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -448,6 +468,11 @@ func TestValidator_CheckDependentRoots(t *testing.T) {
 }
 
 func TestProcessEvent_HeadV2(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = cfg.FarFutureEpoch
+	params.OverrideBeaconConfig(cfg)
+
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	ctx := t.Context()
@@ -561,6 +586,11 @@ func TestValidator_CheckDependentRoots_UnknownCurrentRootSkips(t *testing.T) {
 // clearDuties() before UpdateDuties(), leaving a window in which other
 // goroutines would fail with "no duties for validators".
 func TestValidator_CheckDependentRoots_NoEmptyWindowDuringRefetch(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = cfg.FarFutureEpoch
+	params.OverrideBeaconConfig(cfg)
+
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	ctx := t.Context()

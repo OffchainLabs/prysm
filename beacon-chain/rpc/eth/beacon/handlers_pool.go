@@ -786,6 +786,11 @@ func (s *Server) SubmitAttesterSlashingsV2(w http.ResponseWriter, r *http.Reques
 	ctx, span := trace.StartSpan(r.Context(), "beacon.SubmitAttesterSlashingsV2")
 	defer span.End()
 
+	if features.RejectAttesterSlashings(slots.ToEpoch(s.TimeFetcher.CurrentSlot())) {
+		httputil.HandleError(w, "Attester slashings are disabled", http.StatusBadRequest)
+		return
+	}
+
 	versionHeader := r.Header.Get(api.VersionHeader)
 	if versionHeader == "" {
 		httputil.HandleError(w, api.VersionHeader+" header is required", http.StatusBadRequest)

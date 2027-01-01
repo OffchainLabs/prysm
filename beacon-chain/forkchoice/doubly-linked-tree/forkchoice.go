@@ -89,13 +89,22 @@ func (f *ForkChoice) ProcessAttestation(ctx context.Context, validatorIndices []
 	_, span := trace.StartSpan(ctx, "doublyLinkedForkchoice.ProcessAttestation")
 	defer span.End()
 
-	// Same-slot attestations cannot vote payload present (validate_on_attestation).
 	if payloadStatus && slots.ToEpoch(slot) >= params.BeaconConfig().GloasForkEpoch {
+		// Same-slot attestations cannot vote payload present (validate_on_attestation).
 		if en, ok := f.store.emptyNodeByRoot[blockRoot]; ok && en.node != nil && en.node.slot == slot {
 			log.WithFields(logrus.Fields{
 				"slot":            slot,
 				"beaconBlockRoot": bytesutil.ShortRoot(blockRoot[:]),
 			}).Debug("Skipping same-slot payload-present attestation")
+			return
+		}
+
+		// Payload-present votes require a known payload (validate_on_attestation).
+		if _, ok := f.store.fullNodeByRoot[blockRoot]; !ok {
+			log.WithFields(logrus.Fields{
+				"slot":            slot,
+				"beaconBlockRoot": fmt.Sprintf("%#x", bytesutil.Trunc(blockRoot[:])),
+			}).Debug("Skipping payload-present attestation for unknown payload")
 			return
 		}
 	}
@@ -848,6 +857,18 @@ func (s *Store) dependentRoot(epoch primitives.Epoch) ([32]byte, error) {
 		headRoot = s.headNode.root
 	}
 	return s.dependentRootForEpoch(headRoot, epoch)
+}
+
+func (s *Store) sharesHeadShuffling(root [32]byte, epoch primitives.Epoch) (bool, error) {
+	depRoot, err := s.dependentRootForEpoch(root, epoch)
+	if err != nil {
+		return false, errors.Wrap(err, "could not get block dependent root")
+	}
+	headDepRoot, err := s.dependentRoot(epoch)
+	if err != nil {
+		return false, errors.Wrap(err, "could not get head dependent root")
+	}
+	return depRoot == headDepRoot, nil
 }
 
 func (s *Store) dependentRootForEpoch(root [32]byte, epoch primitives.Epoch) ([32]byte, error) {

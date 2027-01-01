@@ -27,7 +27,7 @@ const BuilderProposalDelayTolerance = 1 * time.Second
 
 // BuilderBidTolerance is how long the Gloas proposal path waits for execution payload
 // bids from the builder API before falling back to the P2P bid or a self-build.
-const BuilderBidTolerance = 600 * time.Millisecond
+const BuilderBidTolerance = 500 * time.Millisecond
 
 // BeaconChainConfig contains constant configs for node to participate in beacon chain.
 type BeaconChainConfig struct {
@@ -217,6 +217,8 @@ type BeaconChainConfig struct {
 	HezeForkVersion      []byte           `yaml:"HEZE_FORK_VERSION" spec:"true"`      // HezeForkVersion is used to represent the fork version for heze.
 	HezeForkEpoch        primitives.Epoch `yaml:"HEZE_FORK_EPOCH" spec:"true"`        // HezeForkEpoch is used to represent the assigned fork epoch for heze.
 
+	AttesterSlashingsDisabledEpoch primitives.Epoch `yaml:"ATTESTER_SLASHINGS_DISABLED_EPOCH" spec:"true"` // AttesterSlashingsDisabledEpoch is the epoch from which --reject-attester-slashings applies.
+
 	ForkVersionSchedule map[[fieldparams.VersionLength]byte]primitives.Epoch // Schedule of fork epochs by version.
 	ForkVersionNames    map[[fieldparams.VersionLength]byte]string           // Human-readable names of fork versions.
 
@@ -339,15 +341,17 @@ type BeaconChainConfig struct {
 	BalancePerAdditionalCustodyGroup      uint64           `yaml:"BALANCE_PER_ADDITIONAL_CUSTODY_GROUP" spec:"true"`         // BalancePerAdditionalCustodyGroup is the balance increment corresponding to one additional group to custody.
 
 	// Values introduced in Gloas upgrade
-	BuilderPaymentThresholdNumerator     uint64 `yaml:"BUILDER_PAYMENT_THRESHOLD_NUMERATOR" spec:"true"`        // BuilderPaymentThresholdNumerator is the numerator for builder payment quorum threshold calculation.
-	BuilderPaymentThresholdDenominator   uint64 `yaml:"BUILDER_PAYMENT_THRESHOLD_DENOMINATOR" spec:"true"`      // BuilderPaymentThresholdDenominator is the denominator for builder payment quorum threshold calculation.
-	MaxRequestPayloads                   uint64 `yaml:"MAX_REQUEST_PAYLOADS" spec:"true"`                       // MaxRequestPayloads is the maximum number of execution payload envelopes in a single request.
-	MinTransactionGas                    uint64 `yaml:"MIN_TRANSACTION_GAS" spec:"true"`                        // Lower bound on the gas of one transaction, it bounds the transaction count of a payload.
-	ChurnLimitQuotientGloas              uint64 `yaml:"CHURN_LIMIT_QUOTIENT_GLOAS" spec:"true"`                 // ChurnLimitQuotientGloas is the divisor used to compute per-epoch churn from total active balance in Gloas (EIP-8061).
-	ConsolidationChurnLimitQuotient      uint64 `yaml:"CONSOLIDATION_CHURN_LIMIT_QUOTIENT" spec:"true"`         // ConsolidationChurnLimitQuotient is the divisor used to compute the per-epoch consolidation churn limit in Gloas (EIP-8061).
-	MaxPerEpochActivationChurnLimitGloas uint64 `yaml:"MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT_GLOAS" spec:"true"` // MaxPerEpochActivationChurnLimitGloas is the per-epoch cap on activation churn in Gloas (EIP-8061).
-	MaxBuilderDepositRequestsPerPayload  uint64 `yaml:"MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD" spec:"true"`   // MaxBuilderDepositRequestsPerPayload is the maximum number of builder deposit requests in each payload (EIP-8282).
-	MaxBuilderExitRequestsPerPayload     uint64 `yaml:"MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD" spec:"true"`      // MaxBuilderExitRequestsPerPayload is the maximum number of builder exit requests in each payload (EIP-8282).
+	BuilderPaymentThresholdNumerator             uint64 `yaml:"BUILDER_PAYMENT_THRESHOLD_NUMERATOR" spec:"true"`        // BuilderPaymentThresholdNumerator is the numerator for builder payment quorum threshold calculation.
+	BuilderPaymentThresholdDenominator           uint64 `yaml:"BUILDER_PAYMENT_THRESHOLD_DENOMINATOR" spec:"true"`      // BuilderPaymentThresholdDenominator is the denominator for builder payment quorum threshold calculation.
+	MaxRequestPayloads                           uint64 `yaml:"MAX_REQUEST_PAYLOADS" spec:"true"`                       // MaxRequestPayloads is the maximum number of execution payload envelopes in a single request.
+	MinTransactionGas                            uint64 `yaml:"MIN_TRANSACTION_GAS" spec:"true"`                        // Lower bound on the gas of one transaction, it bounds the transaction count of a payload.
+	ChurnLimitQuotientGloas                      uint64 `yaml:"CHURN_LIMIT_QUOTIENT_GLOAS" spec:"true"`                 // ChurnLimitQuotientGloas is the divisor used to compute per-epoch churn from total active balance in Gloas (EIP-8061).
+	ConsolidationChurnLimitQuotient              uint64 `yaml:"CONSOLIDATION_CHURN_LIMIT_QUOTIENT" spec:"true"`         // ConsolidationChurnLimitQuotient is the divisor used to compute the per-epoch consolidation churn limit in Gloas (EIP-8061).
+	MaxPerEpochActivationChurnLimitGloas         uint64 `yaml:"MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT_GLOAS" spec:"true"` // MaxPerEpochActivationChurnLimitGloas is the per-epoch cap on activation churn in Gloas (EIP-8061).
+	MaxBuilderDepositRequestsPerPayload          uint64 `yaml:"MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD" spec:"true"`   // MaxBuilderDepositRequestsPerPayload is the maximum number of builder deposit requests in each payload (EIP-8282).
+	MaxBuilderExitRequestsPerPayload             uint64 `yaml:"MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD" spec:"true"`      // MaxBuilderExitRequestsPerPayload is the maximum number of builder exit requests in each payload (EIP-8282).
+	MaxValidatorPQRegistrationRequestsPerPayload uint64 `yaml:"MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD" spec:"true"`
+	MaxBuilderPQRegistrationRequestsPerPayload   uint64 `yaml:"MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD" spec:"true"`
 
 	// Networking Specific Parameters
 	MaxPayloadSize                  uint64          `yaml:"MAX_PAYLOAD_SIZE" spec:"true"`                   // MAX_PAYLOAD_SIZE is the maximum allowed size of uncompressed payload in gossip messages and rpc chunks.
@@ -407,11 +411,13 @@ func (b *BeaconChainConfig) VersionToForkEpochMap() map[int]primitives.Epoch {
 
 func (b *BeaconChainConfig) ExecutionRequestLimits() enginev1.ExecutionRequestLimits {
 	return enginev1.ExecutionRequestLimits{
-		Deposits:        b.MaxDepositRequestsPerPayload,
-		Withdrawals:     b.MaxWithdrawalRequestsPerPayload,
-		Consolidations:  b.MaxConsolidationsRequestsPerPayload,
-		BuilderDeposits: b.MaxBuilderDepositRequestsPerPayload,
-		BuilderExits:    b.MaxBuilderExitRequestsPerPayload,
+		Deposits:                 b.MaxDepositRequestsPerPayload,
+		Withdrawals:              b.MaxWithdrawalRequestsPerPayload,
+		Consolidations:           b.MaxConsolidationsRequestsPerPayload,
+		BuilderDeposits:          b.MaxBuilderDepositRequestsPerPayload,
+		BuilderExits:             b.MaxBuilderExitRequestsPerPayload,
+		ValidatorPQRegistrations: b.MaxValidatorPQRegistrationRequestsPerPayload,
+		BuilderPQRegistrations:   b.MaxBuilderPQRegistrationRequestsPerPayload,
 	}
 }
 
@@ -822,6 +828,15 @@ func FuluEnabled() bool {
 // GloasEnabled centralizes the check to determine if code paths that are specific to Gloas should be allowed to execute.
 func GloasEnabled() bool {
 	return BeaconConfig().GloasForkEpoch < math.MaxUint64
+}
+
+func (b *BeaconChainConfig) MinEpochsForBlockRequestsGloas() primitives.Epoch {
+	numerator := 3 * b.ChurnLimitQuotientGloas * b.ConsolidationChurnLimitQuotient
+	denominator := 2*b.ConsolidationChurnLimitQuotient + 3*b.ChurnLimitQuotientGloas
+	if denominator == 0 {
+		return primitives.Epoch(b.MinEpochsForBlockRequests)
+	}
+	return b.MinValidatorWithdrawabilityDelay + primitives.Epoch(numerator/denominator/2)
 }
 
 // WithinDAPeriod checks if the block epoch is within the data availability retention period.

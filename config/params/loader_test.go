@@ -15,6 +15,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/build/bazel"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
@@ -26,36 +27,43 @@ import (
 // IMPORTANT: Use one field per line and sort these alphabetically to reduce conflicts.
 var placeholderFields = []string{
 	"ATTESTATION_DEADLINE",
+	"ATTESTATION_SUBNET_COUNT_IZAR",
 	"BLOB_SIDECAR_SUBNET_COUNT_FULU",
 	"CELLS_PER_EXT_BLOB",
+	"CORE_SIZE",
 	"EIP6110_FORK_EPOCH",
 	"EIP6110_FORK_VERSION",
 	"EIP7002_FORK_EPOCH",
 	"EIP7002_FORK_VERSION",
 	"EIP7732_FORK_EPOCH",
 	"EIP7732_FORK_VERSION",
+	"EIP7805_FORK_EPOCH",
+	"EIP7805_FORK_VERSION",
 	"EIP7928_FORK_EPOCH",
 	"EIP7928_FORK_VERSION",
 	"EIP8025_FORK_EPOCH",
 	"EIP8025_FORK_VERSION",
 	"EIP8198_FORK_EPOCH",
 	"EIP8198_FORK_VERSION",
-	"EIP8321_FORK_EPOCH",
-	"EIP8321_FORK_VERSION",
 	"EPOCHS_PER_SHUFFLING_PHASE",
 	"FIELD_ELEMENTS_PER_CELL",     // Configured as a constant in config/fieldparams/mainnet.go
 	"FIELD_ELEMENTS_PER_EXT_BLOB", // Configured in proto/ssz_proto_library.bzl
 	"INCLUSION_LIST_COMMITTEE_SIZE",
 	"INCLUSION_LIST_DUE_BPS",
 	"INCLUSION_LIST_SUBMISSION_DEADLINE",
+	"IZAR_FORK_EPOCH",
+	"IZAR_FORK_VERSION",
 	"KZG_COMMITMENTS_INCLUSION_PROOF_DEPTH", // Configured in proto/ssz_proto_library.bzl
 	"MAX_REQUEST_INCLUSION_LIST",
 	"MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST",
 	"MIN_BLOB_DATA_RETENTION_MS",
 	"MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS",
 	"NUMBER_OF_COLUMNS", // Configured as a constant in config/fieldparams/mainnet.go
+	"ORBIT_SIZE",
 	"SLOT_DURATION_MS_EIP8198",
+	"SUBNETS_PER_NODE_IZAR",
 	"TARGET_NUMBER_OF_PEERS",
+	"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY",
 	"UPDATE_TIMEOUT",
 	"WHISK_EPOCHS_PER_SHUFFLING_PHASE",
 	"WHISK_FORK_EPOCH",
@@ -392,6 +400,7 @@ func presetsFilePath(t *testing.T, config string) []string {
 		path.Join(fPath, "presets", config, "deneb.yaml"),
 		path.Join(fPath, "presets", config, "electra.yaml"),
 		path.Join(fPath, "presets", config, "fulu.yaml"),
+		path.Join(fPath, "presets", config, "heze.yaml"),
 	}
 }
 
@@ -529,6 +538,59 @@ func TestUnmarshalConfig_SlotDurationReconciliation(t *testing.T) {
 			require.Equal(t, tt.wantSeconds, cfg.SecondsPerSlot)
 			require.Equal(t, tt.wantMillis, cfg.SlotDurationMillis())
 			require.Equal(t, time.Duration(tt.wantMillis)*time.Millisecond, cfg.SlotDuration())
+		})
+	}
+}
+
+func TestUnmarshalConfig_AttesterSlashingsDisabledEpoch(t *testing.T) {
+	farFuture := params.MainnetConfig().FarFutureEpoch
+	tests := []struct {
+		name string
+		yaml string
+		want primitives.Epoch
+	}{
+		{
+			name: "omitted",
+			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 7\n",
+			want: farFuture,
+		},
+		{
+			name: "omitted without a config name",
+			yaml: "PRESET_BASE: 'mainnet'\nGLOAS_FORK_EPOCH: 7\n",
+			want: farFuture,
+		},
+		{
+			name: "omitted with the minimal preset",
+			yaml: "PRESET_BASE: 'minimal'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 7\n",
+			want: farFuture,
+		},
+		{
+			name: "set",
+			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 7\nATTESTER_SLASHINGS_DISABLED_EPOCH: 3\n",
+			want: 3,
+		},
+		{
+			name: "set after the gloas fork",
+			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'testnet'\nGLOAS_FORK_EPOCH: 7\nATTESTER_SLASHINGS_DISABLED_EPOCH: 9\n",
+			want: 9,
+		},
+		{
+			name: "omitted on mainnet",
+			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'mainnet'\n",
+			want: params.MainnetConfig().AttesterSlashingsDisabledEpoch,
+		},
+		{
+			name: "set on mainnet",
+			yaml: "PRESET_BASE: 'mainnet'\nCONFIG_NAME: 'mainnet'\nATTESTER_SLASHINGS_DISABLED_EPOCH: 3\n",
+			want: 3,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := params.UnmarshalConfig([]byte(tt.yaml), nil)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, cfg.AttesterSlashingsDisabledEpoch)
 		})
 	}
 }

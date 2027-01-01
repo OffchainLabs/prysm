@@ -97,8 +97,7 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 	}
 	// Check that the block being voted on isn't invalid.
 	if s.hasBadBlock(bytesutil.ToBytes32(data.BeaconBlockRoot)) ||
-		s.hasBadBlock(bytesutil.ToBytes32(data.Target.Root)) ||
-		s.hasBadBlock(bytesutil.ToBytes32(data.Source.Root)) {
+		s.hasBadBlock(bytesutil.ToBytes32(data.Target.Root)) {
 		attBadBlockCount.Inc()
 		return pubsub.ValidationReject, errors.New("bad block referenced in attestation data")
 	}
@@ -181,7 +180,7 @@ func (s *Service) validateAggregatedAtt(ctx context.Context, signed ethpb.Signed
 		return pubsub.ValidationIgnore, blockchain.ErrNotDescendantOfFinalized
 	}
 
-	if result, err := s.validateGloasCommitteeIndexForKnownBlock(aggregate); result != pubsub.ValidationAccept {
+	if result, err := s.validateGloasCommitteeIndexForKnownBlock(ctx, aggregate); result != pubsub.ValidationAccept {
 		tracing.AnnotateError(span, err)
 		return result, err
 	}

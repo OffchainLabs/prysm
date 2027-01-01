@@ -78,6 +78,9 @@ func (s *Service) ReceiveBlock(ctx context.Context, block interfaces.ReadOnlySig
 	if features.BlacklistedBlock(blockRoot) {
 		return errBlacklistedRoot
 	}
+	if features.RejectAttesterSlashings(slots.ToEpoch(block.Block().Slot())) && len(block.Block().Body().AttesterSlashings()) > 0 {
+		return invalidBlock{error: errAttesterSlashingsRejected, root: blockRoot}
+	}
 	// Return early if the block has been synced
 	if s.InForkchoice(blockRoot) {
 		log.WithField("blockRoot", bytesutil.ShortRoot(blockRoot[:])).Debug("Ignoring already synced block")
@@ -438,11 +441,7 @@ func (s *Service) ReceiveBlockBatch(ctx context.Context, blocks []blocks.ROBlock
 		return err
 	}
 	for _, e := range envelopes {
-		protoEnv, ok := e.Proto().(*ethpb.SignedExecutionPayloadEnvelope)
-		if !ok {
-			return errors.New("could not type assert signed envelope to proto")
-		}
-		if err := s.cfg.BeaconDB.SaveExecutionPayloadEnvelope(ctx, protoEnv); err != nil {
+		if err := s.cfg.BeaconDB.SaveExecutionPayloadEnvelope(ctx, e); err != nil {
 			return errors.Wrap(err, "could not save execution payload envelope")
 		}
 	}

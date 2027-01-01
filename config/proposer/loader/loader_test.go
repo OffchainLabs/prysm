@@ -1488,8 +1488,8 @@ func TestProposerSettingsLoader(t *testing.T) {
 					},
 				}
 			},
-			wantLogs:         []string{"Proposer settings loaded from default", "no Gloas fork scheduled"},
-			wantNoLogs:       []string{"nothing has been saved"},
+			wantLogs:         []string{"Proposer settings loaded from default"},
+			wantNoLogs:       []string{"nothing has been saved", "no Gloas fork scheduled"},
 			skipDBSavedCheck: true,
 		},
 		{
@@ -2725,6 +2725,10 @@ func Test_warnGasLimitOverridesSchedule(t *testing.T) {
 		params.OverrideBeaconConfig(cfg)
 	}
 	t.Run("no gloas fork scheduled stays silent", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.GloasForkEpoch = cfg.FarFutureEpoch
+		params.OverrideBeaconConfig(cfg)
 		hook.Reset()
 		warnGasLimitOverridesSchedule(90_000_000)
 		assert.LogsDoNotContain(t, hook, "overrides the network gas limit schedule")

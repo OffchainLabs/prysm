@@ -10,6 +10,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/pkg/errors"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -57,21 +58,6 @@ func (s signedExecutionPayloadEnvelope) IsNil() bool {
 	if len(s.s.Signature) != field_params.BLSSignatureLength {
 		return true
 	}
-	if s.s.Message == nil {
-		return true
-	}
-	if len(s.s.Message.BeaconBlockRoot) != field_params.RootLength {
-		return true
-	}
-	if len(s.s.Message.ParentBeaconBlockRoot) != field_params.RootLength {
-		return true
-	}
-	if s.s.Message.ExecutionRequests == nil {
-		return true
-	}
-	if s.s.Message.Payload == nil {
-		return true
-	}
 	w := executionPayloadEnvelope{p: s.s.Message}
 	return w.IsNil()
 }
@@ -79,6 +65,34 @@ func (s signedExecutionPayloadEnvelope) IsNil() bool {
 // SigningRoot computes the signing root for the signed envelope with the provided domain.
 func (s signedExecutionPayloadEnvelope) SigningRoot(domain []byte) (root [32]byte, err error) {
 	return signing.ComputeSigningRoot(s.s.Message, domain)
+}
+
+// Blind returns the storage form of the envelope, which shares its fields.
+func (s signedExecutionPayloadEnvelope) Blind() (interfaces.ROSignedBlindedExecutionPayloadEnvelope, error) {
+	return WrappedROSignedBlindedExecutionPayloadEnvelope(&ethpb.SignedBlindedExecutionPayloadEnvelope{
+		Message: &ethpb.BlindedExecutionPayloadEnvelope{
+			BlockHash:             s.s.Message.Payload.BlockHash,
+			ExecutionRequests:     s.s.Message.ExecutionRequests,
+			BuilderIndex:          s.s.Message.BuilderIndex,
+			BeaconBlockRoot:       s.s.Message.BeaconBlockRoot,
+			Slot:                  primitives.Slot(s.s.Message.Payload.SlotNumber),
+			ParentBlockHash:       s.s.Message.Payload.ParentHash,
+			ParentBeaconBlockRoot: s.s.Message.ParentBeaconBlockRoot,
+		},
+		Signature: s.s.Signature,
+	})
+}
+
+func (s signedExecutionPayloadEnvelope) MarshalSSZ() ([]byte, error) {
+	return s.s.MarshalSSZ()
+}
+
+func (s signedExecutionPayloadEnvelope) MarshalSSZTo(dst []byte) ([]byte, error) {
+	return s.s.MarshalSSZTo(dst)
+}
+
+func (s signedExecutionPayloadEnvelope) SizeSSZ() int {
+	return s.s.SizeSSZ()
 }
 
 // Proto returns the underlying protobuf message.
@@ -92,6 +106,15 @@ func (p *executionPayloadEnvelope) IsNil() bool {
 		return true
 	}
 	if p.p.Payload == nil {
+		return true
+	}
+	if p.p.ExecutionRequests == nil {
+		return true
+	}
+	if len(p.p.Payload.BlockHash) != field_params.RootLength {
+		return true
+	}
+	if len(p.p.Payload.ParentHash) != field_params.RootLength {
 		return true
 	}
 	if len(p.p.BeaconBlockRoot) != field_params.RootLength {
@@ -118,6 +141,16 @@ func (p *executionPayloadEnvelope) ExecutionRequests() *enginev1.ExecutionReques
 	return ethpb.CopyExecutionRequestsGloas(p.p.ExecutionRequests)
 }
 
+// ExecutionRequestsRoot returns the hash tree root of the execution requests, without copying them.
+func (p *executionPayloadEnvelope) ExecutionRequestsRoot() ([field_params.RootLength]byte, error) {
+	return p.p.ExecutionRequests.HashTreeRoot()
+}
+
+// BuilderExits returns a copy of the builder exit requests of the envelope.
+func (p *executionPayloadEnvelope) BuilderExits() []*enginev1.BuilderExitRequest {
+	return copyBuilderExits(p.p.ExecutionRequests)
+}
+
 // BuilderIndex returns the proposer/builder index for the envelope.
 func (p *executionPayloadEnvelope) BuilderIndex() primitives.BuilderIndex {
 	return p.p.BuilderIndex
@@ -141,6 +174,66 @@ func (p *executionPayloadEnvelope) Slot() primitives.Slot {
 // BlockHash returns the block hash from the execution payload.
 func (p *executionPayloadEnvelope) BlockHash() [field_params.RootLength]byte {
 	return [field_params.RootLength]byte(p.p.Payload.BlockHash)
+}
+
+// ParentBlockHash returns the parent hash from the execution payload.
+func (p *executionPayloadEnvelope) ParentBlockHash() [field_params.RootLength]byte {
+	return [field_params.RootLength]byte(p.p.Payload.ParentHash)
+}
+
+type signedBlindedExecutionPayloadEnvelope struct {
+	s *ethpb.SignedBlindedExecutionPayloadEnvelope
+}
+
+// WrappedROSignedBlindedExecutionPayloadEnvelope wraps a signed blinded execution payload envelope proto in a read-only interface.
+func WrappedROSignedBlindedExecutionPayloadEnvelope(s *ethpb.SignedBlindedExecutionPayloadEnvelope) (interfaces.ROSignedBlindedExecutionPayloadEnvelope, error) {
+	if s == nil || len(s.Signature) != field_params.BLSSignatureLength || s.Message == nil || s.Message.ExecutionRequests == nil {
+		return nil, consensus_types.ErrNilObjectWrapped
+	}
+	if _, err := WrappedROBlindedExecutionPayloadEnvelope(s.Message); err != nil {
+		return nil, err
+	}
+	return signedBlindedExecutionPayloadEnvelope{s: s}, nil
+}
+
+func (s signedBlindedExecutionPayloadEnvelope) Envelope() interfaces.ROBlindedExecutionPayloadEnvelope {
+	return &blindedExecutionPayloadEnvelope{p: s.s.Message}
+}
+
+// Unblind returns the full envelope for the payload the blinded one commits to.
+func (s signedBlindedExecutionPayloadEnvelope) Unblind(payload *enginev1.ExecutionPayloadGloas) (interfaces.ROSignedExecutionPayloadEnvelope, error) {
+	if payload == nil {
+		return nil, consensus_types.ErrNilObjectWrapped
+	}
+	if !bytes.Equal(payload.BlockHash, s.s.Message.BlockHash) {
+		return nil, errors.Errorf("payload block hash %#x does not match the envelope block hash %#x", payload.BlockHash, s.s.Message.BlockHash)
+	}
+	return WrappedROSignedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelope{
+		Message: &ethpb.ExecutionPayloadEnvelope{
+			Payload:               payload,
+			ExecutionRequests:     s.s.Message.ExecutionRequests,
+			BuilderIndex:          s.s.Message.BuilderIndex,
+			BeaconBlockRoot:       s.s.Message.BeaconBlockRoot,
+			ParentBeaconBlockRoot: s.s.Message.ParentBeaconBlockRoot,
+		},
+		Signature: s.s.Signature,
+	})
+}
+
+func (s signedBlindedExecutionPayloadEnvelope) Proto() proto.Message {
+	return s.s
+}
+
+func (s signedBlindedExecutionPayloadEnvelope) MarshalSSZ() ([]byte, error) {
+	return s.s.MarshalSSZ()
+}
+
+func (s signedBlindedExecutionPayloadEnvelope) MarshalSSZTo(dst []byte) ([]byte, error) {
+	return s.s.MarshalSSZTo(dst)
+}
+
+func (s signedBlindedExecutionPayloadEnvelope) SizeSSZ() int {
+	return s.s.SizeSSZ()
 }
 
 type blindedExecutionPayloadEnvelope struct {
@@ -169,6 +262,9 @@ func (p *blindedExecutionPayloadEnvelope) IsNil() bool {
 	if len(p.p.BlockHash) != field_params.RootLength {
 		return true
 	}
+	if len(p.p.ParentBlockHash) != field_params.RootLength {
+		return true
+	}
 	return false
 }
 
@@ -178,6 +274,22 @@ func (p *blindedExecutionPayloadEnvelope) IsBlinded() bool {
 
 func (p *blindedExecutionPayloadEnvelope) ExecutionRequests() *enginev1.ExecutionRequestsGloas {
 	return ethpb.CopyExecutionRequestsGloas(p.p.ExecutionRequests)
+}
+
+func (p *blindedExecutionPayloadEnvelope) ExecutionRequestsRoot() ([field_params.RootLength]byte, error) {
+	return p.p.ExecutionRequests.HashTreeRoot()
+}
+
+func (p *blindedExecutionPayloadEnvelope) BuilderExits() []*enginev1.BuilderExitRequest {
+	return copyBuilderExits(p.p.ExecutionRequests)
+}
+
+func copyBuilderExits(requests *enginev1.ExecutionRequestsGloas) []*enginev1.BuilderExitRequest {
+	exits := make([]*enginev1.BuilderExitRequest, len(requests.GetBuilderExits()))
+	for i, exit := range requests.GetBuilderExits() {
+		exits[i] = exit.Copy()
+	}
+	return exits
 }
 
 func (p *blindedExecutionPayloadEnvelope) BuilderIndex() primitives.BuilderIndex {
@@ -198,6 +310,10 @@ func (p *blindedExecutionPayloadEnvelope) Slot() primitives.Slot {
 
 func (p *blindedExecutionPayloadEnvelope) BlockHash() [field_params.RootLength]byte {
 	return [field_params.RootLength]byte(p.p.BlockHash)
+}
+
+func (p *blindedExecutionPayloadEnvelope) ParentBlockHash() [field_params.RootLength]byte {
+	return [field_params.RootLength]byte(p.p.ParentBlockHash)
 }
 
 // Parent slot fullness is committed by the child bid, not recorded in the parent itself.

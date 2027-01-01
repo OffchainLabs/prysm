@@ -197,6 +197,70 @@ func TestStore_OnBlockBatch_NotifyNewPayload(t *testing.T) {
 	require.NoError(t, service.onBlockBatch(ctx, blks, nil, &das.MockAvailabilityStore{}))
 }
 
+func TestStore_OnBlockBatch_RejectAttesterSlashings_PreGloas(t *testing.T) {
+	resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
+	defer resetCfg()
+	service, tr := minimalTestService(t)
+	ctx := tr.ctx
+
+	st, keys := util.DeterministicGenesisState(t, 64)
+	require.NoError(t, service.saveGenesisData(ctx, st))
+	bState := st.Copy()
+
+	var blks []consensusblocks.ROBlock
+	for i := 1; i <= 3; i++ {
+		conf := util.DefaultBlockGenConfig()
+		if i == 2 {
+			conf.NumAttesterSlashings = 1
+		}
+		b, err := util.GenerateFullBlock(bState, keys, conf, primitives.Slot(i))
+		require.NoError(t, err)
+		wsb, err := consensusblocks.NewSignedBeaconBlock(b)
+		require.NoError(t, err)
+		bState, err = transition.ExecuteStateTransition(ctx, bState, wsb)
+		require.NoError(t, err)
+		rwsb, err := consensusblocks.NewROBlock(wsb)
+		require.NoError(t, err)
+		require.NoError(t, service.saveInitSyncBlock(ctx, rwsb.Root(), wsb))
+		blks = append(blks, rwsb)
+	}
+	require.Equal(t, 1, len(blks[1].Block().Body().AttesterSlashings()))
+	require.NoError(t, service.onBlockBatch(ctx, blks, nil, &das.MockAvailabilityStore{}))
+	for _, b := range blks {
+		require.Equal(t, true, service.InForkchoice(b.Root()))
+	}
+}
+
+func TestStore_OnBlockBatch_RejectAttesterSlashings_PreGloasFromDisabledEpoch(t *testing.T) {
+	resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
+	defer resetCfg()
+	service, tr := minimalTestService(t)
+	ctx := tr.ctx
+
+	st, _ := util.DeterministicGenesisStateFulu(t, 64)
+	require.NoError(t, service.saveGenesisData(ctx, st))
+
+	disabledEpoch := params.BeaconConfig().AttesterSlashingsDisabledEpoch
+	require.Equal(t, true, disabledEpoch < params.BeaconConfig().GloasForkEpoch)
+	slot, err := slots.EpochStart(disabledEpoch)
+	require.NoError(t, err)
+	att := util.HydrateIndexedAttestationElectra(&ethpb.IndexedAttestationElectra{AttestingIndices: []uint64{5}})
+	b := util.NewBeaconBlockFulu()
+	b.Block.Slot = slot
+	b.Block.ParentRoot = service.originBlockRoot[:]
+	b.Block.Body.AttesterSlashings = []*ethpb.AttesterSlashingElectra{{Attestation_1: att, Attestation_2: att}}
+	wsb, err := consensusblocks.NewSignedBeaconBlock(b)
+	require.NoError(t, err)
+	rwsb, err := consensusblocks.NewROBlock(wsb)
+	require.NoError(t, err)
+
+	err = service.onBlockBatch(ctx, []consensusblocks.ROBlock{rwsb}, nil, &das.MockAvailabilityStore{})
+	require.ErrorIs(t, err, errAttesterSlashingsRejected)
+	require.Equal(t, true, IsInvalidBlock(err))
+	require.Equal(t, rwsb.Root(), InvalidBlockRoot(err))
+	require.Equal(t, false, service.InForkchoice(rwsb.Root()))
+}
+
 func TestGetBatchPrestate(t *testing.T) {
 	parentRoot, ancestorRoot := [32]byte{0xa2}, [32]byte{0xa1}
 	parentHash, ancestorHash := [32]byte{0xb2}, [32]byte{0xb1}

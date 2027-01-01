@@ -52,7 +52,8 @@ type (
 	listenerWrapper struct {
 		mu              sync.RWMutex
 		listener        *discover.UDPv5
-		listenerCreator func() (*discover.UDPv5, error)
+		listenerCreator func(*enode.LocalNode) (*discover.UDPv5, error)
+		closed          bool
 	}
 
 	connectivityDirection int
@@ -69,8 +70,8 @@ const (
 	all
 )
 
-func newListener(listenerCreator func() (*discover.UDPv5, error)) (*listenerWrapper, error) {
-	rawListener, err := listenerCreator()
+func newListener(listenerCreator func(*enode.LocalNode) (*discover.UDPv5, error)) (*listenerWrapper, error) {
+	rawListener, err := listenerCreator(nil)
 	if err != nil {
 		return nil, errors.Wrap(err, "create new listener")
 	}
@@ -87,8 +88,9 @@ func (l *listenerWrapper) Self() *enode.Node {
 }
 
 func (l *listenerWrapper) Close() {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
 	l.listener.Close()
 }
 
@@ -133,10 +135,15 @@ func (l *listenerWrapper) RebootListener() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	if l.closed {
+		return errors.New("listener is closed")
+	}
+
 	// Close current listener
 	l.listener.Close()
 
-	newListener, err := l.listenerCreator()
+	// Reuse the local node: its DB keeps the ENR seq and holds a file lock.
+	newListener, err := l.listenerCreator(l.listener.LocalNode())
 	if err != nil {
 		return err
 	}
@@ -487,7 +494,8 @@ func (s *Service) missingPeerCount(targetCount uint) uint {
 func (s *Service) createListener(
 	ipAddr net.IP,
 	privKey *ecdsa.PrivateKey,
-) (*discover.UDPv5, error) {
+	localNode *enode.LocalNode,
+) (_ *discover.UDPv5, err error) {
 	// BindIP is used to specify the ip
 	// on which we will bind our listener on
 	// by default we will listen to all interfaces.
@@ -520,16 +528,30 @@ func (s *Service) createListener(
 	if err != nil {
 		return nil, errors.Wrap(err, "could not listen to UDP")
 	}
+	defer func() {
+		if err != nil {
+			if closeErr := conn.Close(); closeErr != nil {
+				log.WithError(closeErr).Debug("Could not close UDP connection")
+			}
+		}
+	}()
 
-	localNode, err := s.createLocalNode(
-		privKey,
-		ipAddr,
-		int(s.cfg.UDPPort),
-		int(s.cfg.TCPPort),
-		int(s.cfg.QUICPort),
-	)
-	if err != nil {
-		return nil, errors.Wrap(err, "create local node")
+	if localNode == nil {
+		localNode, err = s.createLocalNode(
+			privKey,
+			ipAddr,
+			int(s.cfg.UDPPort),
+			int(s.cfg.TCPPort),
+			int(s.cfg.QUICPort),
+		)
+		if err != nil {
+			return nil, errors.Wrap(err, "create local node")
+		}
+		defer func() {
+			if err != nil {
+				localNode.Database().Close()
+			}
+		}()
 	}
 
 	bootNodes := make([]*enode.Node, 0, len(s.cfg.Discv5BootStrapAddrs))
@@ -561,11 +583,16 @@ func (s *Service) createLocalNode(
 	privKey *ecdsa.PrivateKey,
 	ipAddr net.IP,
 	udpPort, tcpPort, quicPort int,
-) (*enode.LocalNode, error) {
+) (_ *enode.LocalNode, err error) {
 	db, err := enode.OpenDB(s.cfg.DiscoveryDir)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not open node's peer database")
 	}
+	defer func() {
+		if err != nil {
+			db.Close()
+		}
+	}()
 	localNode := enode.NewLocalNode(db, privKey)
 
 	ipEntry := enr.IP(ipAddr)
@@ -651,8 +678,8 @@ func (s *Service) startDiscoveryV5(
 	addr net.IP,
 	privKey *ecdsa.PrivateKey,
 ) (*listenerWrapper, error) {
-	createListener := func() (*discover.UDPv5, error) {
-		return s.createListener(addr, privKey)
+	createListener := func(localNode *enode.LocalNode) (*discover.UDPv5, error) {
+		return s.createListener(addr, privKey, localNode)
 	}
 	wrappedListener, err := newListener(createListener)
 	if err != nil {

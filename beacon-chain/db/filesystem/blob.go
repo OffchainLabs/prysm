@@ -95,11 +95,11 @@ func NewBlobStorage(opts ...BlobStorageOption) (*BlobStorage, error) {
 		b.fs = afero.NewBasePathFs(afero.NewOsFs(), b.base)
 	}
 	b.cache = newBlobStorageCache()
-	pruner := newBlobPruner(b.retentionEpochs)
+	b.pruner = newBlobPruner(b.retentionEpochs)
 	if b.layoutName == "" {
 		b.layoutName = LayoutNameFlat
 	}
-	layout, err := newLayout(b.layoutName, b.fs, b.cache, pruner)
+	layout, err := newLayout(b.layoutName, b.fs, b.cache, b.pruner)
 	if err != nil {
 		return nil, err
 	}
@@ -116,6 +116,7 @@ type BlobStorage struct {
 	fs              afero.Fs
 	layout          fsLayout
 	cache           *blobStorageSummaryCache
+	pruner          *blobPruner
 }
 
 // WarmCache runs the prune routine with an expiration of slot of 0, so nothing will be pruned, but the pruner's cache
@@ -135,6 +136,11 @@ func (bs *BlobStorage) WarmCache() {
 		log.WithError(err).Error("Error encountered while migrating blob storage")
 	}
 	log.WithField("elapsed", time.Since(start)).Info("Blob filesystem cache warm-up complete")
+}
+
+// PruneExpired deletes expired blobs in the background and closes the returned channel when done.
+func (bs *BlobStorage) PruneExpired(current primitives.Epoch) <-chan struct{} {
+	return bs.pruner.notify(current, bs.layout)
 }
 
 // If any blob storage directories are found for layouts besides the configured layout, migrate them.

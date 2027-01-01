@@ -22,10 +22,12 @@ import (
 	p2ptest "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	p2ptypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	lruwrpr "github.com/OffchainLabs/prysm/v7/cache/lru"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
@@ -172,7 +174,7 @@ func TestProcessPendingAtts_RequestsEnvelopeWithBlock(t *testing.T) {
 	ctxMap, err := ContextByteVersionsForValRoot(r.cfg.chain.(*mock.ChainService).ValidatorsRoot)
 	require.NoError(t, err)
 	r.ctxMap = ctxMap
-	r.pendingPayloadEnvelopes = make(map[[32]byte]map[uint64]*ethpb.SignedExecutionPayloadEnvelope)
+	r.pendingPayloadEnvelopes = make(map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope)
 	rootB := [32]byte{'B'}
 	r.savePendingAtt(sender.PeerID(), pendingAttFor(rootB, 1))
 
@@ -813,7 +815,6 @@ func TestProcessPendingAtts_HasBlockSaveUnAggregatedAttElectra_VerifyAlreadySeen
 
 	// Build a new attestation and its aggregate proof.
 	att := &ethpb.SingleAttestation{
-		CommitteeId: 8, // choose a non 0
 		Data: &ethpb.AttestationData{
 			Slot:            clock.CurrentSlot(),
 			BeaconBlockRoot: root[:],
@@ -932,6 +933,122 @@ func TestProcessPendingAtts_HasBlockSaveUnAggregatedAttElectra_VerifyAlreadySeen
 	// Wait for the event to complete.
 	wg.Wait()
 	cancel()
+}
+
+func TestProcessPendingAtts_ChecksCommitteeIndex(t *testing.T) {
+	tests := []struct {
+		name        string
+		attSlot     primitives.Slot
+		blockSlot   primitives.Slot
+		dataIndex   primitives.CommitteeIndex
+		committeeID primitives.CommitteeIndex
+		gloas       bool
+		hasPayload  bool
+		saved       bool
+	}{
+		{name: "electra index 0", saved: true},
+		{name: "electra index 1", dataIndex: 1},
+		{name: "electra committee out of range", committeeID: 8},
+		{name: "gloas index 0", gloas: true, attSlot: 1, blockSlot: 1, saved: true},
+		{name: "gloas index 1 for an earlier block", gloas: true, attSlot: 1, hasPayload: true, dataIndex: 1, saved: true},
+		{name: "gloas index 1 for a same slot block", gloas: true, attSlot: 1, blockSlot: 1, hasPayload: true, dataIndex: 1},
+		{name: "gloas index 1 without payload", gloas: true, attSlot: 1, dataIndex: 1},
+		{name: "gloas index 2", gloas: true, attSlot: 1, hasPayload: true, dataIndex: 2},
+		{name: "gloas committee out of range", gloas: true, attSlot: 1, blockSlot: 1, committeeID: 8},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				st       state.BeaconState
+				privKeys []bls.SecretKey
+				blk      any
+			)
+			if tt.gloas {
+				params.SetupTestConfigCleanup(t)
+				cfg := params.BeaconConfig().Copy()
+				cfg.FuluForkEpoch = 0
+				cfg.GloasForkEpoch = 0
+				params.OverrideBeaconConfig(cfg)
+				params.BeaconConfig().InitializeForkSchedule()
+
+				st, privKeys = util.DeterministicGenesisStateGloas(t, 256)
+				b := util.NewBeaconBlockGloas()
+				b.Block.Slot = tt.blockSlot
+				blk = b
+			} else {
+				st, privKeys = util.DeterministicGenesisStateElectra(t, 256)
+				b := util.NewBeaconBlockElectra()
+				b.Block.Slot = tt.blockSlot
+				blk = b
+			}
+			require.NoError(t, st.SetGenesisTime(time.Now()))
+
+			db := dbtest.SetupDB(t)
+			root, err := util.SaveBlock(t, t.Context(), db, blk).Block().HashTreeRoot()
+			require.NoError(t, err)
+			require.NoError(t, db.SaveState(t.Context(), st, root))
+
+			committee, err := helpers.BeaconCommitteeFromState(t.Context(), st, tt.attSlot, tt.committeeID)
+			require.NoError(t, err)
+			att := &ethpb.SingleAttestation{
+				CommitteeId:   tt.committeeID,
+				AttesterIndex: committee[0],
+				Data: &ethpb.AttestationData{
+					Slot:            tt.attSlot,
+					CommitteeIndex:  tt.dataIndex,
+					BeaconBlockRoot: root[:],
+					Source:          &ethpb.Checkpoint{Epoch: 0, Root: bytesutil.PadTo([]byte("hello-world"), 32)},
+					Target:          &ethpb.Checkpoint{Epoch: 0, Root: root[:]},
+				},
+			}
+			domain, err := signing.Domain(st.Fork(), 0, params.BeaconConfig().DomainBeaconAttester, st.GenesisValidatorsRoot())
+			require.NoError(t, err)
+			signingRoot, err := signing.ComputeSigningRoot(att.Data, domain)
+			require.NoError(t, err)
+			att.Signature = privKeys[att.AttesterIndex].Sign(signingRoot[:]).Marshal()
+
+			chain := &mock.ChainService{
+				Genesis:             time.Now(),
+				State:               st,
+				BlockSlot:           tt.blockSlot,
+				FinalizedCheckPoint: &ethpb.Checkpoint{Root: root[:], Epoch: 0},
+			}
+			if tt.hasPayload {
+				chain.ForkchoiceRoots = map[[32]byte]bool{root: true}
+			}
+
+			p1 := p2ptest.NewTestP2P(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			r := &Service{
+				ctx: ctx,
+				cfg: &config{
+					p2p:                 p1,
+					beaconDB:            db,
+					chain:               chain,
+					clock:               startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
+					attPool:             attestations.NewPool(),
+					attestationNotifier: &mock.SimpleNotifier{Feed: mock.NewEventFeedWrapper()},
+				},
+				blkRootToPendingAtts:             make(map[[32]byte][]any),
+				seenUnAggregatedAttestationCache: lruwrpr.New(10),
+				badPayloadCache:                  lruwrpr.New(10),
+				signatureChan:                    make(chan *signatureVerifier, verifierLimit),
+			}
+			go r.verifierRoutine()
+
+			r.blkRootToPendingAtts[root] = []any{att}
+			require.NoError(t, r.processPendingAttsForBlock(t.Context(), root))
+
+			saved := 0
+			if tt.saved {
+				saved = 1
+			}
+			require.Equal(t, saved, len(r.cfg.attPool.UnaggregatedAttestations()))
+			require.Equal(t, tt.saved, p1.BroadcastCalled.Load())
+		})
+	}
 }
 
 func TestProcessPendingAtts_NoBroadcastWithBadSignature(t *testing.T) {

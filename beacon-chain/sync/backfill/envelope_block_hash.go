@@ -1,15 +1,26 @@
 package backfill
 
 import (
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
 	gethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/core/types/bal"
-	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/pkg/errors"
 )
+
+func envelopeBlockHash(m interfaces.ROExecutionPayloadEnvelope, parentBeaconBlockRoot [32]byte) ([32]byte, error) {
+	execution, err := m.Execution()
+	if err != nil {
+		return [32]byte{}, err
+	}
+	payload, ok := execution.Proto().(*enginev1.ExecutionPayloadGloas)
+	if !ok {
+		return [32]byte{}, errors.Errorf("unexpected execution payload type %T", execution.Proto())
+	}
+	return executionBlockHashGloas(payload, m.ExecutionRequests(), parentBeaconBlockRoot)
+}
 
 // executionBlockHashGloas derives the execution block hash from the envelope's payload contents
 // via geth's own payload-to-block conversion. Equality with bid.block_hash proves the peer served
@@ -29,10 +40,6 @@ func executionBlockHashGloas(p *enginev1.ExecutionPayloadGloas, requests *engine
 	versionedHashes := make([]common.Hash, 0)
 	for _, tx := range txs {
 		versionedHashes = append(versionedHashes, tx.BlobHashes()...)
-	}
-	accessList := &bal.BlockAccessList{}
-	if err := rlp.DecodeBytes(p.BlockAccessList, accessList); err != nil {
-		return [32]byte{}, errors.Wrap(err, "decode block access list")
 	}
 	withdrawals := make([]*gethtypes.Withdrawal, 0, len(p.Withdrawals))
 	for _, w := range p.Withdrawals {
@@ -73,7 +80,7 @@ func executionBlockHashGloas(p *enginev1.ExecutionPayloadGloas, requests *engine
 		BlobGasUsed:     &blobGasUsed,
 		ExcessBlobGas:   &excessBlobGas,
 		SlotNumber:      &slotNumber,
-		BlockAccessList: accessList,
+		BlockAccessList: p.BlockAccessList,
 	}
 	blk, err := engine.ExecutableDataToBlockNoHash(ed, versionedHashes, &pbr, encodedRequests)
 	if err != nil {

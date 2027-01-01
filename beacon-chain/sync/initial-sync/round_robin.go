@@ -133,10 +133,7 @@ func (s *Service) syncToNonFinalizedEpoch(ctx context.Context) error {
 		count, err := s.processFetchedDataRegSync(ctx, data)
 		s.updatePeerScorerStats(data, count, err)
 	}
-	log.WithFields(logrus.Fields{
-		"syncedSlot":  s.cfg.Chain.HeadSlot(),
-		"currentSlot": slots.CurrentSlot(s.genesisTime),
-	}).Info("Synced to head of chain")
+
 	if err := queue.stop(); err != nil {
 		log.WithError(err).Debug("Error stopping queue")
 	}
@@ -386,7 +383,7 @@ func (s *Service) processBlock(
 }
 
 type processedChecker func(context.Context, blocks.ROBlock) bool
-type payloadChecker func(context.Context, interfaces.ROSignedExecutionPayloadEnvelope) bool
+type payloadChecker func(interfaces.ROSignedExecutionPayloadEnvelope) bool
 
 func validUnprocessed(
 	ctx context.Context,
@@ -414,7 +411,7 @@ func validUnprocessed(
 		}
 	}
 	if processed == nil {
-		return bwb, envelopesForBlocks(ctx, bwb, envelopes, isPayloadProc), nil
+		return bwb, envelopesForBlocks(bwb, envelopes, isPayloadProc), nil
 	}
 	if *processed+1 == len(bwb) {
 		maxIncoming := bwb[len(bwb)-1].Block
@@ -423,12 +420,11 @@ func validUnprocessed(
 	}
 	nonProcessedIdx := *processed + 1
 	remainingBwb := bwb[nonProcessedIdx:]
-	return remainingBwb, envelopesForBlocks(ctx, remainingBwb, envelopes, isPayloadProc), nil
+	return remainingBwb, envelopesForBlocks(remainingBwb, envelopes, isPayloadProc), nil
 }
 
 // envelopesForBlocks returns the sub-slice of envelopes relevant to the given blocks.
 func envelopesForBlocks(
-	ctx context.Context,
 	bwb []blocks.BlockWithROSidecars,
 	envelopes []interfaces.ROSignedExecutionPayloadEnvelope,
 	isPayloadProc payloadChecker,
@@ -457,7 +453,7 @@ func envelopesForBlocks(
 			continue
 		}
 		if _, ok := blockRoots[env.BeaconBlockRoot()]; ok {
-			if isPayloadProc(ctx, e) {
+			if isPayloadProc(e) {
 				continue
 			}
 			return envelopes[i:]
@@ -581,7 +577,7 @@ func (s *Service) updatePeerScorerStats(data *blocksQueueFetchedData, count uint
 	s.cfg.P2P.Peers().Scorers().BlockProviderScorer().IncrementProcessedBlocks(data.blocksFrom, count)
 }
 
-// isProcessedBlock checks DB and local cache for presence of a given block, to avoid duplicates.
+// isProcessedBlock checks forkchoice for presence of a given block, to avoid duplicates.
 func (s *Service) isProcessedBlock(ctx context.Context, blk blocks.ROBlock) bool {
 	cp := s.cfg.Chain.FinalizedCheckpt()
 	finalizedSlot, err := slots.EpochStart(cp.Epoch)
@@ -593,21 +589,21 @@ func (s *Service) isProcessedBlock(ctx context.Context, blk blocks.ROBlock) bool
 	if blk.Block().Slot() <= finalizedSlot {
 		return true
 	}
-	// If block exists in our db and is before or equal to our current head
-	// we ignore it.
-	if s.cfg.Chain.HeadSlot() >= blk.Block().Slot() && s.cfg.Chain.HasBlock(ctx, blk.Root()) {
+	// If block is in forkchoice and is before or equal to our current head
+	// we ignore it. The DB is not enough: after a restart it holds blocks that forkchoice does not.
+	if s.cfg.Chain.HeadSlot() >= blk.Block().Slot() && s.cfg.Chain.InForkchoice(blk.Root()) {
 		return true
 	}
 	return false
 }
 
-// isProcessedPayload checks DB if a payload has been processed
-func (s *Service) isProcessedPayload(ctx context.Context, e interfaces.ROSignedExecutionPayloadEnvelope) bool {
+// isProcessedPayload reports whether forkchoice has a full node for the envelope's block.
+func (s *Service) isProcessedPayload(e interfaces.ROSignedExecutionPayloadEnvelope) bool {
 	env, err := e.Envelope()
 	if err != nil {
 		return false
 	}
-	return s.cfg.DB.HasExecutionPayloadEnvelope(ctx, env.BeaconBlockRoot())
+	return s.cfg.Chain.HasFullNode(env.BeaconBlockRoot())
 }
 
 func (s *Service) downscorePeer(peerID peer.ID, reason string) {

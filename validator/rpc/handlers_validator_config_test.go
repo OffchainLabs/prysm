@@ -358,7 +358,10 @@ func TestServer_GetBuilderConfig(t *testing.T) {
 }
 
 func TestServer_BuilderConfig_RequireGloasScheduled(t *testing.T) {
-	// The default test config has no gloas fork epoch: all three endpoints refuse.
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = cfg.FarFutureEpoch
+	params.OverrideBeaconConfig(cfg)
 	srv := &Server{}
 	pk := "0x" + strings.Repeat("ab", 48)
 	for name, w := range map[string]*httptest.ResponseRecorder{

@@ -311,7 +311,7 @@ func (vs *Server) applyParentExecutionPayloadToHead(ctx context.Context, head st
 	if err != nil {
 		return errors.Wrap(err, "could not get parent execution payload envelope")
 	}
-	if err := coregloas.ApplyParentExecutionPayload(ctx, head, envelope.Message.ExecutionRequests); err != nil {
+	if err := coregloas.ApplyParentExecutionPayload(ctx, head, envelope.Envelope().ExecutionRequests()); err != nil {
 		return errors.Wrap(err, "could not apply parent execution payload")
 	}
 	return nil

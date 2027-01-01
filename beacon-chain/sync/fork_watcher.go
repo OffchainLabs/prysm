@@ -124,6 +124,8 @@ func (s *Service) ensureDeregistrationForEpoch(currentEpoch primitives.Epoch) er
 		return nil
 	}
 	partialBroadcaster := s.cfg.p2p.PartialColumnBroadcaster()
+	unsubscribed := make([]string, 0)
+
 	for _, t := range s.subHandler.allTopics() {
 		retDigest, err := p2p.ExtractGossipDigest(t)
 		if err != nil {
@@ -139,8 +141,11 @@ func (s *Service) ensureDeregistrationForEpoch(currentEpoch primitives.Epoch) er
 				log.WithError(err).WithField("topic", t).Error("Could not unsubscribe partial column broadcaster")
 			}
 		}
+
 		s.unSubscribeFromTopic(t)
+		unsubscribed = append(unsubscribed, t)
 	}
 
+	logTopicChanges(unsubscribedAction, unsubscribed)
 	return nil
 }
