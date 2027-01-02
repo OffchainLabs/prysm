@@ -18,7 +18,6 @@ package ethereum.eth.v1;
 import "google/protobuf/descriptor.proto";
 
 import "proto/eth/ext/options.proto";
-import "proto/eth/v1/beacon_block.proto";
 
 option csharp_namespace = "Ethereum.Eth.V1";
 option go_package = "github.com/OffchainLabs/prysm/v7/proto/eth/v1";
@@ -97,20 +96,3 @@ enum ValidatorStatus {
   EXITED = 11;
   WITHDRAWAL = 12;
 }
-
-message ProduceBlockRequest {
-  // The slot to request a block for.
-  uint64 slot = 1 [
-    (ethereum.eth.ext.cast_type) =
-        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Slot"
-  ];
-
-  // The validators RANDAO reveal 96 byte value.
-  bytes randao_reveal = 2 [ (ethereum.eth.ext.ssz_size) = "96" ];
-
-  // 32 byte field of arbitrary data. This field may contain any data and
-  // is not used for anything other than a fun message.
-  optional bytes graffiti = 3 [ (ethereum.eth.ext.ssz_size) = "32" ];
-}
-
-message ProduceBlockResponse { BeaconBlock data = 1; }
