@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -25,6 +26,7 @@ import (
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
+	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/golang/snappy"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
@@ -209,6 +211,7 @@ func TestService_ValidateSyncCommitteeMessage(t *testing.T) {
 				hState, err := beaconDB.State(t.Context(), headRoot)
 				assert.NoError(t, err)
 				s.cfg.chain = &mockChain.ChainService{
+					State:                hState,
 					SyncCommitteeIndices: []primitives.CommitteeIndex{0},
 					Genesis:              time.Now(),
 				}
@@ -255,6 +258,7 @@ func TestService_ValidateSyncCommitteeMessage(t *testing.T) {
 				hState, err := beaconDB.State(t.Context(), headRoot)
 				assert.NoError(t, err)
 				s.cfg.chain = &mockChain.ChainService{
+					State:   hState,
 					Genesis: time.Now(),
 				}
 
@@ -283,7 +287,7 @@ func TestService_ValidateSyncCommitteeMessage(t *testing.T) {
 					BlockRoot:      params.BeaconConfig().ZeroHash[:],
 					Signature:      emptySig[:],
 				}},
-			want: pubsub.ValidationIgnore,
+			want: pubsub.ValidationReject,
 		},
 		{
 			name: "Invalid Sync Committee Signature",
@@ -313,6 +317,7 @@ func TestService_ValidateSyncCommitteeMessage(t *testing.T) {
 				assert.NoError(t, err)
 				subCommitteeSize := params.BeaconConfig().SyncCommitteeSize / params.BeaconConfig().SyncCommitteeSubnetCount
 				s.cfg.chain = &mockChain.ChainService{
+					State:                hState,
 					SyncCommitteeIndices: []primitives.CommitteeIndex{primitives.CommitteeIndex(subCommitteeSize)},
 					SyncCommitteeDomain:  d,
 					PublicKey:            bytesutil.ToBytes48(keys[chosenVal].PublicKey().Marshal()),
@@ -366,6 +371,7 @@ func TestService_ValidateSyncCommitteeMessage(t *testing.T) {
 				assert.NoError(t, err)
 
 				s.cfg.chain = &mockChain.ChainService{
+					State:                hState,
 					SyncCommitteeIndices: []primitives.CommitteeIndex{primitives.CommitteeIndex(subCommitteeSize)},
 					SyncCommitteeDomain:  d,
 					PublicKey:            bytesutil.ToBytes48(keys[chosenVal].PublicKey().Marshal()),
@@ -543,33 +549,22 @@ func TestService_rejectIncorrectSyncCommittee(t *testing.T) {
 	}
 }
 
-func Test_ignoreEmptyCommittee(t *testing.T) {
+func TestService_rejectUnknownValidatorIndex(t *testing.T) {
+	st, _ := util.DeterministicGenesisStateAltair(t, 8)
 	tests := []struct {
-		name      string
-		committee []primitives.CommitteeIndex
-		want      pubsub.ValidationResult
+		name  string
+		chain *mockChain.ChainService
+		idx   primitives.ValidatorIndex
+		want  pubsub.ValidationResult
 	}{
-		{
-			name:      "nil",
-			committee: nil,
-			want:      pubsub.ValidationIgnore,
-		},
-		{
-			name:      "empty",
-			committee: []primitives.CommitteeIndex{},
-			want:      pubsub.ValidationIgnore,
-		},
-		{
-			name:      "non-empty",
-			committee: []primitives.CommitteeIndex{1},
-			want:      pubsub.ValidationAccept,
-		},
+		{name: "last validator", chain: &mockChain.ChainService{State: st}, idx: 7, want: pubsub.ValidationAccept},
+		{name: "out of range", chain: &mockChain.ChainService{State: st}, idx: 8, want: pubsub.ValidationReject},
+		{name: "no head state", chain: &mockChain.ChainService{HeadStateErr: errors.New("no head")}, idx: 0, want: pubsub.ValidationIgnore},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := ignoreEmptyCommittee(tt.committee)
-			result, err := f(t.Context())
-			_ = err
+			s := &Service{cfg: &config{chain: tt.chain}}
+			result, _ := s.rejectUnknownValidatorIndex(tt.idx)(t.Context())
 			require.Equal(t, tt.want, result)
 		})
 	}

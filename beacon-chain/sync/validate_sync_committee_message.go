@@ -78,6 +78,10 @@ func (s *Service) validateSyncCommitteeMessage(
 		return pubsub.ValidationIgnore, err
 	}
 
+	if result, err := s.rejectUnknownValidatorIndex(m.ValidatorIndex)(ctx); result != pubsub.ValidationAccept {
+		return result, fmt.Errorf("reject unknown validator index: %w", err)
+	}
+
 	committeeIndices, err := s.cfg.chain.HeadSyncCommitteeIndices(ctx, m.ValidatorIndex, m.Slot)
 	if err != nil {
 		tracing.AnnotateError(span, err)
@@ -87,7 +91,6 @@ func (s *Service) validateSyncCommitteeMessage(
 	// Validate the message's data according to the p2p specification.
 	if result, err := validationPipeline(
 		ctx,
-		ignoreEmptyCommittee(committeeIndices),
 		s.rejectIncorrectSyncCommittee(committeeIndices, *msg.Topic),
 		s.ignoreHasSeenSyncMsg(ctx, m, committeeIndices),
 		s.rejectInvalidSyncCommitteeSignature(m),
@@ -269,10 +272,14 @@ func (s *Service) rejectInvalidSyncCommitteeSignature(m *ethpb.SyncCommitteeMess
 	}
 }
 
-func ignoreEmptyCommittee(indices []primitives.CommitteeIndex) validationFn {
+func (s *Service) rejectUnknownValidatorIndex(idx primitives.ValidatorIndex) validationFn {
 	return func(ctx context.Context) (pubsub.ValidationResult, error) {
-		if len(indices) == 0 {
-			return pubsub.ValidationIgnore, nil
+		st, err := s.cfg.chain.HeadStateReadOnly(ctx)
+		if err != nil {
+			return pubsub.ValidationIgnore, fmt.Errorf("read head state: %w", err)
+		}
+		if uint64(idx) >= uint64(st.NumValidators()) {
+			return pubsub.ValidationReject, fmt.Errorf("validator index %d out of range", idx)
 		}
 		return pubsub.ValidationAccept, nil
 	}
