@@ -76,7 +76,7 @@ func TestOnFastConfirmation_RealForkchoice_EpochBoundaryRestart(t *testing.T) {
 	ctx := context.Background()
 
 	fc := doublylinkedtree.New()
-	fc.SetBalancesByRooter(func(_ context.Context, _ [32]byte) ([]uint64, error) { return []uint64{}, nil })
+	fc.SetBalancesByRooter(func(_ context.Context, _ [32]byte, _ primitives.Epoch) ([]uint64, error) { return []uint64{}, nil })
 
 	setWallSlot := func(s primitives.Slot) {
 		fc.SetGenesisTime(time.Now().Add(-time.Duration(uint64(s)*params.BeaconConfig().SecondsPerSlot) * time.Second))

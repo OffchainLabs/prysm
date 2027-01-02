@@ -125,7 +125,7 @@ func TestStateByRoot_ColdState(t *testing.T) {
 	require.NoError(t, err)
 	require.DeepSSZEqual(t, loadedState.ToContainerUnsafe(), beaconState.ToContainerUnsafe())
 
-	bal, err := service.ActiveNonSlashedBalancesByRoot(ctx, bRoot)
+	bal, err := service.ActiveNonSlashedBalancesByRoot(ctx, bRoot, 0)
 	require.NoError(t, err)
 	require.Equal(t, 32, len(bal))
 	for _, balance := range bal[1:] {
@@ -165,7 +165,7 @@ func TestActiveNonSlashedBalancesByRoot(t *testing.T) {
 		service := New(beaconDB, doublylinkedtree.New())
 		replaysBefore, blocksBefore := replayCount(), readStateGenMetric(t, replayBlockCount).Histogram.GetSampleCount()
 
-		balances, err := service.ActiveNonSlashedBalancesByRoot(ctx, justifiedRoot)
+		balances, err := service.ActiveNonSlashedBalancesByRoot(ctx, justifiedRoot, 0)
 		require.NoError(t, err)
 		require.Equal(t, validatorCount, len(balances))
 		require.Equal(t, params.BeaconConfig().MaxEffectiveBalance, balances[0])
@@ -179,7 +179,7 @@ func TestActiveNonSlashedBalancesByRoot(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, justified.Block.Slot, preState.Slot())
 
-		_, err = service.ActiveNonSlashedBalancesByRoot(ctx, justifiedRoot)
+		_, err = service.ActiveNonSlashedBalancesByRoot(ctx, justifiedRoot, 0)
 		require.NoError(t, err)
 
 		require.Equal(t, replaysBefore+1, replayCount())
@@ -188,7 +188,7 @@ func TestActiveNonSlashedBalancesByRoot(t *testing.T) {
 
 	t.Run("mutating the initial sync pre-state does not change the cached state", func(t *testing.T) {
 		service := New(beaconDB, doublylinkedtree.New())
-		_, err := service.ActiveNonSlashedBalancesByRoot(ctx, justifiedRoot)
+		_, err := service.ActiveNonSlashedBalancesByRoot(ctx, justifiedRoot, 0)
 		require.NoError(t, err)
 
 		preState, err := service.StateByRootInitialSync(ctx, justifiedRoot)
@@ -204,7 +204,7 @@ func TestActiveNonSlashedBalancesByRoot(t *testing.T) {
 		service := New(beaconDB, doublylinkedtree.New())
 		require.NoError(t, beaconDB.SaveGenesisBlockRoot(ctx, justifiedRoot))
 
-		_, err := service.ActiveNonSlashedBalancesByRoot(ctx, params.BeaconConfig().ZeroHash)
+		_, err := service.ActiveNonSlashedBalancesByRoot(ctx, params.BeaconConfig().ZeroHash, 0)
 		require.NoError(t, err)
 		require.Equal(t, true, service.StateByRootIfCachedNoCopy(params.BeaconConfig().ZeroHash) == nil)
 	})

@@ -262,7 +262,7 @@ func (s *Store) shouldExtendPayload(fn *PayloadNode) bool {
 		return false
 	}
 	n := fn.node
-	if ptcVotedEarlyAndAvailable(n) {
+	if ptcVotedEarlyAndAvailable(n) && hasPayloadVoteMargin(n) {
 		return true
 	}
 	if s.proposerBoostRoot == [32]byte{} {
@@ -280,8 +280,8 @@ func (s *Store) shouldExtendPayload(fn *PayloadNode) bool {
 
 func ptcVotedEarlyAndAvailable(n *Node) bool {
 	return n != nil &&
-		n.payloadAvailabilityVote.Count() > fieldparams.PTCSize/2 &&
-		n.payloadDataAvailabilityVote.Count() > fieldparams.PTCSize/2
+		n.payloadAvailabilityVote.Count() > ptcSize(n)/2 &&
+		n.payloadDataAvailabilityVote.Count() > ptcSize(n)/2
 }
 
 func ptcVotedLate(n *Node) bool {
@@ -291,7 +291,7 @@ func ptcVotedLate(n *Node) bool {
 	attesters := n.payloadAttesters.Count()
 	present := min(attesters, n.payloadAvailabilityVote.Count())
 	dataAvailable := min(attesters, n.payloadDataAvailabilityVote.Count())
-	return attesters-present > fieldparams.PTCSize/2 || attesters-dataAvailable > fieldparams.PTCSize/2
+	return attesters-present > ptcSize(n)/2 || attesters-dataAvailable > ptcSize(n)/2
 }
 
 // choosePayloadContent chooses between empty or full for the passed consensus node.

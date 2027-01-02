@@ -474,7 +474,9 @@ func TestParentHash_TreeRootBuildsOnPayload(t *testing.T) {
 	cfg.GloasForkEpoch = 0
 	params.OverrideBeaconConfig(cfg)
 	f := New()
-	f.SetBalancesByRooter(func(_ context.Context, _ [32]byte) ([]uint64, error) { return f.justifiedBalances, nil })
+	f.SetBalancesByRooter(func(_ context.Context, _ [32]byte, _ primitives.Epoch) ([]uint64, error) {
+		return f.justifiedBalances, nil
+	})
 	ctx := t.Context()
 
 	// Genesis-shaped anchor: the bid carries no payload of its own (zero block hash) but records the payload it builds on.
@@ -501,7 +503,9 @@ func TestParentHash_PrunePreservesLastFullAncestor(t *testing.T) {
 	cfg.GloasForkEpoch = 0
 	params.OverrideBeaconConfig(cfg)
 	f := New()
-	f.SetBalancesByRooter(func(_ context.Context, _ [32]byte) ([]uint64, error) { return f.justifiedBalances, nil })
+	f.SetBalancesByRooter(func(_ context.Context, _ [32]byte, _ primitives.Epoch) ([]uint64, error) {
+		return f.justifiedBalances, nil
+	})
 	ctx := t.Context()
 
 	h0, h1, h2 := indexToHash(50), indexToHash(100), indexToHash(200)
