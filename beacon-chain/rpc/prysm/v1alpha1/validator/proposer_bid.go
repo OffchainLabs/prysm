@@ -67,9 +67,16 @@ func (vs *Server) setExecutionPayloadBid(
 		return bidSourceSelfBuild, errors.New("local execution payload is nil")
 	}
 
+	localValueGweiGauge.Set(float64(primitives.WeiToGwei(local.Bid)))
+	var builderValue primitives.Gwei
+	defer func() { builderValueGweiGauge.Set(float64(builderValue)) }()
+
 	if !selfBuildOnly {
 		p2pBid := vs.cachedP2PBid(sBlk, local)
+		// A nil local payload returns the best remote bid even when that bid loses to the local payload.
+		_, _, builderValue = bestBid(head, nil, p2pBid, builderWin, builderConfig)
 		if bestBid, src, effective := bestBid(head, local, p2pBid, builderWin, builderConfig); bestBid != nil {
+			builderValue = effective
 			ro, err := consensusblocks.WrappedROSignedExecutionPayloadBid(bestBid)
 			if err != nil {
 				return bidSourceSelfBuild, errors.Wrap(err, "could not wrap remote execution payload bid")

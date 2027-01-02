@@ -106,7 +106,7 @@ var (
 	})
 	reconstructedExecutionPayloadCount = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "reconstructed_execution_payload_count",
-		Help: "Count the number of execution payloads that are reconstructed using JSON-RPC from payload headers",
+		Help: "Count the number of execution payloads that are reconstructed using JSON-RPC from payload headers or blinded payload envelopes",
 	})
 	errRequestTooLargeCount = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "execution_payload_bodies_count",

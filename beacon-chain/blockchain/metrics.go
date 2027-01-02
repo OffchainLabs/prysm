@@ -192,7 +192,7 @@ var (
 	})
 	dataAvailWaitedTime = promauto.NewSummary(prometheus.SummaryOpts{
 		Name: "da_waited_time_milliseconds",
-		Help: "Total time spent waiting for a data availability check in ReceiveBlock()",
+		Help: "Total time spent waiting for a data availability check in ReceiveBlock(), or in ReceiveExecutionPayloadEnvelope() from Gloas on",
 	})
 	processAttsElapsedTime = promauto.NewHistogram(
 		prometheus.HistogramOpts{

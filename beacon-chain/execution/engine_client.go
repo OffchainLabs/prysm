@@ -183,6 +183,7 @@ func (s *Service) ReconstructFullGloasExecutionPayloadsByHash(
 		payloads[h] = payload
 	}
 
+	reconstructedExecutionPayloadCount.Add(float64(len(payloads)))
 	return payloads, nil
 }
 
