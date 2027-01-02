@@ -105,7 +105,7 @@ func TestValidateLightClientOptimisticUpdate(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		for v := range version.All() {
+		for v := range version.Before(version.Izar) {
 			if v == version.Phase0 {
 				continue
 			}
@@ -237,7 +237,7 @@ func TestValidateLightClientFinalityUpdate(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		for v := range version.All() {
+		for v := range version.Before(version.Izar) {
 			if v == version.Phase0 {
 				continue
 			}

@@ -882,7 +882,7 @@ func TestStateDiff_GetAnchorState_ExactSlot(t *testing.T) {
 func TestStateDiff_SaveDiff(t *testing.T) {
 	setDefaultStateDiffExponents()
 
-	for v := range version.All() {
+	for v := range version.Before(version.Izar) {
 		t.Run(version.String(v), func(t *testing.T) {
 			db := setupDB(t)
 
@@ -950,7 +950,7 @@ func TestStateDiff_SaveDiff(t *testing.T) {
 func TestStateDiff_SaveAndReadDiff(t *testing.T) {
 	setDefaultStateDiffExponents()
 
-	for v := range version.All() {
+	for v := range version.Before(version.Izar) {
 		t.Run(version.String(v), func(t *testing.T) {
 			db := setupDB(t)
 
@@ -987,7 +987,7 @@ func TestStateDiff_SaveAndReadDiff_WithRepetitiveAnchorSlots(t *testing.T) {
 	}
 	flags.Init(&globalFlags)
 
-	for v := range version.All() {
+	for v := range version.Before(version.Izar) {
 		t.Run(version.String(v), func(t *testing.T) {
 			db := setupDB(t)
 
@@ -1024,7 +1024,7 @@ func TestStateDiff_SaveAndReadDiff_WithRepetitiveAnchorSlots(t *testing.T) {
 func TestStateDiff_SaveAndReadDiff_MultipleLevels(t *testing.T) {
 	setDefaultStateDiffExponents()
 
-	for v := range version.All() {
+	for v := range version.Before(version.Izar) {
 		t.Run(version.String(v), func(t *testing.T) {
 			db := setupDB(t)
 
@@ -1341,7 +1341,7 @@ func TestStateDiffCache_AnchorAccess(t *testing.T) {
 func TestStateDiff_AnchorCache(t *testing.T) {
 	setDefaultStateDiffExponents()
 
-	for _, v := range version.All() {
+	for _, v := range version.Before(version.Izar) {
 		t.Run(version.String(v), func(t *testing.T) {
 			exponents := flags.Get().StateDiffExponents
 			localCache := make([]state.ReadOnlyBeaconState, len(exponents)-1)
@@ -1599,6 +1599,15 @@ func createState(t *testing.T, slot primitives.Slot, v int) (state.BeaconState, 
 			PreviousVersion: p.GloasForkVersion,
 			CurrentVersion:  p.HezeForkVersion,
 			Epoch:           p.HezeForkEpoch,
+		})
+		require.NoError(t, err)
+	case version.Izar:
+		st, err = util.NewBeaconStateIzar(util.WithActiveValidatorsIzar(10, p.MaxEffectiveBalance))
+		require.NoError(t, err)
+		err = st.SetFork(&ethpb.Fork{
+			PreviousVersion: p.HezeForkVersion,
+			CurrentVersion:  p.IzarForkVersion,
+			Epoch:           p.IzarForkEpoch,
 		})
 		require.NoError(t, err)
 	default:

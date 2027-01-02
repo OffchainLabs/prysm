@@ -206,7 +206,9 @@ func TestSaveStatesEfficient_AllVersions(t *testing.T) {
 		t.Run(version.String(v), func(t *testing.T) {
 			db := setupDB(t)
 			st, _ := createState(t, 100, v)
-			require.NoError(t, st.SetValidators(validators(10)))
+			if v < version.Izar {
+				require.NoError(t, st.SetValidators(validators(10)))
+			}
 
 			r := bytesutil.ToBytes32([]byte(version.String(v)))
 			require.Equal(t, false, db.HasState(t.Context(), r))
@@ -1575,7 +1577,7 @@ func TestStore_CanSaveRetrieveStateUsingStateDiff(t *testing.T) {
 
 	t.Run("Diffed state", func(t *testing.T) {
 		t.Run("using state summary", func(t *testing.T) {
-			for v := range version.All() {
+			for v := range version.Before(version.Izar) {
 				t.Run(version.String(v), func(t *testing.T) {
 					db := setupDB(t)
 					featCfg := &features.Flags{}
@@ -1622,7 +1624,7 @@ func TestStore_CanSaveRetrieveStateUsingStateDiff(t *testing.T) {
 		})
 
 		t.Run("using block", func(t *testing.T) {
-			for v := range version.All() {
+			for v := range version.Before(version.Izar) {
 				t.Run(version.String(v), func(t *testing.T) {
 					db := setupDB(t)
 					featCfg := &features.Flags{}

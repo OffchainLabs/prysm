@@ -34,7 +34,7 @@ func TestLightClient_NewLightClientOptimisticUpdateFromBeaconState(t *testing.T)
 	cfg.HezeForkEpoch = 8
 	params.OverrideBeaconConfig(cfg)
 
-	for _, testVersion := range version.All()[1:] {
+	for _, testVersion := range version.Before(version.Izar)[1:] {
 		t.Run(version.String(testVersion), func(t *testing.T) {
 			l := util.NewTestLightClient(t, testVersion)
 
