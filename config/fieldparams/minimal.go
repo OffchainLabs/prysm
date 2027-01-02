@@ -18,6 +18,7 @@ const (
 	RootLength                            = 32                // RootLength defines the byte length of a Merkle root.
 	BLSSignatureLength                    = 96                // BLSSignatureLength defines the byte length of a BLSSignature.
 	BLSPubkeyLength                       = 48                // BLSPubkeyLength defines the byte length of a BLSSignature.
+	XMSSSignatureLength                   = 2264              // XMSS_SIGNATURE_SIZE
 	PQPubkeyLength                        = 40                // PQPubkeyLength defines the byte length of a post-quantum public key, the first bytes of PQ data.
 	ValidatorPQDataLength                 = 80                // ValidatorPQDataLength defines the byte length of validator PQ data (EIP-8483).
 	BuilderPQDataLength                   = 40                // BuilderPQDataLength defines the byte length of builder PQ data (EIP-8483).
