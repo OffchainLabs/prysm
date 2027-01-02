@@ -56,9 +56,10 @@ func (v verifiedROBlocks) blobIdents(needed func() das.CurrentNeeds) ([]blobSumm
 }
 
 type verifier struct {
-	keys   [][fieldparams.BLSPubkeyLength]byte
-	maxVal primitives.ValidatorIndex
-	domain *domainCache
+	keys     [][fieldparams.BLSPubkeyLength]byte
+	maxVal   primitives.ValidatorIndex
+	domain   *domainCache
+	xmssKeys bool
 }
 
 func (vr verifier) verify(blks []blocks.ROBlock) (verifiedROBlocks, error) {
@@ -76,11 +77,20 @@ func (vr verifier) verify(blks []blocks.ROBlock) (verifiedROBlocks, error) {
 				b.Block().Slot(), b.Block().ParentRoot(),
 				p.Block().Slot(), p.Root())
 		}
+		if vr.xmssKeys {
+			if err := vr.verifyIzar(blks[i]); err != nil {
+				return nil, errors.Wrap(err, "block signature")
+			}
+			continue
+		}
 		set, err := vr.blockSignatureBatch(blks[i])
 		if err != nil {
 			return nil, errors.Wrap(err, "block signature batch")
 		}
 		sigSet.Join(set)
+	}
+	if vr.xmssKeys {
+		return blks, nil
 	}
 	v, err := sigSet.Verify()
 	if err != nil {

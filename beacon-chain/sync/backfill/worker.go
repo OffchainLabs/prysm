@@ -89,6 +89,8 @@ func initWorkerCfg(ctx context.Context, cfg *workerCfg, vw InitializerWaiter, st
 	if err != nil {
 		return errors.Wrap(err, "newEnvelopeVerifier failed")
 	}
+	v.xmssKeys = cps.Version() >= version.Izar
+	ev.xmssKeys = v.xmssKeys
 	cfg.verifier = v
 	cfg.envVerifier = ev
 	cfg.store = store
