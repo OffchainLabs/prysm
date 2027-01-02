@@ -20,6 +20,7 @@ type GetPayloadResponse struct {
 	ExecutionRequests      *pb.ExecutionRequests
 	ExecutionRequestsGloas *pb.ExecutionRequestsGloas
 	ExecutionRequestsHeze  *pb.ExecutionRequestsHeze
+	ExecutionRequestsIzar  *pb.ExecutionRequestsIzar
 }
 
 // bundleGetter is an interface satisfied by get payload responses that have a blobs bundle.
@@ -50,6 +51,10 @@ type executionRequestsGloasGetter interface {
 
 type executionRequestsHezeGetter interface {
 	GetDecodedExecutionRequests(pb.ExecutionRequestLimits) (*pb.ExecutionRequestsHeze, error)
+}
+
+type executionRequestsIzarGetter interface {
+	GetDecodedExecutionRequests(pb.ExecutionRequestLimits) (*pb.ExecutionRequestsIzar, error)
 }
 
 func NewGetPayloadResponse(msg proto.Message) (*GetPayloadResponse, error) {
@@ -83,6 +88,12 @@ func NewGetPayloadResponse(msg proto.Message) (*GetPayloadResponse, error) {
 	r.ExecutionData = ed
 
 	switch g := msg.(type) {
+	case executionRequestsIzarGetter:
+		requests, err := g.GetDecodedExecutionRequests(params.BeaconConfig().ExecutionRequestLimits())
+		if err != nil {
+			return nil, errors.Wrap(err, "get decoded execution requests")
+		}
+		r.ExecutionRequestsIzar = requests
 	case executionRequestsHezeGetter:
 		requests, err := g.GetDecodedExecutionRequests(params.BeaconConfig().ExecutionRequestLimits())
 		if err != nil {
@@ -107,6 +118,8 @@ func NewGetPayloadResponse(msg proto.Message) (*GetPayloadResponse, error) {
 
 func (r *GetPayloadResponse) ExecutionRequestsRoot() ([32]byte, error) {
 	switch {
+	case r.ExecutionRequestsIzar != nil:
+		return r.ExecutionRequestsIzar.HashTreeRoot()
 	case r.ExecutionRequestsHeze != nil:
 		return r.ExecutionRequestsHeze.HashTreeRoot()
 	case r.ExecutionRequestsGloas != nil:
