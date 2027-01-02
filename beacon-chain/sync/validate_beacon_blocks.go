@@ -83,6 +83,11 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 	if blk.Version() >= version.Gloas && len(blk.Block().Body().Deposits()) != 0 {
 		return pubsub.ValidationReject, errors.New("block must not contain deposits")
 	}
+	if blk.Version() >= version.Izar {
+		if err := validateAttestationSignatureCounts(blk.Block().Body().Attestations()); err != nil {
+			return pubsub.ValidationReject, err
+		}
+	}
 
 	// Broadcast the block on a feed to notify other services in the beacon node
 	// of a received block (even if it does not process correctly through a state transition).
@@ -93,7 +98,8 @@ func (s *Service) validateBeaconBlockPubSub(ctx context.Context, pid peer.ID, ms
 		},
 	})
 
-	if s.slasherEnabled {
+	// The slasher takes BLS signed headers.
+	if s.slasherEnabled && blk.Version() < version.Izar {
 		// Feed the block header to slasher if enabled. This action
 		// is done in the background to avoid adding more load to this critical code path.
 		go func() {
@@ -562,7 +568,11 @@ func (s *Service) isExpectedProposer(ctx context.Context, blk interfaces.ReadOnl
 
 // Verifies the signature of the pending block with respect to the current head state.
 func (s *Service) verifyPendingBlockSignature(ctx context.Context, pid peer.ID, blk interfaces.ReadOnlySignedBeaconBlock, blkRoot [32]byte) (pubsub.ValidationResult, error) {
-	roState, err := s.cfg.chain.HeadStateReadOnly(ctx)
+	headState := s.cfg.chain.HeadStateReadOnly
+	if blk.Version() >= version.Izar {
+		headState = s.headStateIzar
+	}
+	roState, err := headState(ctx)
 	if err != nil {
 		return pubsub.ValidationIgnore, err
 	}

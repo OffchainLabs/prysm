@@ -135,3 +135,53 @@ func TestVerifyOrbitAttestationSignatureCount(t *testing.T) {
 	err = izar.VerifyOrbitAttestationSignatureCount(t.Context(), st, atts)
 	require.ErrorContains(t, "block has 4 orbit attestation signatures, the limit is 3", err)
 }
+
+func TestVerifySingleAttestationSignature(t *testing.T) {
+	first, second := xmsstest.NewKey(t, 1), xmsstest.NewKey(t, 2)
+	st, err := util.NewBeaconStateIzar(util.WithActiveValidatorsIzar(2, 32_000_000_000), func(s *ethpb.BeaconStateIzar) error {
+		s.Slot = testSlot
+		s.Validators[0].PublicKey = first.Pubkey
+		s.Validators[1].PublicKey = second.Pubkey
+		return nil
+	})
+	require.NoError(t, err)
+
+	target := primitives.Epoch(testSlot / params.BeaconConfig().SlotsPerEpoch)
+	data := &ethpb.AttestationData{
+		Slot:            testSlot,
+		BeaconBlockRoot: make([]byte, fieldparams.RootLength),
+		Source:          &ethpb.Checkpoint{Root: make([]byte, fieldparams.RootLength)},
+		Target:          &ethpb.Checkpoint{Epoch: target, Root: make([]byte, fieldparams.RootLength)},
+	}
+	sign := func(key xmsstest.Key, domainType [4]byte, epoch primitives.Epoch) []byte {
+		domain, err := signing.Domain(st.Fork(), epoch, domainType, st.GenesisValidatorsRoot())
+		require.NoError(t, err)
+		root, err := signing.ComputeSigningRoot(data, domain)
+		require.NoError(t, err)
+		return key.Sign(t, root)
+	}
+	cfg := params.BeaconConfig()
+	good := sign(first, cfg.DomainBeaconAttester, target)
+
+	tests := []struct {
+		name     string
+		attester primitives.ValidatorIndex
+		sig      []byte
+		err      string
+	}{
+		{name: "signed by the attester", attester: 0, sig: good},
+		{name: "signed by another validator", attester: 1, sig: good, err: "signature"},
+		{name: "signed over another domain", attester: 0, sig: sign(first, cfg.DomainBeaconProposer, target), err: "signature"},
+		{name: "unknown attester", attester: 2, sig: good, err: "attester 2 is not a validator"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := izar.VerifySingleAttestationSignature(st, &ethpb.SingleAttestationIzar{AttesterIndex: tt.attester, Data: data, Signature: tt.sig})
+			if tt.err == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, tt.err, err)
+		})
+	}
+}
