@@ -387,6 +387,8 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	AttestationSubnetCountIzar:                1,
 	MaxAttestationSignaturesPerBlock:          576,
 	MaxOrbitAttestationSignaturesPerBlock:     96,
+	TimelySourceWeightIzar:                    15,
+	TimelyHeadWeightIzar:                      15,
 	CoreSize:                                  5120,
 	MaxEffectiveBalanceIzar:                   8192_000_000_000,
 	OrbitSize:                                 1024,

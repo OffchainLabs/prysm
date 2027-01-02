@@ -19,6 +19,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/fulu"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/izar"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/features"
@@ -76,6 +77,10 @@ func ExecuteStateTransition(
 	set, postState, err := ExecuteStateTransitionNoVerifyAnySig(ctx, state, signed)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not execute state transition")
+	}
+	// Izar block processing leaves nothing for a BLS batch, and an empty batch verifies as false.
+	if signed.Block().Version() >= version.Izar {
+		return postState, nil
 	}
 
 	var valid bool
@@ -483,12 +488,20 @@ func VerifyOperationLengths(_ context.Context, state state.BeaconState, b interf
 	if body.Version() >= version.Electra {
 		maxAttestations = params.BeaconConfig().MaxAttestationsElectra
 	}
+	if body.Version() >= version.Izar {
+		maxAttestations = params.BeaconConfig().MaxAttestationsIzar
+	}
 	if uint64(len(body.Attestations())) > maxAttestations {
 		return nil, fmt.Errorf(
 			"number of attestations (%d) in block body exceeds allowed threshold of %d",
 			len(body.Attestations()),
 			maxAttestations,
 		)
+	}
+	if body.Version() >= version.Izar {
+		if err := izar.VerifyAttestationSignatureCount(body.Attestations()); err != nil {
+			return nil, err
+		}
 	}
 
 	if uint64(len(body.VoluntaryExits())) > params.BeaconConfig().MaxVoluntaryExits {

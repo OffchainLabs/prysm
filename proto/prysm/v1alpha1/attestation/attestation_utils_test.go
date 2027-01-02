@@ -102,6 +102,25 @@ func TestAttestingIndices(t *testing.T) {
 	}
 }
 
+func TestConvertToIndexed_Izar(t *testing.T) {
+	committeeBits := bitfield.NewBitvector64()
+	committeeBits.SetBitAt(0, true)
+	committeeBits.SetBitAt(1, true)
+	att := &eth.AttestationIzar{
+		AggregationBits: bitfield.Bitlist{0b11011},
+		CommitteeBits:   committeeBits,
+		Data:            &eth.AttestationData{Slot: 1},
+		Signatures:      [][]byte{{1}, {2}, {3}},
+	}
+	indexed, err := attestation.ConvertToIndexed(t.Context(), att, []primitives.ValidatorIndex{9, 4}, []primitives.ValidatorIndex{7, 2})
+	require.NoError(t, err)
+	got, ok := indexed.(*eth.IndexedAttestationIzar)
+	require.Equal(t, true, ok)
+	require.DeepEqual(t, []uint64{2, 4, 9}, got.AttestingIndices)
+	require.DeepEqual(t, att.Signatures, got.Signatures)
+	require.Equal(t, att.Data, got.Data)
+}
+
 func TestIsValidAttestationIndices(t *testing.T) {
 	tests := []struct {
 		name      string
