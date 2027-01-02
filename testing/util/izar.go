@@ -6,6 +6,7 @@ import (
 	"github.com/OffchainLabs/go-bitfield"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -73,6 +74,32 @@ func NewBeaconStateIzar(options ...func(state *ethpb.BeaconStateIzar) error) (st
 	}
 
 	return state_native.NewUnsafe(seed)
+}
+
+func WithActiveValidatorsIzar(count int, effectiveBalance uint64) func(*ethpb.BeaconStateIzar) error {
+	return func(s *ethpb.BeaconStateIzar) error {
+		s.Validators = make([]*ethpb.ValidatorIzar, count)
+		for i := range s.Validators {
+			s.Validators[i] = &ethpb.ValidatorIzar{
+				Version:             []byte{stateutil.IzarValidatorVersion},
+				PublicKey:           make([]byte, fieldparams.XMSSPubkeyLength),
+				VrfRoot:             make([]byte, fieldparams.VRFNodeLength),
+				ExecutionAddress:    make([]byte, fieldparams.FeeRecipientLength),
+				MaxEffectiveBalance: effectiveBalance,
+				EffectiveBalance:    effectiveBalance,
+				ExitEpoch:           params.BeaconConfig().FarFutureEpoch,
+				WithdrawableEpoch:   params.BeaconConfig().FarFutureEpoch,
+			}
+		}
+		s.Balances = make([]uint64, count)
+		for i := range s.Balances {
+			s.Balances[i] = effectiveBalance
+		}
+		s.InactivityScores = make([]uint64, count)
+		s.PreviousEpochParticipation = make([]byte, count)
+		s.CurrentEpochParticipation = make([]byte, count)
+		return nil
+	}
 }
 
 // Spec: VRFProof holds VRF_TREE_DEPTH + 1 nodes.
