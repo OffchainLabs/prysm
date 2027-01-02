@@ -152,6 +152,8 @@ func ExecutionPayloadEnvelopeJSON(m proto.Message) (json.RawMessage, error) {
 		v, err = ExecutionPayloadEnvelopeFromConsensus(e)
 	case *eth.ExecutionPayloadEnvelopeHeze:
 		v, err = ExecutionPayloadEnvelopeHezeFromConsensus(e)
+	case *eth.ExecutionPayloadEnvelopeIzar:
+		v, err = ExecutionPayloadEnvelopeIzarFromConsensus(e)
 	default:
 		return nil, fmt.Errorf("unsupported execution payload envelope type %T", m)
 	}
@@ -172,6 +174,8 @@ func SignedExecutionPayloadEnvelopeJSON(m proto.Message) (json.RawMessage, error
 		v, err = SignedExecutionPayloadEnvelopeFromConsensus(e)
 	case *eth.SignedExecutionPayloadEnvelopeHeze:
 		v, err = SignedExecutionPayloadEnvelopeHezeFromConsensus(e)
+	case *eth.SignedExecutionPayloadEnvelopeIzar:
+		v, err = SignedExecutionPayloadEnvelopeIzarFromConsensus(e)
 	default:
 		return nil, fmt.Errorf("unsupported signed execution payload envelope type %T", m)
 	}
@@ -183,6 +187,13 @@ func SignedExecutionPayloadEnvelopeJSON(m proto.Message) (json.RawMessage, error
 
 // ExecutionPayloadEnvelopeFromJSON decodes the API JSON of an execution payload envelope of the given fork.
 func ExecutionPayloadEnvelopeFromJSON(v int, data []byte) (proto.Message, error) {
+	if v >= version.Izar {
+		var e ExecutionPayloadEnvelopeIzar
+		if err := json.Unmarshal(data, &e); err != nil {
+			return nil, err
+		}
+		return e.ToConsensus()
+	}
 	if v >= version.Heze {
 		var e ExecutionPayloadEnvelopeHeze
 		if err := json.Unmarshal(data, &e); err != nil {
