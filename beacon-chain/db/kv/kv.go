@@ -18,7 +18,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/io/file"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/dgraph-io/ristretto/v2"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
@@ -122,7 +121,7 @@ type Store struct {
 	db                  *bolt.DB
 	databasePath        string
 	blockCache          *ristretto.Cache[string, interfaces.ReadOnlySignedBeaconBlock]
-	validatorEntryCache *ristretto.Cache[[]byte, *ethpb.Validator]
+	validatorEntryCache *ristretto.Cache[[]byte, validatorEntry]
 	stateSummaryCache   *stateSummaryCache
 	stateDiffCache      *stateDiffCache
 	archiveStatus       *ArchiveStatus
@@ -207,7 +206,7 @@ func NewKVStore(ctx context.Context, dirPath string, opts ...KVStoreOption) (*St
 		return nil, err
 	}
 
-	validatorCache, err := ristretto.NewCache(&ristretto.Config[[]byte, *ethpb.Validator]{
+	validatorCache, err := ristretto.NewCache(&ristretto.Config[[]byte, validatorEntry]{
 		NumCounters: NumOfValidatorEntries, // number of entries in cache (2 Million).
 		MaxCost:     ValidatorEntryMaxCost, // maximum size of the cache (64Mb)
 		BufferItems: 64,                    // number of keys per Get buffer.

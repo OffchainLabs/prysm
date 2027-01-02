@@ -206,6 +206,8 @@ func compressEnvelope(v int, sszBytes []byte) ([]byte, error) {
 		return compressed, nil
 	case version.Heze:
 		return append(bytes.Clone(hezeKey), compressed...), nil
+	case version.Izar:
+		return append(bytes.Clone(izarKey), compressed...), nil
 	default:
 		return nil, errors.Errorf("no storage format for a %s envelope", version.String(v))
 	}
@@ -214,6 +216,9 @@ func compressEnvelope(v int, sszBytes []byte) ([]byte, error) {
 func splitEnvelopeVersion(enc []byte) (int, []byte) {
 	if hasHezeKey(enc) {
 		return version.Heze, enc[len(hezeKey):]
+	}
+	if hasIzarKey(enc) {
+		return version.Izar, enc[len(izarKey):]
 	}
 	return version.Gloas, enc
 }
@@ -225,9 +230,14 @@ func decodeBlindedEnvelope(enc []byte) (interfaces.ROSignedBlindedExecutionPaylo
 	if err != nil {
 		return nil, errors.Wrap(err, "could not snappy decode envelope")
 	}
-	var blinded ssz.Unmarshaler = &ethpb.SignedBlindedExecutionPayloadEnvelope{}
-	if v >= version.Heze {
+	var blinded ssz.Unmarshaler
+	switch v {
+	case version.Izar:
+		blinded = &ethpb.SignedBlindedExecutionPayloadEnvelopeIzar{}
+	case version.Heze:
 		blinded = &ethpb.SignedBlindedExecutionPayloadEnvelopeHeze{}
+	default:
+		blinded = &ethpb.SignedBlindedExecutionPayloadEnvelope{}
 	}
 	if err := blinded.UnmarshalSSZ(dec); err != nil {
 		return nil, errors.Wrap(err, "could not unmarshal blinded envelope")

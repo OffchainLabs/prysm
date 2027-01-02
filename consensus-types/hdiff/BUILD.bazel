@@ -47,6 +47,7 @@ go_test(
         "snappy_test.go",
         "state_diff_gloas_test.go",
         "state_diff_heze_test.go",
+        "state_diff_izar_test.go",
         "state_diff_test.go",
     ],
     data = glob(["testdata/**"]),

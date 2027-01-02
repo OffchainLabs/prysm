@@ -1213,6 +1213,11 @@ func unmarshalBlock(_ context.Context, enc []byte) (interfaces.ReadOnlySignedBea
 		if err := rawBlock.UnmarshalSSZ(enc[len(hezeKey):]); err != nil {
 			return nil, errors.Wrap(err, "could not unmarshal Heze block")
 		}
+	case hasIzarKey(enc):
+		rawBlock = &ethpb.SignedBeaconBlockIzar{}
+		if err := rawBlock.UnmarshalSSZ(enc[len(izarKey):]); err != nil {
+			return nil, errors.Wrap(err, "could not unmarshal Izar block")
+		}
 	default:
 		// Marshal block bytes to phase 0 beacon block.
 		rawBlock = &ethpb.SignedBeaconBlock{}
@@ -1242,6 +1247,10 @@ func encodeBlock(blk interfaces.ReadOnlySignedBeaconBlock) ([]byte, error) {
 
 func keyForBlock(blk interfaces.ReadOnlySignedBeaconBlock) ([]byte, error) {
 	v := blk.Version()
+
+	if v >= version.Izar {
+		return izarKey, nil
+	}
 
 	if v >= version.Heze {
 		return hezeKey, nil
