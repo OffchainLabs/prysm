@@ -13,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -126,6 +127,10 @@ func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envel
 		return errors.Errorf("envelope builder index does not match committed bid builder index: envelope=%d, bid=%d", envelope.BuilderIndex(), latestBid.BuilderIndex())
 	}
 
+	if v := latestBlockVersion(st, header.Slot); envelope.Version() != v {
+		return errors.Errorf("envelope version does not match block version: envelope=%s, block=%s", version.String(envelope.Version()), version.String(v))
+	}
+
 	// Verify execution_requests_root matches the bid commitment.
 	executionRequestsRoot, err := envelope.ExecutionRequestsRoot()
 	if err != nil {
@@ -163,6 +168,13 @@ func validatePayloadConsistency(ctx context.Context, st state.BeaconState, envel
 		return errors.Wrap(err, "could not get latest block hash")
 	}
 	return ValidatePayloadMatchesBlock(envelope, bytesutil.ToBytes32(header.ParentRoot), latestBid, latestBlockHash, st.GenesisTime(), header.Slot)
+}
+
+func latestBlockVersion(st state.ReadOnlyBeaconState, blockSlot primitives.Slot) int {
+	if slots.ToEpoch(blockSlot) < st.Fork().Epoch {
+		return slots.ToForkVersion(blockSlot)
+	}
+	return st.Version()
 }
 
 // ValidatePayloadMatchesBlock needs no state, so gossip validation calls it too.

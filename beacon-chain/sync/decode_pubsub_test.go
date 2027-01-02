@@ -12,10 +12,12 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	p2ptesting "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
+	p2ptypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/wrapper"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -331,4 +333,56 @@ func TestExtractDataTypeFromTypeMapInvalid(t *testing.T) {
 	require.ErrorIs(t, err, errInvalidDigest)
 	_, err = extractDataTypeFromTypeMap(types.AttestationMap, []byte{0x00, 0x01}, chain)
 	require.ErrorIs(t, err, errInvalidDigest)
+}
+
+func TestService_decodePubsubMessage_ExecutionPayloadEnvelopeByFork(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = cfg.FuluForkEpoch + 4096*2
+	cfg.HezeForkEpoch = cfg.GloasForkEpoch + 4096*2
+	params.OverrideBeaconConfig(cfg)
+	params.BeaconConfig().InitializeForkSchedule()
+	p2ptypes.InitializeDataMaps()
+
+	gloas := testSignedEnvelope(1, make([]byte, 32))
+	heze := &ethpb.SignedExecutionPayloadEnvelopeHeze{
+		Message: &ethpb.ExecutionPayloadEnvelopeHeze{
+			Payload:               gloas.Message.Payload,
+			ExecutionRequests:     gloas.Message.ExecutionRequests.Heze(),
+			BuilderIndex:          gloas.Message.BuilderIndex,
+			BeaconBlockRoot:       gloas.Message.BeaconBlockRoot,
+			ParentBeaconBlockRoot: gloas.Message.ParentBeaconBlockRoot,
+		},
+		Signature: gloas.Signature,
+	}
+	chain := &mock.ChainService{ValidatorsRoot: [32]byte{}, Genesis: time.Now()}
+	s := &Service{
+		cfg: &config{p2p: p2ptesting.NewTestP2P(t), chain: chain, clock: startup.NewClock(chain.Genesis, chain.ValidatorsRoot)},
+	}
+	decode := func(t *testing.T, epoch primitives.Epoch, msg interface {
+		MarshalSSZ() ([]byte, error)
+		MarshalSSZTo([]byte) ([]byte, error)
+		SizeSSZ() int
+	}) (any, error) {
+		buf := new(bytes.Buffer)
+		_, err := s.cfg.p2p.Encoding().EncodeGossip(buf, msg)
+		require.NoError(t, err)
+		topic := fmt.Sprintf(p2p.ExecutionPayloadEnvelopeTopicFormat, params.GetNetworkScheduleEntry(epoch).ForkDigest) + s.cfg.p2p.Encoding().ProtocolSuffix()
+		return s.decodePubsubMessage(&pubsub.Message{Message: &pb.Message{Topic: &topic, Data: buf.Bytes()}})
+	}
+
+	got, err := decode(t, cfg.GloasForkEpoch, gloas)
+	require.NoError(t, err)
+	_, ok := got.(*ethpb.SignedExecutionPayloadEnvelope)
+	require.Equal(t, true, ok)
+
+	got, err = decode(t, cfg.HezeForkEpoch, heze)
+	require.NoError(t, err)
+	_, ok = got.(*ethpb.SignedExecutionPayloadEnvelopeHeze)
+	require.Equal(t, true, ok)
+
+	_, err = decode(t, cfg.GloasForkEpoch, heze)
+	require.NotNil(t, err)
+	_, err = decode(t, cfg.HezeForkEpoch, gloas)
+	require.NotNil(t, err)
 }

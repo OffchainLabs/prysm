@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -132,8 +133,6 @@ func bareEnvelopeJSONBody(t *testing.T, signed *ethpb.SignedExecutionPayloadEnve
 
 func TestGetExecutionPayloadEnvelope_AcceptsSlotID(t *testing.T) {
 	ctx := t.Context()
-	beaconDB := dbTest.SetupDB(t)
-
 	root := bytesutil.ToBytes32(bytesutil.PadTo([]byte("beacon-root"), 32))
 	blockHash := bytesutil.ToBytes32(bytesutil.PadTo([]byte("block-hash"), 32))
 
@@ -159,46 +158,68 @@ func TestGetExecutionPayloadEnvelope_AcceptsSlotID(t *testing.T) {
 		},
 		Signature: bytesutil.PadTo([]byte("sig"), 96),
 	}
-	wrapped, err := consensusblocks.WrappedROSignedExecutionPayloadEnvelope(env)
-	require.NoError(t, err)
-	require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(ctx, wrapped))
-
-	reconstructor := &executiontesting.EngineClient{
-		ExecutionPayloadByBlockHash: map[[32]byte]*enginev1.ExecutionPayload{
-			blockHash: &enginev1.ExecutionPayload{
-				ParentHash:    bytesutil.PadTo([]byte("parent"), 32),
-				FeeRecipient:  bytesutil.PadTo([]byte("fee"), 20),
-				StateRoot:     bytesutil.PadTo([]byte("state"), 32),
-				ReceiptsRoot:  bytesutil.PadTo([]byte("receipts"), 32),
-				LogsBloom:     make([]byte, 256),
-				PrevRandao:    bytesutil.PadTo([]byte("randao"), 32),
-				BaseFeePerGas: bytesutil.PadTo([]byte{1}, 32),
-				BlockHash:     blockHash[:],
-				Transactions:  [][]byte{},
+	hezeEnv := &ethpb.SignedExecutionPayloadEnvelopeHeze{
+		Message: &ethpb.ExecutionPayloadEnvelopeHeze{
+			Payload: env.Message.Payload,
+			ExecutionRequests: &enginev1.ExecutionRequestsHeze{
+				BuilderPqRegistrations: []*enginev1.BuilderPQRegistrationRequest{{
+					SourceAddress: make([]byte, 20),
+					BuilderPubkey: make([]byte, 48),
+					PqData:        make([]byte, 40),
+				}},
 			},
+			BuilderIndex:          env.Message.BuilderIndex,
+			BeaconBlockRoot:       env.Message.BeaconBlockRoot,
+			ParentBeaconBlockRoot: env.Message.ParentBeaconBlockRoot,
 		},
+		Signature: env.Signature,
 	}
 
-	chain := &chainMock.ChainService{
-		FinalizedRoots:  map[[32]byte]bool{},
-		OptimisticRoots: map[[32]byte]bool{},
-	}
-	s := &Server{
-		BeaconDB:               beaconDB,
-		Blocker:                &testutil.MockBlocker{RootToReturn: root},
-		ExecutionReconstructor: reconstructor,
-		OptimisticModeFetcher:  chain,
-		FinalizationFetcher:    chain,
-	}
+	for fork, signed := range map[int]any{version.Gloas: env, version.Heze: hezeEnv} {
+		t.Run(version.String(fork), func(t *testing.T) {
+			beaconDB := dbTest.SetupDB(t)
+			wrapped, err := consensusblocks.WrappedROSignedExecutionPayloadEnvelope(signed)
+			require.NoError(t, err)
+			require.NoError(t, beaconDB.SaveExecutionPayloadEnvelope(ctx, wrapped))
 
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/eth/v1/beacon/execution_payload_envelope/{block_id}", nil)
-	req.SetPathValue("block_id", "177")
-	w := httptest.NewRecorder()
-	w.Body = &bytes.Buffer{}
+			reconstructor := &executiontesting.EngineClient{
+				ExecutionPayloadByBlockHash: map[[32]byte]*enginev1.ExecutionPayload{
+					blockHash: &enginev1.ExecutionPayload{
+						ParentHash:    bytesutil.PadTo([]byte("parent"), 32),
+						FeeRecipient:  bytesutil.PadTo([]byte("fee"), 20),
+						StateRoot:     bytesutil.PadTo([]byte("state"), 32),
+						ReceiptsRoot:  bytesutil.PadTo([]byte("receipts"), 32),
+						LogsBloom:     make([]byte, 256),
+						PrevRandao:    bytesutil.PadTo([]byte("randao"), 32),
+						BaseFeePerGas: bytesutil.PadTo([]byte{1}, 32),
+						BlockHash:     blockHash[:],
+						Transactions:  [][]byte{},
+					},
+				},
+			}
 
-	s.GetExecutionPayloadEnvelope(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, version.String(version.Gloas), w.Header().Get("Eth-Consensus-Version"))
+			chain := &chainMock.ChainService{
+				FinalizedRoots:  map[[32]byte]bool{},
+				OptimisticRoots: map[[32]byte]bool{},
+			}
+			s := &Server{
+				BeaconDB:               beaconDB,
+				Blocker:                &testutil.MockBlocker{RootToReturn: root},
+				ExecutionReconstructor: reconstructor,
+				OptimisticModeFetcher:  chain,
+				FinalizationFetcher:    chain,
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/eth/v1/beacon/execution_payload_envelope/{block_id}", nil)
+			req.SetPathValue("block_id", "177")
+			w := httptest.NewRecorder()
+			w.Body = &bytes.Buffer{}
+
+			s.GetExecutionPayloadEnvelope(w, req)
+			require.Equal(t, http.StatusOK, w.Code)
+			assert.Equal(t, version.String(fork), w.Header().Get("Eth-Consensus-Version"))
+		})
+	}
 }
 
 func TestGetExecutionPayloadEnvelope_BlockNotFound(t *testing.T) {
@@ -818,4 +839,88 @@ func TestPublishExecutionPayloadEnvelope_GossipValidation(t *testing.T) {
 			assert.Equal(t, true, bytes.Contains(w.Body.Bytes(), []byte(tc.expectedBody)))
 		})
 	}
+}
+
+func TestPublishExecutionPayloadEnvelope_Heze(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	cfg.HezeForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
+
+	gloas := testSignedEnvelope()
+	requests := gloas.Message.ExecutionRequests.Heze()
+	requests.BuilderPqRegistrations = []*enginev1.BuilderPQRegistrationRequest{{
+		SourceAddress: bytesutil.PadTo([]byte("address"), 20),
+		BuilderPubkey: bytesutil.PadTo([]byte("pubkey"), 48),
+		PqData:        bytesutil.PadTo([]byte("pq"), 40),
+	}}
+	signed := &ethpb.SignedExecutionPayloadEnvelopeHeze{
+		Message: &ethpb.ExecutionPayloadEnvelopeHeze{
+			Payload:               gloas.Message.Payload,
+			ExecutionRequests:     requests,
+			BuilderIndex:          gloas.Message.BuilderIndex,
+			BeaconBlockRoot:       gloas.Message.BeaconBlockRoot,
+			ParentBeaconBlockRoot: gloas.Message.ParentBeaconBlockRoot,
+		},
+		Signature: gloas.Signature,
+	}
+	sszBody, err := signed.MarshalSSZ()
+	require.NoError(t, err)
+	jsonBody, err := structs.SignedExecutionPayloadEnvelopeJSON(signed)
+	require.NoError(t, err)
+	contents := &ethpb.SignedExecutionPayloadEnvelopeContentsHeze{SignedExecutionPayloadEnvelope: signed}
+	contentsSSZ, err := contents.MarshalSSZ()
+	require.NoError(t, err)
+
+	tests := []struct {
+		name         string
+		body         []byte
+		ssz          bool
+		blobIncluded bool
+	}{
+		{"json", jsonBody, false, false},
+		{"ssz", sszBody, true, false},
+		{"ssz contents", contentsSSZ, true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			v1alpha1Server := mock2.NewMockBeaconNodeValidatorServer(ctrl)
+			v1alpha1Server.EXPECT().PublishExecutionPayloadEnvelopeV2(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, in *ethpb.GenericSignedExecutionPayloadEnvelope) (*emptypb.Empty, error) {
+					got := in.GetSignedEnvelopeHeze()
+					if tt.blobIncluded {
+						got = in.GetContentsHeze().GetSignedExecutionPayloadEnvelope()
+					}
+					require.DeepEqual(t, signed, got)
+					return &emptypb.Empty{}, nil
+				})
+			s := &Server{V1Alpha1ValidatorServer: v1alpha1Server}
+			wireEnvelopeGossipDeps(t, s)
+			req := httptest.NewRequest(http.MethodPost, "/eth/v1/beacon/execution_payload_envelope", bytes.NewReader(tt.body))
+			if tt.ssz {
+				req.Header.Set("Content-Type", "application/octet-stream")
+			}
+			req.Header.Set(api.VersionHeader, version.String(version.Heze))
+			req.Header.Set(api.BlobDataIncludedHeader, strconv.FormatBool(tt.blobIncluded))
+			w := httptest.NewRecorder()
+			w.Body = &bytes.Buffer{}
+			s.PublishExecutionPayloadEnvelope(w, req)
+			require.Equal(t, http.StatusOK, w.Code)
+		})
+	}
+
+	t.Run("a heze body under the gloas version is rejected", func(t *testing.T) {
+		s := &Server{}
+		wireEnvelopeGossipDeps(t, s)
+		req := httptest.NewRequest(http.MethodPost, "/eth/v1/beacon/execution_payload_envelope", bytes.NewReader(sszBody))
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set(api.VersionHeader, version.String(version.Gloas))
+		req.Header.Set(api.BlobDataIncludedHeader, "false")
+		w := httptest.NewRecorder()
+		w.Body = &bytes.Buffer{}
+		s.PublishExecutionPayloadEnvelope(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
 }

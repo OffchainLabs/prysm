@@ -3,6 +3,7 @@ package enginev1
 import (
 	"fmt"
 
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/pkg/errors"
 )
@@ -119,6 +120,29 @@ func (e *ExecutionRequestsGloas) Heze() *ExecutionRequestsHeze {
 		Consolidations:  e.Consolidations,
 		BuilderDeposits: e.BuilderDeposits,
 		BuilderExits:    e.BuilderExits,
+	}
+}
+
+func (r *ValidatorPQRegistrationRequest) Copy() *ValidatorPQRegistrationRequest {
+	if r == nil {
+		return nil
+	}
+	return &ValidatorPQRegistrationRequest{
+		SourceAddress:   bytesutil.SafeCopyBytes(r.SourceAddress),
+		ValidatorPubkey: bytesutil.SafeCopyBytes(r.ValidatorPubkey),
+		PqData:          bytesutil.SafeCopyBytes(r.PqData),
+		SweepThreshold:  bytesutil.SafeCopyBytes(r.SweepThreshold),
+	}
+}
+
+func (r *BuilderPQRegistrationRequest) Copy() *BuilderPQRegistrationRequest {
+	if r == nil {
+		return nil
+	}
+	return &BuilderPQRegistrationRequest{
+		SourceAddress: bytesutil.SafeCopyBytes(r.SourceAddress),
+		BuilderPubkey: bytesutil.SafeCopyBytes(r.BuilderPubkey),
+		PqData:        bytesutil.SafeCopyBytes(r.PqData),
 	}
 }
 

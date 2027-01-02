@@ -30,9 +30,10 @@ type ROSignedBlindedExecutionPayloadEnvelope interface {
 // ROBlindedExecutionPayloadEnvelope contains the fields common to both
 // full and blinded execution payload envelopes.
 type ROBlindedExecutionPayloadEnvelope interface {
-	ExecutionRequests() *enginev1.ExecutionRequestsGloas
+	ExecutionRequests() ExecutionRequests
 	ExecutionRequestsRoot() ([field_params.RootLength]byte, error)
 	BuilderExits() []*enginev1.BuilderExitRequest
+	Version() int
 	BuilderIndex() primitives.BuilderIndex
 	BeaconBlockRoot() [field_params.RootLength]byte
 	ParentBeaconBlockRoot() [field_params.RootLength]byte
@@ -46,4 +47,15 @@ type ROBlindedExecutionPayloadEnvelope interface {
 type ROExecutionPayloadEnvelope interface {
 	ROBlindedExecutionPayloadEnvelope
 	Execution() (ExecutionData, error)
+	HashTreeRoot() ([32]byte, error)
+	Proto() proto.Message
+	ssz.Marshaler
+}
+
+// ExecutionRequests is the execution requests container of an envelope. Its
+// concrete type follows the fork of the envelope.
+type ExecutionRequests interface {
+	enginev1.ExecutionRequester
+	HashTreeRoot() ([32]byte, error)
+	GetBuilderExits() []*enginev1.BuilderExitRequest
 }

@@ -19,7 +19,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	prysmTime "github.com/OffchainLabs/prysm/v7/time"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
@@ -27,6 +26,8 @@ import (
 	"github.com/pkg/errors"
 	"google.golang.org/protobuf/proto"
 )
+
+var errEnvelopeForkMismatch = errors.New("execution payload envelope is not of the fork of its slot")
 
 func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer.ID, msg *pubsub.Message) (pubsub.ValidationResult, error) {
 	if pid == s.cfg.p2p.PeerID() {
@@ -53,11 +54,10 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 		return pubsub.ValidationReject, err
 	}
 
-	signedEnvelope, ok := m.(*ethpb.SignedExecutionPayloadEnvelope)
-	if !ok {
+	e, err := blocks.WrappedROSignedExecutionPayloadEnvelope(m)
+	if errors.Is(err, blocks.ErrUnsupportedVersion) {
 		return pubsub.ValidationReject, errWrongMessage
 	}
-	e, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signedEnvelope)
 	if err != nil {
 		log.WithError(err).Error("failed to create read only signed payload execution envelope")
 		return pubsub.ValidationIgnore, err
@@ -67,6 +67,9 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 	env, err := e.Envelope()
 	if err != nil {
 		return pubsub.ValidationIgnore, err
+	}
+	if env.Version() != slots.ToForkVersion(env.Slot()) {
+		return pubsub.ValidationReject, errEnvelopeForkMismatch
 	}
 
 	// [REJECT] block passes validation.
@@ -179,7 +182,7 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 		return blockHashResult(err), err
 	}
 	s.setSeenPayloadEnvelope(root, env.BuilderIndex())
-	msg.ValidatorData = signedEnvelope
+	msg.ValidatorData = e.Proto()
 	startTime, err := slots.StartTime(s.cfg.clock.GenesisTime(), env.Slot())
 	if err == nil {
 		syncExecutionPayloadEnvelopeArrivalDelaySeconds.Observe(receivedTime.Sub(startTime).Seconds())
@@ -315,11 +318,10 @@ func (s *Service) queuePendingPayloadEnvelope(
 }
 
 func (s *Service) executionPayloadEnvelopeSubscriber(ctx context.Context, msg proto.Message) error {
-	e, ok := msg.(*ethpb.SignedExecutionPayloadEnvelope)
-	if !ok {
+	env, err := blocks.WrappedROSignedExecutionPayloadEnvelope(msg)
+	if errors.Is(err, blocks.ErrUnsupportedVersion) {
 		return errWrongMessage
 	}
-	env, err := blocks.WrappedROSignedExecutionPayloadEnvelope(e)
 	if err != nil {
 		return errors.Wrap(err, "could not wrap signed execution payload envelope")
 	}

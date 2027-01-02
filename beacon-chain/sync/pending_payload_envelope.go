@@ -61,7 +61,11 @@ func (s *Service) processPendingPayloadEnvelope(ctx context.Context, root [32]by
 			continue
 		}
 		s.setSeenPayloadEnvelope(root, env.BuilderIndex())
-		if err := s.cfg.p2p.Broadcast(ctx, e.Proto()); err != nil {
+		epoch, current := slots.ToEpoch(env.Slot()), slots.ToEpoch(s.cfg.clock.CurrentSlot())
+		if epoch+1 < current && params.ForkDigest(epoch) != params.ForkDigest(current) {
+			continue
+		}
+		if err := s.cfg.p2p.BroadcastForEpoch(ctx, e.Proto(), epoch); err != nil {
 			log.WithError(err).Warn("Could not broadcast pending payload envelope")
 		}
 	}

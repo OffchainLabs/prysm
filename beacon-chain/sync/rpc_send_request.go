@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 
+	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/encoder"
@@ -896,7 +897,10 @@ func readChunkedExecutionPayloadEnvelope(
 	if v < version.Gloas {
 		return nil, errors.Errorf("unexpected context bytes for ExecutionPayloadEnvelope, ctx=%#x, v=%s", ctxb, version.String(v))
 	}
-	envelope := &ethpb.SignedExecutionPayloadEnvelope{}
+	var envelope ssz.Unmarshaler = &ethpb.SignedExecutionPayloadEnvelope{}
+	if v >= version.Heze {
+		envelope = &ethpb.SignedExecutionPayloadEnvelopeHeze{}
+	}
 	if err := encoding.DecodeWithMaxLength(stream, envelope); err != nil {
 		return nil, errors.Wrap(err, "failed to decode execution payload envelope from RPC chunk stream")
 	}

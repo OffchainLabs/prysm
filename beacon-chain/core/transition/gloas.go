@@ -8,10 +8,12 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/electra"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/epoch/precompute"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/heze"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/pkg/errors"
 )
@@ -189,4 +191,27 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 		return err
 	}
 	return gloas.ProcessPTCWindow(ctx, state)
+}
+
+// ApplyParentExecutionPayload applies the execution requests of the parent's payload to st
+// as the fork of st does. A Heze state can build on a Gloas payload, whose requests carry
+// no PQ registrations.
+func ApplyParentExecutionPayload(ctx context.Context, st state.BeaconState, requests interfaces.ExecutionRequests) error {
+	switch r := requests.(type) {
+	case *enginev1.ExecutionRequestsGloas:
+		if r == nil {
+			return errors.New("nil execution requests")
+		}
+		if st.Version() >= version.Heze {
+			return heze.ApplyParentExecutionPayload(ctx, st, r.Heze())
+		}
+		return gloas.ApplyParentExecutionPayload(ctx, st, r)
+	case *enginev1.ExecutionRequestsHeze:
+		if st.Version() < version.Heze {
+			return errors.Errorf("heze execution requests cannot be applied to a %s state", version.String(st.Version()))
+		}
+		return heze.ApplyParentExecutionPayload(ctx, st, r)
+	default:
+		return errors.Errorf("unsupported execution requests type %T", requests)
+	}
 }

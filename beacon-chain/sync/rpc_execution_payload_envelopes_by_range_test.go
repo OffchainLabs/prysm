@@ -21,10 +21,13 @@ import (
 	p2ptypes "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	leakybucket "github.com/OffchainLabs/prysm/v7/container/leaky-bucket"
 	engpb "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	pb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
@@ -800,4 +803,67 @@ func TestSendExecutionPayloadEnvelopesByRangeRequest(t *testing.T) {
 		require.NotNil(t, recvErr)
 		assert.ErrorContains(t, "more execution payload envelopes than requested", recvErr)
 	})
+}
+
+func TestSendExecutionPayloadEnvelopesByRangeRequest_AcrossHezeFork(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	cfg.HezeForkEpoch = 1
+	cfg.MaxRequestPayloads = 128
+	params.OverrideBeaconConfig(cfg)
+	params.BeaconConfig().InitializeForkSchedule()
+
+	topic := fmt.Sprintf("%s/ssz_snappy", p2p.RPCExecutionPayloadEnvelopesByRangeTopicV1)
+	forkSlot := primitives.Slot(cfg.SlotsPerEpoch)
+	s := uint64(2*cfg.SlotsPerEpoch) * cfg.SecondsPerSlot
+	clock := startup.NewClock(time.Now().Add(-time.Second*time.Duration(s)), params.BeaconConfig().GenesisValidatorsRoot)
+	ctxMap, err := ContextByteVersionsForValRoot(clock.GenesisValidatorsRoot())
+	require.NoError(t, err)
+
+	hezeEnvelope := func(slot primitives.Slot) *pb.SignedExecutionPayloadEnvelopeHeze {
+		gloas := testSignedEnvelope(slot, make([]byte, 32))
+		return &pb.SignedExecutionPayloadEnvelopeHeze{
+			Message: &pb.ExecutionPayloadEnvelopeHeze{
+				Payload:               gloas.Message.Payload,
+				ExecutionRequests:     gloas.Message.ExecutionRequests.Heze(),
+				BuilderIndex:          gloas.Message.BuilderIndex,
+				BeaconBlockRoot:       gloas.Message.BeaconBlockRoot,
+				ParentBeaconBlockRoot: gloas.Message.ParentBeaconBlockRoot,
+			},
+			Signature: gloas.Signature,
+		}
+	}
+	serve := func(t *testing.T, envelopes ...any) ([]interfaces.ROSignedExecutionPayloadEnvelope, error) {
+		p1 := p2ptest.NewTestP2P(t)
+		p2 := p2ptest.NewTestP2P(t)
+		p1.Connect(p2)
+		p2.SetStreamHandler(topic, func(stream network.Stream) {
+			defer func() {
+				assert.NoError(t, stream.Close())
+			}()
+			req := &pb.ExecutionPayloadEnvelopesByRangeRequest{}
+			assert.NoError(t, p2.Encoding().DecodeWithMaxLength(stream, req))
+			for _, env := range envelopes {
+				wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+				assert.NoError(t, err)
+				assert.NoError(t, WriteExecutionPayloadEnvelopeChunk(stream, p2.Encoding(), wrapped))
+			}
+		})
+		req := &pb.ExecutionPayloadEnvelopesByRangeRequest{StartSlot: forkSlot - 1, Count: 2}
+		return SendExecutionPayloadEnvelopesByRangeRequest(t.Context(), clock, p1, p2.PeerID(), ctxMap, req)
+	}
+
+	got, err := serve(t, testSignedEnvelope(forkSlot-1, make([]byte, 32)), hezeEnvelope(forkSlot))
+	require.NoError(t, err)
+	require.Equal(t, 2, len(got))
+	require.Equal(t, version.Gloas, envelopeMessage(t, got[0]).Version())
+	require.Equal(t, version.Heze, envelopeMessage(t, got[1]).Version())
+
+	// The context bytes follow the slot, so an envelope of the wrong fork for its slot does not decode.
+	const undecodable = "failed to decode execution payload envelope"
+	_, err = serve(t, hezeEnvelope(forkSlot-1))
+	require.ErrorContains(t, undecodable, err)
+	_, err = serve(t, testSignedEnvelope(forkSlot, make([]byte, 32)))
+	require.ErrorContains(t, undecodable, err)
 }

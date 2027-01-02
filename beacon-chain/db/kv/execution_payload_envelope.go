@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 
+	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/iface"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/golang/snappy"
 	"github.com/pkg/errors"
 	bolt "go.etcd.io/bbolt"
@@ -71,18 +73,23 @@ func (s *Store) SaveBlindedExecutionPayloadEnvelope(ctx context.Context, env int
 		if existing := bkt.Get(blockRoot[:]); existing != nil {
 			// Compare decoded bytes rather than compressed bytes so the outcome does not
 			// depend on the snappy encoder version that produced the stored entry.
-			dec, err := snappy.Decode(nil, existing)
+			existingVersion, compressed := splitEnvelopeVersion(existing)
+			dec, err := snappy.Decode(nil, compressed)
 			if err != nil {
 				return errors.Wrap(err, "could not snappy decode existing envelope")
 			}
-			if bytes.Equal(dec, sszBytes) {
+			if existingVersion == env.Envelope().Version() && bytes.Equal(dec, sszBytes) {
 				outcome = iface.EnvelopeSaveByteIdentical
 			} else {
 				outcome = iface.EnvelopeSaveConflict
 			}
 			return nil
 		}
-		if err := bkt.Put(blockRoot[:], snappy.Encode(nil, sszBytes)); err != nil {
+		enc, err := compressEnvelope(env.Envelope().Version(), sszBytes)
+		if err != nil {
+			return err
+		}
+		if err := bkt.Put(blockRoot[:], enc); err != nil {
 			return err
 		}
 		if err := tx.Bucket(executionPayloadEnvelopeBlockHashBucket).Put(blockHash[:], blockRoot[:]); err != nil {
@@ -186,16 +193,42 @@ func encodeBlindedEnvelope(env interfaces.ROSignedBlindedExecutionPayloadEnvelop
 	if err != nil {
 		return nil, errors.Wrap(err, "could not marshal blinded envelope")
 	}
-	return snappy.Encode(nil, sszBytes), nil
+	return compressEnvelope(env.Envelope().Version(), sszBytes)
+}
+
+// compressEnvelope prefixes the compressed envelope with its fork key from Heze. A Gloas entry has
+// no prefix: it is a snappy block, which starts with the varint of an uncompressed length of over
+// 127 bytes, so its first byte has the high bit set and cannot be mistaken for a fork key.
+func compressEnvelope(v int, sszBytes []byte) ([]byte, error) {
+	compressed := snappy.Encode(nil, sszBytes)
+	switch v {
+	case version.Gloas:
+		return compressed, nil
+	case version.Heze:
+		return append(bytes.Clone(hezeKey), compressed...), nil
+	default:
+		return nil, errors.Errorf("no storage format for a %s envelope", version.String(v))
+	}
+}
+
+func splitEnvelopeVersion(enc []byte) (int, []byte) {
+	if hasHezeKey(enc) {
+		return version.Heze, enc[len(hezeKey):]
+	}
+	return version.Gloas, enc
 }
 
 // decodeBlindedEnvelope snappy-decompresses and SSZ-decodes a blinded envelope from storage.
 func decodeBlindedEnvelope(enc []byte) (interfaces.ROSignedBlindedExecutionPayloadEnvelope, error) {
-	dec, err := snappy.Decode(nil, enc)
+	v, compressed := splitEnvelopeVersion(enc)
+	dec, err := snappy.Decode(nil, compressed)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not snappy decode envelope")
 	}
-	blinded := &ethpb.SignedBlindedExecutionPayloadEnvelope{}
+	var blinded ssz.Unmarshaler = &ethpb.SignedBlindedExecutionPayloadEnvelope{}
+	if v >= version.Heze {
+		blinded = &ethpb.SignedBlindedExecutionPayloadEnvelopeHeze{}
+	}
 	if err := blinded.UnmarshalSSZ(dec); err != nil {
 		return nil, errors.Wrap(err, "could not unmarshal blinded envelope")
 	}

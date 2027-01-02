@@ -1,7 +1,6 @@
 package validator
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/shared"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
@@ -271,17 +271,25 @@ func (s *Server) ExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Request
 		httputil.HandleError(w, "could not get execution payload envelope: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if resp.Envelope == nil {
+	var message interface{}
+	switch e := resp.GetEnvelope().(type) {
+	case *eth.ExecutionPayloadEnvelopeResponse_Gloas:
+		message = e.Gloas
+	case *eth.ExecutionPayloadEnvelopeResponse_Heze:
+		message = e.Heze
+	}
+	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(message)
+	if err != nil {
 		httputil.HandleError(w, "execution payload envelope not found", http.StatusNotFound)
 		return
 	}
-	if !bytes.Equal(resp.Envelope.BeaconBlockRoot, beaconBlockRoot) {
+	if envelope.BeaconBlockRoot() != [32]byte(beaconBlockRoot) {
 		httputil.HandleError(w, "cached envelope beacon_block_root does not match request", http.StatusNotFound)
 		return
 	}
-	envelope := resp.Envelope
 
-	w.Header().Set(api.VersionHeader, version.String(version.Gloas))
+	v := version.String(envelope.Version())
+	w.Header().Set(api.VersionHeader, v)
 
 	if httputil.RespondWithSsz(r) {
 		sszBytes, err := envelope.MarshalSSZ()
@@ -293,13 +301,13 @@ func (s *Server) ExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	jsonEnvelope, err := structs.ExecutionPayloadEnvelopeFromConsensus(envelope)
+	jsonEnvelope, err := structs.ExecutionPayloadEnvelopeJSON(envelope.Proto())
 	if err != nil {
 		httputil.HandleError(w, "could not convert envelope to JSON: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	httputil.WriteJson(w, &structs.GetValidatorExecutionPayloadEnvelopeResponse{
-		Version: version.String(version.Gloas),
+		Version: v,
 		Data:    jsonEnvelope,
 	})
 }

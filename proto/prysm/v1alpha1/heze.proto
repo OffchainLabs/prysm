@@ -2,7 +2,9 @@ syntax = "proto3";
 
 package ethereum.eth.v1alpha1;
 
+import "proto/engine/v1/execution_engine.proto";
 import "proto/engine/v1/gloas.proto";
+import "proto/engine/v1/heze.proto";
 import "proto/eth/ext/options.proto";
 import "proto/prysm/v1alpha1/attestation.proto";
 import "proto/prysm/v1alpha1/withdrawals.proto";
@@ -81,7 +83,7 @@ message SignedBeaconBlockHeze {
 // when include_payload=true.
 message BeaconBlockContentsHeze {
   BeaconBlockHeze block = 1;
-  ExecutionPayloadEnvelope execution_payload_envelope = 2;
+  ExecutionPayloadEnvelopeHeze execution_payload_envelope = 2;
   repeated bytes kzg_proofs = 3 [
     (ethereum.eth.ext.ssz_size) = "?,48",
     (ethereum.eth.ext.ssz_max) = "max_cell_proofs_length.size"
@@ -90,6 +92,53 @@ message BeaconBlockContentsHeze {
     (ethereum.eth.ext.ssz_size) = "?,blob.size",
     (ethereum.eth.ext.ssz_max) = "max_blob_commitments.size"
   ];
+}
+
+message ExecutionPayloadEnvelopeHeze {
+  ethereum.engine.v1.ExecutionPayloadGloas payload = 1;
+  ethereum.engine.v1.ExecutionRequestsHeze execution_requests = 2;
+  uint64 builder_index = 3 [ (ethereum.eth.ext.cast_type) =
+                                 "github.com/OffchainLabs/prysm/v7/"
+                                 "consensus-types/primitives.BuilderIndex" ];
+  bytes beacon_block_root = 4 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes parent_beacon_block_root = 5 [ (ethereum.eth.ext.ssz_size) = "32" ];
+}
+
+message SignedExecutionPayloadEnvelopeHeze {
+  ExecutionPayloadEnvelopeHeze message = 1;
+  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "96" ];
+}
+
+message SignedExecutionPayloadEnvelopeContentsHeze {
+  SignedExecutionPayloadEnvelopeHeze signed_execution_payload_envelope = 1;
+  repeated bytes kzg_proofs = 2 [
+    (ethereum.eth.ext.ssz_size) = "?,48",
+    (ethereum.eth.ext.ssz_max) = "max_cell_proofs_length.size"
+  ];
+  repeated bytes blobs = 3 [
+    (ethereum.eth.ext.ssz_size) = "?,blob.size",
+    (ethereum.eth.ext.ssz_max) = "max_blob_commitments.size"
+  ];
+}
+
+message BlindedExecutionPayloadEnvelopeHeze {
+  bytes block_hash = 1 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  ethereum.engine.v1.ExecutionRequestsHeze execution_requests = 2;
+  uint64 builder_index = 3 [ (ethereum.eth.ext.cast_type) =
+                                 "github.com/OffchainLabs/prysm/v7/"
+                                 "consensus-types/primitives.BuilderIndex" ];
+  bytes beacon_block_root = 4 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  uint64 slot = 5 [
+    (ethereum.eth.ext.cast_type) =
+        "github.com/OffchainLabs/prysm/v7/consensus-types/primitives.Slot"
+  ];
+  bytes parent_block_hash = 6 [ (ethereum.eth.ext.ssz_size) = "32" ];
+  bytes parent_beacon_block_root = 7 [ (ethereum.eth.ext.ssz_size) = "32" ];
+}
+
+message SignedBlindedExecutionPayloadEnvelopeHeze {
+  BlindedExecutionPayloadEnvelopeHeze message = 1;
+  bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "96" ];
 }
 
 message ValidatorPQRegistration {

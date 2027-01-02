@@ -149,6 +149,9 @@ func bindEnvelope(m interfaces.ROExecutionPayloadEnvelope, exp *envelopeExpectat
 	if m.Slot() != exp.block.Block().Slot() {
 		return errors.Wrapf(errInvalidEnvelopeResponse, "payload slot=%d does not match block slot=%d", m.Slot(), exp.block.Block().Slot())
 	}
+	if got, want := m.Version(), exp.block.Block().Version(); got != want {
+		return errors.Wrapf(errInvalidEnvelopeResponse, "%s envelope for a %s block", version.String(got), version.String(want))
+	}
 	if m.BuilderIndex() != exp.bid.BuilderIndex() {
 		return errors.Wrapf(errInvalidEnvelopeResponse, "builder_index=%d does not match bid builder_index=%d", m.BuilderIndex(), exp.bid.BuilderIndex())
 	}

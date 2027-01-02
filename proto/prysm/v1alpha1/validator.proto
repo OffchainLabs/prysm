@@ -26,6 +26,7 @@ import "proto/prysm/v1alpha1/beacon_core_types.proto";
 import "proto/prysm/v1alpha1/sync_committee.proto";
 import "proto/prysm/v1alpha1/attestation.proto";
 import "proto/prysm/v1alpha1/gloas.proto";
+import "proto/prysm/v1alpha1/heze.proto";
 import "proto/prysm/v1alpha1/gloas_builder_api.proto";
 
 option csharp_namespace = "Ethereum.Eth.V1";
@@ -1541,8 +1542,11 @@ message ExecutionPayloadEnvelopeRequest {
 message ExecutionPayloadEnvelopeResponse {
   option deprecated = true;
 
-  // The execution payload envelope for the requested slot.
-  ExecutionPayloadEnvelope envelope = 1;
+  // The execution payload envelope for the requested slot, in the type of its fork.
+  oneof envelope {
+    ExecutionPayloadEnvelope gloas = 1;
+    ExecutionPayloadEnvelopeHeze heze = 2;
+  }
 }
 
 // PayloadAttestationDataRequest is the request for retrieving payload

@@ -9,6 +9,7 @@ import (
 	grpcutil "github.com/OffchainLabs/prysm/v7/api/grpc"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
@@ -22,6 +23,7 @@ import (
 	validatorTesting "github.com/OffchainLabs/prysm/v7/validator/testing"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -266,8 +268,10 @@ func TestBeaconBlock(t *testing.T) {
 			GloasContents: &eth.BeaconBlockContentsGloas{
 				Block: gloasBlock,
 				ExecutionPayloadEnvelope: &eth.ExecutionPayloadEnvelope{
-					Payload:         &enginev1.ExecutionPayloadGloas{SlotNumber: slot},
-					BeaconBlockRoot: blockRoot[:],
+					Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
+					BeaconBlockRoot:       blockRoot[:],
+					ParentBeaconBlockRoot: make([]byte, 32),
+					ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
 				},
 				Blobs:     [][]byte{[]byte("blob")},
 				KzgProofs: [][]byte{[]byte("proof")},
@@ -280,9 +284,11 @@ func TestBeaconBlock(t *testing.T) {
 		Block: &eth.GenericBeaconBlock_HezeContents{
 			HezeContents: &eth.BeaconBlockContentsHeze{
 				Block: hezeBlock,
-				ExecutionPayloadEnvelope: &eth.ExecutionPayloadEnvelope{
-					Payload:         &enginev1.ExecutionPayloadGloas{SlotNumber: slot},
-					BeaconBlockRoot: blockRoot[:],
+				ExecutionPayloadEnvelope: &eth.ExecutionPayloadEnvelopeHeze{
+					Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
+					BeaconBlockRoot:       blockRoot[:],
+					ParentBeaconBlockRoot: make([]byte, 32),
+					ExecutionRequests:     &enginev1.ExecutionRequestsHeze{},
 				},
 				Blobs:     [][]byte{[]byte("blob")},
 				KzgProofs: [][]byte{[]byte("proof")},
@@ -309,7 +315,7 @@ func TestBeaconBlock(t *testing.T) {
 				// The publisher's envelope + blobs were cached under the request slot.
 				cachedEnv, blobs, proofs := vc.envelopeCache.Peek(slot)
 				require.NotNil(t, cachedEnv)
-				require.Equal(t, slot, cachedEnv.Payload.SlotNumber)
+				require.Equal(t, slot, cachedEnv.Slot())
 				require.Equal(t, 1, len(blobs))
 				require.Equal(t, 1, len(proofs))
 			},
@@ -325,9 +331,36 @@ func TestBeaconBlock(t *testing.T) {
 				require.Equal(t, hezeBlock, heze.Heze)
 				cachedEnv, blobs, proofs := vc.envelopeCache.Peek(slot)
 				require.NotNil(t, cachedEnv)
-				require.Equal(t, slot, cachedEnv.Payload.SlotNumber)
+				require.Equal(t, slot, cachedEnv.Slot())
 				require.Equal(t, 1, len(blobs))
 				require.Equal(t, 1, len(proofs))
+			},
+		},
+		{
+			name:      "stateless contents without an envelope return an error",
+			stateless: true,
+			resp: &eth.GenericBeaconBlock{Block: &eth.GenericBeaconBlock_GloasContents{
+				GloasContents: &eth.BeaconBlockContentsGloas{Block: gloasBlock},
+			}},
+			verify: func(t *testing.T, vc *grpcValidatorClient, _ *eth.GenericBeaconBlock, err error) {
+				require.ErrorContains(t, "execution payload envelope", err)
+				cachedEnv, _, _ := vc.envelopeCache.Peek(slot)
+				require.IsNil(t, cachedEnv)
+			},
+		},
+		{
+			name:      "contents are unwrapped without caching when the client is not stateless",
+			stateless: false,
+			resp: &eth.GenericBeaconBlock{Block: &eth.GenericBeaconBlock_GloasContents{
+				GloasContents: &eth.BeaconBlockContentsGloas{Block: gloasBlock},
+			}},
+			verify: func(t *testing.T, vc *grpcValidatorClient, got *eth.GenericBeaconBlock, err error) {
+				require.NoError(t, err)
+				gloas, ok := got.GetBlock().(*eth.GenericBeaconBlock_Gloas)
+				require.Equal(t, true, ok)
+				require.Equal(t, gloasBlock, gloas.Gloas)
+				cachedEnv, _, _ := vc.envelopeCache.Peek(slot)
+				require.IsNil(t, cachedEnv)
 			},
 		},
 		{
@@ -367,14 +400,25 @@ func TestGetExecutionPayloadEnvelope(t *testing.T) {
 	matchingRoot := bytesutil.ToBytes32([]byte("matching-root"))
 	requestedRoot := bytesutil.ToBytes32([]byte("requested-root"))
 	cachedEnvelope := &eth.ExecutionPayloadEnvelope{
-		Payload:         &enginev1.ExecutionPayloadGloas{SlotNumber: slot},
-		BeaconBlockRoot: matchingRoot[:],
+		Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
+		BeaconBlockRoot:       matchingRoot[:],
+		ParentBeaconBlockRoot: make([]byte, 32),
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
+	}
+	wrappedEnvelope, err := blocks.WrappedROExecutionPayloadEnvelope(cachedEnvelope)
+	require.NoError(t, err)
+	hezeEnvelope := &eth.ExecutionPayloadEnvelopeHeze{
+		Payload:               cachedEnvelope.Payload,
+		ExecutionRequests:     &enginev1.ExecutionRequestsHeze{},
+		BeaconBlockRoot:       matchingRoot[:],
+		ParentBeaconBlockRoot: make([]byte, 32),
 	}
 
 	tests := []struct {
 		name    string
 		root    [32]byte
 		prepare func(vc *grpcValidatorClient, client *mock2.MockBeaconNodeValidatorClient)
+		want    proto.Message
 		wantErr string
 	}{
 		{
@@ -382,14 +426,14 @@ func TestGetExecutionPayloadEnvelope(t *testing.T) {
 			root: matchingRoot,
 			// No gRPC EXPECT: a cache hit must short-circuit before any network call.
 			prepare: func(vc *grpcValidatorClient, _ *mock2.MockBeaconNodeValidatorClient) {
-				vc.envelopeCache.Add(slot, cachedEnvelope, nil, nil)
+				vc.envelopeCache.Add(slot, wrappedEnvelope, nil, nil)
 			},
 		},
 		{
 			name: "cache hit with mismatched root errors",
 			root: requestedRoot,
 			prepare: func(vc *grpcValidatorClient, _ *mock2.MockBeaconNodeValidatorClient) {
-				vc.envelopeCache.Add(slot, cachedEnvelope, nil, nil)
+				vc.envelopeCache.Add(slot, wrappedEnvelope, nil, nil)
 			},
 			wantErr: "cached execution payload envelope beacon_block_root does not match",
 		},
@@ -398,15 +442,24 @@ func TestGetExecutionPayloadEnvelope(t *testing.T) {
 			root: matchingRoot,
 			prepare: func(_ *grpcValidatorClient, client *mock2.MockBeaconNodeValidatorClient) {
 				client.EXPECT().GetExecutionPayloadEnvelopeV2(gomock.Any(), &eth.ExecutionPayloadEnvelopeRequest{Slot: slot}).Return(
-					&eth.ExecutionPayloadEnvelopeResponse{Envelope: cachedEnvelope}, nil)
+					&eth.ExecutionPayloadEnvelopeResponse{Envelope: &eth.ExecutionPayloadEnvelopeResponse_Gloas{Gloas: cachedEnvelope}}, nil)
 			},
+		},
+		{
+			name: "cache miss fetches a heze envelope from the beacon node",
+			root: matchingRoot,
+			prepare: func(_ *grpcValidatorClient, client *mock2.MockBeaconNodeValidatorClient) {
+				client.EXPECT().GetExecutionPayloadEnvelopeV2(gomock.Any(), &eth.ExecutionPayloadEnvelopeRequest{Slot: slot}).Return(
+					&eth.ExecutionPayloadEnvelopeResponse{Envelope: &eth.ExecutionPayloadEnvelopeResponse_Heze{Heze: hezeEnvelope}}, nil)
+			},
+			want: hezeEnvelope,
 		},
 		{
 			name: "cache miss with mismatched root errors",
 			root: requestedRoot,
 			prepare: func(_ *grpcValidatorClient, client *mock2.MockBeaconNodeValidatorClient) {
 				client.EXPECT().GetExecutionPayloadEnvelopeV2(gomock.Any(), gomock.Any()).Return(
-					&eth.ExecutionPayloadEnvelopeResponse{Envelope: cachedEnvelope}, nil)
+					&eth.ExecutionPayloadEnvelopeResponse{Envelope: &eth.ExecutionPayloadEnvelopeResponse_Gloas{Gloas: cachedEnvelope}}, nil)
 			},
 			wantErr: "execution payload envelope beacon_block_root does not match",
 		},
@@ -426,7 +479,11 @@ func TestGetExecutionPayloadEnvelope(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, cachedEnvelope, envelope)
+			var want proto.Message = cachedEnvelope
+			if tt.want != nil {
+				want = tt.want
+			}
+			require.Equal(t, true, proto.Equal(want, envelope.Proto()))
 		})
 	}
 }
@@ -435,11 +492,25 @@ func TestGetExecutionPayloadEnvelope(t *testing.T) {
 // contents when blobs/proofs were cached, bare signed_envelope otherwise.
 func TestPublishExecutionPayloadEnvelope_ArmSelection(t *testing.T) {
 	slot := primitives.Slot(9)
-	signed := &eth.SignedExecutionPayloadEnvelope{
-		Message: &eth.ExecutionPayloadEnvelope{
-			Payload: &enginev1.ExecutionPayloadGloas{SlotNumber: slot},
-		},
+	message := &eth.ExecutionPayloadEnvelope{
+		Payload:               &enginev1.ExecutionPayloadGloas{SlotNumber: slot, BlockHash: make([]byte, 32), ParentHash: make([]byte, 32)},
+		ExecutionRequests:     &enginev1.ExecutionRequestsGloas{},
+		BeaconBlockRoot:       make([]byte, 32),
+		ParentBeaconBlockRoot: make([]byte, 32),
 	}
+	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(message)
+	require.NoError(t, err)
+	signed, err := blocks.NewSignedExecutionPayloadEnvelope(envelope, make([]byte, 96))
+	require.NoError(t, err)
+	hezeEnvelope, err := blocks.WrappedROExecutionPayloadEnvelope(&eth.ExecutionPayloadEnvelopeHeze{
+		Payload:               message.Payload,
+		ExecutionRequests:     &enginev1.ExecutionRequestsHeze{},
+		BeaconBlockRoot:       make([]byte, 32),
+		ParentBeaconBlockRoot: make([]byte, 32),
+	})
+	require.NoError(t, err)
+	hezeSigned, err := blocks.NewSignedExecutionPayloadEnvelope(hezeEnvelope, make([]byte, 96))
+	require.NoError(t, err)
 
 	t.Run("cache hit publishes contents", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
@@ -452,7 +523,7 @@ func TestPublishExecutionPayloadEnvelope_ArmSelection(t *testing.T) {
 				return &emptypb.Empty{}, nil
 			})
 		vc := newTestGrpcValidatorClient(t, client, true)
-		vc.envelopeCache.Add(slot, signed.Message, [][]byte{{1}}, [][]byte{{2}})
+		vc.envelopeCache.Add(slot, envelope, [][]byte{{1}}, [][]byte{{2}})
 		_, err := vc.PublishExecutionPayloadEnvelope(t.Context(), signed)
 		require.NoError(t, err)
 	})
@@ -469,6 +540,37 @@ func TestPublishExecutionPayloadEnvelope_ArmSelection(t *testing.T) {
 			})
 		vc := newTestGrpcValidatorClient(t, client, false)
 		_, err := vc.PublishExecutionPayloadEnvelope(t.Context(), signed)
+		require.NoError(t, err)
+	})
+
+	t.Run("heze cache hit publishes heze contents", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		client := mock2.NewMockBeaconNodeValidatorClient(ctrl)
+		client.EXPECT().PublishExecutionPayloadEnvelopeV2(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, in *eth.GenericSignedExecutionPayloadEnvelope, _ ...grpc.CallOption) (*emptypb.Empty, error) {
+				require.NotNil(t, in.GetContentsHeze())
+				require.Equal(t, 1, len(in.GetContentsHeze().Blobs))
+				return &emptypb.Empty{}, nil
+			})
+		vc := newTestGrpcValidatorClient(t, client, true)
+		vc.envelopeCache.Add(slot, hezeEnvelope, [][]byte{{1}}, [][]byte{{2}})
+		_, err := vc.PublishExecutionPayloadEnvelope(t.Context(), hezeSigned)
+		require.NoError(t, err)
+	})
+
+	t.Run("heze cache miss publishes bare signed heze envelope", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		client := mock2.NewMockBeaconNodeValidatorClient(ctrl)
+		client.EXPECT().PublishExecutionPayloadEnvelopeV2(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, in *eth.GenericSignedExecutionPayloadEnvelope, _ ...grpc.CallOption) (*emptypb.Empty, error) {
+				require.IsNil(t, in.GetSignedEnvelope())
+				require.NotNil(t, in.GetSignedEnvelopeHeze())
+				return &emptypb.Empty{}, nil
+			})
+		vc := newTestGrpcValidatorClient(t, client, false)
+		_, err := vc.PublishExecutionPayloadEnvelope(t.Context(), hezeSigned)
 		require.NoError(t, err)
 	})
 }

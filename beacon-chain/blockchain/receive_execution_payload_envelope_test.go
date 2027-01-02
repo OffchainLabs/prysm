@@ -243,18 +243,18 @@ func TestReceiveExecutionPayloadEnvelope(t *testing.T) {
 		require.Equal(t, false, s.HasFullNode(blockRoot))
 		byRoot, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
 		require.NoError(t, err)
-		require.DeepSSZEqual(t, stored, byRoot)
+		requireSameStoredEnvelope(t, stored, byRoot)
 		blockHash := bytesutil.ToBytes32(signedProto.Message.Payload.BlockHash)
 		byHash, err := db.ExecutionPayloadEnvelopeByBlockHash(ctx, blockHash)
 		require.NoError(t, err)
-		require.DeepSSZEqual(t, stored, byHash)
+		requireSameStoredEnvelope(t, stored, byHash)
 
 		engine.ErrNewPayload = nil
 		require.NoError(t, s.ReceiveExecutionPayloadEnvelope(ctx, signed))
 		require.Equal(t, true, s.HasFullNode(blockRoot))
 		byRoot, err = db.ExecutionPayloadEnvelope(ctx, blockRoot)
 		require.NoError(t, err)
-		require.DeepSSZEqual(t, stored, byRoot)
+		requireSameStoredEnvelope(t, stored, byRoot)
 	})
 
 	tests := []struct {
@@ -306,7 +306,7 @@ func TestReceiveExecutionPayloadEnvelope(t *testing.T) {
 			require.Equal(t, false, s.HasFullNode(blockRoot))
 			byRoot, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
 			require.NoError(t, err)
-			require.DeepSSZEqual(t, stored, byRoot)
+			requireSameStoredEnvelope(t, stored, byRoot)
 		})
 	}
 }
@@ -455,4 +455,14 @@ func countStateEventsByType(ch chan *feed.Event) map[feed.EventType]int {
 			return got
 		}
 	}
+}
+
+func requireSameStoredEnvelope(t *testing.T, want, got interfaces.ROSignedBlindedExecutionPayloadEnvelope) {
+	t.Helper()
+	wantSSZ, err := want.MarshalSSZ()
+	require.NoError(t, err)
+	gotSSZ, err := got.MarshalSSZ()
+	require.NoError(t, err)
+	require.DeepEqual(t, wantSSZ, gotSSZ)
+	require.Equal(t, want.Envelope().Version(), got.Envelope().Version())
 }

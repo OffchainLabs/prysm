@@ -1,9 +1,13 @@
 package enginev1
 
 import (
+	"encoding/json"
 	"testing"
 
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 )
 
 var hezeTestLimits = ExecutionRequestLimits{
@@ -74,6 +78,39 @@ func TestDecodeHeze_Rejects(t *testing.T) {
 			require.ErrorContains(t, tt.want, err)
 		})
 	}
+}
+
+func TestExecutionBundleHeze_UnmarshalJSON(t *testing.T) {
+	want := testHezeRequests()
+	encoded, err := EncodeExecutionRequestsHeze(want)
+	require.NoError(t, err)
+	hash, address := common.Hash{1}, common.Address{2}
+	bloom, accessList, n := hexutil.Bytes(make([]byte, 256)), hexutil.Bytes{}, hexutil.Uint64(9)
+	enc, err := json.Marshal(&GetPayloadV6ResponseJson{
+		ExecutionPayload: &ExecutionPayloadGloasJSON{
+			ParentHash: &hash, FeeRecipient: &address, StateRoot: &hash, ReceiptsRoot: &hash, LogsBloom: &bloom, PrevRandao: &hash,
+			BlockNumber: &n, GasLimit: &n, GasUsed: &n, Timestamp: &n, ExtraData: hexutil.Bytes{}, BaseFeePerGas: "0x1",
+			BlobGasUsed: &n, ExcessBlobGas: &n, BlockHash: &hash, Transactions: []hexutil.Bytes{}, BlockAccessList: &accessList, SlotNumber: &n,
+		},
+		BlockValue:        "0x2",
+		BlobsBundle:       &BlobBundleV2JSON{},
+		ExecutionRequests: encoded,
+	})
+	require.NoError(t, err)
+
+	bundle := &ExecutionBundleHeze{}
+	require.NoError(t, bundle.UnmarshalJSON(enc))
+	require.Equal(t, primitives.Slot(9), bundle.Payload.SlotNumber)
+	require.NotNil(t, bundle.BlobsBundle)
+	got, err := bundle.GetDecodedExecutionRequests(hezeTestLimits)
+	require.NoError(t, err)
+	require.Equal(t, 2, len(got.ValidatorPqRegistrations))
+	require.Equal(t, 1, len(got.BuilderPqRegistrations))
+	wantRoot, err := want.HashTreeRoot()
+	require.NoError(t, err)
+	gotRoot, err := got.HashTreeRoot()
+	require.NoError(t, err)
+	require.Equal(t, wantRoot, gotRoot)
 }
 
 func TestDecodeGloas_RejectsPQType(t *testing.T) {
