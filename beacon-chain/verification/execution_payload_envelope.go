@@ -35,6 +35,7 @@ type ExecutionPayloadEnvelopeVerifier interface {
 	VerifyWithdrawalsLimit() error
 	VerifyTransactionsLimit(bid interfaces.ROExecutionPayloadBid, parentGasLimit uint64, parentKnown bool) error
 	VerifyNoEmptyTransactions() error
+	VerifyWithdrawalsMatchExpected(st state.ReadOnlyBeaconState) error
 	VerifyExecutionBlockHash() error
 	VerifySignature(context.Context, state.ReadOnlyBeaconState) error
 	VerifySignatureWithPubkey(pubkey [fieldparams.BLSPubkeyLength]byte, genesisValidatorsRoot [32]byte) error
@@ -60,6 +61,7 @@ var ExecutionPayloadEnvelopeGossipRequirements = []Requirement{
 	RequireWithdrawalsLimitValid,
 	RequireTransactionsLimitValid,
 	RequireNoEmptyTransactions,
+	RequireWithdrawalsMatchExpected,
 	RequireExecutionBlockHashValid,
 	RequireBuilderSignatureValid,
 }
@@ -79,6 +81,7 @@ var (
 	ErrTooManyWithdrawals             = errors.New("too many withdrawals in payload")
 	ErrTooManyTransactions            = errors.New("too many transactions in payload")
 	ErrEmptyTransaction               = errors.New("empty transaction in payload")
+	ErrUnexpectedWithdrawals          = errors.New("payload withdrawals do not match expected withdrawals")
 	ErrEnvelopeExecutionBlockHash     = errors.New("computed execution block hash does not match payload")
 )
 
@@ -300,6 +303,34 @@ func (v *EnvelopeVerifier) VerifyNoEmptyTransactions() (err error) {
 		if len(tx) == 0 {
 			return fmt.Errorf("%w: index %d", ErrEmptyTransaction, i)
 		}
+	}
+	return nil
+}
+
+// VerifyWithdrawalsMatchExpected checks the payload withdrawals against payload_expected_withdrawals of st.
+func (v *EnvelopeVerifier) VerifyWithdrawalsMatchExpected(st state.ReadOnlyBeaconState) (err error) {
+	defer v.record(RequireWithdrawalsMatchExpected, &err)
+	env, err := v.e.Envelope()
+	if err != nil {
+		return errors.Wrap(err, "failed to get envelope")
+	}
+	if env.IsBlinded() {
+		return nil
+	}
+	payload, err := env.Execution()
+	if err != nil {
+		return errors.Wrap(err, "failed to get execution payload")
+	}
+	withdrawals, err := payload.Withdrawals()
+	if err != nil {
+		return errors.Wrap(err, "failed to get withdrawals")
+	}
+	ok, err := st.WithdrawalsMatchPayloadExpected(withdrawals)
+	if err != nil {
+		return errors.Wrap(err, "could not compare withdrawals")
+	}
+	if !ok {
+		return ErrUnexpectedWithdrawals
 	}
 	return nil
 }
