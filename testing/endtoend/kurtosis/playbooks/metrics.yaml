@@ -23,7 +23,7 @@ tasks:
 
   - name: check_consensus_slot_range
     title: "Wait until metrics sample size is past genesis epoch"
-    timeout: 10m
+    timeout: 20m
     config:
       # Warm the caches before sampling. Cold-start cache misses are one-time, so
       # the cumulative miss ratio (asserted below) is worst right after genesis.

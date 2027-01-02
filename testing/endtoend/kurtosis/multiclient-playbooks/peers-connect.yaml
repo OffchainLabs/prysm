@@ -1,0 +1,34 @@
+# Check that every beacon node connects to all other beacon nodes.
+
+# Replaces this evaluator from legacy E2E:
+# - PeersConnect
+
+id: peers-connect
+name: "Every beacon node peers with all other beacon nodes"
+timeout: 15m
+
+config:
+  clientCount: 4
+
+tasks:
+  - name: check_clients_are_healthy
+    id: clients
+    title: "Wait for all clients"
+    timeout: 5m
+    configVars:
+      minClientCount: "clientCount"
+
+  - name: run_task_matrix
+    title: "Check the peer count of each beacon node"
+    timeout: 10m
+    configVars:
+      matrixValues: "| [.tasks.clients.outputs.goodClients[].clRpcUrl]"
+    config:
+      runConcurrent: true
+      matrixVar: "clUrl"
+      task:
+        name: check_http_json
+        title: "Peers of ${clUrl}"
+        configVars:
+          url: '| .clUrl + "/eth/v1/node/peer_count"'
+          assertions: '| [{"name": "connected", "query": ".data.connected | tonumber", "operator": "gte", "value": (.clientCount - 1)}]'
