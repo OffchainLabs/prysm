@@ -6,6 +6,7 @@ import "proto/eth/ext/options.proto";
 import "proto/engine/v1/electra.proto";
 import "proto/engine/v1/gloas.proto";
 import "proto/engine/v1/heze.proto";
+import "proto/engine/v1/execution_engine.proto";
 
 option csharp_namespace = "Ethereum.Engine.V1";
 option go_package = "github.com/OffchainLabs/prysm/v7/proto/engine/v1;enginev1";
@@ -54,4 +55,12 @@ message BuilderDepositRequestIzar {
   bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
   bytes execution_address = 2 [ (ethereum.eth.ext.ssz_size) = "20" ];
   uint64 amount = 3;
+}
+
+message ExecutionBundleIzar {
+  ExecutionPayloadGloas payload = 1;
+  bytes value = 2;
+  BlobsBundleV2 blobs_bundle = 3;
+  bool should_override_builder = 4;
+  repeated bytes execution_requests = 5;
 }

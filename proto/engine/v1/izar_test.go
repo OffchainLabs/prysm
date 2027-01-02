@@ -1,9 +1,13 @@
 package enginev1
 
 import (
+	"encoding/json"
 	"testing"
 
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 )
 
 var izarTestLimits = ExecutionRequestLimits{
@@ -79,4 +83,46 @@ func TestDecodeIzar_Rejects(t *testing.T) {
 func TestDecodeHeze_RejectsIzarType(t *testing.T) {
 	_, err := decodeExecutionRequestListHeze(izarToRaw(t, testIzarRequests()), izarTestLimits)
 	require.ErrorContains(t, "unsupported request type 7", err)
+}
+
+func TestExecutionBundleIzar_UnmarshalJSON(t *testing.T) {
+	want := testIzarRequests()
+	encoded, err := EncodeExecutionRequestsIzar(want)
+	require.NoError(t, err)
+	hash, address := common.Hash{1}, common.Address{2}
+	bloom, accessList, n := hexutil.Bytes(make([]byte, 256)), hexutil.Bytes{}, hexutil.Uint64(9)
+	enc, err := json.Marshal(&GetPayloadV6ResponseJson{
+		ExecutionPayload: &ExecutionPayloadGloasJSON{
+			ParentHash: &hash, FeeRecipient: &address, StateRoot: &hash, ReceiptsRoot: &hash, LogsBloom: &bloom, PrevRandao: &hash,
+			BlockNumber: &n, GasLimit: &n, GasUsed: &n, Timestamp: &n, ExtraData: hexutil.Bytes{}, BaseFeePerGas: "0x1",
+			BlobGasUsed: &n, ExcessBlobGas: &n, BlockHash: &hash, Transactions: []hexutil.Bytes{}, BlockAccessList: &accessList, SlotNumber: &n,
+		},
+		BlockValue:            "0x2",
+		BlobsBundle:           &BlobBundleV2JSON{},
+		ShouldOverrideBuilder: true,
+		ExecutionRequests:     encoded,
+	})
+	require.NoError(t, err)
+
+	bundle := &ExecutionBundleIzar{}
+	require.NoError(t, bundle.UnmarshalJSON(enc))
+	require.Equal(t, primitives.Slot(9), bundle.Payload.SlotNumber)
+	require.NotNil(t, bundle.BlobsBundle)
+	require.Equal(t, true, bundle.ShouldOverrideBuilder)
+	require.Equal(t, byte(2), bundle.Value[0])
+	got, err := bundle.GetDecodedExecutionRequests(izarTestLimits)
+	require.NoError(t, err)
+	require.Equal(t, 2, len(got.ValidatorDeposits))
+	require.Equal(t, 1, len(got.BuilderDeposits))
+	wantRoot, err := want.HashTreeRoot()
+	require.NoError(t, err)
+	gotRoot, err := got.HashTreeRoot()
+	require.NoError(t, err)
+	require.Equal(t, wantRoot, gotRoot)
+
+	require.NotNil(t, (&ExecutionBundleIzar{}).UnmarshalJSON([]byte("{")))
+	tight := izarTestLimits
+	tight.ValidatorDeposits = 1
+	_, err = bundle.GetDecodedExecutionRequests(tight)
+	require.ErrorContains(t, "validator deposit requests", err)
 }

@@ -35,6 +35,33 @@ func TestNewGetPayloadResponse_ExecutionRequestsByFork(t *testing.T) {
 		require.Equal(t, want, got)
 	})
 
+	t.Run("izar", func(t *testing.T) {
+		izar := enginev1.ExecutionRequestsIzarFromHeze(heze)
+		izar.ValidatorDeposits = []*enginev1.ValidatorDepositRequest{{Pubkey: make([]byte, 40), VrfRoot: make([]byte, 40), ExecutionAddress: make([]byte, 20), Amount: 3}}
+		izarEncoded, err := enginev1.EncodeExecutionRequestsIzar(izar)
+		require.NoError(t, err)
+		izarRaw := make([][]byte, len(izarEncoded))
+		for i := range izarEncoded {
+			izarRaw[i] = izarEncoded[i]
+		}
+		resp, err := blocks.NewGetPayloadResponse(&enginev1.ExecutionBundleIzar{Payload: payload, ExecutionRequests: izarRaw})
+		require.NoError(t, err)
+		require.Equal(t, true, resp.ExecutionRequestsGloas == nil)
+		require.Equal(t, true, resp.ExecutionRequestsHeze == nil)
+		require.Equal(t, 1, len(resp.ExecutionRequestsIzar.ValidatorDeposits))
+		require.DeepEqual(t, payload.BlockHash, resp.ExecutionData.BlockHash())
+		want, err := izar.HashTreeRoot()
+		require.NoError(t, err)
+		got, err := resp.ExecutionRequestsRoot()
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+
+		_, err = blocks.NewGetPayloadResponse(&enginev1.ExecutionBundleHeze{Payload: payload, ExecutionRequests: izarRaw})
+		require.ErrorContains(t, "unsupported request type 7", err)
+		_, err = blocks.NewGetPayloadResponse(&enginev1.ExecutionBundleIzar{Payload: payload, ExecutionRequests: [][]byte{{9, 1}}})
+		require.ErrorContains(t, "get decoded execution requests", err)
+	})
+
 	t.Run("gloas", func(t *testing.T) {
 		resp, err := blocks.NewGetPayloadResponse(&enginev1.ExecutionBundleGloas{Payload: payload, ExecutionRequests: raw[:1]})
 		require.NoError(t, err)

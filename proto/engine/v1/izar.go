@@ -15,6 +15,25 @@ var (
 	bdrIzarSize = (&BuilderDepositRequestIzar{}).SizeSSZ()
 )
 
+func (ebe *ExecutionBundleIzar) GetDecodedExecutionRequests(limits ExecutionRequestLimits) (*ExecutionRequestsIzar, error) {
+	return DecodeExecutionRequestsIzar(ebe.ExecutionRequests, limits)
+}
+
+func (ebe *ExecutionBundleIzar) UnmarshalJSON(enc []byte) error {
+	g := &ExecutionBundleGloas{}
+	if err := g.UnmarshalJSON(enc); err != nil {
+		return err
+	}
+	*ebe = ExecutionBundleIzar{
+		Payload:               g.Payload,
+		Value:                 g.Value,
+		BlobsBundle:           g.BlobsBundle,
+		ShouldOverrideBuilder: g.ShouldOverrideBuilder,
+		ExecutionRequests:     g.ExecutionRequests,
+	}
+	return nil
+}
+
 // Spec: get_execution_requests
 func DecodeExecutionRequestsIzar(raw [][]byte, limits ExecutionRequestLimits) (*ExecutionRequestsIzar, error) {
 	n := len(raw)
