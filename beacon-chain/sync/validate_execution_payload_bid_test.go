@@ -10,6 +10,8 @@ import (
 
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
+	opfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	dbtest "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
@@ -188,14 +190,41 @@ func validateBidsInOrder(t *testing.T, s *Service, bids []*ethpb.SignedExecution
 	return results
 }
 
-func TestCountExecutionPayloadBid(t *testing.T) {
-	s := &Service{executionPayloadBidCounts: newSlotAwareCache(10)}
-	require.Equal(t, true, s.countExecutionPayloadBid(1, "k", 2))
-	require.Equal(t, true, s.countExecutionPayloadBid(1, "k", 2))
-	require.Equal(t, false, s.countExecutionPayloadBid(1, "k", 2))
-	require.Equal(t, uint64(2), s.executionPayloadBidCount("k"))
-	require.Equal(t, false, s.countExecutionPayloadBid(1, "zero", 0))
+func TestAcceptExecutionPayloadBid(t *testing.T) {
+	s := &Service{
+		executionPayloadBidCounts:       newSlotAwareCache(10),
+		highestExecutionPayloadBidCache: cache.NewHighestExecutionPayloadBidCache(),
+	}
+	signedBid := util.GenerateTestSignedExecutionPayloadBid(1)
+	withValue := func(v primitives.Gwei) *ethpb.SignedExecutionPayloadBid {
+		b := proto.Clone(signedBid).(*ethpb.SignedExecutionPayloadBid)
+		b.Message.Value = v
+		return b
+	}
+	accept := func(b *ethpb.SignedExecutionPayloadBid, key string, limit uint64) bool {
+		return s.acceptExecutionPayloadBid(b, key, limit)
+	}
+	key := executionPayloadBidTupleKey(mustBid(t, withValue(0)))
+
+	require.Equal(t, true, accept(withValue(5), key, 2))
+	require.Equal(t, false, accept(withValue(5), key, 2))
+	require.Equal(t, true, accept(withValue(6), key, 2))
+	require.Equal(t, false, accept(withValue(7), key, 2))
+	require.Equal(t, uint64(2), s.executionPayloadBidCount(key))
+	require.Equal(t, false, accept(withValue(8), "zero", 0))
+	require.Equal(t, true, s.isHighestExecutionPayloadBid(mustBid(t, withValue(7))))
+	require.Equal(t, false, s.isHighestExecutionPayloadBid(mustBid(t, withValue(6))))
 	require.Equal(t, 1, len(s.executionPayloadBidCounts.slotToKeys[1]))
+}
+
+func TestValidateExecutionPayloadBidGossip_ConcurrentSameValueBidsAcceptOne(t *testing.T) {
+	s, _, signedBid := setupExecutionPayloadBidService(t)
+
+	bids := []*ethpb.SignedExecutionPayloadBid{signedBid, signedBid, signedBid}
+	results := validateBidsInOrder(t, s, bids)
+	for i, want := range []pubsub.ValidationResult{pubsub.ValidationAccept, pubsub.ValidationIgnore, pubsub.ValidationIgnore} {
+		require.Equal(t, want, results[i])
+	}
 }
 
 func TestValidateExecutionPayloadBidGossip_ProposerPreferencesUnseen(t *testing.T) {
@@ -336,6 +365,8 @@ func TestValidateExecutionPayloadBidGossip_ErrorPathsWithMock(t *testing.T) {
 			require.Equal(t, tc.result, result)
 			// A failed bid must not be counted, so the builder can re-send it once the condition clears.
 			require.Equal(t, uint64(0), s.executionPayloadBidCount(executionPayloadBidTupleKey(mustBid(t, signedBid))))
+			_, cached := s.highestExecutionPayloadBidCache.Get(signedBid.Message.Slot, bytesutil.ToBytes32(signedBid.Message.ParentBlockHash), bytesutil.ToBytes32(signedBid.Message.ParentBlockRoot))
+			require.Equal(t, false, cached)
 
 			s.newExecutionPayloadBidVerifier = testNewExecutionPayloadBidVerifier(mockExecutionPayloadBidVerifier{})
 			result, err = s.validateExecutionPayloadBidGossip(ctx, "", executionPayloadBidToPubsub(t, s, s.cfg.p2p, signedBid))
@@ -345,12 +376,169 @@ func TestValidateExecutionPayloadBidGossip_ErrorPathsWithMock(t *testing.T) {
 	}
 }
 
+// When a bid fails an IGNORE and a REJECT check, the result follows the spec check order.
+func TestValidateExecutionPayloadBidGossip_SpecCheckOrder(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name     string
+		verifier mockExecutionPayloadBidVerifier
+		mutate   func(*Service, *ethpb.SignedExecutionPayloadBid)
+		result   pubsub.ValidationResult
+	}{
+		{
+			name:     "stale slot before block hash",
+			verifier: mockExecutionPayloadBidVerifier{errCurrentOrNextSlot: errors.New("slot")},
+			mutate: func(_ *Service, b *ethpb.SignedExecutionPayloadBid) {
+				b.Message.BlockHash = b.Message.ParentBlockHash
+			},
+			result: pubsub.ValidationIgnore,
+		},
+		{
+			name:     "highest value before execution payment",
+			verifier: mockExecutionPayloadBidVerifier{errExecutionPayment: errors.New("payment")},
+			mutate: func(s *Service, b *ethpb.SignedExecutionPayloadBid) {
+				setTestBestBid(t, s, b)
+			},
+			result: pubsub.ValidationIgnore,
+		},
+		{
+			name:     "blob limit before proposer preferences",
+			verifier: mockExecutionPayloadBidVerifier{errBlobKzgCommitments: errors.New("blobs")},
+			mutate: func(s *Service, _ *ethpb.SignedExecutionPayloadBid) {
+				s.proposerPreferencesCache.Clear()
+			},
+			result: pubsub.ValidationReject,
+		},
+		{
+			name: "parent slot before fee recipient",
+			verifier: mockExecutionPayloadBidVerifier{
+				errSlotHigherThanParent: errors.New("parent slot"),
+				errFeeRecipientMismatch: errors.New("fee"),
+			},
+			result: pubsub.ValidationReject,
+		},
+		{
+			name: "gas limit before prev randao",
+			verifier: mockExecutionPayloadBidVerifier{
+				errGasLimitIncompatible: errors.New("gas"),
+				errPrevRandao:           errors.New("randao"),
+			},
+			result: pubsub.ValidationIgnore,
+		},
+		{
+			name:     "execution payment before proposer preferences",
+			verifier: mockExecutionPayloadBidVerifier{errExecutionPayment: errors.New("payment")},
+			mutate: func(s *Service, _ *ethpb.SignedExecutionPayloadBid) {
+				s.proposerPreferencesCache.Clear()
+			},
+			result: pubsub.ValidationReject,
+		},
+		{
+			name: "block hash before proposer preferences",
+			mutate: func(s *Service, b *ethpb.SignedExecutionPayloadBid) {
+				b.Message.BlockHash = b.Message.ParentBlockHash
+				s.proposerPreferencesCache.Clear()
+			},
+			result: pubsub.ValidationReject,
+		},
+		{
+			name:     "unknown parent root before parent slot",
+			verifier: mockExecutionPayloadBidVerifier{errSlotHigherThanParent: errors.New("parent slot")},
+			mutate: func(s *Service, _ *ethpb.SignedExecutionPayloadBid) {
+				s.cfg.chain.(*mock.ChainService).RecentBlockSlotErr = errors.New("unknown parent")
+			},
+			result: pubsub.ValidationIgnore,
+		},
+		{
+			name:     "parent slot before parent state",
+			verifier: mockExecutionPayloadBidVerifier{errSlotHigherThanParent: errors.New("parent slot")},
+			mutate: func(_ *Service, _ *ethpb.SignedExecutionPayloadBid) {
+				other, err := util.NewBeaconStateGloas()
+				require.NoError(t, err)
+				require.NoError(t, transition.UpdateNextSlotCache(ctx, bytesutil.PadTo([]byte{0x07}, 32), other))
+				require.NoError(t, transition.UpdateNextSlotCache(ctx, bytesutil.PadTo([]byte{0x08}, 32), other))
+			},
+			result: pubsub.ValidationReject,
+		},
+		{
+			name: "fee recipient before prev randao",
+			verifier: mockExecutionPayloadBidVerifier{
+				errFeeRecipientMismatch: errors.New("fee"),
+				errPrevRandao:           errors.New("randao"),
+			},
+			result: pubsub.ValidationIgnore,
+		},
+		{
+			name:     "parent gas limit before prev randao",
+			verifier: mockExecutionPayloadBidVerifier{errPrevRandao: errors.New("randao")},
+			mutate: func(s *Service, _ *ethpb.SignedExecutionPayloadBid) {
+				s.cfg.chain.(*mock.ChainService).ForkchoiceGasLimits = nil
+			},
+			result: pubsub.ValidationIgnore,
+		},
+		{
+			name: "head compatibility before builder active",
+			verifier: mockExecutionPayloadBidVerifier{
+				errBidCompatibleWithHead: errors.New("head"),
+				errBuilderActive:         errors.New("builder"),
+			},
+			result: pubsub.ValidationIgnore,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, signedBid := setupExecutionPayloadBidService(t)
+			s.newExecutionPayloadBidVerifier = testNewExecutionPayloadBidVerifier(tc.verifier)
+			if tc.mutate != nil {
+				tc.mutate(s, signedBid)
+			}
+			result, _ := s.validateExecutionPayloadBidGossip(ctx, "", executionPayloadBidToPubsub(t, s, s.cfg.p2p, signedBid))
+			require.Equal(t, tc.result, result)
+		})
+	}
+}
+
+func TestValidateExecutionPayloadBidGossip_ParentProposerLookahead(t *testing.T) {
+	ctx := context.Background()
+	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+	bidSlot := 2*slotsPerEpoch + 1
+	for _, tc := range []struct {
+		name       string
+		parentSlot primitives.Slot
+		verifier   mockExecutionPayloadBidVerifier
+		result     pubsub.ValidationResult
+	}{
+		{name: "parent one epoch back", parentSlot: slotsPerEpoch, result: pubsub.ValidationAccept},
+		// The lookahead IGNORE comes before the prev randao REJECT.
+		{name: "parent two epochs back", parentSlot: slotsPerEpoch - 1, verifier: mockExecutionPayloadBidVerifier{errPrevRandao: errors.New("randao")}, result: pubsub.ValidationIgnore},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, signedBid := setupExecutionPayloadBidService(t)
+			s.newExecutionPayloadBidVerifier = testNewExecutionPayloadBidVerifier(tc.verifier)
+			chain := s.cfg.chain.(*mock.ChainService)
+			chain.BlockSlot = tc.parentSlot
+			st := chain.State.Copy()
+			require.NoError(t, st.SetSlot(bidSlot-1))
+			require.NoError(t, transition.UpdateNextSlotCache(ctx, chain.Root, st))
+			signedBid.Message.Slot = bidSlot
+			require.Equal(t, true, s.proposerPreferencesCache.Add(cache.ProposerPreference{
+				DependentRoot:  chain.TargetRoot,
+				FeeRecipient:   bytesutil.ToBytes20(signedBid.Message.FeeRecipient),
+				TargetGasLimit: signedBid.Message.GasLimit,
+			}, bidSlot))
+
+			result, _ := s.validateExecutionPayloadBidGossip(ctx, "", executionPayloadBidToPubsub(t, s, s.cfg.p2p, signedBid))
+			require.Equal(t, tc.result, result)
+		})
+	}
+}
+
 func TestValidateExecutionPayloadBidGossip_LowerOrEqualBidIgnored(t *testing.T) {
 	ctx := context.Background()
 	s, msg, signedBid := setupExecutionPayloadBidService(t)
 	s.newExecutionPayloadBidVerifier = testNewExecutionPayloadBidVerifier(mockExecutionPayloadBidVerifier{})
 
-	s.setHighestExecutionPayloadBid(signedBid)
+	setTestBestBid(t, s, signedBid)
 
 	var err error
 	result, err := s.validateExecutionPayloadBidGossip(ctx, "", msg)
@@ -366,7 +554,7 @@ func TestValidateExecutionPayloadBidGossip_LowerBidIgnoredNotCounted(t *testing.
 
 	higherBid := proto.Clone(signedBid).(*ethpb.SignedExecutionPayloadBid)
 	higherBid.Message.Value = signedBid.Message.Value + 1
-	s.setHighestExecutionPayloadBid(higherBid)
+	setTestBestBid(t, s, higherBid)
 
 	result, err := s.validateExecutionPayloadBidGossip(ctx, "", msg)
 	require.NoError(t, err)
@@ -391,7 +579,7 @@ func TestValidateExecutionPayloadBidGossip_HigherBidAccepted(t *testing.T) {
 	require.NoError(t, err)
 	lowerBid := proto.Clone(signedBid).(*ethpb.SignedExecutionPayloadBid)
 	lowerBid.Message.Value = wrapped.Bid().Value() - 1
-	s.setHighestExecutionPayloadBid(lowerBid)
+	setTestBestBid(t, s, lowerBid)
 
 	result, err := s.validateExecutionPayloadBidGossip(ctx, "", msg)
 	require.NoError(t, err)
@@ -503,17 +691,17 @@ func TestExecutionPayloadBidSubscriber_WrongMessage(t *testing.T) {
 }
 
 func TestExecutionPayloadBidSubscriber_HappyPath(t *testing.T) {
-	s := &Service{
-		cfg:                             &config{operationNotifier: &mock.MockOperationNotifier{}},
-		highestExecutionPayloadBidCache: cache.NewHighestExecutionPayloadBidCache(),
-	}
+	s := &Service{cfg: &config{operationNotifier: &mock.MockOperationNotifier{}}}
+	opChannel := make(chan *feed.Event, 1)
+	opSub := s.cfg.operationNotifier.OperationFeed().Subscribe(opChannel)
+	defer opSub.Unsubscribe()
 	signedBid := util.GenerateTestSignedExecutionPayloadBid(1)
-	err := s.executionPayloadBidSubscriber(context.Background(), signedBid)
-	require.NoError(t, err)
-	bid := mustBid(t, signedBid)
-	got, ok := s.highestExecutionPayloadBidCache.Get(bid.Slot(), bid.ParentBlockHash(), bid.ParentBlockRoot())
+	require.NoError(t, s.executionPayloadBidSubscriber(context.Background(), signedBid))
+	event := <-opChannel
+	require.Equal(t, feed.EventType(opfeed.ExecutionPayloadBidReceived), event.Type)
+	data, ok := event.Data.(*opfeed.ExecutionPayloadBidReceivedData)
 	require.Equal(t, true, ok)
-	require.DeepEqual(t, signedBid, got)
+	require.Equal(t, signedBid, data.Bid)
 }
 
 // TestProposerDependentRoot_DelegatesToForkchoice asserts that the helper
@@ -700,7 +888,7 @@ func setupExecutionPayloadBidService(t *testing.T) (*Service, *pubsub.Message, *
 	require.NoError(t, err)
 	signedBid := util.GenerateTestSignedExecutionPayloadBid(1)
 	signedBid.Message.BuilderIndex = 1
-	require.NoError(t, state.SetBuilders([]*ethpb.Builder{testBuilder(0), testBuilder(2 * params.BeaconConfig().GweiPerEth)}))
+	require.NoError(t, state.SetBuilders([]*ethpb.Builder{testBuilder(2 * params.BeaconConfig().GweiPerEth), testBuilder(2 * params.BeaconConfig().GweiPerEth)}))
 	chainService := &mock.ChainService{
 		Genesis:    time.Now(),
 		State:      state,
@@ -744,6 +932,11 @@ func testBuilder(balance uint64) *ethpb.Builder {
 		ExecutionAddress: make([]byte, 20),
 		Balance:          primitives.Gwei(balance),
 	}
+}
+
+func setTestBestBid(t *testing.T, s *Service, signedBid *ethpb.SignedExecutionPayloadBid) {
+	t.Helper()
+	s.highestExecutionPayloadBidCache.SetIfHigher(signedBid)
 }
 
 func setTestBuilderBalance(t *testing.T, s *Service, signedBid *ethpb.SignedExecutionPayloadBid, balance uint64) {

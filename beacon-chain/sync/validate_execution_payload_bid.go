@@ -8,6 +8,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -56,16 +57,14 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 	v := s.newExecutionPayloadBidVerifier(b, verification.GossipExecutionPayloadBidRequirements)
 	bid := b.Bid()
 
-	// [REJECT] bid.block_hash != bid.parent_block_hash.
-	if bid.BlockHash() == bid.ParentBlockHash() {
-		return pubsub.ValidationReject, errors.New("bid block hash equals parent block hash")
-	}
-
 	// [IGNORE] local policy: this builder is blacklisted by the circuit breaker.
 	if s.builderCircuitBreaker.Blacklisted(bid.BuilderIndex(), slots.ToEpoch(bid.Slot())) {
 		return pubsub.ValidationIgnore, nil
 	}
-
+	// [IGNORE] this bid is the highest value bid seen for the tuple (bid.slot, bid.parent_block_hash, bid.parent_block_root).
+	if !s.isHighestExecutionPayloadBid(bid) {
+		return pubsub.ValidationIgnore, nil
+	}
 	// [IGNORE] bid.slot is the current slot or the next slot.
 	if err := v.VerifyCurrentOrNextSlot(); err != nil {
 		return pubsub.ValidationIgnore, err
@@ -74,10 +73,36 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 	if err := v.VerifyAfterPayloadAttestationDue(); err != nil {
 		return pubsub.ValidationIgnore, err
 	}
+	// [REJECT] bid.execution_payment is zero.
+	if err := v.VerifyExecutionPaymentZero(); err != nil {
+		return pubsub.ValidationReject, err
+	}
+	// [REJECT] bid.block_hash != bid.parent_block_hash.
+	if bid.BlockHash() == bid.ParentBlockHash() {
+		return pubsub.ValidationReject, errors.New("bid block hash equals parent block hash")
+	}
+	// [REJECT] len(bid.blob_kzg_commitments) <= get_blob_parameters(compute_epoch_at_slot(bid.slot)).max_blobs_per_block.
+	if err := v.VerifyBlobKzgCommitmentsLimit(); err != nil {
+		return pubsub.ValidationReject, err
+	}
+	// [IGNORE] bid.parent_block_root is a known beacon block.
 	parentBlockRoot := bid.ParentBlockRoot()
+	parentSlot, err := s.cfg.chain.RecentBlockSlot(parentBlockRoot)
+	if err != nil {
+		return pubsub.ValidationIgnore, err
+	}
+	// [REJECT] bid.slot is greater than the slot of the block with root bid.parent_block_root.
+	if err := v.VerifyBidSlotHigherThanParent(parentSlot); err != nil {
+		return pubsub.ValidationReject, err
+	}
+	// [IGNORE] the parent block has been imported.
 	st := transition.NextSlotStateReadOnly(parentBlockRoot[:], bid.Slot())
 	if st == nil || st.Slot() != bid.Slot() {
 		return pubsub.ValidationIgnore, nil
+	}
+	// [IGNORE] bid.slot is within the parent's proposer lookahead.
+	if slots.ToEpoch(bid.Slot()) > slots.ToEpoch(parentSlot)+params.BeaconConfig().MinSeedLookahead {
+		return pubsub.ValidationIgnore, errors.New("bid slot is past the parent's proposer lookahead")
 	}
 	// [IGNORE] matching SignedProposerPreferences seen, keyed on the proposer
 	// dep root anchored to bid.parent_block_root.
@@ -89,34 +114,38 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 	if !ok {
 		return pubsub.ValidationIgnore, nil
 	}
-	// [REJECT] bid.builder_index is a valid/active builder index.
-	if err := v.VerifyBuilderActive(st); err != nil {
+	// [IGNORE] bid.fee_recipient matches the fee_recipient from the proposer's SignedProposerPreferences associated with bid.slot.
+	// Preferences are not checked for equivocations, so a mismatch is not provably the builder's fault.
+	if err := v.VerifyFeeRecipientMatches(pref.FeeRecipient[:]); err != nil {
+		return pubsub.ValidationIgnore, err
+	}
+	// [IGNORE] bid.parent_block_hash is the block hash of a known execution payload in fork choice
+	// and bid.gas_limit is compatible with parent_gas_limit and the proposer's target.
+	if err := v.VerifyParentBlockHash(s.cfg.chain.HasPayloadBlockHash); err != nil {
+		return pubsub.ValidationIgnore, err
+	}
+	parentGasLimit, err := s.cfg.chain.GasLimit(parentBlockRoot, bid.ParentBlockHash())
+	if err != nil {
+		return pubsub.ValidationIgnore, err
+	}
+	if err := v.VerifyGasLimitTargetCompatible(parentGasLimit, pref.TargetGasLimit); err != nil {
+		return pubsub.ValidationIgnore, err
+	}
+	// [IGNORE] the bid is compatible with the current head branch, i.e. is_bid_compatible_with_head(store, bid) returns True.
+	if err := v.VerifyBidCompatibleWithHead(s.cfg.chain.IsBidCompatibleWithHead); err != nil {
+		return pubsub.ValidationIgnore, err
+	}
+	// [REJECT] bid.prev_randao == get_randao_mix(parent_state, get_current_epoch(parent_state)).
+	if err := v.VerifyPrevRandao(st); err != nil {
 		return pubsub.ValidationReject, err
 	}
 	// [REJECT] the builder version is PAYLOAD_BUILDER_VERSION.
 	if err := v.VerifyBuilderVersion(st); err != nil {
 		return pubsub.ValidationReject, err
 	}
-	// [REJECT] bid.execution_payment is zero.
-	if err := v.VerifyExecutionPaymentZero(); err != nil {
+	// [REJECT] bid.builder_index is a valid/active builder index.
+	if err := v.VerifyBuilderActive(st); err != nil {
 		return pubsub.ValidationReject, err
-	}
-	// [IGNORE] bid.fee_recipient matches the fee_recipient from the proposer's SignedProposerPreferences associated with bid.slot.
-	// Preferences are not checked for equivocations, so a mismatch is not provably the builder's fault.
-	if err := v.VerifyFeeRecipientMatches(pref.FeeRecipient[:]); err != nil {
-		return pubsub.ValidationIgnore, err
-	}
-	// [REJECT] len(bid.blob_kzg_commitments) <= get_blob_parameters(compute_epoch_at_slot(bid.slot)).max_blobs_per_block.
-	if err := v.VerifyBlobKzgCommitmentsLimit(); err != nil {
-		return pubsub.ValidationReject, err
-	}
-	// [REJECT] bid.prev_randao == get_randao_mix(parent_state, get_current_epoch(parent_state)).
-	if err := v.VerifyPrevRandao(st); err != nil {
-		return pubsub.ValidationReject, err
-	}
-	// [IGNORE] this bid is the highest value bid seen for the tuple (bid.slot, bid.parent_block_hash, bid.parent_block_root).
-	if !s.isHighestExecutionPayloadBid(bid) {
-		return pubsub.ValidationIgnore, nil
 	}
 	// [IGNORE] the builder has not reached its bid limit for the tuple (bid.slot, bid.parent_block_hash, bid.parent_block_root).
 	bidLimit, err := st.BuilderBidLimit(bid.BuilderIndex())
@@ -144,36 +173,12 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 	}); err != nil {
 		return pubsub.ValidationIgnore, err
 	}
-	// [IGNORE] bid.parent_block_hash is the block hash of a known execution payload in fork choice
-	// and bid.gas_limit is compatible with parent_gas_limit and the proposer's target.
-	if err := v.VerifyParentBlockHash(s.cfg.chain.HasPayloadBlockHash); err != nil {
-		return pubsub.ValidationIgnore, err
-	}
-	parentGasLimit, err := s.cfg.chain.GasLimit(parentBlockRoot, bid.ParentBlockHash())
-	if err != nil {
-		return pubsub.ValidationIgnore, err
-	}
-	if err := v.VerifyGasLimitTargetCompatible(parentGasLimit, pref.TargetGasLimit); err != nil {
-		return pubsub.ValidationIgnore, err
-	}
-	// [IGNORE] the bid is compatible with the current head branch, i.e. is_bid_compatible_with_head(store, bid) returns True.
-	if err := v.VerifyBidCompatibleWithHead(s.cfg.chain.IsBidCompatibleWithHead); err != nil {
-		return pubsub.ValidationIgnore, err
-	}
-	// [REJECT] bid.slot is greater than the slot of the block with root bid.parent_block_root.
-	parentSlot, err := s.cfg.chain.RecentBlockSlot(parentBlockRoot)
-	if err != nil {
-		return pubsub.ValidationIgnore, err
-	}
-	if err := v.VerifyBidSlotHigherThanParent(parentSlot); err != nil {
-		return pubsub.ValidationReject, err
-	}
 	// [REJECT] the bid signature is valid. Checked last, as in the spec, so a bid
 	// that fails a transient [IGNORE] check is not counted and can be re-validated.
 	if err := v.VerifySignature(st); err != nil {
 		return pubsub.ValidationReject, err
 	}
-	if !s.countExecutionPayloadBid(bid.Slot(), bidKey, bidLimit) {
+	if !s.acceptExecutionPayloadBid(signedBid, bidKey, bidLimit) {
 		return pubsub.ValidationIgnore, nil
 	}
 	msg.ValidatorData = signedBid
@@ -188,7 +193,6 @@ func (s *Service) executionPayloadBidSubscriber(_ context.Context, msg proto.Mes
 	if signedBid.Message == nil {
 		return errNilMessage
 	}
-	s.setHighestExecutionPayloadBid(signedBid)
 	s.cfg.operationNotifier.OperationFeed().Send(&feed.Event{
 		Type: opfeed.ExecutionPayloadBidReceived,
 		Data: &opfeed.ExecutionPayloadBidReceivedData{Bid: signedBid},
@@ -212,15 +216,15 @@ func (s *Service) executionPayloadBidCount(key string) uint64 {
 	return count.(uint64)
 }
 
-// The limit is checked again under the lock, because the early check runs without it.
-func (s *Service) countExecutionPayloadBid(slot primitives.Slot, key string, limit uint64) bool {
+// The count and best bid are checked again under the lock, because the early checks run without it.
+func (s *Service) acceptExecutionPayloadBid(signedBid *ethpb.SignedExecutionPayloadBid, key string, limit uint64) bool {
 	s.executionPayloadBidCountLock.Lock()
 	defer s.executionPayloadBidCountLock.Unlock()
 	count := s.executionPayloadBidCount(key)
-	if count >= limit {
+	if count >= limit || !s.highestExecutionPayloadBidCache.SetIfHigher(signedBid) {
 		return false
 	}
-	s.executionPayloadBidCounts.Add(slot, key, count+1)
+	s.executionPayloadBidCounts.Add(signedBid.Message.Slot, key, count+1)
 	return true
 }
 
@@ -245,8 +249,4 @@ func (s *Service) isHighestExecutionPayloadBid(bid interfaces.ROExecutionPayload
 		return true
 	}
 	return bid.Value() > cached.Message.Value
-}
-
-func (s *Service) setHighestExecutionPayloadBid(signedBid *ethpb.SignedExecutionPayloadBid) {
-	s.highestExecutionPayloadBidCache.SetIfHigher(signedBid)
 }
