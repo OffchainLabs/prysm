@@ -70,6 +70,11 @@ var (
 		Usage:  deprecatedUsage,
 		Hidden: true,
 	}
+	deprecatedEnableHistoricalStateRepresentation = &cli.BoolFlag{
+		Name:   "enable-historical-state-representation",
+		Usage:  deprecatedUsage,
+		Hidden: true,
+	}
 	deprecatedPartialDataColumns = &cli.BoolFlag{
 		Name:   "partial-data-columns",
 		Usage:  deprecatedUsage,
@@ -89,10 +94,7 @@ var deprecatedFlags = []cli.Flag{
 	deprecatedInteropWriteSSZStateTransitions,
 	deprecatedTrackEquivocations,
 	deprecatedDisableRegistrationCache,
-}
-
-var upcomingDeprecation = []cli.Flag{
-	enableHistoricalSpaceRepresentation,
+	deprecatedEnableHistoricalStateRepresentation,
 }
 
 // deprecatedBeaconFlags contains flags that are still used by other components

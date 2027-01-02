@@ -39,24 +39,23 @@ const disabledFeatureFlag = "Disabled feature flag"
 // Flags is a struct to represent which features the client will perform on runtime.
 type Flags struct {
 	// Feature related flags.
-	EnablePeerScorer                    bool // EnablePeerScorer enables experimental peer scoring in p2p.
-	EnableLightClient                   bool // EnableLightClient enables light client APIs.
-	EnableQUIC                          bool // EnableQUIC specifies whether to enable QUIC transport for libp2p.
-	WriteWalletPasswordOnWebOnboarding  bool // WriteWalletPasswordOnWebOnboarding writes the password to disk after Prysm web signup.
-	EnableDoppelGanger                  bool // EnableDoppelGanger enables doppelganger protection on startup for the validator.
-	EnableHistoricalSpaceRepresentation bool // EnableHistoricalSpaceRepresentation enables the saving of registry validators in separate buckets to save space
-	EnableBeaconRESTApi                 bool // EnableBeaconRESTApi enables experimental usage of the beacon REST API by the validator when querying a beacon node
-	EnableExperimentalAttestationPool   bool // EnableExperimentalAttestationPool enables an experimental attestation pool design.
-	EnableFastConfirmation              bool // EnableFastConfirmation enables the fast confirmation rule (FCR) for rapid block confirmation.
-	DisableDutiesV2                     bool // DisableDutiesV2 sets validator client to use the get Duties endpoint
-	EnableWeb                           bool // EnableWeb enables the webui on the validator client
-	EnableDataColumnCacheSnapshot       bool // EnableDataColumnCacheSnapshot persists the data column filesystem cache across graceful restarts.
-	EnableStateDiff                     bool // EnableStateDiff enables the experimental state diff feature for the beacon node.
-	EnableArchive                       bool // EnableArchive backfills blocks to the archive origin and regenerates all historical states into the state-diff tree.
-	ReorgLatePayloads                   bool // ReorgLatePayloads enables reorging late payloads in the beacon node.
-	SubmitBlacklistedBuilderBids        bool // SubmitBlacklistedBuilderBids skips the circuit breaker check when submitting a signed execution payload bid.
-	DisableBuilderRelayCircuitBreaker   bool // DisableBuilderRelayCircuitBreaker stops the circuit breaker from tracking and banning direct connection endpoints.
-	RejectAttesterSlashings             bool // RejectAttesterSlashings treats blocks containing attester slashings as invalid, never packs them and ignores them over gossip, from the configured AttesterSlashingsDisabledEpoch.
+	EnablePeerScorer                   bool // EnablePeerScorer enables experimental peer scoring in p2p.
+	EnableLightClient                  bool // EnableLightClient enables light client APIs.
+	EnableQUIC                         bool // EnableQUIC specifies whether to enable QUIC transport for libp2p.
+	WriteWalletPasswordOnWebOnboarding bool // WriteWalletPasswordOnWebOnboarding writes the password to disk after Prysm web signup.
+	EnableDoppelGanger                 bool // EnableDoppelGanger enables doppelganger protection on startup for the validator.
+	EnableBeaconRESTApi                bool // EnableBeaconRESTApi enables experimental usage of the beacon REST API by the validator when querying a beacon node
+	EnableExperimentalAttestationPool  bool // EnableExperimentalAttestationPool enables an experimental attestation pool design.
+	EnableFastConfirmation             bool // EnableFastConfirmation enables the fast confirmation rule (FCR) for rapid block confirmation.
+	DisableDutiesV2                    bool // DisableDutiesV2 sets validator client to use the get Duties endpoint
+	EnableWeb                          bool // EnableWeb enables the webui on the validator client
+	EnableDataColumnCacheSnapshot      bool // EnableDataColumnCacheSnapshot persists the data column filesystem cache across graceful restarts.
+	EnableStateDiff                    bool // EnableStateDiff enables the experimental state diff feature for the beacon node.
+	EnableArchive                      bool // EnableArchive backfills blocks to the archive origin and regenerates all historical states into the state-diff tree.
+	ReorgLatePayloads                  bool // ReorgLatePayloads enables reorging late payloads in the beacon node.
+	SubmitBlacklistedBuilderBids       bool // SubmitBlacklistedBuilderBids skips the circuit breaker check when submitting a signed execution payload bid.
+	DisableBuilderRelayCircuitBreaker  bool // DisableBuilderRelayCircuitBreaker stops the circuit breaker from tracking and banning direct connection endpoints.
+	RejectAttesterSlashings            bool // RejectAttesterSlashings treats blocks containing attester slashings as invalid, never packs them and ignores them over gossip, from the configured AttesterSlashingsDisabledEpoch.
 
 	// Logging related toggles.
 	DisableGRPCConnectionLogs bool // Disables logging when a new grpc client has connected.
@@ -182,7 +181,6 @@ func applyHoleskyFeatureFlags(_ *cli.Context) {
 // ConfigureBeaconChain sets the global config based
 // on what flags are enabled for the beacon-chain client.
 func ConfigureBeaconChain(ctx *cli.Context) error {
-	warnDeprecationUpcoming(ctx)
 	complainOnDeprecatedFlags(ctx)
 	cfg := &Flags{}
 	if ctx.Bool(DevModeFlag.Name) {
@@ -215,10 +213,6 @@ func ConfigureBeaconChain(ctx *cli.Context) error {
 	if ctx.Bool(disableBroadcastSlashingFlag.Name) {
 		logDisabled(disableBroadcastSlashingFlag)
 		cfg.DisableBroadcastSlashings = true
-	}
-	if ctx.Bool(enableHistoricalSpaceRepresentation.Name) {
-		log.WithField(enableHistoricalSpaceRepresentation.Name, enableHistoricalSpaceRepresentation.Usage).Warn(enabledFeatureFlag)
-		cfg.EnableHistoricalSpaceRepresentation = true
 	}
 	if ctx.Bool(disableStakinContractCheck.Name) {
 		logEnabled(disableStakinContractCheck)
@@ -319,11 +313,6 @@ func ConfigureBeaconChain(ctx *cli.Context) error {
 		}
 		logEnabled(EnableStateDiff)
 		cfg.EnableStateDiff = true
-
-		if ctx.IsSet(enableHistoricalSpaceRepresentation.Name) {
-			log.Warn("--enable-state-diff is enabled, ignoring --enable-historical-space-representation flag.")
-			cfg.EnableHistoricalSpaceRepresentation = false
-		}
 	}
 	if ctx.Bool(reorgLatePayloads.Name) {
 		logEnabled(reorgLatePayloads)
@@ -428,22 +417,6 @@ func complainOnDeprecatedFlags(ctx *cli.Context) {
 	for _, f := range deprecatedFlags {
 		if ctx.IsSet(f.Names()[0]) {
 			log.Errorf("%s is deprecated and has no effect. Do not use this flag, it will be deleted soon.", f.Names()[0])
-		}
-	}
-}
-
-var upcomingDeprecationExtra = map[string]string{
-	enableHistoricalSpaceRepresentation.Name: "The node needs to be resynced after flag removal.",
-}
-
-func warnDeprecationUpcoming(ctx *cli.Context) {
-	for _, f := range upcomingDeprecation {
-		if ctx.IsSet(f.Names()[0]) {
-			extra := "Please remove this flag from your configuration."
-			if special, ok := upcomingDeprecationExtra[f.Names()[0]]; ok {
-				extra += " " + special
-			}
-			log.Warnf("--%s is pending deprecation and will be removed in the next release. %s", f.Names()[0], extra)
 		}
 	}
 }

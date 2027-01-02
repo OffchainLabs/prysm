@@ -1041,13 +1041,6 @@ func (s *Store) CleanUpDirtyStates(ctx context.Context, slotsPerArchivedPoint pr
 }
 
 func (s *Store) isStateValidatorMigrationOver() (bool, error) {
-	// if flag is enabled, then always follow the new code path.
-	if features.Get().EnableHistoricalSpaceRepresentation {
-		return true, nil
-	}
-
-	// if the flag is not enabled, but the migration is over, then
-	// follow the new code path as if the flag is enabled.
 	returnFlag := false
 	if err := s.db.View(func(tx *bolt.Tx) error {
 		mb := tx.Bucket(migrationsBucket)
