@@ -523,7 +523,12 @@ func (s *Service) saveOrphanedOperations(ctx context.Context, orphanedRoot [32]b
 		if orphanedBlk.Block().Slot()+params.BeaconConfig().SlotsPerEpoch <= s.CurrentSlot() {
 			break
 		}
-		for _, a := range orphanedBlk.Block().Body().Attestations() {
+		atts := orphanedBlk.Block().Body().Attestations()
+		// The Izar pool keeps single attestations until their epoch is pruned, so a proposer can pack them again.
+		if orphanedBlk.Version() >= version.Izar {
+			atts = nil
+		}
+		for _, a := range atts {
 			// if the attestation is one epoch older, it wouldn't been useful to save it.
 			if a.GetData().Slot+params.BeaconConfig().SlotsPerEpoch < s.CurrentSlot() {
 				continue

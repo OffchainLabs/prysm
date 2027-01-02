@@ -15,6 +15,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/sirupsen/logrus"
 )
@@ -280,6 +281,10 @@ func (s *Service) trackedIndex(idx primitives.ValidatorIndex) bool {
 func (s *Service) updateSyncCommitteeTrackedVals(state state.ReadOnlyBeaconState) {
 	s.Lock()
 	defer s.Unlock()
+	if state.Version() >= version.Izar {
+		clear(s.trackedSyncCommitteeIndices)
+		return
+	}
 	for idx := range s.TrackedValidators {
 		syncIdx, err := helpers.CurrentPeriodSyncSubcommitteeIndices(state, idx)
 		if err != nil {

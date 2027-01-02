@@ -10,6 +10,8 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/sirupsen/logrus"
 )
@@ -106,15 +108,16 @@ func (s *Service) processSlashings(blk interfaces.ReadOnlyBeaconBlock) {
 	s.RLock()
 	defer s.RUnlock()
 	for _, slashing := range blk.Body().ProposerSlashings() {
-		idx := slashing.Header_1.Header.ProposerIndex
-		if s.trackedIndex(idx) {
-			log.WithFields(logrus.Fields{
-				"proposerIndex": idx,
-				"slot":          blk.Slot(),
-				"slashingSlot":  slashing.Header_1.Header.Slot,
-				"bodyRoot1":     bytesutil.ShortRoot(slashing.Header_1.Header.BodyRoot),
-				"bodyRoot2":     bytesutil.ShortRoot(slashing.Header_2.Header.BodyRoot),
-			}).Info("Proposer slashing was included")
+		s.logProposerSlashing(blk.Slot(), slashing.Header_1.Header, slashing.Header_2.Header)
+	}
+	if blk.Version() >= version.Izar {
+		slashings, err := blk.Body().ProposerSlashingsIzar()
+		if err != nil {
+			log.WithError(err).Error("Could not get proposer slashings")
+			return
+		}
+		for _, slashing := range slashings {
+			s.logProposerSlashing(blk.Slot(), slashing.Header_1.Header, slashing.Header_2.Header)
 		}
 	}
 
@@ -139,6 +142,19 @@ func (s *Service) processSlashings(blk interfaces.ReadOnlyBeaconBlock) {
 			}
 		}
 	}
+}
+
+func (s *Service) logProposerSlashing(slot primitives.Slot, header1, header2 *ethpb.BeaconBlockHeader) {
+	if !s.trackedIndex(header1.ProposerIndex) {
+		return
+	}
+	log.WithFields(logrus.Fields{
+		"proposerIndex": header1.ProposerIndex,
+		"slot":          slot,
+		"slashingSlot":  header1.Slot,
+		"bodyRoot1":     bytesutil.ShortRoot(header1.BodyRoot),
+		"bodyRoot2":     bytesutil.ShortRoot(header2.BodyRoot),
+	}).Info("Proposer slashing was included")
 }
 
 // logAggregatedPerformance logs the collected performance statistics since the start of the service.

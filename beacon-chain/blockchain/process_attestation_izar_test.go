@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OffchainLabs/go-bitfield"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	consensusblocks "github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
@@ -110,7 +112,19 @@ func TestSaveOrphanedOperations_IzarBlock(t *testing.T) {
 	service.genesisTime = time.Now()
 
 	genesis, genesisRoot := izarBlock(t, 0, [32]byte{})
-	orphaned, orphanedRoot := izarBlock(t, 1, genesisRoot)
+	b := util.HydrateSignedBeaconBlockIzar(&ethpb.SignedBeaconBlockIzar{})
+	b.Block.Slot = 1
+	b.Block.ParentRoot = genesisRoot[:]
+	b.Block.Body.Attestations = []*ethpb.AttestationIzar{{
+		AggregationBits: bitfield.Bitlist{0b11},
+		Data:            util.HydrateAttestationData(&ethpb.AttestationData{}),
+		Signatures:      [][]byte{make([]byte, fieldparams.XMSSSignatureLength)},
+		CommitteeBits:   primitives.NewAttestationCommitteeBits(),
+	}}
+	orphaned, err := consensusblocks.NewSignedBeaconBlock(b)
+	require.NoError(t, err)
+	orphanedRoot, err := b.Block.HashTreeRoot()
+	require.NoError(t, err)
 	head, headRoot := izarBlock(t, 2, genesisRoot)
 	cp := &ethpb.Checkpoint{Root: params.BeaconConfig().ZeroHash[:]}
 	for _, b := range []interfaces.SignedBeaconBlock{genesis, orphaned, head} {
@@ -123,4 +137,5 @@ func TestSaveOrphanedOperations_IzarBlock(t *testing.T) {
 	}
 
 	require.NoError(t, service.saveOrphanedOperations(ctx, orphanedRoot, headRoot))
+	require.Equal(t, 0, len(service.cfg.AttPool.BlockAttestations()))
 }
