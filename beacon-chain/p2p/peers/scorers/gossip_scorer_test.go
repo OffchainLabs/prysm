@@ -7,6 +7,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers/scorers"
 	pbrpc "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
+	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 func TestScorers_Gossip_Score(t *testing.T) {
@@ -28,11 +29,23 @@ func TestScorers_Gossip_Score(t *testing.T) {
 		{
 			name: "existent bad peer",
 			update: func(scorer *scorers.GossipScorer) {
-				scorer.SetGossipData("peer1", -101.0, 1, nil)
+				scorer.SetGossipData("peer1", -16001.0, 38, nil)
 			},
 			check: func(scorer *scorers.GossipScorer) {
-				assert.Equal(t, -101.0, scorer.Score("peer1"), "Unexpected score")
-				assert.NotNil(t, scorer.IsBadPeer("peer1"), "Unexpected good peer")
+				assert.Equal(t, -16001.0, scorer.Score("peer1"), "Unexpected score")
+				assert.ErrorContains(t, "gossip score below threshold", scorer.IsBadPeer("peer1"))
+				assert.DeepEqual(t, []peer.ID{"peer1"}, scorer.BadPeers())
+			},
+		},
+		{
+			name: "penalized peer at the threshold",
+			update: func(scorer *scorers.GossipScorer) {
+				scorer.SetGossipData("peer1", -16000.0, 37, nil)
+			},
+			check: func(scorer *scorers.GossipScorer) {
+				assert.Equal(t, -16000.0, scorer.Score("peer1"), "Unexpected score")
+				assert.NoError(t, scorer.IsBadPeer("peer1"), "Unexpected bad peer")
+				assert.Equal(t, 0, len(scorer.BadPeers()))
 			},
 		},
 		{

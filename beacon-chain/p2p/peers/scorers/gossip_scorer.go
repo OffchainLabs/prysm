@@ -10,8 +10,8 @@ import (
 var _ Scorer = (*GossipScorer)(nil)
 
 const (
-	// The boundary till which a peer's gossip score is acceptable.
-	gossipThreshold = -100.0
+	// Equal to the graylist threshold given to pubsub, below which pubsub ignores the peer.
+	gossipThreshold = -16000.0
 )
 
 // GossipScorer represents scorer that evaluates peers based on their gossip performance.
