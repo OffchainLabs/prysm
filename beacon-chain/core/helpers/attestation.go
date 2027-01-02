@@ -113,21 +113,8 @@ func ComputeSubnetForCommitteesPerSlot(committeesPerSlot uint64, comIdx primitiv
 	return (commsSinceStart + uint64(comIdx)) % params.BeaconConfig().AttestationSubnetCount
 }
 
-// ValidateAttestationTime Validates that the incoming attestation is in the desired time range.
-// An attestation is valid only if received within the last ATTESTATION_PROPAGATION_SLOT_RANGE
-// slots.
-//
-// Example:
-//
-//	ATTESTATION_PROPAGATION_SLOT_RANGE = 5
-//	clockDisparity = 24 seconds
-//	current_slot = 100
-//	invalid_attestation_slot = 92
-//	invalid_attestation_slot = 103
-//	valid_attestation_slot = 98
-//	valid_attestation_slot = 101
-//
-// In the attestation must be within the range of 95 to 102 in the example above.
+// ValidateAttestationTime validates that the attestation slot is not in the future and that its
+// propagation window is still open, with clockDisparity allowed on both bounds.
 func ValidateAttestationTime(attSlot primitives.Slot, genesis time.Time, clockDisparity time.Duration) error {
 	attTime, err := slots.StartTime(genesis, attSlot)
 	if err != nil {
@@ -135,23 +122,13 @@ func ValidateAttestationTime(attSlot primitives.Slot, genesis time.Time, clockDi
 	}
 	currentSlot := slots.CurrentSlot(genesis)
 
-	// When receiving an attestation, it can be from the future.
-	// so the upper bounds is set to now + clockDisparity(SECONDS_PER_SLOT * 2).
-	// But when sending an attestation, it should not be in future slot.
-	// so the upper bounds is set to now + clockDisparity(MAXIMUM_GOSSIP_CLOCK_DISPARITY).
-	upperBounds := time.Now().Add(clockDisparity)
+	now := time.Now()
+	upperBounds := now.Add(clockDisparity)
 
-	// An attestation cannot be older than the current slot - attestation propagation slot range
-	// with a minor tolerance for peer clock disparity.
 	lowerBoundsSlot := primitives.Slot(0)
 	if currentSlot > params.BeaconConfig().AttestationPropagationSlotRange {
 		lowerBoundsSlot = currentSlot - params.BeaconConfig().AttestationPropagationSlotRange
 	}
-	lowerTime, err := slots.StartTime(genesis, lowerBoundsSlot)
-	if err != nil {
-		return err
-	}
-	lowerBounds := lowerTime.Add(-clockDisparity)
 
 	// Verify attestation slot within the time range.
 	attError := fmt.Errorf(
@@ -166,25 +143,32 @@ func ValidateAttestationTime(attSlot primitives.Slot, genesis time.Time, clockDi
 	}
 
 	attEpoch := slots.ToEpoch(attSlot)
-	if attEpoch < params.BeaconConfig().DenebForkEpoch {
-		if attTime.Before(lowerBounds) {
-			attReceivedTooLateCount.Inc()
-			return errors.Join(ErrTooLate, attError)
+	deneb := attEpoch >= params.BeaconConfig().DenebForkEpoch
+	lateSlot := attSlot + params.BeaconConfig().AttestationPropagationSlotRange + 1
+	if deneb {
+		// EIP-7045: Starting in Deneb, allow any attestations from the current or previous epoch.
+		lateSlot, err = slots.EpochStart(attEpoch + 2)
+		if err != nil {
+			return fmt.Errorf("compute late slot for Deneb: %w", err)
 		}
+	}
+	lateTime, err := slots.StartTime(genesis, lateSlot)
+	if err != nil {
+		return fmt.Errorf("compute start time for late slot: %w", err)
+	}
+	if !now.After(lateTime.Add(clockDisparity)) {
 		return nil
 	}
-
-	// EIP-7045: Starting in Deneb, allow any attestations from the current or previous epoch.
-	currentEpoch := slots.ToEpoch(currentSlot)
-	if attEpoch+1 < currentEpoch {
+	if deneb {
 		attError = fmt.Errorf(
 			"attestation epoch %d not within current epoch %d or previous epoch",
 			attEpoch,
-			currentEpoch,
+			slots.ToEpoch(currentSlot),
 		)
-		return errors.Join(ErrTooLate, attError)
+	} else {
+		attReceivedTooLateCount.Inc()
 	}
-	return nil
+	return errors.Join(ErrTooLate, attError)
 }
 
 // VerifyCheckpointEpoch is within current epoch and previous epoch
