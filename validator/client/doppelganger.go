@@ -127,6 +127,26 @@ func (d *doppelGangerTracker) trackReload(currentKeys []pubkey, epoch primitives
 	}
 }
 
+// The validators keep their indices at the Izar fork, so keys cleared under their BLS names stay cleared under the new ones.
+func (d *doppelGangerTracker) renameChecked(keys []pubkey) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if len(d.pending) > 0 {
+		return false
+	}
+
+	if d.checked == nil {
+		d.checked = make(map[pubkey]bool, len(keys))
+	}
+
+	for _, pk := range keys {
+		d.checked[pk] = true
+	}
+
+	return true
+}
+
 // rebuildFromReload rebuilds both maps in one pass: keys absent from currentKeys
 // drop out, surviving pending entries keep their state, unseen keys quarantine.
 func (d *doppelGangerTracker) rebuildFromReload(currentKeys []pubkey, epoch primitives.Epoch) (addedKeys []pubkey) {
@@ -201,7 +221,7 @@ func (v *validator) snapshotBootKeysForDoppelGanger(ctx context.Context) error {
 	if !features.Get().EnableDoppelGanger {
 		return nil
 	}
-	keys, err := v.km.FetchValidatingPublicKeys(ctx)
+	keys, err := v.currentKeymanager().FetchValidatingPublicKeys(ctx)
 	if err != nil {
 		return errors.Wrap(err, "could not fetch validating keys for doppelganger startup snapshot")
 	}
@@ -228,7 +248,7 @@ func (v *validator) CheckDoppelGangerAtStartup(ctx context.Context) error {
 // runStartupCheck quarantines keys that arrived mid-initialization, then vets
 // the boot-snapshot keys against the beacon node.
 func (v *validator) runStartupCheck(ctx context.Context) error {
-	wallet, err := v.km.FetchValidatingPublicKeys(ctx)
+	wallet, err := v.currentKeymanager().FetchValidatingPublicKeys(ctx)
 	if err != nil {
 		return errors.Wrap(err, "could not fetch validating keys for doppelganger check")
 	}
@@ -464,6 +484,16 @@ func (v *validator) trackReloadedKeysForDoppelGanger(currentKeys []pubkey) {
 		return
 	}
 	v.doppelGanger.trackReload(currentKeys, slots.EpochsSinceGenesis(v.genesisTime))
+}
+
+func (v *validator) renameKeysForDoppelGanger(keys []pubkey) {
+	if !features.Get().EnableDoppelGanger {
+		return
+	}
+
+	if !v.doppelGanger.renameChecked(keys) {
+		log.Warning("Some keys were not cleared by the doppelganger check at the Izar fork: their XMSS names are held out of duties pending a new check")
+	}
 }
 
 // isDoppelGangerPending reports whether a key must be excluded from duties.
