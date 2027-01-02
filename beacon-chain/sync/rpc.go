@@ -53,6 +53,24 @@ func (s *Service) rpcHandlerByTopicFromFork(forkIndex int) (map[string]rpcHandle
 }
 
 func (s *Service) baseRPCHandlersByTopicFromFork(forkIndex int) (map[string]rpcHandler, error) {
+	// Izar: https://github.com/ethereum/consensus-specs/blob/master/specs/izar/p2p-interface.md#messages
+	if forkIndex >= version.Izar {
+		return map[string]rpcHandler{
+			p2p.RPCStatusTopicV2:                           s.statusRPCHandler,
+			p2p.RPCGoodByeTopicV1:                          s.goodbyeRPCHandler,
+			p2p.RPCBlocksByRangeTopicV2:                    s.beaconBlocksByRangeRPCHandler,
+			p2p.RPCBlocksByRootTopicV2:                     s.beaconBlocksRootRPCHandler,
+			p2p.RPCPingTopicV1:                             s.pingHandler,
+			p2p.RPCMetaDataTopicV4:                         s.metaDataHandler, // Updated in Izar
+			p2p.RPCBlobSidecarsByRootTopicV1:               s.blobSidecarByRootRPCHandler,
+			p2p.RPCBlobSidecarsByRangeTopicV1:              s.blobSidecarsByRangeRPCHandler,
+			p2p.RPCDataColumnSidecarsByRootTopicV1:         s.dataColumnSidecarByRootRPCHandler,
+			p2p.RPCDataColumnSidecarsByRangeTopicV1:        s.dataColumnSidecarsByRangeRPCHandler,
+			p2p.RPCExecutionPayloadEnvelopesByRootTopicV1:  s.executionPayloadEnvelopesByRootRPCHandler,
+			p2p.RPCExecutionPayloadEnvelopesByRangeTopicV1: s.executionPayloadEnvelopesByRangeRPCHandler,
+		}, nil
+	}
+
 	// Gloas: https://github.com/ethereum/consensus-specs/blob/master/specs/gloas/p2p-interface.md#messages
 	if forkIndex >= version.Gloas {
 		return map[string]rpcHandler{
@@ -268,6 +286,7 @@ func (s *Service) registerRPC(baseTopic string, handle rpcHandler) {
 			p2p.RPCMetaDataTopicV1:                    true,
 			p2p.RPCMetaDataTopicV2:                    true,
 			p2p.RPCMetaDataTopicV3:                    true,
+			p2p.RPCMetaDataTopicV4:                    true,
 			p2p.RPCLightClientOptimisticUpdateTopicV1: true,
 			p2p.RPCLightClientFinalityUpdateTopicV1:   true,
 		}

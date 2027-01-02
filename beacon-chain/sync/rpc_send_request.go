@@ -898,7 +898,10 @@ func readChunkedExecutionPayloadEnvelope(
 		return nil, errors.Errorf("unexpected context bytes for ExecutionPayloadEnvelope, ctx=%#x, v=%s", ctxb, version.String(v))
 	}
 	var envelope ssz.Unmarshaler = &ethpb.SignedExecutionPayloadEnvelope{}
-	if v >= version.Heze {
+	switch {
+	case v >= version.Izar:
+		envelope = &ethpb.SignedExecutionPayloadEnvelopeIzar{}
+	case v >= version.Heze:
 		envelope = &ethpb.SignedExecutionPayloadEnvelopeHeze{}
 	}
 	if err := encoding.DecodeWithMaxLength(stream, envelope); err != nil {
