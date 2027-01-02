@@ -4,6 +4,7 @@ go_library(
     name = "go_default_library",
     srcs = [
         "attester_protection.go",
+        "configuration_store.go",
         "db.go",
         "genesis.go",
         "graffiti.go",
@@ -40,6 +41,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "attester_protection_test.go",
+        "configuration_store_test.go",
         "db_test.go",
         "genesis_test.go",
         "graffiti_test.go",
