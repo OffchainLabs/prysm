@@ -5,6 +5,7 @@ import (
 
 	statenative "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
@@ -24,6 +25,17 @@ func TestReadOnlyValidator_EffectiveBalance(t *testing.T) {
 	v, err := statenative.NewValidator(&ethpb.Validator{EffectiveBalance: bal})
 	require.NoError(t, err)
 	assert.Equal(t, bal, v.EffectiveBalance())
+}
+
+func TestReadOnlyValidator_MaxEffectiveBalance(t *testing.T) {
+	cfg := params.BeaconConfig()
+	v, err := statenative.NewValidator(&ethpb.Validator{WithdrawalCredentials: []byte{cfg.ETH1AddressWithdrawalPrefixByte}})
+	require.NoError(t, err)
+	assert.Equal(t, cfg.MinActivationBalance, v.MaxEffectiveBalance())
+
+	v, err = statenative.NewValidator(&ethpb.Validator{WithdrawalCredentials: []byte{cfg.CompoundingWithdrawalPrefixByte}})
+	require.NoError(t, err)
+	assert.Equal(t, cfg.MaxEffectiveBalanceElectra, v.MaxEffectiveBalance())
 }
 
 func TestReadOnlyValidator_ActivationEligibilityEpoch(t *testing.T) {

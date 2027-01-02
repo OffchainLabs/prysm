@@ -250,6 +250,8 @@ func convertValidators(indices []uint64, elements any) ([][32]byte, error) {
 		return handleValidatorMVSlice(multi_value_slice.BuildEmptyCompositeSlice(casted), indices)
 	case multi_value_slice.MultiValueSliceComposite[stateutil.CompactValidator]:
 		return handleValidatorMVSlice(casted, indices)
+	case multi_value_slice.MultiValueSliceComposite[stateutil.CompactValidatorIzar]:
+		return handleValidatorIzarMVSlice(casted, indices)
 	default:
 		return nil, errors.Errorf("Wanted type of CompactValidator but got %T", elements)
 	}
@@ -356,6 +358,25 @@ func handleValidatorMVSlice(mv multi_value_slice.MultiValueSliceComposite[stateu
 		roots = append(roots, newRoot)
 	}
 	return roots, nil
+}
+
+func handleValidatorIzarMVSlice(mv multi_value_slice.MultiValueSliceComposite[stateutil.CompactValidatorIzar], indices []uint64) ([][32]byte, error) {
+	if len(indices) == 0 {
+		return stateutil.ValidatorIzarRoots(mv.Value(mv.State())), nil
+	}
+	vals := make([]stateutil.CompactValidatorIzar, 0, len(indices))
+	totalLen := mv.Len(mv.State())
+	for _, idx := range indices {
+		if idx >= uint64(totalLen) {
+			return nil, fmt.Errorf("index %d greater than number of validators %d", idx, totalLen)
+		}
+		val, err := mv.At(mv.State(), idx)
+		if err != nil {
+			return nil, err
+		}
+		vals = append(vals, val)
+	}
+	return stateutil.ValidatorIzarRoots(vals), nil
 }
 
 // handleEth1DataSlice processes a list of eth1data and indices into the appropriate roots.

@@ -26,6 +26,7 @@ go_library(
         "gloas_state.go",
         "helpers.go",
         "heze.go",
+        "izar.go",
         "lightclient.go",
         "logging.go",
         "merge.go",

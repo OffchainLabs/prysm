@@ -45,6 +45,7 @@ const (
 	fuluSharedFieldRefCount      = 11
 	gloasSharedFieldRefCount     = 13 // Fulu 11 + Builders, BuilderPendingWithdrawals, PTCWindow - LatestExecutionPayloadHeaderDeneb
 	hezeSharedFieldRefCount      = 14 // Gloas set minus Eth1DataVotes (EIP-8015), plus the two PQ registration lists (EIP-8483)
+	izarSharedFieldRefCount      = 13 // Heze set minus PendingDeposits and the two PQ registration lists, plus PendingValidatorDeposits and AttestingSets
 )
 
 // Container is the set of per-fork beacon state containers that New and
@@ -58,7 +59,8 @@ type Container interface {
 		*ethpb.BeaconStateElectra |
 		*ethpb.BeaconStateFulu |
 		*ethpb.BeaconStateGloas |
-		*ethpb.BeaconStateHeze
+		*ethpb.BeaconStateHeze |
+		*ethpb.BeaconStateIzar
 }
 
 // New returns a beacon state built from a deep copy of st.
@@ -88,6 +90,8 @@ func NewUnsafe[T Container](st T) (state.BeaconState, error) {
 		return newGloas(st)
 	case *ethpb.BeaconStateHeze:
 		return newHeze(st)
+	case *ethpb.BeaconStateIzar:
+		return newIzar(st)
 	default:
 		return nil, fmt.Errorf("unsupported state container %T", st)
 	}
@@ -914,6 +918,114 @@ func newHeze(st *ethpb.BeaconStateHeze) (state.BeaconState, error) {
 	return b, nil
 }
 
+func newIzar(st *ethpb.BeaconStateIzar) (state.BeaconState, error) {
+	if st == nil {
+		return nil, errors.New("received nil state")
+	}
+
+	hRoots := customtypes.HistoricalRoots(make([][32]byte, len(st.HistoricalRoots)))
+	for i, r := range st.HistoricalRoots {
+		hRoots[i] = bytesutil.ToBytes32(r)
+	}
+
+	proposerLookahead := make([]primitives.ValidatorIndex, len(st.ProposerLookahead))
+	for i, v := range st.ProposerLookahead {
+		proposerLookahead[i] = primitives.ValidatorIndex(v)
+	}
+
+	validators := stateutil.CompactValidatorsFromProtoIzar(st.Validators)
+	builders := stateutil.BuildersFromProtoIzar(st.Builders)
+
+	fieldCount := params.BeaconConfig().BeaconStateIzarFieldCount
+	b := &BeaconState{
+		version:                       version.Izar,
+		genesisTime:                   st.GenesisTime,
+		genesisValidatorsRoot:         bytesutil.ToBytes32(st.GenesisValidatorsRoot),
+		slot:                          st.Slot,
+		fork:                          st.Fork,
+		latestBlockHeader:             st.LatestBlockHeader,
+		historicalRoots:               hRoots,
+		slashings:                     st.Slashings,
+		previousEpochParticipation:    st.PreviousEpochParticipation,
+		currentEpochParticipation:     st.CurrentEpochParticipation,
+		justificationBits:             st.JustificationBits,
+		previousJustifiedCheckpoint:   st.PreviousJustifiedCheckpoint,
+		currentJustifiedCheckpoint:    st.CurrentJustifiedCheckpoint,
+		finalizedCheckpoint:           st.FinalizedCheckpoint,
+		nextWithdrawalIndex:           st.NextWithdrawalIndex,
+		nextWithdrawalValidatorIndex:  st.NextWithdrawalValidatorIndex,
+		historicalSummaries:           st.HistoricalSummaries,
+		depositBalanceToConsume:       st.DepositBalanceToConsume,
+		exitBalanceToConsume:          st.ExitBalanceToConsume,
+		earliestExitEpoch:             st.EarliestExitEpoch,
+		consolidationBalanceToConsume: st.ConsolidationBalanceToConsume,
+		earliestConsolidationEpoch:    st.EarliestConsolidationEpoch,
+		pendingPartialWithdrawals:     st.PendingPartialWithdrawals,
+		pendingConsolidations:         st.PendingConsolidations,
+		proposerLookahead:             proposerLookahead,
+		latestExecutionPayloadBid:     st.LatestExecutionPayloadBid,
+		builders:                      builders,
+		nextWithdrawalBuilderIndex:    st.NextWithdrawalBuilderIndex,
+		executionPayloadAvailability:  st.ExecutionPayloadAvailability,
+		builderPendingPayments:        st.BuilderPendingPayments,
+		builderPendingWithdrawals:     st.BuilderPendingWithdrawals,
+		latestBlockHash:               st.LatestBlockHash,
+		payloadExpectedWithdrawals:    st.PayloadExpectedWithdrawals,
+		ptcWindow:                     ethpb.PTCWindowFromIzar(st.PtcWindow),
+		attestingSets:                 st.AttestingSets,
+		coreEntryBalance:              st.CoreEntryBalance,
+		pendingValidatorDeposits:      st.PendingValidatorDeposits,
+		dirtyFields:                   make(map[types.FieldIndex]bool, fieldCount),
+		dirtyIndices:                  make(map[types.FieldIndex][]uint64, fieldCount),
+		stateFieldLeaves:              make(map[types.FieldIndex]*fieldtrie.FieldTrie, len(fieldMap)),
+		rebuildTrie:                   make(map[types.FieldIndex]bool, fieldCount),
+		valMapHandler:                 stateutil.NewValMapHandlerIzar(validators),
+		builderIdxMap:                 newBuilderIdxMap(builders),
+	}
+
+	b.blockRootsMultiValue = NewMultiValueBlockRoots(st.BlockRoots)
+	b.stateRootsMultiValue = NewMultiValueStateRoots(st.StateRoots)
+	b.randaoMixesMultiValue = NewMultiValueRandaoMixes(st.RandaoMixes)
+	b.balancesMultiValue = NewMultiValueBalances(st.Balances)
+	b.validatorsIzarMultiValue = newMultiValueValidatorsIzar(validators)
+	b.inactivityScoresMultiValue = NewMultiValueInactivityScores(st.InactivityScores)
+	b.sharedFieldReferences = make(map[types.FieldIndex]*stateutil.Reference, izarSharedFieldRefCount)
+
+	for _, f := range izarFields {
+		b.dirtyFields[f] = true
+		b.rebuildTrie[f] = true
+		b.dirtyIndices[f] = []uint64{}
+		dt, ok := fieldMap[f]
+		if !ok {
+			continue
+		}
+		trie, err := fieldtrie.NewFieldTrie(f, dt, nil, 0, promotionThresholdByField[f])
+		if err != nil {
+			return nil, fmt.Errorf("create field trie for %s: %w", f, err)
+		}
+		b.stateFieldLeaves[f] = trie
+	}
+
+	b.sharedFieldReferences[types.HistoricalRoots] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.Slashings] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.PreviousEpochParticipationBits] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.CurrentEpochParticipationBits] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.HistoricalSummaries] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.PendingValidatorDeposits] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.PendingPartialWithdrawals] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.PendingConsolidations] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.ProposerLookahead] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.Builders] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.BuilderPendingWithdrawals] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.PTCWindow] = stateutil.NewRef(1)
+	b.sharedFieldReferences[types.AttestingSets] = stateutil.NewRef(1)
+
+	state.Count.Inc()
+	runtime.SetFinalizer(b, finalizerCleanup)
+
+	return b, nil
+}
+
 // Copy returns a deep copy of the beacon state.
 func (b *BeaconState) Copy() state.BeaconState {
 	b.lock.RLock()
@@ -939,6 +1051,8 @@ func (b *BeaconState) Copy() state.BeaconState {
 		fieldCount = params.BeaconConfig().BeaconStateGloasFieldCount
 	case version.Heze:
 		fieldCount = params.BeaconConfig().BeaconStateHezeFieldCount
+	case version.Izar:
+		fieldCount = params.BeaconConfig().BeaconStateIzarFieldCount
 	}
 
 	dst := &BeaconState{
@@ -956,6 +1070,7 @@ func (b *BeaconState) Copy() state.BeaconState {
 		earliestExitEpoch:             b.earliestExitEpoch,
 		consolidationBalanceToConsume: b.consolidationBalanceToConsume,
 		earliestConsolidationEpoch:    b.earliestConsolidationEpoch,
+		coreEntryBalance:              b.coreEntryBalance,
 
 		// Large arrays, infrequently changed, constant size.
 		blockRootsMultiValue:      b.blockRootsMultiValue,
@@ -967,12 +1082,14 @@ func (b *BeaconState) Copy() state.BeaconState {
 		slashings:                 b.slashings,
 		proposerLookahead:         b.proposerLookahead,
 		ptcWindow:                 b.ptcWindow,
+		attestingSets:             b.attestingSets,
 
 		// Large arrays, increases over time.
 		balancesMultiValue:         b.balancesMultiValue,
 		historicalRoots:            b.historicalRoots,
 		historicalSummaries:        b.historicalSummaries,
 		validatorsMultiValue:       b.validatorsMultiValue,
+		validatorsIzarMultiValue:   b.validatorsIzarMultiValue,
 		previousEpochParticipation: b.previousEpochParticipation,
 		currentEpochParticipation:  b.currentEpochParticipation,
 		inactivityScoresMultiValue: b.inactivityScoresMultiValue,
@@ -982,6 +1099,7 @@ func (b *BeaconState) Copy() state.BeaconState {
 		builders:                   b.builders,
 		validatorPQRegistrations:   b.validatorPQRegistrations,
 		builderPQRegistrations:     b.builderPQRegistrations,
+		pendingValidatorDeposits:   b.pendingValidatorDeposits,
 
 		// Everything else, too small to be concerned about, constant size.
 		genesisValidatorsRoot:               b.genesisValidatorsRoot,
@@ -1025,7 +1143,11 @@ func (b *BeaconState) Copy() state.BeaconState {
 	if b.version > version.Phase0 {
 		b.inactivityScoresMultiValue.Copy(b, dst)
 	}
-	b.validatorsMultiValue.Copy(b, dst)
+	if b.version >= version.Izar {
+		b.validatorsIzarMultiValue.Copy(b, dst)
+	} else {
+		b.validatorsMultiValue.Copy(b, dst)
+	}
 
 	switch b.version {
 	case version.Phase0:
@@ -1046,6 +1168,8 @@ func (b *BeaconState) Copy() state.BeaconState {
 		dst.sharedFieldReferences = make(map[types.FieldIndex]*stateutil.Reference, gloasSharedFieldRefCount)
 	case version.Heze:
 		dst.sharedFieldReferences = make(map[types.FieldIndex]*stateutil.Reference, hezeSharedFieldRefCount)
+	case version.Izar:
+		dst.sharedFieldReferences = make(map[types.FieldIndex]*stateutil.Reference, izarSharedFieldRefCount)
 	}
 
 	for field, ref := range b.sharedFieldReferences {
@@ -1272,6 +1396,13 @@ func (b *BeaconState) RecordStateMetrics() {
 	// Validators
 	if b.validatorsMultiValue != nil {
 		stats := b.validatorsMultiValue.MultiValueStatistics()
+		multiValueIndividualElementsCountGauge.WithLabelValues(types.Validators.String()).Set(float64(stats.TotalIndividualElements))
+		multiValueIndividualElementReferencesCountGauge.WithLabelValues(types.Validators.String()).Set(float64(stats.TotalIndividualElemReferences))
+		multiValueAppendedElementsCountGauge.WithLabelValues(types.Validators.String()).Set(float64(stats.TotalAppendedElements))
+		multiValueAppendedElementReferencesCountGauge.WithLabelValues(types.Validators.String()).Set(float64(stats.TotalAppendedElemReferences))
+	}
+	if b.validatorsIzarMultiValue != nil {
+		stats := b.validatorsIzarMultiValue.MultiValueStatistics()
 		multiValueIndividualElementsCountGauge.WithLabelValues(types.Validators.String()).Set(float64(stats.TotalIndividualElements))
 		multiValueIndividualElementReferencesCountGauge.WithLabelValues(types.Validators.String()).Set(float64(stats.TotalIndividualElemReferences))
 		multiValueAppendedElementsCountGauge.WithLabelValues(types.Validators.String()).Set(float64(stats.TotalAppendedElements))
@@ -1536,11 +1667,17 @@ func (b *BeaconState) rootSelector(ctx context.Context, field types.FieldIndex) 
 	case types.PayloadExpectedWithdrawals:
 		return stateutil.PayloadExpectedWithdrawalsRoot(b.version, b.payloadExpectedWithdrawals)
 	case types.PTCWindow:
-		return stateutil.PTCWindowRoot(b.ptcWindow)
+		return stateutil.PTCWindowRoot(b.version, b.ptcWindow)
 	case types.ValidatorPQRegistrations:
 		return b.validatorPQRegistrationsRootSelector(field)
 	case types.BuilderPQRegistrations:
 		return ssz.SliceRootProgressive(b.builderPQRegistrations)
+	case types.AttestingSets:
+		return stateutil.AttestingSetsRoot(b.attestingSets)
+	case types.CoreEntryBalance:
+		return ssz.Uint64Root(uint64(b.coreEntryBalance)), nil
+	case types.PendingValidatorDeposits:
+		return ssz.SliceRootProgressive(b.pendingValidatorDeposits)
 	}
 	return [32]byte{}, errors.New("invalid field index provided")
 }
@@ -1621,6 +1758,9 @@ func finalizerCleanup(b *BeaconState) {
 	if b.validatorsMultiValue != nil {
 		b.validatorsMultiValue.Detach(b)
 	}
+	if b.validatorsIzarMultiValue != nil {
+		b.validatorsIzarMultiValue.Detach(b)
+	}
 
 	state.Count.Sub(1)
 }
@@ -1664,6 +1804,9 @@ func (b *BeaconState) stateRootsRootSelector(field types.FieldIndex) ([32]byte, 
 }
 
 func (b *BeaconState) validatorsRootSelector(field types.FieldIndex, progressive bool) ([32]byte, error) {
+	if b.version >= version.Izar {
+		return b.validatorsIzarRootSelector(field)
+	}
 	merkleMode := fieldtrie.MerkleModeLegacy
 	if progressive {
 		merkleMode = fieldtrie.MerkleModeProgressive
