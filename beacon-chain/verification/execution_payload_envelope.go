@@ -11,11 +11,13 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution/blockhash"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/crypto/xmss"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -227,6 +229,8 @@ func (v *EnvelopeVerifier) VerifyExecutionRequestsLimits() (err error) {
 		return gloas.ValidateExecutionRequestLengths(requests)
 	case *enginev1.ExecutionRequestsHeze:
 		return heze.ValidateExecutionRequestLengths(requests)
+	case *enginev1.ExecutionRequestsIzar:
+		return gloas.ValidateExecutionRequestLengthsIzar(requests)
 	default:
 		return errors.Errorf("unsupported execution requests type %T", requests)
 	}
@@ -417,6 +421,17 @@ func validatePayloadEnvelopeSignature(ctx context.Context, st state.ReadOnlyBeac
 }
 
 func verifyPayloadEnvelopeSignature(e interfaces.ROSignedExecutionPayloadEnvelope, pubkey []byte, fork *ethpb.Fork, epoch primitives.Epoch, genesisValidatorsRoot []byte) error {
+	domain, err := signing.Domain(fork, epoch, params.BeaconConfig().DomainBeaconBuilder, genesisValidatorsRoot)
+	if err != nil {
+		return errors.Wrap(err, "failed to compute signing domain")
+	}
+	root, err := e.SigningRoot(domain)
+	if err != nil {
+		return errors.Wrap(err, "failed to compute signing root")
+	}
+	if xmssSig := e.XMSSSignature(); xmssSig != nil {
+		return xmss.Verify(pubkey[stateutil.XMSSPubkeyPrefixLength:], root, xmssSig)
+	}
 	pub, err := bls.PublicKeyFromBytes(pubkey)
 	if err != nil {
 		return errors.Wrap(err, "invalid public key")
@@ -425,14 +440,6 @@ func verifyPayloadEnvelopeSignature(e interfaces.ROSignedExecutionPayloadEnvelop
 	sig, err := bls.SignatureFromBytes(s[:])
 	if err != nil {
 		return errors.Wrap(err, "invalid signature format")
-	}
-	domain, err := signing.Domain(fork, epoch, params.BeaconConfig().DomainBeaconBuilder, genesisValidatorsRoot)
-	if err != nil {
-		return errors.Wrap(err, "failed to compute signing domain")
-	}
-	root, err := e.SigningRoot(domain)
-	if err != nil {
-		return errors.Wrap(err, "failed to compute signing root")
 	}
 	if !sig.Verify(pub, root[:]) {
 		return signing.ErrSigFailedToVerify

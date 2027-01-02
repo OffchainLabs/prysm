@@ -7,6 +7,7 @@ import (
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
+	payloadattestation "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attestation"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/xmss"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -96,4 +97,21 @@ func VerifyExecutionPayloadEnvelopeSignature(st state.ReadOnlyBeaconState, signe
 		return errors.Wrap(err, "failed to compute signing root")
 	}
 	return xmss.Verify(pubkey[stateutil.XMSSPubkeyPrefixLength:], signingRoot, signed.XMSSSignature())
+}
+
+// Spec: validate_payload_attestation_message_gossip, the signature condition.
+func VerifyPayloadAttestationMessageSignature(st state.ReadOnlyBeaconState, msg payloadattestation.ROMessage) error {
+	if uint64(msg.ValidatorIndex()) >= uint64(st.NumValidators()) {
+		return errors.Errorf("payload attester %d is not a validator", msg.ValidatorIndex())
+	}
+	domain, err := signing.Domain(st.Fork(), slots.ToEpoch(msg.Slot()), params.BeaconConfig().DomainPTCAttester, st.GenesisValidatorsRoot())
+	if err != nil {
+		return errors.Wrap(err, "failed to compute signing domain")
+	}
+	signingRoot, err := msg.SigningRoot(domain)
+	if err != nil {
+		return errors.Wrap(err, "failed to compute signing root")
+	}
+	pubkey := st.PubkeyAtIndex(msg.ValidatorIndex())
+	return xmss.Verify(pubkey[stateutil.XMSSPubkeyPrefixLength:], signingRoot, msg.XMSSSignature())
 }

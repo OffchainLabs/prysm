@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/izar"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -125,6 +126,9 @@ func (v *PayloadAttMsgVerifier) VerifyValidatorInPTC(ctx context.Context, st sta
 func (v *PayloadAttMsgVerifier) VerifySignature(st state.ReadOnlyBeaconState) (err error) {
 	defer v.record(RequireSignatureValid, &err)
 
+	if v.pa.XMSSSignature() != nil {
+		return izar.VerifyPayloadAttestationMessageSignature(st, v.pa)
+	}
 	sig := v.pa.Signature()
 	err = verifyPayloadAttestationMessageSignature(st, v.pa, sig[:])
 	if err != nil {

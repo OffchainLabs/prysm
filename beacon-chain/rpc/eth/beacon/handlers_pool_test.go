@@ -36,6 +36,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	payloadattestation "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attestation"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls/common"
@@ -58,7 +59,7 @@ type recordingPayloadAttestationReceiver struct {
 	received bool
 }
 
-func (r *recordingPayloadAttestationReceiver) ReceivePayloadAttestationMessage(_ context.Context, _ *ethpbv1alpha1.PayloadAttestationMessage) error {
+func (r *recordingPayloadAttestationReceiver) ReceivePayloadAttestationMessage(_ context.Context, _ payloadattestation.Message) error {
 	r.received = true
 	return nil
 }
