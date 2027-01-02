@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/izarpool"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/blstoexec"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/payloadattestation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings"
@@ -38,6 +39,7 @@ type Server struct {
 	AttestationCache           *cache.AttestationCache
 	ProposerPreferencesCache   *cache.ProposerPreferencesCache
 	AttestationsPool           attestations.Pool
+	IzarAttestationsPool       *izarpool.Pool
 	SlashingsPool              slashings.PoolManager
 	VoluntaryExitsPool         voluntaryexits.PoolManager
 	StateGenService            stategen.StateManager

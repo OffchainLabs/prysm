@@ -1,6 +1,8 @@
 package validator
 
 import (
+	"context"
+
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/builder"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
@@ -17,6 +19,10 @@ import (
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 )
 
+type izarPreferencesSubmitter interface {
+	SubmitSignedProposerPreferencesIzar(context.Context, []*eth.SignedProposerPreferencesIzar) error
+}
+
 // Server defines a server implementation of the gRPC Validator service,
 // providing RPC endpoints intended for validator clients.
 type Server struct {
@@ -31,6 +37,7 @@ type Server struct {
 	OptimisticModeFetcher     blockchain.OptimisticModeFetcher
 	SyncCommitteePool         synccommittee.Pool
 	V1Alpha1Server            eth.BeaconNodeValidatorServer
+	IzarPreferencesSubmitter  izarPreferencesSubmitter
 	ChainInfoFetcher          blockchain.ChainInfoFetcher
 	BeaconDB                  db.HeadAccessDatabase
 	BlockBuilder              builder.BlockBuilder
