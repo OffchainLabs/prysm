@@ -143,7 +143,7 @@ func TestValidatePayloadAttestationMessage_BadBlockRejectedBeforeQueue(t *testin
 	chainService := &mock.ChainService{Genesis: time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0), State: st}
 	s := &Service{
 		payloadAttestationCache:    &cache.PayloadAttestationCache{},
-		pendingPayloadAttestations: make(map[[32]byte][]*ethpb.PayloadAttestationMessage),
+		pendingPayloadAttestations: make(map[[32]byte][]payloadattestation.Message),
 		cfg:                        &config{chain: chainService, p2p: p, initialSync: &mockSync.Sync{}, clock: startup.NewClock(chainService.Genesis, chainService.ValidatorsRoot)}}
 	s.newPayloadAttestationVerifier = func(pa payloadattestation.ROMessage, reqs []verification.Requirement) verification.PayloadAttestationMsgVerifier {
 		return &verification.MockPayloadAttestation{

@@ -180,6 +180,7 @@ common_deps = [
     "//consensus-types:go_default_library",
     "//consensus-types/blocks:go_default_library",
     "//consensus-types/interfaces:go_default_library",
+    "//consensus-types/payload-attestation:go_default_library",
     "//consensus-types/primitives:go_default_library",
     "//container/trie:go_default_library",
     "//crypto/bls:go_default_library",

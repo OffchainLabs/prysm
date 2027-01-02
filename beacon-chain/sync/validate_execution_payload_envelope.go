@@ -19,6 +19,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	prysmTime "github.com/OffchainLabs/prysm/v7/time"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
@@ -154,9 +155,17 @@ func (s *Service) validateExecutionPayloadEnvelope(ctx context.Context, pid peer
 
 	var pubkey [fieldparams.BLSPubkeyLength]byte
 	if env.BuilderIndex() == params.BeaconConfig().BuilderIndexSelfBuild {
-		pubkey, err = s.cfg.chain.HeadValidatorIndexToPublicKey(ctx, block.Block().ProposerIndex())
-		if err != nil {
-			return pubsub.ValidationIgnore, err
+		if env.Version() >= version.Izar {
+			st, err := s.headStateIzar(ctx)
+			if err != nil {
+				return pubsub.ValidationIgnore, err
+			}
+			pubkey = st.PubkeyAtIndex(block.Block().ProposerIndex())
+		} else {
+			pubkey, err = s.cfg.chain.HeadValidatorIndexToPublicKey(ctx, block.Block().ProposerIndex())
+			if err != nil {
+				return pubsub.ValidationIgnore, err
+			}
 		}
 	} else {
 		pk, err := s.cfg.chain.BuilderPubkey(root)
@@ -220,7 +229,7 @@ func (s *Service) queuePendingPayloadEnvelope(
 		log.WithField("envelopeSlot", env.Slot()).WithField("currentSlot", currentSlot).Debug("Ignoring payload envelope not for current slot")
 		return pubsub.ValidationIgnore, nil
 	}
-	st, err := s.cfg.chain.HeadStateReadOnly(ctx)
+	st, err := s.headStateForSlot(ctx, currentSlot)
 	if err != nil {
 		return pubsub.ValidationIgnore, err
 	}

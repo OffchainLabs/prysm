@@ -6,6 +6,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/izar"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
@@ -43,4 +44,11 @@ func (s *Service) headStateIzar(ctx context.Context) (state.ReadOnlyBeaconState,
 		return nil, err
 	}
 	return s.cfg.chain.AttestationTargetState(ctx, &ethpb.Checkpoint{Epoch: fork, Root: root})
+}
+
+func (s *Service) headStateForSlot(ctx context.Context, slot primitives.Slot) (state.ReadOnlyBeaconState, error) {
+	if slots.ToEpoch(slot) < params.BeaconConfig().IzarForkEpoch {
+		return s.cfg.chain.HeadStateReadOnly(ctx)
+	}
+	return s.headStateIzar(ctx)
 }

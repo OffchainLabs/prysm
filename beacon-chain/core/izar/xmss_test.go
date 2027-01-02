@@ -11,6 +11,7 @@ import (
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	payloadattestation "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attestation"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/xmss"
 	xmsstest "github.com/OffchainLabs/prysm/v7/crypto/xmss/testing"
@@ -227,5 +228,53 @@ func TestVerifyExecutionPayloadEnvelopeSignature(t *testing.T) {
 
 	t.Run("unknown builder", func(t *testing.T) {
 		require.ErrorContains(t, "failed to get builder pubkey", verify(t, envelope(testBuilder+1), builder))
+	})
+}
+
+func TestVerifyPayloadAttestationMessageSignature(t *testing.T) {
+	attester, other := xmsstest.NewKey(t, 1), xmsstest.NewKey(t, 2)
+	st := testState(t, attester, other)
+
+	message := func(t *testing.T, st state.ReadOnlyBeaconState, index primitives.ValidatorIndex, slot primitives.Slot, domainType [4]byte, key xmsstest.Key) payloadattestation.ROMessage {
+		data := &ethpb.PayloadAttestationData{BeaconBlockRoot: bytes.Repeat([]byte{0x33}, fieldparams.RootLength), Slot: slot, PayloadPresent: true}
+		domain, err := signing.Domain(st.Fork(), slots.ToEpoch(slot), domainType, st.GenesisValidatorsRoot())
+		require.NoError(t, err)
+		signingRoot, err := signing.ComputeSigningRoot(data, domain)
+		require.NoError(t, err)
+		msg, err := payloadattestation.NewReadOnlyIzar(&ethpb.PayloadAttestationMessageIzar{ValidatorIndex: index, Data: data, Signature: key.Sign(t, signingRoot)})
+		require.NoError(t, err)
+		return msg
+	}
+	ptcDomain := params.BeaconConfig().DomainPTCAttester
+
+	t.Run("signed by the payload attester", func(t *testing.T) {
+		require.NoError(t, izar.VerifyPayloadAttestationMessageSignature(st, message(t, st, testProposer, testSlot, ptcDomain, attester)))
+	})
+
+	t.Run("signed by another key", func(t *testing.T) {
+		err := izar.VerifyPayloadAttestationMessageSignature(st, message(t, st, testProposer, testSlot, ptcDomain, other))
+		require.ErrorIs(t, err, xmss.ErrInvalidSignature)
+	})
+
+	t.Run("signed over another domain", func(t *testing.T) {
+		err := izar.VerifyPayloadAttestationMessageSignature(st, message(t, st, testProposer, testSlot, params.BeaconConfig().DomainBeaconAttester, attester))
+		require.ErrorIs(t, err, xmss.ErrInvalidSignature)
+	})
+
+	t.Run("unknown validator", func(t *testing.T) {
+		err := izar.VerifyPayloadAttestationMessageSignature(st, message(t, st, 2, testSlot, ptcDomain, attester))
+		require.ErrorContains(t, "payload attester 2 is not a validator", err)
+	})
+
+	t.Run("the domain is the one of the epoch of the message slot", func(t *testing.T) {
+		upgrading := st.Copy()
+		require.NoError(t, upgrading.SetFork(&ethpb.Fork{
+			PreviousVersion: params.BeaconConfig().HezeForkVersion,
+			CurrentVersion:  params.BeaconConfig().IzarForkVersion,
+			Epoch:           1,
+		}))
+		require.Equal(t, primitives.Epoch(0), slots.ToEpoch(upgrading.Slot()))
+		msg := message(t, upgrading, testProposer, params.BeaconConfig().SlotsPerEpoch, ptcDomain, attester)
+		require.NoError(t, izar.VerifyPayloadAttestationMessageSignature(upgrading, msg))
 	})
 }
