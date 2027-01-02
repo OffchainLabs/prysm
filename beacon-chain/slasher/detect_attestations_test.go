@@ -1335,6 +1335,74 @@ func Test_applyAttestationForValidator_MaxSpanChunk(t *testing.T) {
 	require.NotNil(t, slashing)
 }
 
+// The current epoch is far above both the history length and 2^16, and the
+// first attestation spans several chunks, so the update must move between
+// chunks using real epochs.
+func Test_applyAttestationForValidator_SpansAcrossChunksAboveHistoryLength(t *testing.T) {
+	const currentEpoch = primitives.Epoch(409648)
+
+	tests := []struct {
+		name                   string
+		kind                   slashertypes.ChunkKind
+		source, target         primitives.Epoch
+		nextSource, nextTarget primitives.Epoch
+	}{
+		{
+			// The surrounding vote (E-30, E-1) is found from the min span at epoch E-30,
+			// two chunks below the source of the first vote (E-3, E-2).
+			name:       "min span",
+			kind:       slashertypes.MinSpan,
+			source:     currentEpoch - 3,
+			target:     currentEpoch - 2,
+			nextSource: currentEpoch - 30,
+			nextTarget: currentEpoch - 1,
+		},
+		{
+			// The surrounded vote (E-5, E-3) is found from the max span at epoch E-5,
+			// two chunks above the source of the first vote (E-20, E).
+			name:       "max span",
+			kind:       slashertypes.MaxSpan,
+			source:     currentEpoch - 20,
+			target:     currentEpoch,
+			nextSource: currentEpoch - 5,
+			nextTarget: currentEpoch - 3,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			slasherDB := dbtest.SetupSlasherDB(t)
+			srv, err := New(t.Context(),
+				&ServiceConfig{
+					Database:      slasherDB,
+					StateNotifier: &mock.MockStateNotifier{},
+					ClockWaiter:   startup.NewClockSynchronizer(),
+				})
+			require.NoError(t, err)
+
+			validatorChunkIndex := uint64(0)
+			validatorIdx := primitives.ValidatorIndex(0)
+			chunksByChunkIdx := map[uint64]Chunker{}
+
+			att := createAttestationWrapperEmptySig(t, version.Phase0, tt.source, tt.target, nil, nil)
+			slashing, err := srv.applyAttestationForValidator(
+				ctx, chunksByChunkIdx, att, tt.kind, validatorChunkIndex, validatorIdx, currentEpoch,
+			)
+			require.NoError(t, err)
+			require.IsNil(t, slashing)
+			att.IndexedAttestation.(*ethpb.IndexedAttestation).AttestingIndices = []uint64{uint64(validatorIdx)}
+			require.NoError(t, slasherDB.SaveAttestationRecordsForValidators(ctx, []*slashertypes.IndexedAttestationWrapper{att}))
+
+			nextAtt := createAttestationWrapperEmptySig(t, version.Phase0, tt.nextSource, tt.nextTarget, nil, nil)
+			slashing, err = srv.applyAttestationForValidator(
+				ctx, chunksByChunkIdx, nextAtt, tt.kind, validatorChunkIndex, validatorIdx, currentEpoch,
+			)
+			require.NoError(t, err)
+			require.NotNil(t, slashing)
+		})
+	}
+}
+
 func Test_loadChunks_MinSpans(t *testing.T) {
 	testLoadChunks(t, slashertypes.MinSpan)
 }
