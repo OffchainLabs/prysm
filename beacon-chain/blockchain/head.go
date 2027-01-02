@@ -559,6 +559,17 @@ func (s *Service) saveOrphanedOperations(ctx context.Context, orphanedRoot [32]b
 				log.WithError(err).Error("Could not insert reorg proposer slashing")
 			}
 		}
+		if orphanedBlk.Version() >= version.Izar {
+			slashings, err := orphanedBlk.Block().Body().ProposerSlashingsIzar()
+			if err != nil {
+				return errors.Wrap(err, "could not get proposer slashings")
+			}
+			for _, ps := range slashings {
+				if err := s.cfg.SlashingPool.InsertProposerSlashingIzar(ctx, s.headStateReadOnly(ctx), ps); err != nil {
+					log.WithError(err).Error("Could not insert reorg proposer slashing")
+				}
+			}
+		}
 		for _, v := range orphanedBlk.Block().Body().VoluntaryExits() {
 			s.cfg.ExitPool.InsertVoluntaryExit(v)
 		}

@@ -21,6 +21,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/filesystem"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/execution"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/izarpool"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/blstoexec"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/payloadattestation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings"
@@ -143,7 +144,7 @@ var skipCasesInForks = map[string]struct {
 	"gossip_beacon_attestation__reject_wrong_subnet":                                      {version.Phase0, version.Deneb, "an aggregated attestation is ignored, not rejected"},
 	"gossip_beacon_attestation__reject_committee_index_out_of_range":                      {version.Phase0, version.Deneb, "an aggregated attestation is ignored, not rejected"},
 	"gossip_beacon_attestation__valid_within_clock_disparity_old":                         {version.Phase0, version.Capella, "no clock disparity after the propagation range"},
-	"gossip_beacon_block__reject_finalized_checkpoint_not_ancestor":                       {version.Gloas, version.Heze, "the parent payload is checked before the finalized ancestor"},
+	"gossip_beacon_block__reject_finalized_checkpoint_not_ancestor":                       {version.Gloas, version.Izar, "the parent payload is checked before the finalized ancestor"},
 	"gossip_sync_committee_contribution_and_proof__reject_aggregator_not_in_subcommittee": {version.Electra, version.Heze, "validator outside the sync committee is ignored"},
 }
 
@@ -232,6 +233,7 @@ func runCase(t *testing.T, base *params.BeaconChainConfig, fork int, dir string)
 		sync.WithBlockNotifier(n),
 		sync.WithAttestationNotifier(n),
 		sync.WithAttestationPool(attestations.NewPool()),
+		sync.WithIzarAttestationPool(izarpool.New()),
 		sync.WithAttestationCache(cache.NewAttestationCache()),
 		sync.WithExitPool(voluntaryexits.NewPool()),
 		sync.WithSlashingPool(slashings.NewPool()),

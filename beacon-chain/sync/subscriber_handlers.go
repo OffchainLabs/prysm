@@ -46,6 +46,9 @@ func (s *Service) attesterSlashingSubscriber(ctx context.Context, msg proto.Mess
 }
 
 func (s *Service) proposerSlashingSubscriber(ctx context.Context, msg proto.Message) error {
+	if izarSlashing, ok := msg.(*ethpb.ProposerSlashingIzar); ok {
+		return s.proposerSlashingSubscriberIzar(ctx, izarSlashing)
+	}
 	pSlashing, ok := msg.(*ethpb.ProposerSlashing)
 	if !ok {
 		return fmt.Errorf("wrong type, expected: *ethpb.ProposerSlashing got: %T", msg)

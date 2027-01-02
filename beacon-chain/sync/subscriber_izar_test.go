@@ -54,8 +54,6 @@ func TestRegisterSubscribers_IzarTopics(t *testing.T) {
 		p2p.ExecutionPayloadEnvelopeTopicFormat,
 		p2p.ExecutionPayloadBidTopicFormat,
 		p2p.SignedProposerPreferencesTopicFormat,
-	}
-	notYetValidated := []string{
 		p2p.ProposerSlashingSubnetTopicFormat,
 		p2p.AttesterSlashingSubnetTopicFormat,
 	}
@@ -101,7 +99,7 @@ func TestRegisterSubscribers_IzarTopics(t *testing.T) {
 			for _, topic := range kept {
 				require.Equal(t, true, subscribed(topic), topic)
 			}
-			for _, topic := range append(removed, notYetValidated...) {
+			for _, topic := range removed {
 				require.Equal(t, false, subscribed(topic), topic)
 			}
 		})
@@ -111,7 +109,7 @@ func TestRegisterSubscribers_IzarTopics(t *testing.T) {
 		recorder, subscribed := register(t, cfg.HezeForkEpoch, cfg.HezeForkEpoch)
 		require.Equal(t, true, subscribed(p2p.BlockSubnetTopicFormat))
 		require.DeepEqual(t, map[uint64]bool{17: true}, recorder.attestationSubnets())
-		for _, topic := range append(append(removed, notYetValidated...), kept...) {
+		for _, topic := range append(removed, kept...) {
 			require.Equal(t, true, subscribed(topic), topic)
 		}
 	})
