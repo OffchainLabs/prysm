@@ -213,6 +213,28 @@ func ExecutionPayloadEnvelopeFromJSON(v int, data []byte) (proto.Message, error)
 func GenericSignedExecutionPayloadEnvelopeFromJSON(v int, withBlobs bool, data []byte) (*eth.GenericSignedExecutionPayloadEnvelope, error) {
 	generic := &eth.GenericSignedExecutionPayloadEnvelope{}
 	switch {
+	case v >= version.Izar && withBlobs:
+		var c SignedExecutionPayloadEnvelopeContentsIzar
+		if err := json.Unmarshal(data, &c); err != nil {
+			return nil, err
+		}
+		signed, proofs, blobs, err := c.ToConsensus()
+		if err != nil {
+			return nil, err
+		}
+		generic.Envelope = &eth.GenericSignedExecutionPayloadEnvelope_ContentsIzar{ContentsIzar: &eth.SignedExecutionPayloadEnvelopeContentsIzar{
+			SignedExecutionPayloadEnvelope: signed, KzgProofs: proofs, Blobs: blobs,
+		}}
+	case v >= version.Izar:
+		var e SignedExecutionPayloadEnvelopeIzar
+		if err := json.Unmarshal(data, &e); err != nil {
+			return nil, err
+		}
+		signed, err := e.ToConsensus()
+		if err != nil {
+			return nil, err
+		}
+		generic.Envelope = &eth.GenericSignedExecutionPayloadEnvelope_SignedEnvelopeIzar{SignedEnvelopeIzar: signed}
 	case v >= version.Heze && withBlobs:
 		var c SignedExecutionPayloadEnvelopeContentsHeze
 		if err := json.Unmarshal(data, &c); err != nil {
@@ -266,6 +288,18 @@ func GenericSignedExecutionPayloadEnvelopeFromJSON(v int, withBlobs bool, data [
 func GenericSignedExecutionPayloadEnvelopeFromSSZ(v int, withBlobs bool, data []byte) (*eth.GenericSignedExecutionPayloadEnvelope, error) {
 	generic := &eth.GenericSignedExecutionPayloadEnvelope{}
 	switch {
+	case v >= version.Izar && withBlobs:
+		c := &eth.SignedExecutionPayloadEnvelopeContentsIzar{}
+		if err := c.UnmarshalSSZ(data); err != nil {
+			return nil, err
+		}
+		generic.Envelope = &eth.GenericSignedExecutionPayloadEnvelope_ContentsIzar{ContentsIzar: c}
+	case v >= version.Izar:
+		e := &eth.SignedExecutionPayloadEnvelopeIzar{}
+		if err := e.UnmarshalSSZ(data); err != nil {
+			return nil, err
+		}
+		generic.Envelope = &eth.GenericSignedExecutionPayloadEnvelope_SignedEnvelopeIzar{SignedEnvelopeIzar: e}
 	case v >= version.Heze && withBlobs:
 		c := &eth.SignedExecutionPayloadEnvelopeContentsHeze{}
 		if err := c.UnmarshalSSZ(data); err != nil {
