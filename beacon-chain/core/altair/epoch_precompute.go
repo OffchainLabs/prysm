@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/math"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/pkg/errors"
 )
 
@@ -49,6 +50,12 @@ func InitializePrecomputeValidators(ctx context.Context, beaconState state.Beaco
 		v.InactivityScore = inactivityScores[idx]
 		v.IsSlashed = val.Slashed()
 		v.IsWithdrawableCurrentEpoch = currentEpoch >= val.WithdrawableEpoch()
+		if beaconState.Version() >= version.Izar {
+			if helpers.IsActiveValidatorUsingTrie(val, currentEpoch) {
+				bal.TotalActiveStake += val.EffectiveBalance()
+			}
+			continue
+		}
 		// Set validator's active status for current epoch.
 		if helpers.IsActiveValidatorUsingTrie(val, currentEpoch) {
 			v.IsActiveCurrentEpoch = true
@@ -64,6 +71,11 @@ func InitializePrecomputeValidators(ctx context.Context, beaconState state.Beaco
 			if err != nil {
 				return nil, nil, fmt.Errorf("add64: %w", err)
 			}
+		}
+	}
+	if beaconState.Version() >= version.Izar {
+		if err := setAttestingSetActivity(beaconState, vals, bal, prevEpoch, currentEpoch); err != nil {
+			return nil, nil, err
 		}
 	}
 	return vals, bal, nil
@@ -270,7 +282,11 @@ func AttestationsDelta(beaconState state.BeaconState, bal *precompute.Balance, v
 	finalizedEpoch := beaconState.FinalizedCheckpointEpoch()
 	increment := cfg.EffectiveBalanceIncrement
 	factor := cfg.BaseRewardFactor
-	baseRewardMultiplier := increment * factor / math.CachedSquareRoot(bal.ActiveCurrentEpoch)
+	totalStake := bal.ActiveCurrentEpoch
+	if beaconState.Version() >= version.Izar {
+		totalStake = max(increment, bal.TotalActiveStake)
+	}
+	baseRewardMultiplier := increment * factor / math.CachedSquareRoot(totalStake)
 	leak := helpers.IsInInactivityLeak(prevEpoch, finalizedEpoch)
 
 	// Modified in Altair and Bellatrix.
@@ -282,8 +298,13 @@ func AttestationsDelta(beaconState state.BeaconState, bal *precompute.Balance, v
 	inactivityDenominator := bias * inactivityPenaltyQuotient
 
 	for i := range vals {
-		attDeltas[i], err = attestationDelta(bal, &vals[i], baseRewardMultiplier, inactivityDenominator, leak)
+		attDeltas[i], err = attestationDelta(bal, &vals[i], baseRewardMultiplier, inactivityDenominator, leak, beaconState.Version())
 		if err != nil {
+			return nil, err
+		}
+	}
+	if beaconState.Version() >= version.Izar {
+		if err := scaleOrbitDeltas(beaconState, vals, attDeltas); err != nil {
 			return nil, err
 		}
 	}
@@ -295,7 +316,8 @@ func attestationDelta(
 	bal *precompute.Balance,
 	val *precompute.Validator,
 	baseRewardMultiplier, inactivityDenominator uint64,
-	inactivityLeak bool) (AttDelta, error) {
+	inactivityLeak bool,
+	stateVersion int) (AttDelta, error) {
 	eligible := val.IsActivePrevEpoch || (val.IsSlashed && !val.IsWithdrawableCurrentEpoch)
 	// Per spec `ActiveCurrentEpoch` can't be 0 to process attestation delta.
 	if !eligible || bal.ActiveCurrentEpoch == 0 {
@@ -307,11 +329,13 @@ func attestationDelta(
 	effectiveBalance := val.CurrentEpochEffectiveBalance
 	baseReward := (effectiveBalance / increment) * baseRewardMultiplier
 	activeIncrement := bal.ActiveCurrentEpoch / increment
+	// From Izar participation in the previous epoch is weighed against the attesting set of that epoch.
+	if stateVersion >= version.Izar {
+		activeIncrement = bal.ActivePrevEpoch / increment
+	}
 
 	weightDenominator := cfg.WeightDenominator
-	srcWeight := cfg.TimelySourceWeight
-	tgtWeight := cfg.TimelyTargetWeight
-	headWeight := cfg.TimelyHeadWeight
+	srcWeight, tgtWeight, headWeight := ParticipationFlagWeights(stateVersion)
 	attDelta := AttDelta{}
 	// Process source reward / penalty
 	if val.IsPrevEpochSourceAttester && !val.IsSlashed {

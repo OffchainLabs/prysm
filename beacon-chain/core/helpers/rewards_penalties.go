@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	mathutil "github.com/OffchainLabs/prysm/v7/math"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
@@ -59,7 +60,27 @@ func TotalBalance(state state.ReadOnlyValidators, indices []primitives.Validator
 //	 """
 //	 return get_total_balance(state, set(get_active_validator_indices(state, get_current_epoch(state))))
 func TotalActiveBalance(ctx context.Context, s state.ReadOnlyBeaconState) (uint64, error) {
-	_, span := trace.StartSpan(ctx, "helpers.TotalActiveBalance")
+	if s.Version() < version.Izar {
+		return TotalActiveStake(ctx, s)
+	}
+	set, err := s.AttestingSet(slots.ToEpoch(s.Slot()))
+	if err != nil {
+		return 0, err
+	}
+	core, err := s.EffectiveBalanceSum(set.Core)
+	if err != nil {
+		return 0, err
+	}
+	orbit, err := s.EffectiveBalanceSum(set.Orbit)
+	if err != nil {
+		return 0, err
+	}
+	return max(params.BeaconConfig().EffectiveBalanceIncrement, core+orbit), nil
+}
+
+// Spec: get_total_active_stake
+func TotalActiveStake(ctx context.Context, s state.ReadOnlyBeaconState) (uint64, error) {
+	_, span := trace.StartSpan(ctx, "helpers.TotalActiveStake")
 	defer span.End()
 
 	bc := balanceCacheFrom(ctx)
