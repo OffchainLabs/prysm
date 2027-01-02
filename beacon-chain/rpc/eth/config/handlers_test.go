@@ -96,6 +96,21 @@ func TestGetSpec(t *testing.T) {
 	config.MaxBuilderExitRequestsPerPayload = 114
 	config.MaxValidatorPQRegistrationRequestsPerPayload = 115
 	config.MaxBuilderPQRegistrationRequestsPerPayload = 116
+	config.IzarForkVersion = []byte("IzarForkVersion")
+	config.IzarForkEpoch = 140
+	config.MaxAttestationsIzar = 141
+	config.UnregisteredValidatorWithdrawabilityDelay = 142
+	config.AttestationSubnetCountIzar = 143
+	config.MaxAttestationSignaturesPerBlock = 144
+	config.MaxOrbitAttestationSignaturesPerBlock = 145
+	config.CoreSize = 146
+	config.MaxEffectiveBalanceIzar = 147
+	config.OrbitSize = 148
+	config.CoreEntryChurnLimitQuotient = 149
+	config.ActivationChurnLimitQuotientIzar = 150
+	config.MaxPendingDepositsPerEpochIzar = 151
+	config.MaxLegacyBuilderDepositRequestsPerPayload = 152
+	config.MaxValidatorDepositRequestsPerPayload = 153
 	config.BLSWithdrawalPrefixByte = byte('b')
 	config.ETH1AddressWithdrawalPrefixByte = byte('c')
 	config.BuilderWithdrawalPrefixByte = byte('e')
@@ -238,6 +253,9 @@ func TestGetSpec(t *testing.T) {
 	var dbd [4]byte
 	copy(dbd[:], []byte{'1', '0', '0', '2'})
 	config.DomainBuilderDeposit = dbd
+	var do [4]byte
+	copy(do[:], []byte{'1', '0', '0', '3'})
+	config.DomainOrbit = do
 	params.OverrideBeaconConfig(config)
 
 	request := httptest.NewRequest(http.MethodGet, "http://example.com/eth/v1/config/spec", nil)
@@ -250,7 +268,7 @@ func TestGetSpec(t *testing.T) {
 	require.NoError(t, json.Unmarshal(writer.Body.Bytes(), &resp))
 	data, ok := resp.Data.(map[string]any)
 	require.Equal(t, true, ok)
-	assert.Equal(t, 222, len(data))
+	assert.Equal(t, 238, len(data))
 	for k, v := range data {
 		t.Run(k, func(t *testing.T) {
 			switch k {
@@ -352,6 +370,36 @@ func TestGetSpec(t *testing.T) {
 				assert.Equal(t, "115", v)
 			case "MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD":
 				assert.Equal(t, "116", v)
+			case "IZAR_FORK_VERSION":
+				assert.Equal(t, "0x"+hex.EncodeToString([]byte("IzarForkVersion")), v)
+			case "IZAR_FORK_EPOCH":
+				assert.Equal(t, "140", v)
+			case "MAX_ATTESTATIONS_IZAR":
+				assert.Equal(t, "141", v)
+			case "UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY":
+				assert.Equal(t, "142", v)
+			case "ATTESTATION_SUBNET_COUNT_IZAR":
+				assert.Equal(t, "143", v)
+			case "MAX_ATTESTATION_SIGNATURES_PER_BLOCK":
+				assert.Equal(t, "144", v)
+			case "MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK":
+				assert.Equal(t, "145", v)
+			case "CORE_SIZE":
+				assert.Equal(t, "146", v)
+			case "MAX_EFFECTIVE_BALANCE_IZAR":
+				assert.Equal(t, "147", v)
+			case "ORBIT_SIZE":
+				assert.Equal(t, "148", v)
+			case "CORE_ENTRY_CHURN_LIMIT_QUOTIENT":
+				assert.Equal(t, "149", v)
+			case "ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR":
+				assert.Equal(t, "150", v)
+			case "MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR":
+				assert.Equal(t, "151", v)
+			case "MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD":
+				assert.Equal(t, "152", v)
+			case "MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD":
+				assert.Equal(t, "153", v)
 			case "MIN_ANCHOR_POW_BLOCK_DIFFICULTY":
 				assert.Equal(t, "1000", v)
 			case "BLS_WITHDRAWAL_PREFIX":
@@ -484,6 +532,8 @@ func TestGetSpec(t *testing.T) {
 				assert.Equal(t, "0x31303031", v)
 			case "DOMAIN_BUILDER_DEPOSIT":
 				assert.Equal(t, "0x31303032", v)
+			case "DOMAIN_ORBIT":
+				assert.Equal(t, "0x31303033", v)
 			case "DOMAIN_SYNC_COMMITTEE":
 				assert.Equal(t, "0x07000000", v)
 			case "DOMAIN_SYNC_COMMITTEE_SELECTION_PROOF":

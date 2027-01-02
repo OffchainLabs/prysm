@@ -166,6 +166,7 @@ type BeaconChainConfig struct {
 	DomainProposerPreferences         [4]byte `yaml:"DOMAIN_PROPOSER_PREFERENCES" spec:"true"`           // DomainProposerPreferences defines the BLS signature domain for proposer preferences.
 	DomainBuilderRequestAuth          [4]byte `yaml:"DOMAIN_BUILDER_REQUEST_AUTH" spec:"true"`           // DomainBuilderRequestAuth defines the BLS signature domain for builder bid request authentication.
 	DomainBuilderDeposit              [4]byte `yaml:"DOMAIN_BUILDER_DEPOSIT" spec:"true"`                // DomainBuilderDeposit defines the BLS signature domain for builder deposit requests (EIP-8282).
+	DomainOrbit                       [4]byte `yaml:"DOMAIN_ORBIT" spec:"true"`
 
 	// Prysm constants.
 	GenesisValidatorsRoot          [32]byte        // GenesisValidatorsRoot is the root hash of the genesis validators.
@@ -216,6 +217,8 @@ type BeaconChainConfig struct {
 	GloasForkEpoch       primitives.Epoch `yaml:"GLOAS_FORK_EPOCH" spec:"true"`       // GloasForkEpoch is used to represent the assigned fork epoch for gloas.
 	HezeForkVersion      []byte           `yaml:"HEZE_FORK_VERSION" spec:"true"`      // HezeForkVersion is used to represent the fork version for heze.
 	HezeForkEpoch        primitives.Epoch `yaml:"HEZE_FORK_EPOCH" spec:"true"`        // HezeForkEpoch is used to represent the assigned fork epoch for heze.
+	IzarForkVersion      []byte           `yaml:"IZAR_FORK_VERSION" spec:"true"`
+	IzarForkEpoch        primitives.Epoch `yaml:"IZAR_FORK_EPOCH" spec:"true"`
 
 	AttesterSlashingsDisabledEpoch primitives.Epoch `yaml:"ATTESTER_SLASHINGS_DISABLED_EPOCH" spec:"true"` // AttesterSlashingsDisabledEpoch is the epoch from which --reject-attester-slashings applies.
 
@@ -340,6 +343,21 @@ type BeaconChainConfig struct {
 	ValidatorCustodyRequirement           uint64           `yaml:"VALIDATOR_CUSTODY_REQUIREMENT" spec:"true"`                // ValidatorCustodyRequirement is the minimum number of custody groups an honest node with validators attached custodies and serves samples from
 	BalancePerAdditionalCustodyGroup      uint64           `yaml:"BALANCE_PER_ADDITIONAL_CUSTODY_GROUP" spec:"true"`         // BalancePerAdditionalCustodyGroup is the balance increment corresponding to one additional group to custody.
 
+	// Values introduced in Izar upgrade
+	MaxAttestationsIzar                       uint64           `yaml:"MAX_ATTESTATIONS_IZAR" spec:"true"`
+	UnregisteredValidatorWithdrawabilityDelay primitives.Epoch `yaml:"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY" spec:"true"`
+	AttestationSubnetCountIzar                uint64           `yaml:"ATTESTATION_SUBNET_COUNT_IZAR" spec:"true"`
+	MaxAttestationSignaturesPerBlock          uint64           `yaml:"MAX_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
+	MaxOrbitAttestationSignaturesPerBlock     uint64           `yaml:"MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
+	CoreSize                                  uint64           `yaml:"CORE_SIZE" spec:"true"`
+	MaxEffectiveBalanceIzar                   uint64           `yaml:"MAX_EFFECTIVE_BALANCE_IZAR" spec:"true"`
+	OrbitSize                                 uint64           `yaml:"ORBIT_SIZE" spec:"true"`
+	CoreEntryChurnLimitQuotient               uint64           `yaml:"CORE_ENTRY_CHURN_LIMIT_QUOTIENT" spec:"true"`
+	ActivationChurnLimitQuotientIzar          uint64           `yaml:"ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR" spec:"true"`
+	MaxPendingDepositsPerEpochIzar            uint64           `yaml:"MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR" spec:"true"`
+	MaxLegacyBuilderDepositRequestsPerPayload uint64           `yaml:"MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD" spec:"true"`
+	MaxValidatorDepositRequestsPerPayload     uint64           `yaml:"MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD" spec:"true"`
+
 	// Values introduced in Gloas upgrade
 	BuilderPaymentThresholdNumerator             uint64 `yaml:"BUILDER_PAYMENT_THRESHOLD_NUMERATOR" spec:"true"`        // BuilderPaymentThresholdNumerator is the numerator for builder payment quorum threshold calculation.
 	BuilderPaymentThresholdDenominator           uint64 `yaml:"BUILDER_PAYMENT_THRESHOLD_DENOMINATOR" spec:"true"`      // BuilderPaymentThresholdDenominator is the denominator for builder payment quorum threshold calculation.
@@ -406,6 +424,7 @@ func (b *BeaconChainConfig) VersionToForkEpochMap() map[int]primitives.Epoch {
 		version.Fulu:      b.FuluForkEpoch,
 		version.Gloas:     b.GloasForkEpoch,
 		version.Heze:      b.HezeForkEpoch,
+		version.Izar:      b.IzarForkEpoch,
 	}
 }
 
@@ -696,6 +715,7 @@ func initForkSchedule(b *BeaconChainConfig) *NetworkSchedule {
 		{Epoch: b.FuluForkEpoch, isFork: true, ForkVersion: to4(b.FuluForkVersion), VersionEnum: version.Fulu},
 		{Epoch: b.GloasForkEpoch, isFork: true, ForkVersion: to4(b.GloasForkVersion), VersionEnum: version.Gloas},
 		{Epoch: b.HezeForkEpoch, isFork: true, ForkVersion: to4(b.HezeForkVersion), VersionEnum: version.Heze},
+		{Epoch: b.IzarForkEpoch, isFork: true, ForkVersion: to4(b.IzarForkVersion), VersionEnum: version.Izar},
 	})
 }
 
@@ -722,6 +742,7 @@ func configForkSchedule(b *BeaconChainConfig) map[[fieldparams.VersionLength]byt
 	fvs[bytesutil.ToBytes4(b.FuluForkVersion)] = b.FuluForkEpoch
 	fvs[bytesutil.ToBytes4(b.GloasForkVersion)] = b.GloasForkEpoch
 	fvs[bytesutil.ToBytes4(b.HezeForkVersion)] = b.HezeForkEpoch
+	fvs[bytesutil.ToBytes4(b.IzarForkVersion)] = b.IzarForkEpoch
 	return fvs
 }
 
@@ -747,6 +768,7 @@ func ConfigForkVersions(b *BeaconChainConfig) map[[fieldparams.VersionLength]byt
 		bytesutil.ToBytes4(b.FuluForkVersion):      version.Fulu,
 		bytesutil.ToBytes4(b.GloasForkVersion):     version.Gloas,
 		bytesutil.ToBytes4(b.HezeForkVersion):      version.Heze,
+		bytesutil.ToBytes4(b.IzarForkVersion):      version.Izar,
 	}
 }
 
