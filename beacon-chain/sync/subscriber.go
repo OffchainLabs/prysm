@@ -238,27 +238,44 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 	if s.digestActionDone(nse.ForkDigest, registerGossipOnce) {
 		return false
 	}
+	// Izar removes aggregates, voluntary exits, sync committees and BLS to execution changes from gossip.
+	beforeIzar := nse.Epoch < params.BeaconConfig().IzarForkEpoch
 	globals := []globalTopic{
 		{p2p.BlockSubnetTopicFormat, s.validateBeaconBlockPubSub, s.beaconBlockSubscriber},
-		{p2p.AggregateAndProofSubnetTopicFormat, s.validateAggregateAndProof, s.beaconAggregateProofSubscriber},
-		{p2p.ExitSubnetTopicFormat, s.validateVoluntaryExit, s.voluntaryExitSubscriber},
-		{p2p.ProposerSlashingSubnetTopicFormat, s.validateProposerSlashing, s.proposerSlashingSubscriber},
-		{p2p.AttesterSlashingSubnetTopicFormat, s.validateAttesterSlashing, s.attesterSlashingSubscriber},
+	}
+	if beforeIzar {
+		globals = append(globals,
+			globalTopic{p2p.AggregateAndProofSubnetTopicFormat, s.validateAggregateAndProof, s.beaconAggregateProofSubscriber},
+			globalTopic{p2p.ExitSubnetTopicFormat, s.validateVoluntaryExit, s.voluntaryExitSubscriber},
+			globalTopic{p2p.ProposerSlashingSubnetTopicFormat, s.validateProposerSlashing, s.proposerSlashingSubscriber},
+			globalTopic{p2p.AttesterSlashingSubnetTopicFormat, s.validateAttesterSlashing, s.attesterSlashingSubscriber},
+		)
 	}
 
 	s.spawn(func() {
 		s.subscribeWithParameters(subscribeParameters{
-			topicFormat:              p2p.AttestationSubnetTopicFormat,
-			validate:                 s.validateCommitteeIndexBeaconAttestation,
-			handle:                   s.committeeIndexBeaconAttestationSubscriber,
-			getSubnetsToJoin:         s.persistentAndAggregatorSubnetIndices,
-			getSubnetsRequiringPeers: attesterSubnetIndices,
-			nse:                      nse,
+			topicFormat: p2p.AttestationSubnetTopicFormat,
+			validate:    s.validateCommitteeIndexBeaconAttestation,
+			handle:      s.committeeIndexBeaconAttestationSubscriber,
+			// Every node subscribes to every Izar attestation subnet, also when the digest is joined ahead of the fork.
+			getSubnetsToJoin: func(currentSlot primitives.Slot) map[uint64]bool {
+				if !beforeIzar {
+					return mapFromCount(params.BeaconConfig().AttestationSubnetCountIzar)
+				}
+				return s.persistentAndAggregatorSubnetIndices(currentSlot)
+			},
+			getSubnetsRequiringPeers: func(currentSlot primitives.Slot) map[uint64]bool {
+				if !beforeIzar {
+					return nil
+				}
+				return attesterSubnetIndices(currentSlot)
+			},
+			nse: nse,
 		})
 	})
 
-	// New gossip topic in Altair
-	if params.BeaconConfig().AltairForkEpoch <= nse.Epoch {
+	// New gossip topic in Altair, removed in Izar
+	if params.BeaconConfig().AltairForkEpoch <= nse.Epoch && beforeIzar {
 		globals = append(globals, globalTopic{
 			p2p.SyncContributionAndProofSubnetTopicFormat,
 			s.validateSyncContributionAndProof,
@@ -282,8 +299,8 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 		}
 	}
 
-	// New gossip topic in Capella
-	if params.BeaconConfig().CapellaForkEpoch <= nse.Epoch {
+	// New gossip topic in Capella, removed in Izar
+	if params.BeaconConfig().CapellaForkEpoch <= nse.Epoch && beforeIzar {
 		globals = append(globals, globalTopic{
 			p2p.BlsToExecutionChangeSubnetTopicFormat,
 			s.validateBlsToExecutionChange,
@@ -343,7 +360,7 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 	}
 
 	// New gossip topic in Gloas.
-	if params.BeaconConfig().GloasForkEpoch <= nse.Epoch {
+	if params.BeaconConfig().GloasForkEpoch <= nse.Epoch && beforeIzar {
 		globals = append(globals,
 			globalTopic{p2p.PayloadAttestationMessageTopicFormat, s.validatePayloadAttestation, s.payloadAttestationSubscriber},
 			globalTopic{p2p.ExecutionPayloadEnvelopeTopicFormat, s.validateExecutionPayloadEnvelope, s.executionPayloadEnvelopeSubscriber},
