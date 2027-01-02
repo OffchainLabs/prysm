@@ -11,6 +11,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
+	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
@@ -133,6 +134,8 @@ func TestPayloadAttestationData_StatusSurvivesWrap(t *testing.T) {
 }
 
 func TestSubmitPayloadAttestation(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	params.SetGenesisFork(t, params.BeaconConfig().Copy(), version.Gloas)
 	msg := &ethpb.PayloadAttestationMessage{
 		ValidatorIndex: 7,
 		Data: &ethpb.PayloadAttestationData{
@@ -205,4 +208,33 @@ func TestSubmitPayloadAttestation(t *testing.T) {
 		client := &beaconApiValidatorClient{}
 		require.ErrorContains(t, "payload attestation message is nil", client.submitPayloadAttestation(t.Context(), &ethpb.PayloadAttestationMessage{ValidatorIndex: 1}))
 	})
+}
+
+func TestSubmitPayloadAttestation_HezeVersionHeader(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	params.SetGenesisFork(t, params.BeaconConfig().Copy(), version.Heze)
+	msg := &ethpb.PayloadAttestationMessage{
+		ValidatorIndex: 7,
+		Data: &ethpb.PayloadAttestationData{
+			BeaconBlockRoot: testhelpers.FillByteSlice(32, 0x11),
+			Slot:            99,
+		},
+		Signature: testhelpers.FillByteSlice(96, 0x22),
+	}
+	sszBody, err := msg.MarshalSSZ()
+	require.NoError(t, err)
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	handler := mock.NewMockHandler(ctrl)
+	expectPostSSZWithFallback(handler)
+	handler.EXPECT().PostSSZ(
+		gomock.Any(),
+		payloadAttestationsEndpoint,
+		map[string]string{api.VersionHeader: version.String(version.Heze)},
+		bytes.NewBuffer(sszBody),
+	).Return(nil).Times(1)
+
+	client := &beaconApiValidatorClient{handler: handler}
+	require.NoError(t, client.submitPayloadAttestation(t.Context(), msg))
 }

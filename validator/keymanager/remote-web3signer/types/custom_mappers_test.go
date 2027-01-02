@@ -1,7 +1,9 @@
 package types_test
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/OffchainLabs/go-bitfield"
@@ -10,6 +12,8 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	validatorpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1/validator-client"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/validator/keymanager/remote-web3signer/types"
 	"github.com/OffchainLabs/prysm/v7/validator/keymanager/remote-web3signer/types/mock"
@@ -963,6 +967,82 @@ func TestMapExecutionPayloadEnvelope(t *testing.T) {
 		require.NotNil(t, got.ExecutionRequests)
 		require.DeepEqual(t, hexutil.Bytes(envelope.ParentBeaconBlockRoot), got.ParentBeaconBlockRoot)
 	})
+}
+
+func TestMapExecutionPayloadEnvelope_Heze(t *testing.T) {
+	gloas := mock.ExecutionPayloadEnvelopeProto()
+	gloasJSON, err := types.MapExecutionPayloadEnvelope(gloas)
+	require.NoError(t, err)
+	enc, err := json.Marshal(gloasJSON)
+	require.NoError(t, err)
+	require.Equal(t, false, strings.Contains(string(enc), "pq_registrations"))
+
+	heze := &ethpb.ExecutionPayloadEnvelopeHeze{
+		Payload:               gloas.Payload,
+		ExecutionRequests:     gloas.ExecutionRequests.Heze(),
+		BuilderIndex:          gloas.BuilderIndex,
+		BeaconBlockRoot:       gloas.BeaconBlockRoot,
+		ParentBeaconBlockRoot: gloas.ParentBeaconBlockRoot,
+	}
+	got, err := types.MapExecutionPayloadEnvelopeHeze(heze)
+	require.NoError(t, err)
+	enc, err = json.Marshal(got)
+	require.NoError(t, err)
+	require.Equal(t, true, strings.Contains(string(enc), `"validator_pq_registrations":[]`))
+	require.Equal(t, true, strings.Contains(string(enc), `"builder_pq_registrations":[]`))
+
+	heze.ExecutionRequests.ValidatorPqRegistrations = []*enginev1.ValidatorPQRegistrationRequest{{
+		SourceAddress:   bytesutil.PadTo([]byte{1}, 20),
+		ValidatorPubkey: bytesutil.PadTo([]byte{2}, fieldparams.BLSPubkeyLength),
+		PqData:          bytesutil.PadTo([]byte{3}, fieldparams.ValidatorPQDataLength),
+		SweepThreshold:  []byte{0x01, 0x02},
+	}}
+	heze.ExecutionRequests.BuilderPqRegistrations = []*enginev1.BuilderPQRegistrationRequest{{
+		SourceAddress: bytesutil.PadTo([]byte{4}, 20),
+		BuilderPubkey: bytesutil.PadTo([]byte{5}, fieldparams.BLSPubkeyLength),
+		PqData:        bytesutil.PadTo([]byte{6}, fieldparams.BuilderPQDataLength),
+	}}
+	got, err = types.MapExecutionPayloadEnvelopeHeze(heze)
+	require.NoError(t, err)
+	require.Equal(t, 1, len(got.ExecutionRequests.ValidatorPQRegistrations))
+	v := got.ExecutionRequests.ValidatorPQRegistrations[0]
+	require.Equal(t, "513", v.SweepThreshold)
+	require.DeepEqual(t, hexutil.Bytes(bytesutil.PadTo([]byte{3}, fieldparams.ValidatorPQDataLength)), v.PQData)
+	require.Equal(t, 1, len(got.ExecutionRequests.BuilderPQRegistrations))
+	require.DeepEqual(t, hexutil.Bytes(bytesutil.PadTo([]byte{5}, fieldparams.BLSPubkeyLength)), got.ExecutionRequests.BuilderPQRegistrations[0].BuilderPubkey)
+
+	signRequest := &validatorpb.SignRequest{
+		SigningRoot: make([]byte, 32),
+		Object:      &validatorpb.SignRequest_ExecutionPayloadEnvelopeHeze{ExecutionPayloadEnvelopeHeze: heze},
+	}
+	mapped, err := types.GetExecutionPayloadEnvelopeSignRequest(version.Heze, signRequest, make([]byte, 32))
+	require.NoError(t, err)
+	require.Equal(t, "HEZE", mapped.ExecutionPayloadEnvelope.Version)
+	_, ok := mapped.ExecutionPayloadEnvelope.Data.(*types.ExecutionPayloadEnvelopeHeze)
+	require.Equal(t, true, ok)
+	signRequest.Object = &validatorpb.SignRequest_ExecutionPayloadEnvelope{ExecutionPayloadEnvelope: gloas}
+	mapped, err = types.GetExecutionPayloadEnvelopeSignRequest(version.Gloas, signRequest, make([]byte, 32))
+	require.NoError(t, err)
+	_, ok = mapped.ExecutionPayloadEnvelope.Data.(*types.ExecutionPayloadEnvelope)
+	require.Equal(t, true, ok)
+	_, err = types.GetExecutionPayloadEnvelopeSignRequest(version.Heze, signRequest, make([]byte, 32))
+	require.ErrorContains(t, "gloas execution payload envelope at a heze signing slot", err)
+	signRequest.Object = &validatorpb.SignRequest_ExecutionPayloadEnvelopeHeze{ExecutionPayloadEnvelopeHeze: heze}
+	_, err = types.GetExecutionPayloadEnvelopeSignRequest(version.Gloas, signRequest, make([]byte, 32))
+	require.ErrorContains(t, "heze execution payload envelope at a gloas signing slot", err)
+
+	heze.ExecutionRequests.ValidatorPqRegistrations[0].SweepThreshold = []byte{1}
+	_, err = types.MapExecutionPayloadEnvelopeHeze(heze)
+	require.ErrorContains(t, "sweep threshold of 1 bytes", err)
+
+	heze.ExecutionRequests.ValidatorPqRegistrations = []*enginev1.ValidatorPQRegistrationRequest{nil}
+	_, err = types.MapExecutionPayloadEnvelopeHeze(heze)
+	require.ErrorContains(t, "validator pq registration request at index 0 is nil", err)
+
+	heze.ExecutionRequests.ValidatorPqRegistrations = nil
+	heze.ExecutionRequests.BuilderPqRegistrations = []*enginev1.BuilderPQRegistrationRequest{nil}
+	_, err = types.MapExecutionPayloadEnvelopeHeze(heze)
+	require.ErrorContains(t, "builder pq registration request at index 0 is nil", err)
 }
 
 // txList builds a serialized transaction list from fixture transactions.

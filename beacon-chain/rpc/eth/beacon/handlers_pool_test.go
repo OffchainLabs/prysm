@@ -3245,6 +3245,53 @@ func TestListPayloadAttestations(t *testing.T) {
 		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), &raw))
 		assert.Equal(t, "[]", string(raw["data"]))
 	})
+	t.Run("slot before gloas reports gloas", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.GloasForkEpoch = 1
+		params.OverrideBeaconConfig(cfg)
+
+		slot := params.BeaconConfig().SlotsPerEpoch
+		chainService := &blockchainmock.ChainService{Slot: &slot}
+		s := &Server{
+			TimeFetcher:            chainService,
+			PayloadAttestationPool: &payloadattestationmock.PoolMock{},
+		}
+
+		request := httptest.NewRequest(http.MethodGet, "http://example.com?slot=0", nil)
+		writer := httptest.NewRecorder()
+		writer.Body = &bytes.Buffer{}
+
+		s.ListPayloadAttestations(writer, request)
+		assert.Equal(t, http.StatusOK, writer.Code)
+		assert.Equal(t, "gloas", writer.Header().Get(api.VersionHeader))
+	})
+	t.Run("heze slot reports heze", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.GloasForkEpoch = 0
+		cfg.HezeForkEpoch = 0
+		params.OverrideBeaconConfig(cfg)
+
+		slot := primitives.Slot(0)
+		chainService := &blockchainmock.ChainService{Slot: &slot}
+		s := &Server{
+			TimeFetcher:            chainService,
+			PayloadAttestationPool: &payloadattestationmock.PoolMock{},
+		}
+
+		request := httptest.NewRequest(http.MethodGet, "http://example.com?slot=0", nil)
+		writer := httptest.NewRecorder()
+		writer.Body = &bytes.Buffer{}
+
+		s.ListPayloadAttestations(writer, request)
+		assert.Equal(t, http.StatusOK, writer.Code)
+
+		resp := &structs.GetPoolPayloadAttestationsResponse{}
+		require.NoError(t, json.Unmarshal(writer.Body.Bytes(), resp))
+		assert.Equal(t, "heze", resp.Version)
+		assert.Equal(t, "heze", writer.Header().Get(api.VersionHeader))
+	})
 	t.Run("returns attestations", func(t *testing.T) {
 		params.SetupTestConfigCleanup(t)
 		cfg := params.BeaconConfig().Copy()

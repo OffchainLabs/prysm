@@ -380,6 +380,14 @@ func TestGloasUpdateConversions(t *testing.T) {
 	})
 }
 
+func TestGloasVersion_EmptyWrappers(t *testing.T) {
+	require.Equal(t, version.Gloas, NewEmptyOptimisticUpdateGloas().Version())
+	require.Equal(t, version.Gloas, NewEmptyFinalityUpdateGloas().Version())
+	require.Equal(t, version.Gloas, (&updateGloas{}).Version())
+	require.Equal(t, version.Gloas, (&bootstrapGloas{}).Version())
+	require.Equal(t, version.Gloas, gloasVersion(&headerGloas{p: &pb.LightClientHeaderGloas{}}))
+}
+
 func TestGloasConstructorValidation(t *testing.T) {
 	t.Run("bootstrap", func(t *testing.T) {
 		p := testGloasBootstrap()

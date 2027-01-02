@@ -333,7 +333,7 @@ func decodeLightClientUpdate(enc []byte) (interfaces.LightClientUpdate, error) {
 
 func keyForLightClientUpdate(v int) ([]byte, error) {
 	switch v {
-	case version.Gloas:
+	case version.Gloas, version.Heze:
 		return gloasKey, nil
 	case version.Fulu:
 		return fuluKey, nil

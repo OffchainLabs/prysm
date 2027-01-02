@@ -9,6 +9,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	pb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -51,6 +52,13 @@ func (h *headerGloas) Proto() proto.Message {
 
 func (h *headerGloas) Version() int {
 	return version.Gloas
+}
+
+func gloasVersion(header interfaces.LightClientHeader) int {
+	if header == nil || header.Beacon() == nil {
+		return version.Gloas
+	}
+	return max(version.Gloas, slots.ToForkVersion(header.Beacon().Slot))
 }
 
 func (h *headerGloas) Beacon() *pb.BeaconBlockHeader {

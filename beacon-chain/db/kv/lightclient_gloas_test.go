@@ -69,8 +69,13 @@ func TestLightClientEncoding_ForkCompatibility(t *testing.T) {
 			})
 		})
 	}
+	t.Run("heze uses the gloas key", func(t *testing.T) {
+		key, err := keyForLightClientUpdate(version.Heze)
+		require.NoError(t, err)
+		require.DeepEqual(t, gloasKey, key)
+	})
 	t.Run("unsupported version", func(t *testing.T) {
-		for _, fork := range []int{-1, version.Phase0, version.Heze} {
+		for _, fork := range []int{-1, version.Phase0, version.Heze + 1} {
 			_, err := keyForLightClientUpdate(fork)
 			require.ErrorContains(t, "unsupported light client update version", err)
 		}
