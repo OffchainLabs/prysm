@@ -60,6 +60,15 @@ func (vs *Server) storeExecutionPayloadEnvelope(
 			ParentBeaconBlockRoot: parentRoot[:],
 		}
 	}
+	if sBlk.Version() >= version.Izar {
+		envelopeProto = &ethpb.ExecutionPayloadEnvelopeIzar{
+			Payload:               payload,
+			ExecutionRequests:     local.ExecutionRequestsIzar,
+			BuilderIndex:          params.BeaconConfig().BuilderIndexSelfBuild,
+			BeaconBlockRoot:       blockRoot[:],
+			ParentBeaconBlockRoot: parentRoot[:],
+		}
+	}
 	envelope, err := consensusblocks.WrappedROExecutionPayloadEnvelope(envelopeProto)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not wrap execution payload envelope")
@@ -154,6 +163,8 @@ func (vs *Server) GetExecutionPayloadEnvelopeV2(
 		return &ethpb.ExecutionPayloadEnvelopeResponse{Envelope: &ethpb.ExecutionPayloadEnvelopeResponse_Gloas{Gloas: envelope}}, nil
 	case *ethpb.ExecutionPayloadEnvelopeHeze:
 		return &ethpb.ExecutionPayloadEnvelopeResponse{Envelope: &ethpb.ExecutionPayloadEnvelopeResponse_Heze{Heze: envelope}}, nil
+	case *ethpb.ExecutionPayloadEnvelopeIzar:
+		return &ethpb.ExecutionPayloadEnvelopeResponse{Envelope: &ethpb.ExecutionPayloadEnvelopeResponse_Izar{Izar: envelope}}, nil
 	default:
 		return nil, status.Errorf(codes.Internal, "unexpected execution payload envelope type %T", envelope)
 	}
@@ -425,12 +436,20 @@ func (vs *Server) setParentExecutionRequests(ctx context.Context, sBlk interface
 func setBlockParentExecutionRequests(sBlk interfaces.SignedBeaconBlock, requests interfaces.ExecutionRequests) error {
 	switch r := requests.(type) {
 	case *enginev1.ExecutionRequestsGloas:
+		if sBlk.Version() >= version.Izar {
+			return sBlk.SetParentExecutionRequestsIzar(enginev1.ExecutionRequestsIzarFromHeze(r.Heze()))
+		}
 		if sBlk.Version() >= version.Heze {
 			return sBlk.SetParentExecutionRequestsHeze(r.Heze())
 		}
 		return sBlk.SetParentExecutionRequests(r)
 	case *enginev1.ExecutionRequestsHeze:
+		if sBlk.Version() >= version.Izar {
+			return sBlk.SetParentExecutionRequestsIzar(enginev1.ExecutionRequestsIzarFromHeze(r))
+		}
 		return sBlk.SetParentExecutionRequestsHeze(r)
+	case *enginev1.ExecutionRequestsIzar:
+		return sBlk.SetParentExecutionRequestsIzar(r)
 	default:
 		return errors.Errorf("unsupported execution requests type %T", requests)
 	}

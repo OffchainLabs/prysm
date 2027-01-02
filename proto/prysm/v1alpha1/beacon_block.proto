@@ -143,6 +143,10 @@ message GenericBeaconBlock {
 
     // Representing a post-Izar fork beacon block.
     BeaconBlockIzar izar = 17;
+
+    // Returned when eager_payload_state_root (stateless) is requested so the
+    // validator client has the envelope + blob data without a second fetch.
+    BeaconBlockContentsIzar izar_contents = 18;
   }
   bool is_blinded = 100;
   string payload_value = 101;

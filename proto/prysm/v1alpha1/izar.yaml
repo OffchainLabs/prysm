@@ -17,6 +17,7 @@ types:
       ProposerSlashings: {type: "ProgressiveList"}
       AttesterSlashings: {type: "ProgressiveList"}
       Attestations:      {type: "ProgressiveList"}
+  - name: "BeaconBlockContentsIzar"
   - name: "BeaconBlockIzar"
   - name: "BeaconStateIzar"
     progressive:

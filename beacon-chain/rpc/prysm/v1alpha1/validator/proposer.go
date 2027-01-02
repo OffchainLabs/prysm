@@ -98,6 +98,9 @@ func (vs *Server) GetBeaconBlock(ctx context.Context, req *ethpb.BlockRequest) (
 	} else {
 		sBlk.SetGraffiti(req.Graffiti)
 	}
+	if sBlk.Version() >= version.Izar && len(req.RandaoReveal) != vrfProofLength {
+		return nil, status.Errorf(codes.InvalidArgument, "VRF proof is %d bytes, want %d", len(req.RandaoReveal), vrfProofLength)
+	}
 	sBlk.SetRandaoReveal(req.RandaoReveal)
 	sBlk.SetParentRoot(parentRoot[:])
 
@@ -711,7 +714,13 @@ func (vs *Server) handlePostBlockStateError(ctx context.Context, block interface
 		}
 	case errors.Is(err, transition.ErrProcessProposerSlashingsFailed):
 		log.WithError(err).Warn("Retrying block construction without proposer slashings")
-		block.SetProposerSlashings([]*ethpb.ProposerSlashing{})
+		if block.Version() >= version.Izar {
+			if err := block.SetProposerSlashingsIzar([]*ethpb.ProposerSlashingIzar{}); err != nil {
+				return nil, errors.Wrap(err, "could not set proposer slashings")
+			}
+		} else {
+			block.SetProposerSlashings([]*ethpb.ProposerSlashing{})
+		}
 	case errors.Is(err, transition.ErrProcessAttesterSlashingsFailed):
 		log.WithError(err).Warn("Retrying block construction without attester slashings")
 		if err := block.SetAttesterSlashings([]ethpb.AttSlashing{}); err != nil {

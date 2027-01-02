@@ -1086,6 +1086,7 @@ func (b *BeaconNode) registerRPCService(router *http.ServeMux) error {
 		AttestationCache:                 b.attestationCache,
 		AttestationDataCache:             b.attestationDataCache,
 		AttestationsPool:                 b.attestationPool,
+		IzarAttestationsPool:             b.izarAttestationPool,
 		PayloadAttestationPool:           b.payloadAttestationPool,
 		ExitPool:                         b.exitPool,
 		SlashingsPool:                    b.slashingsPool,
