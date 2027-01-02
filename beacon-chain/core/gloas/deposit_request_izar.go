@@ -13,21 +13,28 @@ import (
 )
 
 // Spec: queue_legacy_deposit_refund
+func legacyDepositRefund(credentials []byte, amount uint64) *ethpb.BuilderPendingWithdrawal {
+	cfg := params.BeaconConfig()
+	switch credentials[0] {
+	case cfg.ETH1AddressWithdrawalPrefixByte, cfg.CompoundingWithdrawalPrefixByte, cfg.BuilderWithdrawalPrefixByte:
+		return &ethpb.BuilderPendingWithdrawal{
+			BuilderIndex: primitives.BuilderIndexDepositRefund,
+			FeeRecipient: bytes.Clone(credentials[12:]),
+			Amount:       primitives.Gwei(amount),
+		}
+	}
+	return nil
+}
+
 func queueLegacyDepositRefund(st state.BeaconState, credentials []byte, amount uint64) error {
 	if len(credentials) != fieldparams.RootLength {
 		return errors.Errorf("invalid withdrawal credentials length %d", len(credentials))
 	}
-	cfg := params.BeaconConfig()
-	switch credentials[0] {
-	case cfg.ETH1AddressWithdrawalPrefixByte, cfg.CompoundingWithdrawalPrefixByte, cfg.BuilderWithdrawalPrefixByte:
-	default:
+	refund := legacyDepositRefund(credentials, amount)
+	if refund == nil {
 		return nil
 	}
-	return st.AppendBuilderPendingWithdrawals([]*ethpb.BuilderPendingWithdrawal{{
-		BuilderIndex: primitives.BuilderIndexDepositRefund,
-		FeeRecipient: bytes.Clone(credentials[12:]),
-		Amount:       primitives.Gwei(amount),
-	}})
+	return st.AppendBuilderPendingWithdrawals([]*ethpb.BuilderPendingWithdrawal{refund})
 }
 
 // Spec: process_validator_deposit_request
