@@ -11,6 +11,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -27,9 +28,13 @@ func (vs *Server) buildBlockGloas(ctx context.Context, sBlk interfaces.SignedBea
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		vs.setPreGloasConsensusFields(ctx, sBlk, head)
-		if err := sBlk.SetPayloadAttestations(vs.getPayloadAttestations(ctx, head, sBlk.Block().ParentRoot())); err != nil {
-			log.WithError(err).Error("Could not set payload attestations")
+		if sBlk.Version() >= version.Izar {
+			vs.setIzarConsensusFields(ctx, sBlk, head)
+		} else {
+			vs.setPreGloasConsensusFields(ctx, sBlk, head)
+			if err := sBlk.SetPayloadAttestations(vs.getPayloadAttestations(ctx, head, sBlk.Block().ParentRoot())); err != nil {
+				log.WithError(err).Error("Could not set payload attestations")
+			}
 		}
 		if err := vs.setParentExecutionRequests(ctx, sBlk, head, parentFull); err != nil {
 			log.WithError(err).Error("Could not set parent execution requests")
@@ -41,7 +46,8 @@ func (vs *Server) buildBlockGloas(ctx context.Context, sBlk interfaces.SignedBea
 	epoch := slots.ToEpoch(sBlk.Block().Slot())
 	skipBuilderAPI := skipBuilder || vs.BuilderCircuitBreaker.SelfBuildOnly(epoch)
 	var pending *pendingBuilderBid
-	if !skipBuilderAPI {
+	// The builder API carries BLS signed bids only, so an Izar block takes its remote bids from P2P.
+	if !skipBuilderAPI && sBlk.Version() < version.Izar {
 		pending = vs.requestBuilderBid(ctx, sBlk.Block(), head, parentFull, builderConfig)
 	}
 	defer pending.abort()
@@ -134,6 +140,17 @@ func bundleBlockContents(blk *ethpb.GenericBeaconBlock, envelope interfaces.ROEx
 		}
 		blk.Block = &ethpb.GenericBeaconBlock_HezeContents{HezeContents: &ethpb.BeaconBlockContentsHeze{
 			Block:                    b.Heze,
+			ExecutionPayloadEnvelope: e,
+			KzgProofs:                kzgProofs,
+			Blobs:                    blobs,
+		}}
+	case *ethpb.GenericBeaconBlock_Izar:
+		e, ok := envelope.Proto().(*ethpb.ExecutionPayloadEnvelopeIzar)
+		if !ok {
+			return fmt.Errorf("unexpected envelope type %T for an Izar block", envelope.Proto())
+		}
+		blk.Block = &ethpb.GenericBeaconBlock_IzarContents{IzarContents: &ethpb.BeaconBlockContentsIzar{
+			Block:                    b.Izar,
 			ExecutionPayloadEnvelope: e,
 			KzgProofs:                kzgProofs,
 			Blobs:                    blobs,

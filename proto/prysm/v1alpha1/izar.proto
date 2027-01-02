@@ -138,6 +138,19 @@ message SignedExecutionPayloadBidIzar {
   bytes signature = 2 [ (ethereum.eth.ext.ssz_size) = "2264" ];
 }
 
+message BeaconBlockContentsIzar {
+  BeaconBlockIzar block = 1;
+  ExecutionPayloadEnvelopeIzar execution_payload_envelope = 2;
+  repeated bytes kzg_proofs = 3 [
+    (ethereum.eth.ext.ssz_size) = "?,48",
+    (ethereum.eth.ext.ssz_max) = "max_cell_proofs_length.size"
+  ];
+  repeated bytes blobs = 4 [
+    (ethereum.eth.ext.ssz_size) = "?,blob.size",
+    (ethereum.eth.ext.ssz_max) = "max_blob_commitments.size"
+  ];
+}
+
 message ExecutionPayloadEnvelopeIzar {
   ethereum.engine.v1.ExecutionPayloadGloas payload = 1;
   ethereum.engine.v1.ExecutionRequestsIzar execution_requests = 2;

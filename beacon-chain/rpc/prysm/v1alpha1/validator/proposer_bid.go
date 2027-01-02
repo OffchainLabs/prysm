@@ -26,6 +26,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/io/logs"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
@@ -65,6 +66,9 @@ func (vs *Server) setExecutionPayloadBid(
 
 	if local == nil || local.ExecutionData == nil {
 		return bidSourceSelfBuild, errors.New("local execution payload is nil")
+	}
+	if sBlk.Version() >= version.Izar {
+		return vs.setExecutionPayloadBidIzar(sBlk, head, local, builderConfig, selfBuildOnly)
 	}
 
 	if !selfBuildOnly {
@@ -533,6 +537,9 @@ func (vs *Server) setRemoteBidFallback(
 	builderWin *winningBuilderBid,
 	builderConfig *ethpb.BuilderConfig,
 ) (bidSource, error) {
+	if sBlk.Version() >= version.Izar {
+		return vs.setRemoteBidFallbackIzar(ctx, sBlk, head, parentFull, builderConfig)
+	}
 	slot := sBlk.Block().Slot()
 	var p2pBid *ethpb.SignedExecutionPayloadBid
 	if vs.HighestBidCache != nil {

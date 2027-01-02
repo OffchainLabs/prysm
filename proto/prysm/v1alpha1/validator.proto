@@ -27,6 +27,7 @@ import "proto/prysm/v1alpha1/sync_committee.proto";
 import "proto/prysm/v1alpha1/attestation.proto";
 import "proto/prysm/v1alpha1/gloas.proto";
 import "proto/prysm/v1alpha1/heze.proto";
+import "proto/prysm/v1alpha1/izar.proto";
 import "proto/prysm/v1alpha1/gloas_builder_api.proto";
 
 option csharp_namespace = "Ethereum.Eth.V1";
@@ -1546,6 +1547,7 @@ message ExecutionPayloadEnvelopeResponse {
   oneof envelope {
     ExecutionPayloadEnvelope gloas = 1;
     ExecutionPayloadEnvelopeHeze heze = 2;
+    ExecutionPayloadEnvelopeIzar izar = 3;
   }
 }
 
