@@ -91,6 +91,7 @@ func TestService_validateCommitteeIndexBeaconAttestation(t *testing.T) {
 		topic                     string
 		validAttestationSignature bool
 		want                      bool
+		wantReject                bool
 	}{
 		{
 			name: "valid attestation signature",
@@ -247,6 +248,7 @@ func TestService_validateCommitteeIndexBeaconAttestation(t *testing.T) {
 			topic:                     fmt.Sprintf("/eth2/%x/beacon_attestation_1", digest) + p.Encoding().ProtocolSuffix(),
 			validAttestationSignature: true,
 			want:                      false,
+			wantReject:                true,
 		},
 		{
 			name: "missing block",
@@ -316,6 +318,9 @@ func TestService_validateCommitteeIndexBeaconAttestation(t *testing.T) {
 			}
 
 			res, err := s.validateCommitteeIndexBeaconAttestation(ctx, "", m)
+			if tt.wantReject {
+				require.Equal(t, pubsub.ValidationReject, res)
+			}
 			received := res == pubsub.ValidationAccept
 			if received != tt.want {
 				t.Fatalf("Did not received wanted validation. Got %v, wanted %v", !tt.want, tt.want)

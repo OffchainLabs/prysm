@@ -20,6 +20,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	prysmTime "github.com/OffchainLabs/prysm/v7/time"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
@@ -60,6 +61,9 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 	aggregate := m.AggregateAttestationAndProof().AggregateVal()
 	if err := helpers.ValidateNilAttestation(aggregate); err != nil {
 		return pubsub.ValidationReject, err
+	}
+	if aggregate.Version() >= version.Electra && aggregate.CommitteeBitsVal().Count() != 1 {
+		return pubsub.ValidationReject, fmt.Errorf("aggregate has %d committee bits set, want 1", aggregate.CommitteeBitsVal().Count())
 	}
 	data := aggregate.GetData()
 	// Do not process slot 0 aggregates.
@@ -102,27 +106,18 @@ func (s *Service) validateAggregateAndProof(ctx context.Context, pid peer.ID, ms
 		return pubsub.ValidationReject, errors.New("bad block referenced in attestation data")
 	}
 
+	var seen bool
 	if features.Get().EnableExperimentalAttestationPool {
 		// It is possible that some aggregate in the pool already covers all bits
 		// of this aggregate, in which case we can ignore it.
-		isRedundant, err := s.cfg.attestationCache.AggregateIsRedundant(aggregate)
-		if err != nil {
-			tracing.AnnotateError(span, err)
-			return pubsub.ValidationIgnore, err
-		}
-		if isRedundant {
-			return pubsub.ValidationIgnore, nil
-		}
+		seen, err = s.cfg.attestationCache.AggregateIsRedundant(aggregate)
 	} else {
 		// Verify aggregate attestation has not already been seen via aggregate gossip, within a block, or through the creation locally.
-		seen, err := s.cfg.attPool.HasAggregatedAttestation(aggregate)
-		if err != nil {
-			tracing.AnnotateError(span, err)
-			return pubsub.ValidationIgnore, err
-		}
-		if seen {
-			return pubsub.ValidationIgnore, nil
-		}
+		seen, err = s.cfg.attPool.HasAggregatedAttestation(aggregate)
+	}
+	// A lookup error comes from a malformed aggregate, which the checks below reject.
+	if err == nil && seen {
+		return pubsub.ValidationIgnore, nil
 	}
 
 	// Verify the block being voted on is in the beacon chain.
