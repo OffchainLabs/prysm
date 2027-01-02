@@ -237,6 +237,7 @@ func TestBidVerifier_Izar(t *testing.T) {
 		v = &BidVerifier{results: newResults(RequireBidBuilderNotExiting), b: wrapped}
 		require.NoError(t, v.VerifyBuilderNotExiting(st, exitOf(suffixed)))
 	})
+}
 
 func TestEnvelopeVerifier_VerifyExecutionRequestsLimits_Izar(t *testing.T) {
 	cfg := params.BeaconConfig()
