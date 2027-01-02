@@ -52,12 +52,12 @@ func TestRegisterSubscribers_IzarTopics(t *testing.T) {
 	kept := []string{
 		p2p.PayloadAttestationMessageTopicFormat,
 		p2p.ExecutionPayloadEnvelopeTopicFormat,
+		p2p.ExecutionPayloadBidTopicFormat,
+		p2p.SignedProposerPreferencesTopicFormat,
 	}
 	notYetValidated := []string{
 		p2p.ProposerSlashingSubnetTopicFormat,
 		p2p.AttesterSlashingSubnetTopicFormat,
-		p2p.ExecutionPayloadBidTopicFormat,
-		p2p.SignedProposerPreferencesTopicFormat,
 	}
 
 	// The node attests on subnet 17 in the current epoch.

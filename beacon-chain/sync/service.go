@@ -304,7 +304,7 @@ func newPayloadAttestationMessageFromInitializer(ini *verification.Initializer) 
 }
 
 func newSignedProposerPreferencesVerifierFromInitializer(ini *verification.Initializer) verification.NewSignedProposerPreferencesVerifier {
-	return func(p *ethpb.SignedProposerPreferences, reqs []verification.Requirement) verification.SignedProposerPreferencesVerifier {
+	return func(p verification.SignedProposerPreferences, reqs []verification.Requirement) verification.SignedProposerPreferencesVerifier {
 		return ini.NewSignedProposerPreferencesVerifier(p, reqs)
 	}
 }

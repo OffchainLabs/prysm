@@ -38,19 +38,25 @@ func (s *Service) validateSignedProposerPreferencesGossip(ctx context.Context, p
 		return pubsub.ValidationReject, err
 	}
 
-	signedPreferences, ok := m.(*ethpb.SignedProposerPreferences)
+	signedPreferences, ok := m.(verification.SignedProposerPreferences)
 	if !ok {
 		return pubsub.ValidationReject, errWrongMessage
 	}
-	if signedPreferences.Message == nil {
+	preferences := signedPreferences.GetMessage()
+	if preferences == nil {
 		return pubsub.ValidationReject, errNilMessage
 	}
-	if len(signedPreferences.Message.DependentRoot) != fieldparams.RootLength {
+	if len(preferences.DependentRoot) != fieldparams.RootLength {
 		return pubsub.ValidationReject, errors.New("dependent_root must be 32 bytes")
 	}
+	_, isIzar := m.(*ethpb.SignedProposerPreferencesIzar)
 
 	// [IGNORE] compute_epoch_at_slot(proposal_slot) >= GLOAS_FORK_EPOCH.
-	if slots.ToEpoch(signedPreferences.Message.ProposalSlot) < params.BeaconConfig().GloasForkEpoch {
+	if slots.ToEpoch(preferences.ProposalSlot) < params.BeaconConfig().GloasForkEpoch {
+		return pubsub.ValidationIgnore, nil
+	}
+	// [IGNORE] The proposal epoch of an Izar message is not the upgrade epoch.
+	if izarFork := params.BeaconConfig().IzarForkEpoch; isIzar && izarFork != 0 && slots.ToEpoch(preferences.ProposalSlot) == izarFork {
 		return pubsub.ValidationIgnore, nil
 	}
 
@@ -61,7 +67,7 @@ func (s *Service) validateSignedProposerPreferencesGossip(ctx context.Context, p
 		return pubsub.ValidationIgnore, err
 	}
 
-	dependentRoot := bytesutil.ToBytes32(signedPreferences.Message.DependentRoot)
+	dependentRoot := bytesutil.ToBytes32(preferences.DependentRoot)
 	// [IGNORE] block with root preferences.dependent_root has been seen.
 	seen := func(root [32]byte) bool {
 		return s.cfg.chain.InForkchoice(root) || s.cfg.beaconDB.HasBlock(ctx, root)
@@ -70,7 +76,7 @@ func (s *Service) validateSignedProposerPreferencesGossip(ctx context.Context, p
 		return pubsub.ValidationIgnore, err
 	}
 
-	slot := signedPreferences.Message.ProposalSlot
+	slot := preferences.ProposalSlot
 	// [IGNORE] dedup on (dependent_root, proposal_slot) before any state work
 	// so byte-mutated duplicates can't amplify it.
 	if s.proposerPreferencesCache.Has(dependentRoot, slot) {
@@ -107,7 +113,11 @@ func (s *Service) validateSignedProposerPreferencesGossip(ctx context.Context, p
 	if headDependentRoot != dependentRoot {
 		return pubsub.ValidationIgnore, errors.Errorf("dependent_root %#x does not match the head dependent root %#x", dependentRoot, headDependentRoot)
 	}
-	st, err := s.cfg.chain.HeadStateReadOnly(ctx)
+	headState := s.cfg.chain.HeadStateReadOnly
+	if isIzar {
+		headState = s.headStateIzar
+	}
+	st, err := headState(ctx)
 	if err != nil {
 		return pubsub.ValidationIgnore, errors.Wrap(err, "head state")
 	}
@@ -140,13 +150,18 @@ func (s *Service) validateSignedProposerPreferencesGossip(ctx context.Context, p
 		return pubsub.ValidationReject, err
 	}
 
-	s.proposerPreferencesCache.Add(cache.ProposerPreference{
+	pref := cache.ProposerPreference{
 		DependentRoot:  dependentRoot,
-		ValidatorIndex: signedPreferences.Message.ValidatorIndex,
-		FeeRecipient:   bytesutil.ToBytes20(signedPreferences.Message.FeeRecipient),
-		TargetGasLimit: signedPreferences.Message.TargetGasLimit,
-		Signature:      bytesutil.ToBytes96(signedPreferences.Signature),
-	}, slot)
-	msg.ValidatorData = signedPreferences
+		ValidatorIndex: preferences.ValidatorIndex,
+		FeeRecipient:   bytesutil.ToBytes20(preferences.FeeRecipient),
+		TargetGasLimit: preferences.TargetGasLimit,
+	}
+	if isIzar {
+		pref.XMSSSignature = signedPreferences.GetSignature()
+	} else {
+		pref.Signature = bytesutil.ToBytes96(signedPreferences.GetSignature())
+	}
+	s.proposerPreferencesCache.Add(pref, slot)
+	msg.ValidatorData = m
 	return pubsub.ValidationAccept, nil
 }

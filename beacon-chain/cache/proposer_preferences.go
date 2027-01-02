@@ -43,6 +43,7 @@ type ProposerPreference struct {
 	FeeRecipient   primitives.ExecutionAddress
 	TargetGasLimit uint64
 	Signature      [fieldparams.BLSSignatureLength]byte
+	XMSSSignature  []byte
 }
 
 // FeeRecipientOrDefault returns the preference's FeeRecipient, or the
@@ -160,6 +161,10 @@ func (c *ProposerPreferencesCache) Signed(slot *primitives.Slot, dependentRoot *
 		}
 		for _, p := range prefs {
 			if dependentRoot != nil && p.DependentRoot != *dependentRoot {
+				continue
+			}
+			// Izar preferences carry an XMSS signature that the BLS container cannot hold.
+			if p.XMSSSignature != nil {
 				continue
 			}
 			result = append(result, &ethpb.SignedProposerPreferences{

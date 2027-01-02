@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	opfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
@@ -45,11 +46,15 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 		return pubsub.ValidationReject, err
 	}
 
-	signedBid, ok := m.(*ethpb.SignedExecutionPayloadBid)
-	if !ok {
+	var b interfaces.ROSignedExecutionPayloadBid
+	switch signedBid := m.(type) {
+	case *ethpb.SignedExecutionPayloadBid:
+		b, err = blocks.WrappedROSignedExecutionPayloadBid(signedBid)
+	case *ethpb.SignedExecutionPayloadBidIzar:
+		b, err = blocks.WrappedROSignedExecutionPayloadBidIzar(signedBid)
+	default:
 		return pubsub.ValidationReject, errWrongMessage
 	}
-	b, err := blocks.WrappedROSignedExecutionPayloadBid(signedBid)
 	if err != nil {
 		return pubsub.ValidationIgnore, err
 	}
@@ -176,23 +181,29 @@ func (s *Service) validateExecutionPayloadBidGossip(ctx context.Context, pid pee
 	if !s.countExecutionPayloadBid(bid.Slot(), bidKey, bidLimit) {
 		return pubsub.ValidationIgnore, nil
 	}
-	msg.ValidatorData = signedBid
+	msg.ValidatorData = m
 	return pubsub.ValidationAccept, nil
 }
 
 func (s *Service) executionPayloadBidSubscriber(_ context.Context, msg proto.Message) error {
-	signedBid, ok := msg.(*ethpb.SignedExecutionPayloadBid)
+	signedBid, ok := msg.(cache.SignedExecutionPayloadBid)
 	if !ok {
 		return errWrongMessage
 	}
-	if signedBid.Message == nil {
+	if signedBid.GetMessage() == nil {
 		return errNilMessage
 	}
+
 	s.setHighestExecutionPayloadBid(signedBid)
-	s.cfg.operationNotifier.OperationFeed().Send(&feed.Event{
-		Type: opfeed.ExecutionPayloadBidReceived,
-		Data: &opfeed.ExecutionPayloadBidReceivedData{Bid: signedBid},
-	})
+
+	// The event feed takes BLS bids.
+	if bls, ok := msg.(*ethpb.SignedExecutionPayloadBid); ok {
+		s.cfg.operationNotifier.OperationFeed().Send(&feed.Event{
+			Type: opfeed.ExecutionPayloadBidReceived,
+			Data: &opfeed.ExecutionPayloadBidReceivedData{Bid: bls},
+		})
+	}
+
 	return nil
 }
 
@@ -244,9 +255,9 @@ func (s *Service) isHighestExecutionPayloadBid(bid interfaces.ROExecutionPayload
 	if !ok {
 		return true
 	}
-	return bid.Value() > cached.Message.Value
+	return bid.Value() > cached.GetMessage().Value
 }
 
-func (s *Service) setHighestExecutionPayloadBid(signedBid *ethpb.SignedExecutionPayloadBid) {
+func (s *Service) setHighestExecutionPayloadBid(signedBid cache.SignedExecutionPayloadBid) {
 	s.highestExecutionPayloadBidCache.SetIfHigher(signedBid)
 }

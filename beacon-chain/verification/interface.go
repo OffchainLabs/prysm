@@ -10,7 +10,6 @@ import (
 	payloadattestation "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attestation"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 )
 
 // BlobVerifier defines the methods implemented by the ROBlobVerifier.
@@ -97,7 +96,7 @@ type SignedProposerPreferencesVerifier interface {
 
 // NewSignedProposerPreferencesVerifier is a function signature that can be used by code that needs to be
 // able to mock Initializer.NewSignedProposerPreferencesVerifier without complex setup.
-type NewSignedProposerPreferencesVerifier func(p *ethpb.SignedProposerPreferences, reqs []Requirement) SignedProposerPreferencesVerifier
+type NewSignedProposerPreferencesVerifier func(p SignedProposerPreferences, reqs []Requirement) SignedProposerPreferencesVerifier
 
 // ExecutionPayloadBidVerifier defines the methods implemented by the ROSignedExecutionPayloadBid verifier.
 type ExecutionPayloadBidVerifier interface {
