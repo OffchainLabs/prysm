@@ -692,6 +692,10 @@ func (s *Service) detectAndBroadcastEquivocation(ctx context.Context, blk interf
 		return nil
 	}
 
+	if blk.Version() >= version.Izar {
+		return s.detectAndBroadcastEquivocationIzar(ctx, blk, headBlock, receivedTime)
+	}
+
 	// Compare signatures
 	sig1 := blk.Signature()
 	sig2 := headBlock.Signature()

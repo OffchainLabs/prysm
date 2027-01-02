@@ -38,6 +38,9 @@ func (s *Service) validateProposerSlashing(ctx context.Context, pid peer.ID, msg
 		return pubsub.ValidationReject, err
 	}
 
+	if izarSlashing, ok := m.(*ethpb.ProposerSlashingIzar); ok {
+		return s.validateProposerSlashingIzar(ctx, msg, izarSlashing)
+	}
 	slashing, ok := m.(*ethpb.ProposerSlashing)
 	if !ok {
 		return pubsub.ValidationReject, errWrongMessage

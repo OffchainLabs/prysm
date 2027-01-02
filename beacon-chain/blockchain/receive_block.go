@@ -503,6 +503,15 @@ func (s *Service) prunePostBlockOperationPools(ctx context.Context, blk interfac
 	for _, ps := range blk.Block().Body().ProposerSlashings() {
 		s.cfg.SlashingPool.MarkIncludedProposerSlashing(ps)
 	}
+	if blk.Version() >= version.Izar {
+		slashings, err := blk.Block().Body().ProposerSlashingsIzar()
+		if err != nil {
+			return errors.Wrap(err, "could not get proposer slashings")
+		}
+		for _, ps := range slashings {
+			s.cfg.SlashingPool.MarkIncludedProposerSlashingIzar(ps)
+		}
+	}
 
 	return nil
 }

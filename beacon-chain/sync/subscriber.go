@@ -242,13 +242,13 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 	beforeIzar := nse.Epoch < params.BeaconConfig().IzarForkEpoch
 	globals := []globalTopic{
 		{p2p.BlockSubnetTopicFormat, s.validateBeaconBlockPubSub, s.beaconBlockSubscriber},
+		{p2p.ProposerSlashingSubnetTopicFormat, s.validateProposerSlashing, s.proposerSlashingSubscriber},
+		{p2p.AttesterSlashingSubnetTopicFormat, s.validateAttesterSlashing, s.attesterSlashingSubscriber},
 	}
 	if beforeIzar {
 		globals = append(globals,
 			globalTopic{p2p.AggregateAndProofSubnetTopicFormat, s.validateAggregateAndProof, s.beaconAggregateProofSubscriber},
 			globalTopic{p2p.ExitSubnetTopicFormat, s.validateVoluntaryExit, s.voluntaryExitSubscriber},
-			globalTopic{p2p.ProposerSlashingSubnetTopicFormat, s.validateProposerSlashing, s.proposerSlashingSubscriber},
-			globalTopic{p2p.AttesterSlashingSubnetTopicFormat, s.validateAttesterSlashing, s.attesterSlashingSubscriber},
 		)
 	}
 

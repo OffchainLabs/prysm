@@ -9,8 +9,9 @@ import (
 
 // PoolMock is a fake implementation of PoolManager.
 type PoolMock struct {
-	PendingAttSlashings  []ethpb.AttSlashing
-	PendingPropSlashings []*ethpb.ProposerSlashing
+	PendingAttSlashings      []ethpb.AttSlashing
+	PendingPropSlashings     []*ethpb.ProposerSlashing
+	PendingPropSlashingsIzar []*ethpb.ProposerSlashingIzar
 }
 
 // PendingAttesterSlashings --
@@ -45,5 +46,18 @@ func (*PoolMock) MarkIncludedAttesterSlashing(_ ethpb.AttSlashing) {
 
 // MarkIncludedProposerSlashing --
 func (*PoolMock) MarkIncludedProposerSlashing(_ *ethpb.ProposerSlashing) {
+	panic("implement me") // lint:nopanic -- Test / mock code.
+}
+
+func (m *PoolMock) PendingProposerSlashingsIzar(_ context.Context, _ state.ReadOnlyBeaconState, _ bool) []*ethpb.ProposerSlashingIzar {
+	return m.PendingPropSlashingsIzar
+}
+
+func (m *PoolMock) InsertProposerSlashingIzar(_ context.Context, _ state.ReadOnlyBeaconState, slashing *ethpb.ProposerSlashingIzar) error {
+	m.PendingPropSlashingsIzar = append(m.PendingPropSlashingsIzar, slashing)
+	return nil
+}
+
+func (*PoolMock) MarkIncludedProposerSlashingIzar(_ *ethpb.ProposerSlashingIzar) {
 	panic("implement me") // lint:nopanic -- Test / mock code.
 }
