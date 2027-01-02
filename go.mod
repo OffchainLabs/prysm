@@ -3,6 +3,7 @@ module github.com/OffchainLabs/prysm/v7
 go 1.26.10
 
 require (
+	ethereum.github.io/eth-xmss-vrf/go v0.7.0
 	github.com/OffchainLabs/go-bitfield v0.0.0-20260504143531-5cbb6d0f5f2e
 	github.com/OffchainLabs/hashtree v0.2.6
 	github.com/OffchainLabs/methodical-ssz v0.0.0-20261221193432-473267bc5ac5

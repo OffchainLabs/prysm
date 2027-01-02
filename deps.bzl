@@ -4600,6 +4600,15 @@ def prysm_deps():
         version = "v1.0.0",
     )
     go_repository(
+        name = "io_github_ethereum_eth_xmss_vrf_go",
+        build_file_generation = "off",
+        importpath = "ethereum.github.io/eth-xmss-vrf/go",
+        patch_args = ["-p1"],
+        patches = ["//third_party:io_github_ethereum_eth_xmss_vrf_go.patch"],
+        sum = "h1:skQqIqXP5ZeC0JSEhtnu2nLmrFB6gyLhdZ20mJAMxc8=",
+        version = "v0.7.0",
+    )
+    go_repository(
         name = "io_k8s_api",
         build_file_proto_mode = "disable_global",
         importpath = "k8s.io/api",
