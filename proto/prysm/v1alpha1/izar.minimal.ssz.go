@@ -3940,6 +3940,193 @@ func (c *SignedExecutionPayloadBidIzar) HashTreeRootWith(hh *ssz.Hasher) (err er
 	return nil
 }
 
+func (c *SignedExecutionPayloadEnvelopeContentsIzar) SizeSSZ() int {
+	size := 12
+	if c.SignedExecutionPayloadEnvelope == nil {
+		c.SignedExecutionPayloadEnvelope = new(SignedExecutionPayloadEnvelopeIzar)
+	}
+	size += c.SignedExecutionPayloadEnvelope.SizeSSZ()
+	size += len(c.KzgProofs) * 48
+	size += len(c.Blobs) * 131072
+	return size
+}
+
+func (c *SignedExecutionPayloadEnvelopeContentsIzar) MarshalSSZ() ([]byte, error) {
+	buf := make([]byte, c.SizeSSZ())
+	return c.MarshalSSZTo(buf[:0])
+}
+
+func (c *SignedExecutionPayloadEnvelopeContentsIzar) MarshalSSZTo(dst []byte) ([]byte, error) {
+	var err error
+	offset := 12
+
+	// Field 0: SignedExecutionPayloadEnvelope
+	if c.SignedExecutionPayloadEnvelope == nil {
+		c.SignedExecutionPayloadEnvelope = new(SignedExecutionPayloadEnvelopeIzar)
+	}
+	dst = ssz.WriteOffset(dst, offset)
+	offset += c.SignedExecutionPayloadEnvelope.SizeSSZ()
+
+	// Field 1: KzgProofs
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.KzgProofs) * 48
+
+	// Field 2: Blobs
+	dst = ssz.WriteOffset(dst, offset)
+	offset += len(c.Blobs) * 131072
+
+	// Field 0: SignedExecutionPayloadEnvelope
+	if dst, err = c.SignedExecutionPayloadEnvelope.MarshalSSZTo(dst); err != nil {
+		return nil, fmt.Errorf("SignedExecutionPayloadEnvelope: %w", err)
+	}
+
+	// Field 1: KzgProofs
+	if len(c.KzgProofs) > 524288 {
+		return nil, ssz.ErrListTooBig
+	}
+	for _, o := range c.KzgProofs {
+		if len(o) != 48 {
+			return nil, ssz.ErrBytesLength
+		}
+		dst = append(dst, o...)
+	}
+
+	// Field 2: Blobs
+	if len(c.Blobs) > 4096 {
+		return nil, ssz.ErrListTooBig
+	}
+	for _, o := range c.Blobs {
+		if len(o) != 131072 {
+			return nil, ssz.ErrBytesLength
+		}
+		dst = append(dst, o...)
+	}
+	return dst, err
+}
+
+func (c *SignedExecutionPayloadEnvelopeContentsIzar) UnmarshalSSZ(buf []byte) error {
+	var err error
+	size := uint64(len(buf))
+	if size < 12 {
+		return ssz.ErrSize
+	}
+
+	sszVarOffset0 := ssz.ReadOffset(buf[0:4]) // c.SignedExecutionPayloadEnvelope
+	if sszVarOffset0 != 12 {
+		return ssz.ErrInvalidVariableOffset
+	}
+	if sszVarOffset0 > size {
+		return ssz.ErrOffset
+	}
+	sszVarOffset1 := ssz.ReadOffset(buf[4:8]) // c.KzgProofs
+	if sszVarOffset1 > size || sszVarOffset1 < sszVarOffset0 {
+		return ssz.ErrOffset
+	}
+	sszVarOffset2 := ssz.ReadOffset(buf[8:12]) // c.Blobs
+	if sszVarOffset2 > size || sszVarOffset2 < sszVarOffset1 {
+		return ssz.ErrOffset
+	}
+	sszSlice0 := buf[sszVarOffset0:sszVarOffset1] // c.SignedExecutionPayloadEnvelope
+	sszSlice1 := buf[sszVarOffset1:sszVarOffset2] // c.KzgProofs
+	sszSlice2 := buf[sszVarOffset2:]              // c.Blobs
+
+	// Field 0: SignedExecutionPayloadEnvelope
+	c.SignedExecutionPayloadEnvelope = new(SignedExecutionPayloadEnvelopeIzar)
+	if err = c.SignedExecutionPayloadEnvelope.UnmarshalSSZ(sszSlice0); err != nil {
+		return fmt.Errorf("SignedExecutionPayloadEnvelope: %w", err)
+	}
+
+	// Field 1: KzgProofs
+	{
+		if len(sszSlice1)%48 != 0 {
+			return fmt.Errorf("misaligned bytes: c.KzgProofs length is %d, which is not a multiple of 48: %w", len(sszSlice1), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice1) / 48
+		if numElem > 524288 {
+			return fmt.Errorf("ssz-max exceeded: c.KzgProofs has %d elements, ssz-max is 524288: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.KzgProofs = make([][]byte, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp []byte
+
+			tmpSlice := sszSlice1[i*48 : (1+i)*48]
+			tmp = make([]byte, 0, 48)
+			tmp = append(tmp, tmpSlice...)
+			c.KzgProofs[i] = tmp
+		}
+	}
+
+	// Field 2: Blobs
+	{
+		if len(sszSlice2)%131072 != 0 {
+			return fmt.Errorf("misaligned bytes: c.Blobs length is %d, which is not a multiple of 131072: %w", len(sszSlice2), ssz.ErrIncorrectListSize)
+		}
+		numElem := len(sszSlice2) / 131072
+		if numElem > 4096 {
+			return fmt.Errorf("ssz-max exceeded: c.Blobs has %d elements, ssz-max is 4096: %w", numElem, ssz.ErrListTooBig)
+		}
+		c.Blobs = make([][]byte, numElem)
+		for i := 0; i < numElem; i++ {
+			var tmp []byte
+
+			tmpSlice := sszSlice2[i*131072 : (1+i)*131072]
+			tmp = make([]byte, 0, 131072)
+			tmp = append(tmp, tmpSlice...)
+			c.Blobs[i] = tmp
+		}
+	}
+	return err
+}
+
+func (c *SignedExecutionPayloadEnvelopeContentsIzar) HashTreeRoot() ([32]byte, error) {
+	hh := ssz.DefaultHasherPool.Get()
+	if err := c.HashTreeRootWith(hh); err != nil {
+		ssz.DefaultHasherPool.Put(hh)
+		return [32]byte{}, err
+	}
+	root, err := hh.HashRoot()
+	ssz.DefaultHasherPool.Put(hh)
+	return root, err
+}
+
+func (c *SignedExecutionPayloadEnvelopeContentsIzar) HashTreeRootWith(hh *ssz.Hasher) (err error) {
+	indx := hh.Index()
+	// Field 0: SignedExecutionPayloadEnvelope
+	if err := c.SignedExecutionPayloadEnvelope.HashTreeRootWith(hh); err != nil {
+		return fmt.Errorf("SignedExecutionPayloadEnvelope: %w", err)
+	}
+	// Field 1: KzgProofs
+	{
+		if len(c.KzgProofs) > 524288 {
+			return ssz.ErrListTooBig
+		}
+		subIndx := hh.Index()
+		for _, o := range c.KzgProofs {
+			if len(o) != 48 {
+				return ssz.ErrBytesLength
+			}
+			hh.PutBytes(o)
+		}
+		hh.MerkleizeWithMixin(subIndx, uint64(len(c.KzgProofs)), 524288)
+	}
+	// Field 2: Blobs
+	{
+		if len(c.Blobs) > 4096 {
+			return ssz.ErrListTooBig
+		}
+		subIndx := hh.Index()
+		for _, o := range c.Blobs {
+			if len(o) != 131072 {
+				return ssz.ErrBytesLength
+			}
+			hh.PutBytes(o)
+		}
+		hh.MerkleizeWithMixin(subIndx, uint64(len(c.Blobs)), 4096)
+	}
+	hh.Merkleize(indx)
+	return nil
+}
+
 func (c *SignedExecutionPayloadEnvelopeIzar) SizeSSZ() int {
 	size := 2268
 	if c.Message == nil {

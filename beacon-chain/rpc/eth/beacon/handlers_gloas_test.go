@@ -175,7 +175,18 @@ func TestGetExecutionPayloadEnvelope_AcceptsSlotID(t *testing.T) {
 		Signature: env.Signature,
 	}
 
-	for fork, signed := range map[int]any{version.Gloas: env, version.Heze: hezeEnv} {
+	izarEnv := &ethpb.SignedExecutionPayloadEnvelopeIzar{
+		Message: &ethpb.ExecutionPayloadEnvelopeIzar{
+			Payload:               env.Message.Payload,
+			ExecutionRequests:     &enginev1.ExecutionRequestsIzar{},
+			BuilderIndex:          env.Message.BuilderIndex,
+			BeaconBlockRoot:       env.Message.BeaconBlockRoot,
+			ParentBeaconBlockRoot: env.Message.ParentBeaconBlockRoot,
+		},
+		Signature: make([]byte, fieldparams.XMSSSignatureLength),
+	}
+
+	for fork, signed := range map[int]any{version.Gloas: env, version.Heze: hezeEnv, version.Izar: izarEnv} {
 		t.Run(version.String(fork), func(t *testing.T) {
 			beaconDB := dbTest.SetupDB(t)
 			wrapped, err := consensusblocks.WrappedROSignedExecutionPayloadEnvelope(signed)

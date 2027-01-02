@@ -51,6 +51,7 @@ types:
   - name: "SignedBeaconBlockIzar"
   - name: "SignedBlindedExecutionPayloadEnvelopeIzar"
   - name: "SignedExecutionPayloadBidIzar"
+  - name: "SignedExecutionPayloadEnvelopeContentsIzar"
   - name: "SignedExecutionPayloadEnvelopeIzar"
   - name: "SignedProposerPreferencesIzar"
   - name: "SingleAttestationIzar"

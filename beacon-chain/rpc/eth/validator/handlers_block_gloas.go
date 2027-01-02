@@ -65,16 +65,18 @@ func (s *Server) ProduceBlockV4(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var randaoReveal []byte
-	if skipRandaoVerification(r) {
-		randaoReveal = common.InfiniteSignature[:]
-	} else {
-		rr, err := bytesutil.DecodeHexWithLength(rawRandaoReveal, fieldparams.BLSSignatureLength)
+	randaoReveal := common.InfiniteSignature[:]
+	randaoLength := fieldparams.BLSSignatureLength
+	if slots.ToEpoch(primitives.Slot(slot)) >= params.BeaconConfig().IzarForkEpoch {
+		randaoLength = fieldparams.VRFProofNodes * fieldparams.VRFNodeLength
+		randaoReveal = make([]byte, randaoLength)
+	}
+	if !skipRandaoVerification(r) {
+		randaoReveal, err = bytesutil.DecodeHexWithLength(rawRandaoReveal, randaoLength)
 		if err != nil {
 			httputil.HandleError(w, errors.Wrap(err, "unable to decode randao reveal").Error(), http.StatusBadRequest)
 			return
 		}
-		randaoReveal = rr
 	}
 	var graffiti []byte
 	if rawGraffiti != "" {
@@ -132,6 +134,15 @@ func (s *Server) ProduceBlockV4(w http.ResponseWriter, r *http.Request) {
 	case *eth.GenericBeaconBlock_Heze:
 		ver, block = version.Heze, b.Heze
 		toJSON = func() (interface{}, error) { return structs.BeaconBlockHezeFromConsensus(b.Heze) }
+	case *eth.GenericBeaconBlock_IzarContents:
+		c := b.IzarContents
+		ver, block, contents = version.Izar, c.Block, c
+		toJSON = func() (interface{}, error) {
+			return structs.BlockContentsIzarFromConsensus(c.Block, c.ExecutionPayloadEnvelope, c.KzgProofs, c.Blobs)
+		}
+	case *eth.GenericBeaconBlock_Izar:
+		ver, block = version.Izar, b.Izar
+		toJSON = func() (interface{}, error) { return structs.BeaconBlockIzarFromConsensus(b.Izar), nil }
 	default:
 		httputil.HandleError(w, fmt.Sprintf("expected a Gloas or later block, got %T", v1alpha1resp.Block), http.StatusInternalServerError)
 		return
@@ -277,6 +288,8 @@ func (s *Server) ExecutionPayloadEnvelope(w http.ResponseWriter, r *http.Request
 		message = e.Gloas
 	case *eth.ExecutionPayloadEnvelopeResponse_Heze:
 		message = e.Heze
+	case *eth.ExecutionPayloadEnvelopeResponse_Izar:
+		message = e.Izar
 	}
 	envelope, err := blocks.WrappedROExecutionPayloadEnvelope(message)
 	if err != nil {

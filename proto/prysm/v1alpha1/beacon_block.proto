@@ -161,6 +161,8 @@ message GenericSignedExecutionPayloadEnvelope {
     SignedExecutionPayloadEnvelope signed_envelope = 2;
     SignedExecutionPayloadEnvelopeContentsHeze contents_heze = 3;
     SignedExecutionPayloadEnvelopeHeze signed_envelope_heze = 4;
+    SignedExecutionPayloadEnvelopeContentsIzar contents_izar = 5;
+    SignedExecutionPayloadEnvelopeIzar signed_envelope_izar = 6;
   }
 }
 
