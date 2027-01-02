@@ -228,6 +228,8 @@ func (s *Service) processAttestations(ctx context.Context, disparity time.Durati
 		atts = s.cfg.AttPool.ForkchoiceAttestations()
 	}
 
+	s.processIzarAttestations(ctx, disparity)
+
 	for _, a := range atts {
 		// Based on the spec, don't process the attestation until the subsequent slot.
 		// This delays consideration in the fork choice until their slot is in the past.
