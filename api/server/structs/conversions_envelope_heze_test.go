@@ -103,6 +103,7 @@ func TestGenericSignedExecutionPayloadEnvelope_FromJSONAndSSZ(t *testing.T) {
 	gloasMessage := testEnvelopeProto()
 	gloasMessage.Payload = heze.Message.Payload
 	gloas := &eth.SignedExecutionPayloadEnvelope{Message: gloasMessage, Signature: signature}
+	izar := &eth.SignedExecutionPayloadEnvelopeIzar{Message: testEnvelopeIzarProto(), Signature: testXMSSSignature(0x78)}
 	blobs := [][]byte{fillByteSlice(fieldparams.BlobSize, 0x08)}
 	proofs := [][]byte{fillByteSlice(48, 0x09)}
 
@@ -145,6 +146,23 @@ func TestGenericSignedExecutionPayloadEnvelope_FromJSONAndSSZ(t *testing.T) {
 			},
 			unpack: func(g *eth.GenericSignedExecutionPayloadEnvelope) (proto.Message, [][]byte, [][]byte) {
 				return g.GetContentsHeze().GetSignedExecutionPayloadEnvelope(), g.GetContentsHeze().GetKzgProofs(), g.GetContentsHeze().GetBlobs()
+			},
+		},
+		{
+			name: "izar", version: version.Izar, signed: izar, ssz: izar.MarshalSSZ,
+			json: func() (any, error) { return SignedExecutionPayloadEnvelopeIzarFromConsensus(izar) },
+			unpack: func(g *eth.GenericSignedExecutionPayloadEnvelope) (proto.Message, [][]byte, [][]byte) {
+				return g.GetSignedEnvelopeIzar(), nil, nil
+			},
+		},
+		{
+			name: "izar contents", version: version.Izar, withBlobs: true, signed: izar,
+			ssz: (&eth.SignedExecutionPayloadEnvelopeContentsIzar{SignedExecutionPayloadEnvelope: izar, KzgProofs: proofs, Blobs: blobs}).MarshalSSZ,
+			json: func() (any, error) {
+				return SignedExecutionPayloadEnvelopeContentsIzarFromConsensus(izar, proofs, blobs)
+			},
+			unpack: func(g *eth.GenericSignedExecutionPayloadEnvelope) (proto.Message, [][]byte, [][]byte) {
+				return g.GetContentsIzar().GetSignedExecutionPayloadEnvelope(), g.GetContentsIzar().GetKzgProofs(), g.GetContentsIzar().GetBlobs()
 			},
 		},
 	}

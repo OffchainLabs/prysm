@@ -380,10 +380,14 @@ func UnpackGenericSignedExecutionPayloadEnvelope(req *ethpb.GenericSignedExecuti
 		signedProto, blobs, kzgProofs, withBlobs = e.Contents.GetSignedExecutionPayloadEnvelope(), e.Contents.GetBlobs(), e.Contents.GetKzgProofs(), true
 	case *ethpb.GenericSignedExecutionPayloadEnvelope_ContentsHeze:
 		signedProto, blobs, kzgProofs, withBlobs = e.ContentsHeze.GetSignedExecutionPayloadEnvelope(), e.ContentsHeze.GetBlobs(), e.ContentsHeze.GetKzgProofs(), true
+	case *ethpb.GenericSignedExecutionPayloadEnvelope_ContentsIzar:
+		signedProto, blobs, kzgProofs, withBlobs = e.ContentsIzar.GetSignedExecutionPayloadEnvelope(), e.ContentsIzar.GetBlobs(), e.ContentsIzar.GetKzgProofs(), true
 	case *ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelope:
 		signedProto = e.SignedEnvelope
 	case *ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelopeHeze:
 		signedProto = e.SignedEnvelopeHeze
+	case *ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelopeIzar:
+		signedProto = e.SignedEnvelopeIzar
 	default:
 		return nil, nil, nil, false, errors.Wrapf(ErrUnsupportedVersion, "type %T", req.GetEnvelope())
 	}

@@ -65,6 +65,7 @@ go_test(
         "handlers_block_gloas_test.go",
         "handlers_block_test.go",
         "handlers_builder_test.go",
+        "handlers_izar_test.go",
         "handlers_test.go",
     ],
     embed = [":go_default_library"],

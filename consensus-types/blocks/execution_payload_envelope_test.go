@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	consensus_types "github.com/OffchainLabs/prysm/v7/consensus-types"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
@@ -441,6 +442,7 @@ func TestUnpackGenericSignedExecutionPayloadEnvelope(t *testing.T) {
 	signature := bytes.Repeat([]byte{0xEE}, 96)
 	gloas := &ethpb.SignedExecutionPayloadEnvelope{Message: validExecutionPayloadEnvelope(), Signature: signature}
 	heze := &ethpb.SignedExecutionPayloadEnvelopeHeze{Message: validExecutionPayloadEnvelopeHeze(), Signature: signature}
+	izar := &ethpb.SignedExecutionPayloadEnvelopeIzar{Message: validExecutionPayloadEnvelopeIzar(), Signature: make([]byte, fieldparams.XMSSSignatureLength)}
 	blobs, proofs := [][]byte{{1}}, [][]byte{{2}}
 
 	tests := []struct {
@@ -457,6 +459,10 @@ func TestUnpackGenericSignedExecutionPayloadEnvelope(t *testing.T) {
 		{"heze contents", &ethpb.GenericSignedExecutionPayloadEnvelope{Envelope: &ethpb.GenericSignedExecutionPayloadEnvelope_ContentsHeze{
 			ContentsHeze: &ethpb.SignedExecutionPayloadEnvelopeContentsHeze{SignedExecutionPayloadEnvelope: heze, Blobs: blobs, KzgProofs: proofs},
 		}}, version.Heze, true},
+		{"izar", &ethpb.GenericSignedExecutionPayloadEnvelope{Envelope: &ethpb.GenericSignedExecutionPayloadEnvelope_SignedEnvelopeIzar{SignedEnvelopeIzar: izar}}, version.Izar, false},
+		{"izar contents", &ethpb.GenericSignedExecutionPayloadEnvelope{Envelope: &ethpb.GenericSignedExecutionPayloadEnvelope_ContentsIzar{
+			ContentsIzar: &ethpb.SignedExecutionPayloadEnvelopeContentsIzar{SignedExecutionPayloadEnvelope: izar, Blobs: blobs, KzgProofs: proofs},
+		}}, version.Izar, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
