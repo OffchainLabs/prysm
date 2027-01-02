@@ -40,6 +40,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/monitor"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/node/registration"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/izarpool"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/blstoexec"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/payloadattestation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings"
@@ -102,6 +103,7 @@ type BeaconNode struct {
 	attestationCache          *cache.AttestationCache
 	attestationDataCache      *cache.AttestationDataCache
 	attestationPool           attestations.Pool
+	izarAttestationPool       *izarpool.Pool
 	payloadAttestationPool    payloadattestation.PoolManager
 	exitPool                  voluntaryexits.PoolManager
 	slashingsPool             slashings.PoolManager
@@ -187,6 +189,7 @@ func New(cliCtx *cli.Context, cancel context.CancelFunc, optFuncs []func(*cli.Co
 		attestationCache:          cache.NewAttestationCache(),
 		attestationDataCache:      cache.NewAttestationDataCache(),
 		attestationPool:           attestations.NewPool(),
+		izarAttestationPool:       izarpool.New(),
 		payloadAttestationPool:    payloadattestation.NewPool(),
 		exitPool:                  voluntaryexits.NewPool(),
 		slashingsPool:             slashings.NewPool(),
@@ -826,6 +829,7 @@ func (b *BeaconNode) registerBlockchainService(fc forkchoice.ForkChoicer, gs *st
 		blockchain.WithExecutionEngineCaller(web3Service),
 		blockchain.WithAttestationCache(b.attestationCache),
 		blockchain.WithAttestationPool(b.attestationPool),
+		blockchain.WithIzarAttestationPool(b.izarAttestationPool),
 		blockchain.WithExitPool(b.exitPool),
 		blockchain.WithSlashingPool(b.slashingsPool),
 		blockchain.WithBLSToExecPool(b.blsToExecPool),
