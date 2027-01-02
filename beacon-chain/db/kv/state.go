@@ -21,6 +21,7 @@ import (
 	"github.com/golang/snappy"
 	"github.com/pkg/errors"
 	bolt "go.etcd.io/bbolt"
+	"google.golang.org/protobuf/proto"
 )
 
 // State returns the saved state using block's signing root,
@@ -57,13 +58,7 @@ func (s *Store) State(ctx context.Context, blockRoot [32]byte) (state.BeaconStat
 	if len(enc) == 0 {
 		return nil, nil
 	}
-	// get the validator entries of the state
-	valEntries, valErr := s.validatorEntries(ctx, blockRoot)
-	if valErr != nil {
-		return nil, valErr
-	}
-
-	st, err := s.unmarshalState(ctx, enc, valEntries)
+	st, err := s.unmarshalState(ctx, enc, blockRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -111,13 +106,7 @@ func (s *Store) LegacyGenesisState(ctx context.Context) (state.BeaconState, erro
 		if enc == nil {
 			return nil
 		}
-		// get the validator entries of the genesis state
-		valEntries, valErr := s.validatorEntries(ctx, bytesutil.ToBytes32(genesisBlockRoot))
-		if valErr != nil {
-			return valErr
-		}
-
-		st, err = s.unmarshalState(ctx, enc, valEntries)
+		st, err = s.unmarshalState(ctx, enc, bytesutil.ToBytes32(genesisBlockRoot))
 		return err
 	})
 	if err != nil {
@@ -211,32 +200,53 @@ func (s *Store) SaveStatesEfficient(ctx context.Context, states []state.ReadOnly
 	return nil
 }
 
-func getValidators(states []state.ReadOnlyBeaconState) ([][]byte, map[string]*ethpb.Validator, error) {
-	validatorsEntries := make(map[string]*ethpb.Validator) // It's a map to make sure that you store only new validator entries.
-	validatorKeys := make([][]byte, len(states))           // For every state, this stores a compressed list of validator keys.
-	for i, st := range states {
-		validators := st.Validators()
+type validatorEntry interface {
+	proto.Message
+	HashTreeRoot() ([32]byte, error)
+	SizeSSZ() int
+}
 
+func getValidators(states []state.ReadOnlyBeaconState) ([][]byte, map[string]validatorEntry, error) {
+	validatorsEntries := make(map[string]validatorEntry) // It's a map to make sure that you store only new validator entries.
+	validatorKeys := make([][]byte, len(states))         // For every state, this stores a compressed list of validator keys.
+	for i, st := range states {
 		// yank out the validators and store them in separate table to save space.
 		var hashes []byte
-		for _, val := range validators {
-			// create the unique hash for that validator entry.
-			hash, hashErr := val.HashTreeRoot()
-			if hashErr != nil {
-				return nil, nil, hashErr
+		var err error
+		if st.Version() >= version.Izar {
+			container, ok := st.ToContainerUnsafe().(*ethpb.BeaconStateIzar)
+			if !ok {
+				return nil, nil, errors.New("invalid state type")
 			}
-			hashes = append(hashes, hash[:]...)
-
-			// note down the hash and the encoded validator entry
-			hashStr := string(hash[:])
-			validatorsEntries[hashStr] = val
+			hashes, err = hashValidatorEntries(container.Validators, validatorsEntries)
+		} else {
+			hashes, err = hashValidatorEntries(st.Validators(), validatorsEntries)
+		}
+		if err != nil {
+			return nil, nil, err
 		}
 		validatorKeys[i] = snappy.Encode(nil, hashes)
 	}
 	return validatorKeys, validatorsEntries, nil
 }
 
-func (s *Store) saveStatesEfficientInternal(ctx context.Context, tx *bolt.Tx, blockRoots [][32]byte, states []state.ReadOnlyBeaconState, validatorKeys [][]byte, validatorsEntries map[string]*ethpb.Validator) error {
+func hashValidatorEntries[V validatorEntry](validators []V, entries map[string]validatorEntry) ([]byte, error) {
+	hashes := make([]byte, 0, len(validators)*hashLength)
+	for _, val := range validators {
+		// create the unique hash for that validator entry.
+		hash, err := val.HashTreeRoot()
+		if err != nil {
+			return nil, err
+		}
+		hashes = append(hashes, hash[:]...)
+
+		// note down the hash and the encoded validator entry
+		entries[string(hash[:])] = val
+	}
+	return hashes, nil
+}
+
+func (s *Store) saveStatesEfficientInternal(ctx context.Context, tx *bolt.Tx, blockRoots [][32]byte, states []state.ReadOnlyBeaconState, validatorKeys [][]byte, validatorsEntries map[string]validatorEntry) error {
 	bucket := tx.Bucket(stateBucket)
 	valIdxBkt := tx.Bucket(blockRootValidatorHashesBucket)
 	for i, rt := range blockRoots {
@@ -286,6 +296,10 @@ func (s *Store) saveStatesEfficientInternal(ctx context.Context, tx *bolt.Tx, bl
 		case *ethpb.BeaconStateHeze:
 			if err := s.processHeze(ctx, rawType, rt[:], bucket, valIdxBkt, validatorKeys[i]); err != nil {
 				return fmt.Errorf("save Heze state: %w", err)
+			}
+		case *ethpb.BeaconStateIzar:
+			if err := s.processIzar(rawType, rt[:], bucket, valIdxBkt, validatorKeys[i]); err != nil {
+				return fmt.Errorf("save Izar state: %w", err)
 			}
 		default:
 			return errors.New("invalid state type")
@@ -452,7 +466,7 @@ func (s *Store) processHeze(ctx context.Context, pbState *ethpb.BeaconStateHeze,
 	return nil
 }
 
-func (s *Store) storeValidatorEntriesSeparately(ctx context.Context, tx *bolt.Tx, validatorsEntries map[string]*ethpb.Validator) error {
+func (s *Store) storeValidatorEntriesSeparately(ctx context.Context, tx *bolt.Tx, validatorsEntries map[string]validatorEntry) error {
 	valBkt := tx.Bucket(stateValidatorsBucket)
 	for hashStr, validatorEntry := range validatorsEntries {
 		key := []byte(hashStr)
@@ -611,11 +625,18 @@ func (s *Store) DeleteStates(ctx context.Context, blockRoots [][32]byte) error {
 }
 
 // unmarshal state from marshaled SSZ state bytes to versioned state struct type.
-func (s *Store) unmarshalState(_ context.Context, enc []byte, validatorEntries []*ethpb.Validator) (state.BeaconState, error) {
+func (s *Store) unmarshalState(ctx context.Context, enc []byte, blockRoot [32]byte) (state.BeaconState, error) {
 	var err error
 	enc, err = snappy.Decode(nil, enc)
 	if err != nil {
 		return nil, fmt.Errorf("decode snappy state: %w", err)
+	}
+	if hasIzarKey(enc) {
+		return s.unmarshalStateIzar(ctx, enc, blockRoot)
+	}
+	validatorEntries, err := loadValidatorEntries[ethpb.Validator](ctx, s, blockRoot)
+	if err != nil {
+		return nil, err
 	}
 
 	switch {
@@ -762,17 +783,20 @@ func marshalState(st state.ReadOnlyBeaconState) ([]byte, error) {
 
 // Retrieve the validator entries for a given block root. These entries are stored in a
 // separate bucket to reduce state size.
-func (s *Store) validatorEntries(ctx context.Context, blockRoot [32]byte) ([]*ethpb.Validator, error) {
+func loadValidatorEntries[V any, P interface {
+	*V
+	validatorEntry
+}](ctx context.Context, s *Store, blockRoot [32]byte) ([]P, error) {
 	ok, err := s.isStateValidatorMigrationOver()
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
-		return make([]*ethpb.Validator, 0), nil
+		return make([]P, 0), nil
 	}
 	ctx, span := trace.StartSpan(ctx, "BeaconDB.validatorEntries")
 	defer span.End()
-	var validatorEntries []*ethpb.Validator
+	var validatorEntries []P
 	err = s.db.View(func(tx *bolt.Tx) error {
 		// get the validator keys from the index bucket
 		idxBkt := tx.Bucket(blockRootValidatorHashesBucket)
@@ -797,7 +821,10 @@ func (s *Store) validatorEntries(ctx context.Context, blockRoot [32]byte) ([]*et
 			// get the entry bytes from the cache or from the DB.
 			v, ok := s.validatorEntryCache.Get(key)
 			if ok {
-				valEntry := v
+				valEntry, ok := v.(P)
+				if !ok {
+					return errors.Errorf("validator entry %#x belongs to another fork", key)
+				}
 				validatorEntries = append(validatorEntries, valEntry)
 				validatorEntryCacheHit.Inc()
 			} else {
@@ -806,7 +833,7 @@ func (s *Store) validatorEntries(ctx context.Context, blockRoot [32]byte) ([]*et
 				if len(valEntryBytes) == 0 {
 					return errors.New("could not find validator entry")
 				}
-				encValEntry := &ethpb.Validator{}
+				encValEntry := P(new(V))
 				decodeErr := decode(ctx, valEntryBytes, encValEntry)
 				if decodeErr != nil {
 					return errors.Wrap(decodeErr, "failed to decode validator entry keys")

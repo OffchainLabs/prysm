@@ -79,6 +79,8 @@ func isSSZStorageFormat(obj any) bool {
 		return true
 	case *ethpb.ValidatorRegistrationV1:
 		return true
+	case *ethpb.ValidatorIzar:
+		return true
 	default:
 		return false
 	}
