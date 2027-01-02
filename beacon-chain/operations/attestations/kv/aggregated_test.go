@@ -38,6 +38,44 @@ func TestKV_Aggregated_AggregateUnaggregatedAttestations(t *testing.T) {
 	require.Equal(t, 1, len(cache.AggregatedAttestationsBySlotIndex(t.Context(), 2, 0)), "Did not aggregate correctly")
 }
 
+func TestKV_Aggregated_AggregateUnaggregatedAttestations_SeenBits(t *testing.T) {
+	priv, err := bls.RandKey()
+	require.NoError(t, err)
+	sig := priv.Sign([]byte{'a'}).Marshal()
+	newAtt := func(slot primitives.Slot, bits bitfield.Bitlist) ethpb.Att {
+		return util.HydrateAttestation(&ethpb.Attestation{Data: &ethpb.AttestationData{Slot: slot}, AggregationBits: bits, Signature: sig})
+	}
+	atts := []ethpb.Att{
+		newAtt(1, bitfield.Bitlist{0b1001}),
+		newAtt(1, bitfield.Bitlist{0b1010}),
+		newAtt(1, bitfield.Bitlist{0b1100}),
+	}
+	single := newAtt(2, bitfield.Bitlist{0b1001})
+
+	cache := NewAttCaches()
+	require.NoError(t, cache.SaveUnaggregatedAttestations(append(atts, single)))
+	require.NoError(t, cache.AggregateUnaggregatedAttestations(t.Context()))
+
+	t.Run("aggregate is saved", func(t *testing.T) {
+		aggregated := cache.AggregatedAttestations()
+		require.Equal(t, 1, len(aggregated))
+		require.DeepEqual(t, bitfield.Bitlist{0b1111}, aggregated[0].GetAggregationBits())
+	})
+	t.Run("merged bits are inserted once", func(t *testing.T) {
+		id, err := attestation.NewId(atts[0], attestation.Data)
+		require.NoError(t, err)
+		seen, ok := cache.seenAtt.Get(id.String())
+		require.Equal(t, true, ok)
+		require.DeepEqual(t, []bitfield.Bitlist{{0b1111}}, seen)
+	})
+	t.Run("only aggregated attestations are removed and stay removed", func(t *testing.T) {
+		require.Equal(t, 1, len(cache.unAggregatedAtt))
+		require.NoError(t, cache.SaveUnaggregatedAttestations(atts))
+		require.Equal(t, 1, len(cache.unAggregatedAtt))
+		require.DeepEqual(t, []ethpb.Att{single}, cache.UnaggregatedAttestations())
+	})
+}
+
 func TestKV_Aggregated_SaveAggregatedAttestation(t *testing.T) {
 	tests := []struct {
 		name          string
