@@ -24,7 +24,7 @@ func attestingSetIndices(s state.ReadOnlyBeaconState, epoch primitives.Epoch) ([
 }
 
 // The Izar attesting set depends on balances and finality, so two chains can share a seed and differ in committees.
-func committeeCacheKey(s state.ReadOnlyBeaconState, epoch primitives.Epoch, seed [32]byte) ([32]byte, error) {
+func CommitteeCacheKey(s state.ReadOnlyBeaconState, epoch primitives.Epoch, seed [32]byte) ([32]byte, error) {
 	if s.Version() < version.Izar || epoch == 0 {
 		return seed, nil
 	}
