@@ -2,16 +2,20 @@
 set -euo pipefail
 
 # ====== config ======
-OLD="OffchainLabs/prysm/v6"
-NEW="OffchainLabs/prysm/v7"
+OLD="OffchainLabs/prysm/v7"
+NEW="OffchainLabs/prysm/v8"
 
 # files by extension (recursive, excluding Git-ignored paths)
-EXTENSIONS=("bazel" "go" "proto")
+EXTENSIONS=("bazel" "go" "proto" "yaml")
 
 # explicit files (relative to project root)
 EXPLICIT_FILES=(
   "go.mod"
   ".deepsource.toml"
+  "Dockerfile"
+  "Makefile"
+  "beacon-chain/state/fieldtrie/doc.md"
+  "hack/check-bazel-drift.sh"
 )
 
 # commands to run at the end, in order
