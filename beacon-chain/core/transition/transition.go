@@ -209,7 +209,13 @@ func ProcessSlotsIfPossible(ctx context.Context, state state.BeaconState, target
 	return state, nil
 }
 
-// ProcessSlots includes core slot processing as well as a cache
+// ProcessSlots advances state to slot, as if all the slots in between were empty. This includes the epoch
+// transitions and the fork upgrades on the way. It returns an error if state is already at slot or later.
+//
+// Results are cached: concurrent calls advancing the same state wait for each other instead of repeating
+// the same work.
+//
+// The input state may or may not be modified: callers must use the returned state.
 func ProcessSlots(ctx context.Context, state state.BeaconState, slot primitives.Slot) (state.BeaconState, error) {
 	ctx, span := prysmTrace.StartSpan(ctx, "core.state.ProcessSlots")
 	defer span.End()
@@ -225,57 +231,55 @@ func ProcessSlots(ctx context.Context, state state.BeaconState, slot primitives.
 		return nil, err
 	}
 
-	highestSlot := state.Slot()
-	key, err := cacheKey(ctx, state)
+	startSlot := state.Slot()
+	key, err := cache.NewSkipSlotCacheKey(state)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("skip slot cache key: %w", err)
 	}
 
-	// Restart from cached value, if one exists.
-	cachedState, err := SkipSlotCache.Get(ctx, key)
+	// Wait for any identical computation in progress, and reuse its result.
+	cachedState, release, err := SkipSlotCache.Acquire(ctx, key)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("acquire skip slot cache: %w", err)
 	}
+	defer release()
 
-	if cachedState != nil && !cachedState.IsNil() && cachedState.Slot() < slot {
-		highestSlot = cachedState.Slot()
+	// Use the cached state, unless it is past the requested slot.
+	if cachedState != nil && !cachedState.IsNil() && cachedState.Slot() <= slot {
+		// The cached state is exactly the one we need.
+		if cachedState.Slot() == slot {
+			return cachedState, nil
+		}
+
+		// The cached state is before the requested slot: continue from it.
+		startSlot = cachedState.Slot()
 		state = cachedState
 	}
-	if err := SkipSlotCache.MarkInProgress(key); errors.Is(err, cache.ErrAlreadyInProgress) {
-		cachedState, err = SkipSlotCache.Get(ctx, key)
-		if err != nil {
-			return nil, err
-		}
-		if cachedState != nil && !cachedState.IsNil() && cachedState.Slot() < slot {
-			highestSlot = cachedState.Slot()
-			state = cachedState
-		}
-	} else if err != nil {
-		return nil, err
-	}
-	defer func() {
-		SkipSlotCache.MarkNotInProgress(key)
-	}()
-	state, err = ProcessSlotsCore(ctx, span, state, slot, cacheBestBeaconStateOnErrFn(highestSlot, key))
+
+	// Process the missing slots. If the context expires between two slots, the progress made is cached.
+	state, err = ProcessSlotsCore(ctx, span, state, slot, cacheBestBeaconStateOnErrFn(startSlot, key))
 	if err != nil {
 		return nil, err
 	}
-	if highestSlot < state.Slot() {
-		SkipSlotCache.Put(ctx, key, state)
-	}
+
+	SkipSlotCache.Put(ctx, key, state)
 
 	return state, nil
 }
 
-func cacheBestBeaconStateOnErrFn(highestSlot primitives.Slot, key [32]byte) customProcessingFn {
+// cacheBestBeaconStateOnErrFn returns a function that fails if its context is done. Before failing, it caches the
+// given state under key if this state is past startSlot, which keeps the slots already processed.
+func cacheBestBeaconStateOnErrFn(startSlot primitives.Slot, key cache.SkipSlotCacheKey) customProcessingFn {
 	return func(ctx context.Context, state state.BeaconState) error {
 		if ctx.Err() != nil {
-			// Cache last best value.
-			if highestSlot < state.Slot() {
+			// Without any progress since startSlot, there is nothing new to cache.
+			if startSlot < state.Slot() {
 				SkipSlotCache.Put(ctx, key, state)
 			}
+
 			return ctx.Err()
 		}
+
 		return nil
 	}
 }
