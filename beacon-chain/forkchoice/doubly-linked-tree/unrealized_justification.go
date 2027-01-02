@@ -60,7 +60,7 @@ func (f *ForkChoice) updateUnrealizedCheckpoints(ctx context.Context) error {
 	return nil
 }
 
-func (s *Store) pullTips(state state.BeaconState, node *Node, jc, fc *ethpb.Checkpoint) (*ethpb.Checkpoint, *ethpb.Checkpoint) {
+func (s *Store) pullTips(state state.BeaconState, node *Node, jc, fc *ethpb.Checkpoint, hasSlashings bool) (*ethpb.Checkpoint, *ethpb.Checkpoint) {
 	if node.parent == nil {
 		return jc, fc
 	}
@@ -71,8 +71,8 @@ func (s *Store) pullTips(state state.BeaconState, node *Node, jc, fc *ethpb.Chec
 	currJustified := pn.unrealizedJustified.Epoch == currentEpoch
 	prevJustified := pn.unrealizedJustified.Epoch+1 == currentEpoch
 	tooEarlyForCurr := slots.SinceEpochStarts(stateSlot)*3 < params.BeaconConfig().SlotsPerEpoch*2
-	// Exit early if it's justified or too early to be justified.
-	if currJustified || (stateEpoch == currentEpoch && prevJustified && tooEarlyForCurr) {
+	// Exit early if it's justified or too early to be justified. Slashings can lower the unslashed target balance below the parent's.
+	if !hasSlashings && (currJustified || (stateEpoch == currentEpoch && prevJustified && tooEarlyForCurr)) {
 		node.unrealizedJustified.Epoch = pn.unrealizedJustified.Epoch
 		node.unrealizedJustified.Root = pn.unrealizedJustified.Root
 		node.unrealizedFinalizedEpoch = pn.unrealizedFinalizedEpoch

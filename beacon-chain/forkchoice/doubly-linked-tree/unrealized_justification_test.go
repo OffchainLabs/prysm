@@ -3,10 +3,17 @@ package doublylinkedtree
 import (
 	"testing"
 
+	"github.com/OffchainLabs/go-bitfield"
 	forkchoicetypes "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/types"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
+	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
+	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
+	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 )
 
@@ -353,4 +360,127 @@ func TestStore_PullTips_Heuristics(t *testing.T) {
 		// justification
 		require.Equal(tt, primitives.Epoch(2), f.store.emptyNodeByRoot[[32]byte{'h'}].node.unrealizedJustified.Epoch)
 	})
+}
+
+func TestStore_PullTips_Slashings(t *testing.T) {
+	ctx := t.Context()
+	slashingBlock := func(tt *testing.T, gloas bool, slot primitives.Slot, root, parent [32]byte, attester bool) blocks.ROBlock {
+		var blk any
+		if gloas {
+			body := &ethpb.BeaconBlockBodyGloas{}
+			if attester {
+				body.AttesterSlashings = []*ethpb.AttesterSlashingGloas{{}}
+			} else {
+				body.ProposerSlashings = []*ethpb.ProposerSlashing{{}}
+			}
+			blk = util.HydrateSignedBeaconBlockGloas(&ethpb.SignedBeaconBlockGloas{
+				Block: &ethpb.BeaconBlockGloas{Slot: slot, ParentRoot: parent[:], Body: body},
+			})
+		} else {
+			body := &ethpb.BeaconBlockBodyBellatrix{ExecutionPayload: &enginev1.ExecutionPayload{}}
+			if attester {
+				body.AttesterSlashings = []*ethpb.AttesterSlashing{{}}
+			} else {
+				body.ProposerSlashings = []*ethpb.ProposerSlashing{{}}
+			}
+			blk = &ethpb.SignedBeaconBlockBellatrix{
+				Block: &ethpb.BeaconBlockBellatrix{Slot: slot, ParentRoot: parent[:], Body: body},
+			}
+		}
+		signed, err := blocks.NewSignedBeaconBlock(blk)
+		require.NoError(tt, err)
+		roblock, err := blocks.NewROBlockWithRoot(signed, root)
+		require.NoError(tt, err)
+		return roblock
+	}
+	// 43 of 64 equal validators justify an epoch. Slashing validator 0 leaves 42.
+	childState := func(tt *testing.T, gloas bool, slot primitives.Slot, previousVoters, currentVoters int) state.BeaconState {
+		var st state.BeaconState
+		if gloas {
+			st, _ = util.DeterministicGenesisStateGloas(tt, 64)
+		} else {
+			st, _ = util.DeterministicGenesisStateBellatrix(tt, 64)
+		}
+		require.NoError(tt, st.SetSlot(slot))
+		require.NoError(tt, st.SetPreviousJustifiedCheckpoint(&ethpb.Checkpoint{Epoch: 1, Root: bytesutil.PadTo([]byte{'1'}, 32)}))
+		require.NoError(tt, st.SetCurrentJustifiedCheckpoint(&ethpb.Checkpoint{Epoch: 2, Root: bytesutil.PadTo([]byte{'2'}, 32)}))
+		require.NoError(tt, st.SetFinalizedCheckpoint(&ethpb.Checkpoint{Root: make([]byte, 32)}))
+		require.NoError(tt, st.SetJustificationBits(bitfield.Bitvector4{0x06}))
+		require.NoError(tt, st.UpdateBlockRootAtIndex(96, [32]byte{'3'}))
+		require.NoError(tt, st.UpdateBlockRootAtIndex(128, [32]byte{'4'}))
+		target := byte(1) << params.BeaconConfig().TimelyTargetFlagIndex
+		previous, current := make([]byte, 64), make([]byte, 64)
+		for i := range previousVoters {
+			previous[i] = target
+		}
+		for i := range currentVoters {
+			current[i] = target
+		}
+		require.NoError(tt, st.SetPreviousParticipationBits(previous))
+		require.NoError(tt, st.SetCurrentParticipationBits(current))
+		val, err := st.ValidatorAtIndex(0)
+		require.NoError(tt, err)
+		val.Slashed = true
+		require.NoError(tt, st.UpdateValidatorAtIndex(0, val))
+		return st
+	}
+	tests := []struct {
+		name              string
+		parentSlot        primitives.Slot
+		slot              primitives.Slot
+		parentJustified   primitives.Epoch
+		parentFinalized   primitives.Epoch
+		previousVoters    int
+		currentVoters     int
+		wantJustified     primitives.Epoch
+		wantJustifiedRoot [32]byte
+		wantFinalized     primitives.Epoch
+		attester          bool
+	}{
+		{name: "current epoch justified, proposer slashing", parentSlot: 156, slot: 157, parentJustified: 4, parentFinalized: 2, previousVoters: 44, currentVoters: 43, wantJustified: 3, wantJustifiedRoot: [32]byte{'3'}, wantFinalized: 1},
+		{name: "current epoch justified, attester slashing", parentSlot: 156, slot: 157, parentJustified: 4, parentFinalized: 2, previousVoters: 44, currentVoters: 43, wantJustified: 3, wantJustifiedRoot: [32]byte{'3'}, wantFinalized: 1, attester: true},
+		{name: "previous epoch justified and too early, proposer slashing", parentSlot: 132, slot: 133, parentJustified: 3, parentFinalized: 1, previousVoters: 43, wantJustified: 2, wantJustifiedRoot: [32]byte{'2'}},
+		{name: "previous epoch justified and too early, attester slashing", parentSlot: 132, slot: 133, parentJustified: 3, parentFinalized: 1, previousVoters: 43, wantJustified: 2, wantJustifiedRoot: [32]byte{'2'}, attester: true},
+	}
+	for _, gloas := range []bool{false, true} {
+		for _, tc := range tests {
+			name := tc.name
+			if gloas {
+				name = "gloas, " + name
+			}
+			t.Run(name, func(tt *testing.T) {
+				var f *ForkChoice
+				var st state.BeaconState
+				var parentBlock blocks.ROBlock
+				var err error
+				if gloas {
+					f = setupGloas(tt, 1, 0)
+					st, parentBlock, err = prepareGloasForkchoiceState(ctx, tc.parentSlot, [32]byte{'p'}, [32]byte{}, [32]byte{'P'}, [32]byte{}, 1, 0)
+				} else {
+					f = setup(1, 0)
+					st, parentBlock, err = prepareForkchoiceState(ctx, tc.parentSlot, [32]byte{'p'}, [32]byte{}, [32]byte{}, 1, 0)
+				}
+				require.NoError(tt, err)
+				require.NoError(tt, f.InsertNode(ctx, st, parentBlock))
+				parent := f.store.emptyNodeByRoot[[32]byte{'p'}].node
+				parent.unrealizedJustified.Epoch = tc.parentJustified
+				parent.unrealizedJustified.Root = [32]byte{'P'}
+				parent.unrealizedFinalizedEpoch = tc.parentFinalized
+				f.store.unrealizedJustifiedCheckpoint = &forkchoicetypes.Checkpoint{Epoch: tc.parentJustified, Root: [32]byte{'P'}}
+				f.store.unrealizedFinalizedCheckpoint = &forkchoicetypes.Checkpoint{Epoch: tc.parentFinalized}
+				driftGenesisTime(f, tc.slot, 0)
+
+				st = childState(tt, gloas, tc.slot, tc.previousVoters, tc.currentVoters)
+				require.NoError(tt, f.InsertNode(ctx, st, slashingBlock(tt, gloas, tc.slot, [32]byte{'h'}, [32]byte{'p'}, tc.attester)))
+
+				node := f.store.emptyNodeByRoot[[32]byte{'h'}].node
+				require.Equal(tt, parent, node.parent.node)
+				require.Equal(tt, tc.wantJustified, node.unrealizedJustified.Epoch)
+				require.Equal(tt, tc.wantJustifiedRoot, node.unrealizedJustified.Root)
+				require.Equal(tt, tc.wantFinalized, node.unrealizedFinalizedEpoch)
+				require.Equal(tt, tc.parentJustified, f.store.unrealizedJustifiedCheckpoint.Epoch)
+				require.Equal(tt, tc.parentFinalized, f.store.unrealizedFinalizedCheckpoint.Epoch)
+			})
+		}
+	}
 }

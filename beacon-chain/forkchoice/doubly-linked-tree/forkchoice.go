@@ -167,7 +167,9 @@ func (f *ForkChoice) InsertNode(ctx context.Context, state state.BeaconState, ro
 			}
 		}
 	}
-	jc, fc = f.store.pullTips(state, pn.node, jc, fc)
+	body := roblock.Block().Body()
+	hasSlashings := len(body.AttesterSlashings()) > 0 || len(body.ProposerSlashings()) > 0
+	jc, fc = f.store.pullTips(state, pn.node, jc, fc, hasSlashings)
 	if err := f.updateCheckpoints(ctx, jc, fc); err != nil {
 		_, remErr := f.store.removeNode(ctx, pn)
 		if remErr != nil {
