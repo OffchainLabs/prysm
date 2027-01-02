@@ -8,6 +8,7 @@ import (
 type ROSignedExecutionPayloadBid interface {
 	Bid() ROExecutionPayloadBid
 	Signature() [field_params.BLSSignatureLength]byte
+	XMSSSignature() []byte
 	SigningRoot([]byte) ([32]byte, error)
 	HashTreeRoot() ([32]byte, error)
 	IsNil() bool

@@ -11,6 +11,14 @@ import (
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 )
 
+func VRFProofNodes(proof []byte) [][]byte {
+	nodes := make([][]byte, 0, len(proof)/fieldparams.VRFNodeLength)
+	for chunk := range slices.Chunk(proof, fieldparams.VRFNodeLength) {
+		nodes = append(nodes, chunk)
+	}
+	return nodes
+}
+
 func (v *ValidatorIzar) Copy() *ValidatorIzar {
 	if v == nil {
 		return nil

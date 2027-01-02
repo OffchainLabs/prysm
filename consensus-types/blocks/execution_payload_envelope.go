@@ -71,6 +71,8 @@ func WrappedROSignedExecutionPayloadEnvelope(s any) (interfaces.ROSignedExecutio
 		w = signedExecutionPayloadEnvelope{s: e, msg: &executionPayloadEnvelope{p: e.GetMessage(), version: version.Gloas}}
 	case *ethpb.SignedExecutionPayloadEnvelopeHeze:
 		w = signedExecutionPayloadEnvelope{s: e, msg: &executionPayloadEnvelope{p: e.GetMessage(), version: version.Heze}}
+	case *ethpb.SignedExecutionPayloadEnvelopeIzar:
+		w = signedExecutionPayloadEnvelope{s: e, msg: &executionPayloadEnvelope{p: e.GetMessage(), version: version.Izar}}
 	default:
 		return nil, errors.Wrapf(ErrUnsupportedVersion, "type %T", s)
 	}
@@ -90,6 +92,8 @@ func WrappedROExecutionPayloadEnvelope(p any) (interfaces.ROExecutionPayloadEnve
 		w = &executionPayloadEnvelope{p: e, version: version.Gloas}
 	case *ethpb.ExecutionPayloadEnvelopeHeze:
 		w = &executionPayloadEnvelope{p: e, version: version.Heze}
+	case *ethpb.ExecutionPayloadEnvelopeIzar:
+		w = &executionPayloadEnvelope{p: e, version: version.Izar}
 	default:
 		return nil, errors.Wrapf(ErrUnsupportedVersion, "type %T", p)
 	}
@@ -109,10 +113,12 @@ func WrappedROSignedBlindedExecutionPayloadEnvelope(s any) (interfaces.ROSignedB
 		w = signedBlindedExecutionPayloadEnvelope{s: e, msg: &blindedExecutionPayloadEnvelope{p: e.GetMessage(), version: version.Gloas}}
 	case *ethpb.SignedBlindedExecutionPayloadEnvelopeHeze:
 		w = signedBlindedExecutionPayloadEnvelope{s: e, msg: &blindedExecutionPayloadEnvelope{p: e.GetMessage(), version: version.Heze}}
+	case *ethpb.SignedBlindedExecutionPayloadEnvelopeIzar:
+		w = signedBlindedExecutionPayloadEnvelope{s: e, msg: &blindedExecutionPayloadEnvelope{p: e.GetMessage(), version: version.Izar}}
 	default:
 		return nil, errors.Wrapf(ErrUnsupportedVersion, "type %T", s)
 	}
-	if len(w.s.GetSignature()) != field_params.BLSSignatureLength || w.msg.IsNil() {
+	if len(w.s.GetSignature()) != envelopeSignatureLength(w.msg.version) || w.msg.IsNil() {
 		return nil, consensus_types.ErrNilObjectWrapped
 	}
 	return w, nil
@@ -128,6 +134,10 @@ func hasExecutionRequests(m any) bool {
 		return e.GetExecutionRequests() != nil
 	case *ethpb.BlindedExecutionPayloadEnvelopeHeze:
 		return e.GetExecutionRequests() != nil
+	case *ethpb.ExecutionPayloadEnvelopeIzar:
+		return e.GetExecutionRequests() != nil
+	case *ethpb.BlindedExecutionPayloadEnvelopeIzar:
+		return e.GetExecutionRequests() != nil
 	}
 	return false
 }
@@ -141,6 +151,10 @@ func executionRequestsOf(m any) interfaces.ExecutionRequests {
 	case *ethpb.BlindedExecutionPayloadEnvelope:
 		return e.GetExecutionRequests()
 	case *ethpb.BlindedExecutionPayloadEnvelopeHeze:
+		return e.GetExecutionRequests()
+	case *ethpb.ExecutionPayloadEnvelopeIzar:
+		return e.GetExecutionRequests()
+	case *ethpb.BlindedExecutionPayloadEnvelopeIzar:
 		return e.GetExecutionRequests()
 	}
 	return nil
@@ -176,6 +190,10 @@ func copyExecutionRequests(m any) interfaces.ExecutionRequests {
 		return ethpb.CopyExecutionRequestsGloas(e.GetExecutionRequests())
 	case *ethpb.BlindedExecutionPayloadEnvelopeHeze:
 		return ethpb.CopyExecutionRequestsHeze(e.GetExecutionRequests())
+	case *ethpb.ExecutionPayloadEnvelopeIzar:
+		return ethpb.CopyExecutionRequestsIzar(e.GetExecutionRequests())
+	case *ethpb.BlindedExecutionPayloadEnvelopeIzar:
+		return ethpb.CopyExecutionRequestsIzar(e.GetExecutionRequests())
 	}
 	return nil
 }
@@ -190,7 +208,24 @@ func (s signedExecutionPayloadEnvelope) Envelope() (interfaces.ROExecutionPayloa
 
 // Signature returns the BLS signature as a 96-byte array.
 func (s signedExecutionPayloadEnvelope) Signature() [field_params.BLSSignatureLength]byte {
+	if s.msg.version >= version.Izar {
+		return [field_params.BLSSignatureLength]byte{}
+	}
 	return [field_params.BLSSignatureLength]byte(s.s.GetSignature())
+}
+
+func (s signedExecutionPayloadEnvelope) XMSSSignature() []byte {
+	if s.msg.version < version.Izar {
+		return nil
+	}
+	return s.s.GetSignature()
+}
+
+func envelopeSignatureLength(v int) int {
+	if v >= version.Izar {
+		return field_params.XMSSSignatureLength
+	}
+	return field_params.BLSSignatureLength
 }
 
 // IsNil reports whether the signed envelope or its contents are invalid.
@@ -198,7 +233,7 @@ func (s signedExecutionPayloadEnvelope) IsNil() bool {
 	if s.s == nil || s.msg == nil {
 		return true
 	}
-	if len(s.s.GetSignature()) != field_params.BLSSignatureLength {
+	if len(s.s.GetSignature()) != envelopeSignatureLength(s.msg.version) {
 		return true
 	}
 	return s.msg.IsNil()
@@ -229,6 +264,19 @@ func (s signedExecutionPayloadEnvelope) Blind() (interfaces.ROSignedBlindedExecu
 	case *ethpb.ExecutionPayloadEnvelopeHeze:
 		return WrappedROSignedBlindedExecutionPayloadEnvelope(&ethpb.SignedBlindedExecutionPayloadEnvelopeHeze{
 			Message: &ethpb.BlindedExecutionPayloadEnvelopeHeze{
+				BlockHash:             payload.BlockHash,
+				ExecutionRequests:     m.ExecutionRequests,
+				BuilderIndex:          m.BuilderIndex,
+				BeaconBlockRoot:       m.BeaconBlockRoot,
+				Slot:                  payload.SlotNumber,
+				ParentBlockHash:       payload.ParentHash,
+				ParentBeaconBlockRoot: m.ParentBeaconBlockRoot,
+			},
+			Signature: s.s.GetSignature(),
+		})
+	case *ethpb.ExecutionPayloadEnvelopeIzar:
+		return WrappedROSignedBlindedExecutionPayloadEnvelope(&ethpb.SignedBlindedExecutionPayloadEnvelopeIzar{
+			Message: &ethpb.BlindedExecutionPayloadEnvelopeIzar{
 				BlockHash:             payload.BlockHash,
 				ExecutionRequests:     m.ExecutionRequests,
 				BuilderIndex:          m.BuilderIndex,
@@ -356,6 +404,8 @@ func NewSignedExecutionPayloadEnvelope(envelope interfaces.ROExecutionPayloadEnv
 		return WrappedROSignedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelope{Message: m, Signature: signature})
 	case *ethpb.ExecutionPayloadEnvelopeHeze:
 		return WrappedROSignedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelopeHeze{Message: m, Signature: signature})
+	case *ethpb.ExecutionPayloadEnvelopeIzar:
+		return WrappedROSignedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelopeIzar{Message: m, Signature: signature})
 	default:
 		return nil, errors.Wrapf(ErrUnsupportedVersion, "type %T", m)
 	}
@@ -433,6 +483,17 @@ func (s signedBlindedExecutionPayloadEnvelope) Unblind(payload *enginev1.Executi
 	case *ethpb.BlindedExecutionPayloadEnvelopeHeze:
 		return WrappedROSignedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelopeHeze{
 			Message: &ethpb.ExecutionPayloadEnvelopeHeze{
+				Payload:               payload,
+				ExecutionRequests:     m.ExecutionRequests,
+				BuilderIndex:          m.BuilderIndex,
+				BeaconBlockRoot:       m.BeaconBlockRoot,
+				ParentBeaconBlockRoot: m.ParentBeaconBlockRoot,
+			},
+			Signature: s.s.GetSignature(),
+		})
+	case *ethpb.BlindedExecutionPayloadEnvelopeIzar:
+		return WrappedROSignedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelopeIzar{
+			Message: &ethpb.ExecutionPayloadEnvelopeIzar{
 				Payload:               payload,
 				ExecutionRequests:     m.ExecutionRequests,
 				BuilderIndex:          m.BuilderIndex,

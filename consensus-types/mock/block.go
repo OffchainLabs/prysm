@@ -31,6 +31,10 @@ func (SignedBeaconBlock) Signature() [field_params.BLSSignatureLength]byte {
 	panic("implement me")
 }
 
+func (SignedBeaconBlock) XMSSSignature() []byte {
+	panic("implement me")
+}
+
 func (SignedBeaconBlock) SetSignature([]byte) {
 	panic("implement me")
 }
@@ -294,6 +298,18 @@ func (b *BeaconBlockBody) ParentExecutionRequests() (*enginev1.ExecutionRequests
 }
 
 func (b *BeaconBlockBody) ParentExecutionRequestsHeze() (*enginev1.ExecutionRequestsHeze, error) {
+	panic("implement me")
+}
+
+func (b *BeaconBlockBody) VRFProof() ([]byte, error) {
+	panic("implement me")
+}
+
+func (b *BeaconBlockBody) ProposerSlashingsIzar() ([]*eth.ProposerSlashingIzar, error) {
+	panic("implement me")
+}
+
+func (b *BeaconBlockBody) ParentExecutionRequestsIzar() (*enginev1.ExecutionRequestsIzar, error) {
 	panic("implement me")
 }
 
