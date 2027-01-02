@@ -400,6 +400,51 @@ func TestValidateAttesterSlashing_RejectAttesterSlashings(t *testing.T) {
 			require.Equal(t, tt.want == pubsub.ValidationAccept, msg.ValidatorData != nil)
 		})
 	}
+
+	t.Run("non-slashable message ignored at disabled epoch", func(t *testing.T) {
+		resetCfg := features.InitWithReset(&features.Flags{RejectAttesterSlashings: true})
+		defer resetCfg()
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig().Copy()
+		cfg.FuluForkEpoch = 0
+		params.OverrideBeaconConfig(cfg)
+
+		p := p2ptest.NewTestP2P(t)
+		sinceGenesis := time.Duration(slots.UnsafeEpochStart(disabledEpoch)) * time.Duration(cfg.SecondsPerSlot) * time.Second
+		chain := &mock.ChainService{Genesis: time.Now().Add(-sinceGenesis)}
+		r := &Service{
+			cfg: &config{
+				p2p:         p,
+				chain:       chain,
+				clock:       startup.NewClock(chain.Genesis, chain.ValidatorsRoot),
+				initialSync: &mockSync.Sync{IsSyncing: false},
+			},
+			seenAttesterSlashingCache: make(map[uint64]bool),
+			subHandler:                newSubTopicHandler(),
+		}
+		require.Equal(t, disabledEpoch, r.cfg.clock.CurrentEpoch())
+
+		att := util.HydrateIndexedAttestationElectra(&ethpb.IndexedAttestationElectra{})
+		buf := new(bytes.Buffer)
+		_, err := p.Encoding().EncodeGossip(buf, &ethpb.AttesterSlashingElectra{
+			Attestation_1: att,
+			Attestation_2: att,
+		})
+		require.NoError(t, err)
+		topic := p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.AttesterSlashingElectra]()]
+		topic = r.addDigestToTopic(topic, r.currentForkDigest())
+		msg := &pubsub.Message{
+			Message: &pubsubpb.Message{
+				Data:  buf.Bytes(),
+				Topic: &topic,
+			},
+		}
+
+		res, err := r.validateAttesterSlashing(t.Context(), "foobar", msg)
+		require.NoError(t, err)
+		require.Equal(t, pubsub.ValidationIgnore, res)
+		require.Equal(t, true, msg.ValidatorData == nil)
+	})
 }
 
 func TestValidateAttesterSlashing_ContextTimeout(t *testing.T) {
