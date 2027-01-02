@@ -130,7 +130,6 @@ func TestUnsupportedVersionsAreNotScheduledOnTestnets(t *testing.T) {
 	}
 
 	testnetConfigs := []*params.BeaconChainConfig{
-		params.HoleskyConfig(),
 		params.SepoliaConfig(),
 		params.HoodiConfig(),
 	}

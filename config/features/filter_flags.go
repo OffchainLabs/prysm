@@ -20,17 +20,6 @@ func ActiveFlags(flags []cli.Flag) []cli.Flag {
 	return visible
 }
 
-// WithoutFlags returns all of the flags that are not in excluded.
-func WithoutFlags(flags, excluded []cli.Flag) []cli.Flag {
-	kept := make([]cli.Flag, 0, len(flags))
-	for _, flag := range flags {
-		if !slices.Contains(excluded, flag) {
-			kept = append(kept, flag)
-		}
-	}
-	return kept
-}
-
 // SplitAliases returns a copy of each flag without its deprecated aliases, and one flag per deprecated alias.
 // Each deprecated alias flag is a copy of its original flag, renamed after the alias.
 // The returned flags are only meant to be displayed in the help, not to be registered.

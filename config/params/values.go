@@ -8,6 +8,5 @@ const (
 	MainnetTestName     = "mainnet-test"
 	MinimalName         = "minimal"
 	SepoliaName         = "sepolia"
-	HoleskyName         = "holesky"
 	HoodiName           = "hoodi"
 )
