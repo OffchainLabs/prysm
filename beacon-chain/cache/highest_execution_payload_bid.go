@@ -13,17 +13,21 @@ type executionPayloadBidKey struct {
 	parentRoot [32]byte
 }
 
+type SignedExecutionPayloadBid interface {
+	GetMessage() *ethpb.ExecutionPayloadBid
+}
+
 // HighestExecutionPayloadBidCache stores the highest bid for each
 // (slot, parent_block_hash, parent_block_root) tuple.
 type HighestExecutionPayloadBidCache struct {
-	bids map[executionPayloadBidKey]*ethpb.SignedExecutionPayloadBid
+	bids map[executionPayloadBidKey]SignedExecutionPayloadBid
 	lock sync.RWMutex
 }
 
 // NewHighestExecutionPayloadBidCache initializes a highest-bid cache.
 func NewHighestExecutionPayloadBidCache() *HighestExecutionPayloadBidCache {
 	return &HighestExecutionPayloadBidCache{
-		bids: make(map[executionPayloadBidKey]*ethpb.SignedExecutionPayloadBid),
+		bids: make(map[executionPayloadBidKey]SignedExecutionPayloadBid),
 	}
 }
 
@@ -32,7 +36,7 @@ func (c *HighestExecutionPayloadBidCache) Get(
 	slot primitives.Slot,
 	parentHash [32]byte,
 	parentRoot [32]byte,
-) (*ethpb.SignedExecutionPayloadBid, bool) {
+) (SignedExecutionPayloadBid, bool) {
 	c.lock.RLock()
 	defer c.lock.RUnlock()
 
@@ -46,17 +50,18 @@ func (c *HighestExecutionPayloadBidCache) Get(
 
 // SetIfHigher inserts the bid if absent, or replaces the cached bid only if
 // the incoming value is strictly greater.
-func (c *HighestExecutionPayloadBidCache) SetIfHigher(bid *ethpb.SignedExecutionPayloadBid) bool {
+func (c *HighestExecutionPayloadBidCache) SetIfHigher(bid SignedExecutionPayloadBid) bool {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 
+	m := bid.GetMessage()
 	key := executionPayloadBidKey{
-		slot:       bid.Message.Slot,
-		parentHash: [32]byte(bid.Message.ParentBlockHash),
-		parentRoot: [32]byte(bid.Message.ParentBlockRoot),
+		slot:       m.Slot,
+		parentHash: [32]byte(m.ParentBlockHash),
+		parentRoot: [32]byte(m.ParentBlockRoot),
 	}
 	cached, ok := c.bids[key]
-	if !ok || bid.Message.Value > cached.Message.Value {
+	if !ok || m.Value > cached.GetMessage().Value {
 		c.bids[key] = bid
 		return true
 	}

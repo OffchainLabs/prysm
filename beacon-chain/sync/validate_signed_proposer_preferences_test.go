@@ -360,7 +360,7 @@ func (m *mockSignedProposerPreferencesVerifier) VerifySignature(st state.ReadOnl
 func (*mockSignedProposerPreferencesVerifier) SatisfyRequirement(verification.Requirement) {}
 
 func testNewSignedProposerPreferencesVerifier(m mockSignedProposerPreferencesVerifier) verification.NewSignedProposerPreferencesVerifier {
-	return func(*ethpb.SignedProposerPreferences, []verification.Requirement) verification.SignedProposerPreferencesVerifier {
+	return func(verification.SignedProposerPreferences, []verification.Requirement) verification.SignedProposerPreferencesVerifier {
 		clone := m
 		return &clone
 	}
@@ -371,7 +371,7 @@ func testNewSignedProposerPreferencesVerifier(m mockSignedProposerPreferencesVer
 // test can inspect which checks ran and with which state after validation.
 func capturingSignedProposerPreferencesVerifier(m mockSignedProposerPreferencesVerifier) (verification.NewSignedProposerPreferencesVerifier, *mockSignedProposerPreferencesVerifier) {
 	captured := &m
-	return func(*ethpb.SignedProposerPreferences, []verification.Requirement) verification.SignedProposerPreferencesVerifier {
+	return func(verification.SignedProposerPreferences, []verification.Requirement) verification.SignedProposerPreferencesVerifier {
 		return captured
 	}, captured
 }

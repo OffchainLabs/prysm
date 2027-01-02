@@ -10,6 +10,10 @@ import (
 )
 
 func (s *Service) signedProposerPreferencesSubscriber(_ context.Context, msg proto.Message) error {
+	// The event feed takes BLS preferences.
+	if _, ok := msg.(*ethpb.SignedProposerPreferencesIzar); ok {
+		return nil
+	}
 	signedPreferences, ok := msg.(*ethpb.SignedProposerPreferences)
 	if !ok {
 		return errWrongMessage
@@ -17,6 +21,7 @@ func (s *Service) signedProposerPreferencesSubscriber(_ context.Context, msg pro
 	if signedPreferences == nil || signedPreferences.Message == nil {
 		return errNilMessage
 	}
+
 	s.cfg.operationNotifier.OperationFeed().Send(&feed.Event{
 		Type: opfeed.ProposerPreferencesReceived,
 		Data: &opfeed.ProposerPreferencesReceivedData{

@@ -3,6 +3,7 @@ package verification
 import (
 	"fmt"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/izar"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -28,13 +29,18 @@ var (
 	ErrProposerPreferencesDependentRootNotSeen  = errors.New("proposer preferences dependent_root block not seen")
 )
 
+type SignedProposerPreferences interface {
+	GetMessage() *ethpb.ProposerPreferences
+	GetSignature() []byte
+}
+
 var _ SignedProposerPreferencesVerifier = &ProposerPreferencesVerifier{}
 
 // ProposerPreferencesVerifier is a read-only verifier for signed proposer preferences.
 type ProposerPreferencesVerifier struct {
 	*sharedResources
 	results *results
-	p       *ethpb.SignedProposerPreferences
+	p       SignedProposerPreferences
 }
 
 // VerifyDependentRootSeen checks that the block referenced by
@@ -125,7 +131,14 @@ func (v *ProposerPreferencesVerifier) VerifySignature(st state.ReadOnlyBeaconSta
 		return errors.Wrapf(err, "validator %d", msg.ValidatorIndex)
 	}
 	pubkey := val.PublicKey()
-	if err := signing.VerifySigningRoot(msg, pubkey[:], v.p.Signature, domain); err != nil {
+	if _, ok := v.p.(*ethpb.SignedProposerPreferencesIzar); ok {
+		root, err := msg.HashTreeRoot()
+		if err != nil {
+			return errors.Wrap(err, "hash tree root")
+		}
+		return errors.Wrap(izar.VerifySigningRoot(pubkey, root, domain, v.p.GetSignature()), "verify signature")
+	}
+	if err := signing.VerifySigningRoot(msg, pubkey[:], v.p.GetSignature(), domain); err != nil {
 		return errors.Wrap(err, "verify signature")
 	}
 	return nil
