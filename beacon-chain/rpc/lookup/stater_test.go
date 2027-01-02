@@ -9,8 +9,10 @@ import (
 	"time"
 
 	chainMock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db"
 	testDB "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
+	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	statenative "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stategen"
@@ -295,7 +297,7 @@ func TestGetStateRoot(t *testing.T) {
 		require.NoError(t, db.SaveGenesisBlockRoot(ctx, genesis))
 		blk := util.NewBeaconBlock()
 		blk.Block.ParentRoot = genesis[:]
-		blk.Block.Slot = 40
+		blk.Block.Slot = params.BeaconConfig().SlotsPerEpoch * 5
 		root, err := blk.Block.HashTreeRoot()
 		require.NoError(t, err)
 		cp := &ethpb.Checkpoint{
@@ -325,7 +327,7 @@ func TestGetStateRoot(t *testing.T) {
 		require.NoError(t, db.SaveGenesisBlockRoot(ctx, genesis))
 		blk := util.NewBeaconBlock()
 		blk.Block.ParentRoot = genesis[:]
-		blk.Block.Slot = 40
+		blk.Block.Slot = params.BeaconConfig().SlotsPerEpoch * 5
 		root, err := blk.Block.HashTreeRoot()
 		require.NoError(t, err)
 		cp := &ethpb.Checkpoint{
@@ -414,6 +416,7 @@ func TestGetStateRoot(t *testing.T) {
 		slot := primitives.Slot(40)
 		p := BeaconDbStater{
 			GenesisTimeFetcher: &chainMock.ChainService{Slot: &slot},
+			ChainInfoFetcher:   &chainMock.ChainService{},
 			BeaconDB:           db,
 		}
 
@@ -436,16 +439,18 @@ func TestGetStateRoot(t *testing.T) {
 	t.Run("no block at slot", func(t *testing.T) {
 		db := testDB.SetupDB(t)
 		slot := primitives.Slot(40)
+		replayer := mockstategen.NewReplayerBuilder()
+		replayer.SetMockStateForSlot(newBeaconState, slot)
 		p := BeaconDbStater{
 			GenesisTimeFetcher: &chainMock.ChainService{Slot: &slot},
+			ChainInfoFetcher:   &chainMock.ChainService{},
 			BeaconDB:           db,
+			ReplayerBuilder:    replayer,
 		}
 
-		_, err := p.StateRoot(ctx, []byte(strconv.FormatUint(uint64(slot), 10)))
-		assert.ErrorContains(t, "no block exists at slot 40", err)
-		// The state does not exist, so callers must be able to map this to a 404.
-		var notFoundErr *StateNotFoundError
-		assert.Equal(t, true, errors.As(err, &notFoundErr))
+		s, err := p.StateRoot(ctx, []byte(strconv.FormatUint(uint64(slot), 10)))
+		require.NoError(t, err)
+		assert.DeepEqual(t, stateRoot[:], s)
 	})
 
 	t.Run("invalid state", func(t *testing.T) {
@@ -788,5 +793,93 @@ func TestStateByEpoch(t *testing.T) {
 		require.NoError(t, err)
 		// Returns head state since it's already >= epoch start
 		assert.Equal(t, headSlot, st.Slot())
+	})
+}
+
+// TestStateRoot_MatchesServedState checks that StateRoot returns the root of the state that State serves for the same id.
+// The canonical chain is genesis <- B31 <- B33 (head), so slot 32, the first slot of the checkpoint epoch 1, is empty.
+// An orphaned block O33, built on genesis, shares slot 33 with B33.
+func TestStateRoot_MatchesServedState(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = cfg.FarFutureEpoch
+	params.OverrideBeaconConfig(cfg)
+
+	ctx := t.Context()
+	db := testDB.SetupDB(t)
+	genesis, keys := util.DeterministicGenesisState(t, 64)
+	genesisStateRoot, err := genesis.HashTreeRoot(ctx)
+	require.NoError(t, err)
+	genesisBlock := util.NewBeaconBlock()
+	genesisBlock.Block.StateRoot = genesisStateRoot[:]
+	genesisRoot, err := genesisBlock.Block.HashTreeRoot()
+	require.NoError(t, err)
+	util.SaveBlock(t, ctx, db, genesisBlock)
+	require.NoError(t, db.SaveGenesisBlockRoot(ctx, genesisRoot))
+	require.NoError(t, db.SaveState(ctx, genesis.Copy(), genesisRoot))
+
+	addBlock := func(pre state.BeaconState, slot primitives.Slot) ([32]byte, state.BeaconState) {
+		b, err := util.GenerateFullBlock(pre.Copy(), keys, util.DefaultBlockGenConfig(), slot)
+		require.NoError(t, err)
+		wsb, err := blocks.NewSignedBeaconBlock(b)
+		require.NoError(t, err)
+		post, err := transition.ExecuteStateTransition(ctx, pre.Copy(), wsb)
+		require.NoError(t, err)
+		root, err := b.Block.HashTreeRoot()
+		require.NoError(t, err)
+		util.SaveBlock(t, ctx, db, b)
+		require.NoError(t, db.SaveState(ctx, post.Copy(), root))
+		return root, post
+	}
+	root31, st31 := addBlock(genesis, 31)
+	root33, st33 := addBlock(st31, 33)
+	addBlock(genesis, 33)
+
+	cp := &ethpb.Checkpoint{Epoch: 1, Root: root31[:]}
+	require.NoError(t, db.SaveFinalizedCheckpoint(ctx, cp))
+	require.NoError(t, db.SaveJustifiedCheckpoint(ctx, cp))
+
+	currentSlot := primitives.Slot(33)
+	chain := &chainMock.ChainService{
+		State:                      st33,
+		Root:                       root33[:],
+		Slot:                       &currentSlot,
+		FinalizedCheckPoint:        cp,
+		CurrentJustifiedCheckPoint: cp,
+		CanonicalRoots:             map[[32]byte]bool{genesisRoot: true, root31: true, root33: true},
+	}
+	p := &BeaconDbStater{
+		BeaconDB:           db,
+		ChainInfoFetcher:   chain,
+		GenesisTimeFetcher: chain,
+		StateGenService:    stategen.New(db, doublylinkedtree.New()),
+		ReplayerBuilder:    stategen.NewCanonicalHistory(db, chain, chain),
+	}
+
+	requireRootOfServedState := func(t *testing.T, stateId []byte, slot primitives.Slot) {
+		st, err := p.State(ctx, stateId)
+		require.NoError(t, err)
+		require.Equal(t, slot, st.Slot())
+		served, err := st.HashTreeRoot(ctx)
+		require.NoError(t, err)
+		root, err := p.StateRoot(ctx, stateId)
+		require.NoError(t, err)
+		assert.Equal(t, served, bytesutil.ToBytes32(root))
+	}
+
+	t.Run("empty slot", func(t *testing.T) {
+		requireRootOfServedState(t, []byte("32"), 32)
+	})
+	t.Run("slot with an orphaned block", func(t *testing.T) {
+		requireRootOfServedState(t, []byte("33"), 33)
+	})
+	t.Run("state root of an empty slot", func(t *testing.T) {
+		requireRootOfServedState(t, st33.StateRoots()[32], 32)
+	})
+	t.Run("finalized with an empty epoch start slot", func(t *testing.T) {
+		requireRootOfServedState(t, []byte("finalized"), 32)
+	})
+	t.Run("justified with an empty epoch start slot", func(t *testing.T) {
+		requireRootOfServedState(t, []byte("justified"), 32)
 	})
 }
