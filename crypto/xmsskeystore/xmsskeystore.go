@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -29,12 +31,13 @@ const (
 	RoleBuilder     = 1
 	FullLogLifetime = 32
 
-	decryptionKeyLength = 64
-	pbkdf2PRF           = "hmac-sha256"
-	kdfScrypt           = "scrypt"
-	kdfPBKDF2           = "pbkdf2"
-	checksumSHA256      = "sha256"
-	cipherAES256        = "aes-256-ctr"
+	decryptionKeyLength    = 64
+	maxLogLifetimeExponent = 64
+	pbkdf2PRF              = "hmac-sha256"
+	kdfScrypt              = "scrypt"
+	kdfPBKDF2              = "pbkdf2"
+	checksumSHA256         = "sha256"
+	cipherAES256           = "aes-256-ctr"
 )
 
 var (
@@ -137,7 +140,16 @@ func logLifetime(raw json.RawMessage) (uint32, error) {
 	if text == "" || (text[0] != '-' && (text[0] < '0' || text[0] > '9')) {
 		return 0, fmt.Errorf("%s is not a number", text)
 	}
-	value, ok := new(big.Rat).SetString(text)
+	// big.Rat expands the exponent in full, so a keystore could ask for gigabytes.
+	if mantissa, exponent, ok := strings.Cut(strings.ToLower(text), "e"); ok {
+		if e, err := strconv.Atoi(exponent); err != nil || e < -maxLogLifetimeExponent || e > maxLogLifetimeExponent {
+			if strings.Trim(mantissa, "-0.") != "" {
+				return 0, fmt.Errorf("%s is not an integer from 0 to %d", text, FullLogLifetime)
+			}
+			return 0, nil
+		}
+	}
+	value, ok := new(big.Rat).SetString(text) // #nosec G113 -- The exponent is bounded above.
 	if !ok || !value.IsInt() || value.Sign() < 0 || value.Num().Cmp(big.NewInt(FullLogLifetime)) > 0 {
 		return 0, fmt.Errorf("%s is not an integer from 0 to %d", text, FullLogLifetime)
 	}

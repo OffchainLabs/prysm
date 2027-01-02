@@ -110,7 +110,8 @@ func TestDecrypt_ChecksumCoversPublicFields(t *testing.T) {
 
 func TestParse_LogLifetime(t *testing.T) {
 	for value, valid := range map[string]bool{
-		"32": true, "32.0": true, "3.2e1": true, "0": true,
+		"32": true, "32.0": true, "3.2e1": true, "0": true, "0e999999999": true, "320000e-4": true,
+		"1e999999999": false, "1e-999999999": false, "32e": false,
 		"31.9999999999999999": false, "true": false, `"32"`: false, "-1": false, "33": false, "null": false,
 	} {
 		t.Run(value, func(t *testing.T) {
@@ -120,7 +121,7 @@ func TestParse_LogLifetime(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			if value != "0" {
+			if !strings.HasPrefix(value, "0") {
 				_, err = keystore.Decrypt(testPassword, noCheck)
 				require.NoError(t, err)
 			}
