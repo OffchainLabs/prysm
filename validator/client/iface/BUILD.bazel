@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "chain_client.go",
         "freshness.go",
+        "izar_client.go",
         "node_client.go",
         "options.go",
         "validator_client.go",
@@ -18,6 +19,7 @@ go_library(
         "//consensus-types/interfaces:go_default_library",
         "//consensus-types/primitives:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
+        "//validator/izarkeys:go_default_library",
         "@com_github_ethereum_go_ethereum//common/hexutil:go_default_library",
         "@com_github_golang_protobuf//ptypes/empty",
         "@com_github_pkg_errors//:go_default_library",
