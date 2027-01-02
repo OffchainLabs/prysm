@@ -74,27 +74,30 @@ func TestReadFreshnessOptions(t *testing.T) {
 
 		for _, tt := range []struct {
 			name        string
+			headSlot    primitives.Slot
 			slot        primitives.Slot
 			status      api.PayloadStatus
 			wantIndex   uint64
 			otherIndex  uint64
 			acceptsBoth bool
 		}{
-			{name: "full accepts index 1 only", slot: gloasSlot, status: api.PayloadStatusFull, wantIndex: 1, otherIndex: 0},
-			{name: "empty accepts index 0 only", slot: gloasSlot, status: api.PayloadStatusEmpty, wantIndex: 0, otherIndex: 1},
-			{name: "unknown accepts any index", slot: gloasSlot, status: api.PayloadStatusUnknown, wantIndex: 1, otherIndex: 0, acceptsBoth: true},
-			{name: "unrecognized accepts any index", slot: gloasSlot, status: api.PayloadStatus("pending"), wantIndex: 1, otherIndex: 0, acceptsBoth: true},
-			{name: "pre-Gloas full accepts any index", slot: preGloasSlot, status: api.PayloadStatusFull, wantIndex: 1, otherIndex: 0, acceptsBoth: true},
-			{name: "pre-Gloas empty accepts any index", slot: preGloasSlot, status: api.PayloadStatusEmpty, wantIndex: 0, otherIndex: 1, acceptsBoth: true},
+			{name: "full, same slot accepts index 0 only", headSlot: gloasSlot, slot: gloasSlot, status: api.PayloadStatusFull, wantIndex: 0, otherIndex: 1},
+			{name: "full, older head accepts index 1 only", headSlot: gloasSlot, slot: gloasSlot + 1, status: api.PayloadStatusFull, wantIndex: 1, otherIndex: 0},
+			{name: "empty, same slot accepts index 0 only", headSlot: gloasSlot, slot: gloasSlot, status: api.PayloadStatusEmpty, wantIndex: 0, otherIndex: 1},
+			{name: "empty, older head accepts index 0 only", headSlot: gloasSlot, slot: gloasSlot + 1, status: api.PayloadStatusEmpty, wantIndex: 0, otherIndex: 1},
+			{name: "unknown accepts any index", headSlot: gloasSlot, slot: gloasSlot, status: api.PayloadStatusUnknown, wantIndex: 1, otherIndex: 0, acceptsBoth: true},
+			{name: "unrecognized accepts any index", headSlot: gloasSlot, slot: gloasSlot, status: api.PayloadStatus("pending"), wantIndex: 1, otherIndex: 0, acceptsBoth: true},
+			{name: "pre-Gloas full accepts any index", headSlot: preGloasSlot, slot: preGloasSlot, status: api.PayloadStatusFull, wantIndex: 1, otherIndex: 0, acceptsBoth: true},
+			{name: "pre-Gloas empty accepts any index", headSlot: preGloasSlot, slot: preGloasSlot, status: api.PayloadStatusEmpty, wantIndex: 0, otherIndex: 1, acceptsBoth: true},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
-				ctx := iface.WithHint(context.Background(), headHintWithPayload(want, tt.slot, true, time.Time{}, tt.status))
+				ctx := iface.WithHint(context.Background(), headHintWithPayload(want, tt.headSlot, true, time.Time{}, tt.status))
 				cfg := rest.ResolveOptions(readFreshnessOptions(ctx, attestationMatcher)...)
 
-				require.Equal(t, true, cfg.Accept(attestationDataJSONWithIndex(want, tt.wantIndex)))
-				require.Equal(t, tt.acceptsBoth, cfg.Accept(attestationDataJSONWithIndex(want, tt.otherIndex)))
+				require.Equal(t, true, cfg.Accept(attestationDataJSONWithIndex(want, tt.slot, tt.wantIndex)))
+				require.Equal(t, tt.acceptsBoth, cfg.Accept(attestationDataJSONWithIndex(want, tt.slot, tt.otherIndex)))
 				// A matching index never rescues a different head.
-				require.Equal(t, false, cfg.Accept(attestationDataJSONWithIndex([32]byte{0x44}, tt.wantIndex)))
+				require.Equal(t, false, cfg.Accept(attestationDataJSONWithIndex([32]byte{0x44}, tt.slot, tt.wantIndex)))
 			})
 		}
 	})
@@ -411,10 +414,10 @@ func attestationDataJSON(root [32]byte) json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{"data":{"beacon_block_root":"%#x"}}`, root))
 }
 
-// attestationDataJSONWithIndex is attestationDataJSON carrying an index, which
-// post-Gloas signals the payload status of the attested head.
-func attestationDataJSONWithIndex(root [32]byte, index uint64) json.RawMessage {
-	return json.RawMessage(fmt.Sprintf(`{"data":{"beacon_block_root":"%#x","index":"%d"}}`, root, index))
+// attestationDataJSONWithIndex is attestationDataJSON carrying a slot and an index,
+// which post-Gloas signals the payload status of an attested head of an earlier slot.
+func attestationDataJSONWithIndex(root [32]byte, slot primitives.Slot, index uint64) json.RawMessage {
+	return json.RawMessage(fmt.Sprintf(`{"data":{"beacon_block_root":"%#x","slot":"%d","index":"%d"}}`, root, slot, index))
 }
 
 // payloadAttestationSSZ marshals a PayloadAttestationData whose beacon_block_root is root.
