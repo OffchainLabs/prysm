@@ -542,7 +542,7 @@ func (vs *Server) setRemoteBidFallback(
 			return bidSourceSelfBuild, errors.Wrap(err, "could not get parent block hash")
 		}
 		if cached, ok := vs.HighestBidCache.Get(slot, bytesutil.ToBytes32(parentHash), parentRoot); ok {
-			p2pBid = cached
+			p2pBid, _ = cached.(*ethpb.SignedExecutionPayloadBid)
 		}
 	}
 	bid, src, effective := bestBid(head, nil, p2pBid, builderWin, builderConfig)
@@ -571,7 +571,11 @@ func (vs *Server) cachedP2PBid(sBlk interfaces.SignedBeaconBlock, local *consens
 	}
 	var parentHash [32]byte
 	copy(parentHash[:], local.ExecutionData.ParentHash())
-	cached, ok := vs.HighestBidCache.Get(sBlk.Block().Slot(), parentHash, sBlk.Block().ParentRoot())
+	highest, ok := vs.HighestBidCache.Get(sBlk.Block().Slot(), parentHash, sBlk.Block().ParentRoot())
+	if !ok {
+		return nil
+	}
+	cached, ok := highest.(*ethpb.SignedExecutionPayloadBid)
 	if !ok {
 		return nil
 	}

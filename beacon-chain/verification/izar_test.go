@@ -19,6 +19,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
+	"github.com/pkg/errors"
 )
 
 // Izar starts at epoch 1, every validator holds the validator key and builder 0 the builder key.
@@ -130,5 +131,106 @@ func TestEnvelopeVerifier_VerifySignature_Izar(t *testing.T) {
 	t.Run("with the builder of the state", func(t *testing.T) {
 		require.NoError(t, envelope(t, builder).VerifySignature(t.Context(), st))
 		require.ErrorIs(t, envelope(t, proposer).VerifySignature(t.Context(), st), xmss.ErrInvalidSignature)
+	})
+}
+
+func TestProposerPreferencesVerifySignature_Izar(t *testing.T) {
+	proposer, other := xmsstest.NewKey(t, 1), xmsstest.NewKey(t, 2)
+	st, slot := izarSignatureState(t, proposer, other)
+	cfg := params.BeaconConfig()
+	preferences := &ethpb.ProposerPreferences{
+		DependentRoot:  bytes.Repeat([]byte{0x55}, fieldparams.RootLength),
+		ProposalSlot:   slot + cfg.SlotsPerEpoch + 3,
+		ValidatorIndex: 2,
+		FeeRecipient:   bytes.Repeat([]byte{0x66}, fieldparams.FeeRecipientLength),
+		TargetGasLimit: 30_000_000,
+	}
+	proposalEpoch := slots.ToEpoch(preferences.ProposalSlot)
+
+	sign := func(t *testing.T, signer xmsstest.Key, forkEpoch primitives.Epoch, domainType [4]byte) []byte {
+		fork, err := params.Fork(forkEpoch)
+		require.NoError(t, err)
+		domain, err := signing.Domain(fork, forkEpoch, domainType, st.GenesisValidatorsRoot())
+		require.NoError(t, err)
+		signingRoot, err := signing.ComputeSigningRoot(preferences, domain)
+		require.NoError(t, err)
+		return signer.Sign(t, signingRoot)
+	}
+	verify := func(signed SignedProposerPreferences) (*ProposerPreferencesVerifier, error) {
+		v := &ProposerPreferencesVerifier{results: newResults(RequireProposerPreferencesSignatureValid), p: signed}
+		return v, v.VerifySignature(st)
+	}
+
+	v, err := verify(&ethpb.SignedProposerPreferencesIzar{Message: preferences, Signature: sign(t, proposer, proposalEpoch, cfg.DomainProposerPreferences)})
+	require.NoError(t, err)
+	require.Equal(t, true, v.results.allSatisfied())
+
+	v, err = verify(&ethpb.SignedProposerPreferencesIzar{Message: preferences, Signature: sign(t, other, proposalEpoch, cfg.DomainProposerPreferences)})
+	require.ErrorIs(t, err, xmss.ErrInvalidSignature)
+	require.Equal(t, false, v.results.allSatisfied())
+
+	_, err = verify(&ethpb.SignedProposerPreferencesIzar{Message: preferences, Signature: sign(t, proposer, proposalEpoch, cfg.DomainBeaconBuilder)})
+	require.ErrorIs(t, err, xmss.ErrInvalidSignature)
+
+	// The domain takes the fork version of the proposal epoch, and epoch 0 is before the upgrade.
+	_, err = verify(&ethpb.SignedProposerPreferencesIzar{Message: preferences, Signature: sign(t, proposer, 0, cfg.DomainProposerPreferences)})
+	require.ErrorIs(t, err, xmss.ErrInvalidSignature)
+
+	_, err = verify(&ethpb.SignedProposerPreferences{Message: preferences, Signature: make([]byte, fieldparams.BLSSignatureLength)})
+	require.NotNil(t, err)
+	require.Equal(t, false, errors.Is(err, xmss.ErrInvalidSignature))
+}
+
+func TestBidVerifier_Izar(t *testing.T) {
+	validator, builder := xmsstest.NewKey(t, 1), xmsstest.NewKey(t, 2)
+	st, slot := izarSignatureState(t, validator, builder)
+	bid := &ethpb.ExecutionPayloadBid{
+		ParentBlockHash:       bytes.Repeat([]byte{0x01}, fieldparams.RootLength),
+		ParentBlockRoot:       bytes.Repeat([]byte{0x02}, fieldparams.RootLength),
+		BlockHash:             bytes.Repeat([]byte{0x03}, fieldparams.RootLength),
+		PrevRandao:            bytes.Repeat([]byte{0x04}, fieldparams.RootLength),
+		FeeRecipient:          bytes.Repeat([]byte{0x05}, fieldparams.FeeRecipientLength),
+		ExecutionRequestsRoot: make([]byte, fieldparams.RootLength),
+		Slot:                  slot,
+	}
+	domain, err := signing.Domain(st.Fork(), slots.ToEpoch(slot), params.BeaconConfig().DomainBeaconBuilder, st.GenesisValidatorsRoot())
+	require.NoError(t, err)
+	signingRoot, err := signing.ComputeSigningRoot(bid, domain)
+	require.NoError(t, err)
+
+	t.Run("signature", func(t *testing.T) {
+		for _, tc := range []struct {
+			signer xmsstest.Key
+			want   error
+		}{{builder, nil}, {validator, xmss.ErrInvalidSignature}} {
+			wrapped, err := blocks.WrappedROSignedExecutionPayloadBidIzar(&ethpb.SignedExecutionPayloadBidIzar{Message: bid, Signature: tc.signer.Sign(t, signingRoot)})
+			require.NoError(t, err)
+			v := &BidVerifier{results: newResults(RequireBidSignatureValid), b: wrapped}
+			require.ErrorIs(t, v.VerifySignature(st), tc.want)
+			require.Equal(t, tc.want == nil, v.results.allSatisfied())
+		}
+	})
+
+	t.Run("builder exit compares the prefixed key", func(t *testing.T) {
+		wrapped, err := blocks.WrappedROSignedExecutionPayloadBidIzar(&ethpb.SignedExecutionPayloadBidIzar{Message: bid, Signature: make([]byte, fieldparams.XMSSSignatureLength)})
+		require.NoError(t, err)
+		latest, err := st.LatestExecutionPayloadBid()
+		require.NoError(t, err)
+		latestHash := latest.BlockHash()
+		bid.ParentBlockHash = latestHash[:]
+		address := make([]byte, fieldparams.FeeRecipientLength)
+		exitOf := func(pubkey []byte) func([32]byte) ([]*enginev1.BuilderExitRequest, error) {
+			return func([32]byte) ([]*enginev1.BuilderExitRequest, error) {
+				return []*enginev1.BuilderExitRequest{{Pubkey: pubkey, SourceAddress: address}}, nil
+			}
+		}
+
+		prefixed := append(make([]byte, stateutil.XMSSPubkeyPrefixLength), builder.Pubkey...)
+		v := &BidVerifier{results: newResults(RequireBidBuilderNotExiting), b: wrapped}
+		require.ErrorIs(t, v.VerifyBuilderNotExiting(st, exitOf(prefixed)), ErrBidBuilderExitedByParent)
+
+		suffixed := append(bytes.Clone(builder.Pubkey), make([]byte, stateutil.XMSSPubkeyPrefixLength)...)
+		v = &BidVerifier{results: newResults(RequireBidBuilderNotExiting), b: wrapped}
+		require.NoError(t, v.VerifyBuilderNotExiting(st, exitOf(suffixed)))
 	})
 }

@@ -104,3 +104,23 @@ func testSignedExecutionPayloadBid(
 		Signature: bytes.Repeat([]byte{0x06}, 96),
 	}
 }
+
+func TestHighestExecutionPayloadBidCache_IzarBid(t *testing.T) {
+	c := NewHighestExecutionPayloadBidCache()
+	message := func(value primitives.Gwei) *ethpb.ExecutionPayloadBid {
+		return &ethpb.ExecutionPayloadBid{Slot: 10, ParentBlockHash: bytes.Repeat([]byte{0x01}, 32), ParentBlockRoot: bytes.Repeat([]byte{0x02}, 32), Value: value}
+	}
+	low := &ethpb.SignedExecutionPayloadBidIzar{Message: message(5)}
+	high := &ethpb.SignedExecutionPayloadBidIzar{Message: message(6)}
+
+	require.Equal(t, true, c.SetIfHigher(low))
+	require.Equal(t, false, c.SetIfHigher(&ethpb.SignedExecutionPayloadBidIzar{Message: message(5)}))
+	require.Equal(t, true, c.SetIfHigher(high))
+	require.Equal(t, false, c.SetIfHigher(low))
+
+	got, ok := c.Get(10, [32]byte(bytes.Repeat([]byte{0x01}, 32)), [32]byte(bytes.Repeat([]byte{0x02}, 32)))
+	require.Equal(t, true, ok)
+	izarBid, ok := got.(*ethpb.SignedExecutionPayloadBidIzar)
+	require.Equal(t, true, ok)
+	require.Equal(t, primitives.Gwei(6), izarBid.Message.Value)
+}

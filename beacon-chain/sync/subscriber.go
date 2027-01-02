@@ -364,10 +364,6 @@ func (s *Service) registerSubscribers(nse params.NetworkScheduleEntry) bool {
 		globals = append(globals,
 			globalTopic{p2p.PayloadAttestationMessageTopicFormat, s.validatePayloadAttestation, s.payloadAttestationSubscriber},
 			globalTopic{p2p.ExecutionPayloadEnvelopeTopicFormat, s.validateExecutionPayloadEnvelope, s.executionPayloadEnvelopeSubscriber},
-		)
-	}
-	if params.BeaconConfig().GloasForkEpoch <= nse.Epoch && beforeIzar {
-		globals = append(globals,
 			globalTopic{p2p.ExecutionPayloadBidTopicFormat, s.validateExecutionPayloadBidGossip, s.executionPayloadBidSubscriber},
 			globalTopic{p2p.SignedProposerPreferencesTopicFormat, s.validateSignedProposerPreferencesGossip, s.signedProposerPreferencesSubscriber},
 		)

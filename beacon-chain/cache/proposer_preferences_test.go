@@ -201,3 +201,20 @@ func TestProposerPreference_GasLimitOr(t *testing.T) {
 		require.Equal(t, uint64(42), val.GasLimitOr(30_000_000))
 	})
 }
+
+func TestProposerPreferencesCache_SignedSkipsXMSSSignatures(t *testing.T) {
+	c := NewProposerPreferencesCache()
+	bls := ProposerPreference{DependentRoot: [32]byte{0x01}, ValidatorIndex: 1, Signature: [96]byte{0x0a}}
+	izar := ProposerPreference{DependentRoot: [32]byte{0x02}, ValidatorIndex: 2, XMSSSignature: []byte{0x0b}}
+	require.Equal(t, true, c.Add(bls, 7))
+	require.Equal(t, true, c.Add(izar, 7))
+
+	signed := c.Signed(nil, nil)
+	require.Equal(t, 1, len(signed))
+	require.Equal(t, primitives.ValidatorIndex(1), signed[0].Message.ValidatorIndex)
+	require.DeepEqual(t, bls.Signature[:], signed[0].Signature)
+
+	got, ok := c.Get([32]byte{0x02}, 7)
+	require.Equal(t, true, ok)
+	require.DeepEqual(t, izar.XMSSSignature, got.XMSSSignature)
+}
