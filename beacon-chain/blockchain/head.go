@@ -562,7 +562,7 @@ func (s *Service) saveOrphanedOperations(ctx context.Context, orphanedRoot [32]b
 		for _, v := range orphanedBlk.Block().Body().VoluntaryExits() {
 			s.cfg.ExitPool.InsertVoluntaryExit(v)
 		}
-		if orphanedBlk.Version() >= version.Capella {
+		if orphanedBlk.Version() >= version.Capella && orphanedBlk.Version() < version.Izar {
 			changes, err := orphanedBlk.Block().Body().BLSToExecutionChanges()
 			if err != nil {
 				return errors.Wrap(err, "could not get BLSToExecutionChanges")

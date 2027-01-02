@@ -102,7 +102,7 @@ func (s *State) StateByRootNoCopy(ctx context.Context, blockRoot [32]byte) (stat
 // state with a given root.
 // If the state is not cached, it is loaded, then kept in the epoch boundary state cache. This cache is small:
 // blockRoot should be the root of a checkpoint.
-func (s *State) ActiveNonSlashedBalancesByRoot(ctx context.Context, blockRoot [32]byte) ([]uint64, error) {
+func (s *State) ActiveNonSlashedBalancesByRoot(ctx context.Context, blockRoot [32]byte, epoch primitives.Epoch) ([]uint64, error) {
 	// The zero hash stands for the genesis block root.
 	if blockRoot == params.BeaconConfig().ZeroHash {
 		root, err := s.beaconDB.GenesisBlockRoot(ctx)
@@ -131,11 +131,15 @@ func (s *State) ActiveNonSlashedBalancesByRoot(ctx context.Context, blockRoot [3
 		}
 	}
 
-	epoch := coretime.CurrentEpoch(st)
+	if epoch >= params.BeaconConfig().IzarForkEpoch {
+		return coreBalances(ctx, st, epoch)
+	}
+
+	stateEpoch := coretime.CurrentEpoch(st)
 
 	balances := make([]uint64, st.NumValidators())
 	for idx, val := range st.ValidatorsReadOnlySeq() {
-		if helpers.IsActiveNonSlashedValidatorUsingTrie(val, epoch) {
+		if helpers.IsActiveNonSlashedValidatorUsingTrie(val, stateEpoch) {
 			balances[idx] = val.EffectiveBalance()
 		} else {
 			balances[idx] = 0

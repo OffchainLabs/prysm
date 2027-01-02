@@ -187,6 +187,8 @@ func (f *ForkChoice) updateCheckpoints(ctx context.Context, jc, fc *ethpb.Checkp
 		if err := f.updateJustifiedBalances(ctx, jcRoot); err != nil {
 			return errors.Wrap(err, "could not update justified balances")
 		}
+	} else if err := f.weighVotesByCore(ctx); err != nil {
+		return errors.Wrap(err, "could not update justified balances")
 	}
 	// Update finalization
 	if fc.Epoch <= f.store.finalizedCheckpoint.Epoch {
@@ -805,18 +807,20 @@ func (f *ForkChoice) PayloadWeights(root [32]byte) (emptyWeight, fullWeight uint
 
 // updateJustifiedBalances updates the validators balances on the justified checkpoint pointed by root.
 func (f *ForkChoice) updateJustifiedBalances(ctx context.Context, root [32]byte) error {
-	balances, err := f.balancesByRoot(ctx, root)
+	epoch := f.store.justifiedBalancesEpoch()
+	balances, err := f.balancesByRoot(ctx, root, epoch)
 	if err != nil {
 		if f.store.treeRootNode == nil || f.store.treeRootNode.root == root {
 			return errors.Wrap(err, "could not get justified balances")
 		}
 		log.WithError(err).WithField("root", bytesutil.ShortRoot(root[:])).Warning("Falling back to forkchoice root for justified balances")
-		balances, err = f.balancesByRoot(ctx, f.store.treeRootNode.root)
+		balances, err = f.balancesByRoot(ctx, f.store.treeRootNode.root, epoch)
 		if err != nil {
 			return errors.Wrap(err, "could not get justified balances")
 		}
 	}
 	f.justifiedBalances = balances
+	f.store.coreBalances = epoch >= params.BeaconConfig().IzarForkEpoch
 	f.store.committeeWeight = 0
 	for _, val := range balances {
 		if val > 0 {

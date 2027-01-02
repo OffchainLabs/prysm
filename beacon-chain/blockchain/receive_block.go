@@ -508,7 +508,7 @@ func (s *Service) prunePostBlockOperationPools(ctx context.Context, blk interfac
 }
 
 func (s *Service) markIncludedBlockBLSToExecChanges(headBlock interfaces.ReadOnlyBeaconBlock) error {
-	if headBlock.Version() < version.Capella {
+	if headBlock.Version() < version.Capella || headBlock.Version() >= version.Izar {
 		return nil
 	}
 	changes, err := headBlock.Body().BLSToExecutionChanges()

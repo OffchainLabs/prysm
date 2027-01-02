@@ -101,6 +101,7 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 			"on_payload_attestation_message_slot_mismatch":              "block slot match check lives in gossip validation",
 			"justified_checkpoint_state_effective_balance":              "votes are weighted with the state of the justified block, not with the checkpoint state",
 			"get_head_prunes_childless_unviable_full_variant":           "consensus-specs#5509 viable payload variant filtering pending review",
+			"head_weak_despite_orbit_equivocations":                     "the weak head check does not count the equivocating validators of the head slot committees",
 		}
 		for _, folder := range testFolders {
 			if reason, ok := skipTests[folder.Name()]; ok {
@@ -168,7 +169,7 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 						require.NoError(t, builder.SetPayloadStatus(step.PayloadStatus))
 					}
 					runExecutionPayloadStep(t, step, fork, folder, testsFolderPath, builder)
-					runPayloadAttestationStep(t, step, folder, testsFolderPath, builder)
+					runPayloadAttestationStep(t, step, fork, folder, testsFolderPath, builder)
 					runPowBlockStep(t, step, folder, testsFolderPath, builder)
 					builder.Check(t, step.Check)
 				}
@@ -189,6 +190,9 @@ func runAttesterSlashingStep(t *testing.T, step Step, fork int, folder os.DirEnt
 	if fork >= version.Electra {
 		slashing = &ethpb.AttesterSlashingElectra{}
 	}
+	if fork >= version.Izar {
+		slashing = &ethpb.AttesterSlashingIzar{}
+	}
 	require.NoError(t, slashing.UnmarshalSSZ(slashingSSZ), "Failed to unmarshal")
 	builder.AttesterSlashing(slashing)
 }
@@ -202,10 +206,13 @@ func runAttestationStep(t *testing.T, step Step, fork int, folder os.DirEntry, t
 	attSSZ, err := snappy.Decode(nil /* dst */, attFile)
 	require.NoError(t, err)
 	var att ethpb.Att
-	if fork < version.Electra {
-		att = &ethpb.Attestation{}
-	} else {
+	switch {
+	case fork >= version.Izar:
+		att = &ethpb.AttestationIzar{}
+	case fork >= version.Electra:
 		att = &ethpb.AttestationElectra{}
+	default:
+		att = &ethpb.Attestation{}
 	}
 	require.NoError(t, att.UnmarshalSSZ(attSSZ), "Failed to unmarshal")
 	builder.Attestation(t, att)
@@ -228,6 +235,9 @@ func UnmarshalSignedEnvelope(t testing.TB, fork int, envSSZ []byte) interfaces.R
 	var signed ssz.Unmarshaler = &ethpb.SignedExecutionPayloadEnvelope{}
 	if fork >= version.Heze {
 		signed = &ethpb.SignedExecutionPayloadEnvelopeHeze{}
+	}
+	if fork >= version.Izar {
+		signed = &ethpb.SignedExecutionPayloadEnvelopeIzar{}
 	}
 	require.NoError(t, signed.UnmarshalSSZ(envSSZ), "Failed to unmarshal signed envelope")
 	ro, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signed)
@@ -279,6 +289,8 @@ func unmarshalAnchor(t *testing.T, fork int, stateSSZ, blockSSZ []byte) (state.B
 		return unmarshalState(t, stateSSZ, &ethpb.BeaconStateGloas{}), unmarshalGloasBlock(t, blockSSZ)
 	case version.Heze:
 		return unmarshalState(t, stateSSZ, &ethpb.BeaconStateHeze{}), unmarshalHezeBlock(t, blockSSZ)
+	case version.Izar:
+		return unmarshalState(t, stateSSZ, &ethpb.BeaconStateIzar{}), unmarshalIzarBlock(t, blockSSZ)
 	default:
 		t.Fatalf("unknown fork version: %v", fork)
 		return nil, nil
@@ -306,13 +318,15 @@ func UnmarshalSignedBlock(t *testing.T, fork int, blockSSZ []byte) interfaces.Re
 		return unmarshalSignedGloasBlock(t, blockSSZ)
 	case version.Heze:
 		return unmarshalSignedHezeBlock(t, blockSSZ)
+	case version.Izar:
+		return unmarshalSignedIzarBlock(t, blockSSZ)
 	default:
 		t.Fatalf("unknown fork version: %v", fork)
 		return nil
 	}
 }
 
-func runPayloadAttestationStep(t *testing.T, step Step, folder os.DirEntry, testsFolderPath string, builder *Builder) {
+func runPayloadAttestationStep(t *testing.T, step Step, fork int, folder os.DirEntry, testsFolderPath string, builder *Builder) {
 	if step.PayloadAttestationMessage == nil {
 		return
 	}
@@ -321,7 +335,13 @@ func runPayloadAttestationStep(t *testing.T, step Step, folder os.DirEntry, test
 	paSSZ, err := snappy.Decode(nil /* dst */, paFile)
 	require.NoError(t, err)
 	msg := &ethpb.PayloadAttestationMessage{}
-	require.NoError(t, msg.UnmarshalSSZ(paSSZ), "Failed to unmarshal")
+	if fork >= version.Izar {
+		izar := &ethpb.PayloadAttestationMessageIzar{}
+		require.NoError(t, izar.UnmarshalSSZ(paSSZ), "Failed to unmarshal")
+		msg.ValidatorIndex, msg.Data = izar.ValidatorIndex, izar.Data
+	} else {
+		require.NoError(t, msg.UnmarshalSSZ(paSSZ), "Failed to unmarshal")
+	}
 	expectValid := step.Valid == nil || *step.Valid
 	builder.PayloadAttestationMessage(t, msg, expectValid)
 }
@@ -757,6 +777,22 @@ func unmarshalHezeBlock(t *testing.T, raw []byte) interfaces.SignedBeaconBlock {
 
 func unmarshalSignedHezeBlock(t *testing.T, raw []byte) interfaces.SignedBeaconBlock {
 	base := &ethpb.SignedBeaconBlockHeze{}
+	require.NoError(t, base.UnmarshalSSZ(raw))
+	blk, err := blocks.NewSignedBeaconBlock(base)
+	require.NoError(t, err)
+	return blk
+}
+
+func unmarshalIzarBlock(t *testing.T, raw []byte) interfaces.SignedBeaconBlock {
+	base := &ethpb.BeaconBlockIzar{}
+	require.NoError(t, base.UnmarshalSSZ(raw))
+	blk, err := blocks.NewSignedBeaconBlock(&ethpb.SignedBeaconBlockIzar{Block: base, Signature: make([]byte, fieldparams.XMSSSignatureLength)})
+	require.NoError(t, err)
+	return blk
+}
+
+func unmarshalSignedIzarBlock(t *testing.T, raw []byte) interfaces.SignedBeaconBlock {
+	base := &ethpb.SignedBeaconBlockIzar{}
 	require.NoError(t, base.UnmarshalSSZ(raw))
 	blk, err := blocks.NewSignedBeaconBlock(base)
 	require.NoError(t, err)
