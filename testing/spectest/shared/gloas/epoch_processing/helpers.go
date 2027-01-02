@@ -7,9 +7,8 @@ import (
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
-	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	"github.com/OffchainLabs/prysm/v7/build/bazel"
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/encoding/ssz/detect"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/golang/snappy"
@@ -21,19 +20,17 @@ type epochOperation func(*testing.T, state.BeaconState) (state.BeaconState, erro
 // passed in epoch operation function and checks the post state with the expected post state.
 func RunEpochOperationTest(
 	t *testing.T,
+	fork int,
 	testFolderPath string,
 	operationFn epochOperation,
 ) {
+	unmarshaler := &detect.VersionedUnmarshaler{Fork: fork}
 	preBeaconStateFile, err := util.BazelFileBytes(path.Join(testFolderPath, "pre.ssz_snappy"))
 	require.NoError(t, err)
 	preBeaconStateSSZ, err := snappy.Decode(nil /* dst */, preBeaconStateFile)
 	require.NoError(t, err, "Failed to decompress")
-	preBeaconStateBase := &ethpb.BeaconStateGloas{}
-	if err := preBeaconStateBase.UnmarshalSSZ(preBeaconStateSSZ); err != nil {
-		t.Fatalf("Failed to unmarshal: %v", err)
-	}
-	preBeaconState, err := state_native.NewUnsafe(preBeaconStateBase)
-	require.NoError(t, err)
+	preBeaconState, err := unmarshaler.UnmarshalBeaconState(preBeaconStateSSZ)
+	require.NoError(t, err, "Failed to unmarshal")
 
 	// If the post.ssz is not present, it means the test should fail on our end.
 	postSSZFilepath, err := bazel.Runfile(path.Join(testFolderPath, "post.ssz_snappy"))
@@ -52,14 +49,9 @@ func RunEpochOperationTest(
 		require.NoError(t, err)
 		postBeaconStateSSZ, err := snappy.Decode(nil /* dst */, postBeaconStateFile)
 		require.NoError(t, err, "Failed to decompress")
-		postBeaconState := &ethpb.BeaconStateGloas{}
-		if err := postBeaconState.UnmarshalSSZ(postBeaconStateSSZ); err != nil {
-			t.Fatalf("Failed to unmarshal: %v", err)
-		}
-
-		container, err := state_native.ContainerFrom[*ethpb.BeaconStateGloas](beaconState.ToContainerUnsafe())
-		require.NoError(t, err)
-		require.DeepSSZEqual(t, container, postBeaconState, "Post state does not match expected")
+		postBeaconState, err := unmarshaler.UnmarshalBeaconState(postBeaconStateSSZ)
+		require.NoError(t, err, "Failed to unmarshal")
+		require.DeepSSZEqual(t, beaconState.ToContainerUnsafe(), postBeaconState.ToContainerUnsafe(), "Post state does not match expected")
 	} else {
 		if err == nil {
 			t.Fatal("Did not fail when expected")
