@@ -6,6 +6,11 @@ import (
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 )
 
+type ReadOnlyValidatorIzar interface {
+	ReadOnlyValidator
+	CopyIzar() *ethpb.ValidatorIzar
+}
+
 type writeOnlyIzarFields interface {
 	AppendValidatorIzar(val *ethpb.ValidatorIzar) error
 	SetAttestingSet(*ethpb.AttestingSet) error

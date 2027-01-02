@@ -14,6 +14,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/shared"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/validator"
@@ -21,6 +22,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/pkg/errors"
@@ -36,7 +38,7 @@ func (s *Server) GetValidators(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, "state_id is required in URL params", http.StatusBadRequest)
 		return
 	}
-	st, err := s.Stater.State(ctx, []byte(stateId))
+	st, err := s.validatorState(ctx, stateId)
 	if err != nil {
 		shared.WriteStateFetchError(w, err)
 		return
@@ -92,6 +94,10 @@ func (s *Server) GetValidators(w http.ResponseWriter, r *http.Request) {
 			Finalized:           isFinalized,
 		}
 		httputil.WriteJson(w, resp)
+		return
+	}
+	if st.Version() >= version.Izar {
+		s.writeValidatorsIzar(w, st, ids, statuses, isOptimistic, isFinalized)
 		return
 	}
 
@@ -184,7 +190,7 @@ func (s *Server) GetValidator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	st, err := s.Stater.State(ctx, []byte(stateId))
+	st, err := s.validatorState(ctx, stateId)
 	if err != nil {
 		shared.WriteStateFetchError(w, err)
 		return
@@ -227,6 +233,19 @@ func (s *Server) GetValidator(w http.ResponseWriter, r *http.Request) {
 	}
 	isFinalized := s.FinalizationFetcher.IsFinalized(ctx, blockRoot)
 
+	if st.Version() >= version.Izar {
+		izarContainer, err := valContainerIzar(roVal, valIdx, bal, valSubStatus)
+		if err != nil {
+			httputil.HandleError(w, "Could not get validator: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		httputil.WriteJson(w, &structs.GetValidatorResponseIzar{
+			Data:                izarContainer,
+			ExecutionOptimistic: isOptimistic,
+			Finalized:           isFinalized,
+		})
+		return
+	}
 	resp := &structs.GetValidatorResponse{
 		Data:                container,
 		ExecutionOptimistic: isOptimistic,
@@ -526,6 +545,10 @@ func decodeIds(w http.ResponseWriter, st state.BeaconState, rawIds []string, ign
 	for _, rawId := range rawIds {
 		pubkey, err := hexutil.Decode(rawId)
 		if err == nil {
+			if st.Version() >= version.Izar && len(pubkey) == fieldparams.XMSSPubkeyLength {
+				padded := stateutil.PadXMSSPubkey(pubkey)
+				pubkey = padded[:]
+			}
 			if len(pubkey) != fieldparams.BLSPubkeyLength {
 				httputil.HandleError(w, fmt.Sprintf("Pubkey length is %d instead of %d", len(pubkey), fieldparams.BLSPubkeyLength), http.StatusBadRequest)
 				return nil, false

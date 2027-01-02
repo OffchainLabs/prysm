@@ -7,15 +7,20 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	blockchainTesting "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	dbutil "github.com/OffchainLabs/prysm/v7/beacon-chain/db/testing"
 	p2pmock "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/core"
 	rewardtesting "github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/rewards/testing"
 	validatorv1alpha1 "github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/prysm/v1alpha1/validator"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/testutil"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -335,4 +340,152 @@ func TestSubmitSignedProposerPreferences_Izar(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, w.Code)
 		require.Equal(t, 0, len(stub.got))
 	})
+}
+
+const izarDutyValidators = 64
+
+func izarDutyKey(index int) []byte {
+	return bytes.Repeat([]byte{byte(index + 1)}, fieldparams.XMSSPubkeyLength)
+}
+
+// The first half of the registry is the attesting set, validator 0 proposes and fills the payload committee of every slot.
+func izarDutiesServer(t *testing.T) *Server {
+	helpers.ClearCache()
+	izarForkAtGenesis(t)
+	core32 := make([]primitives.ValidatorIndex, izarDutyValidators/2)
+	for i := range core32 {
+		core32[i] = primitives.ValidatorIndex(i)
+	}
+	st, err := util.NewBeaconStateIzar(util.WithActiveValidatorsIzar(izarDutyValidators, 32_000_000_000), func(s *eth.BeaconStateIzar) error {
+		for i, v := range s.Validators {
+			v.PublicKey = izarDutyKey(i)
+		}
+		s.AttestingSets[0] = &eth.AttestingSet{Epoch: 0, Core: core32}
+		s.AttestingSets[1] = &eth.AttestingSet{Epoch: 1, Core: core32}
+		return nil
+	})
+	require.NoError(t, err)
+	db := dbutil.SetupDB(t)
+	require.NoError(t, db.SaveGenesisBlockRoot(t.Context(), [32]byte{1, 2, 3}))
+	slot := primitives.Slot(0)
+	chain := &blockchainTesting.ChainService{State: st, Slot: &slot}
+	return &Server{
+		Stater:                &testutil.MockStater{BeaconState: st},
+		TimeFetcher:           chain,
+		SyncChecker:           &mockSync.Sync{IsSyncing: false},
+		OptimisticModeFetcher: chain,
+		HeadFetcher:           chain,
+		BeaconDB:              db,
+		CoreService:           &core.Service{},
+	}
+}
+
+func izarDutiesRequest(t *testing.T, handler http.HandlerFunc, epoch string, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "http://www.example.com/eth/v1/validator/duties/{epoch}", bytes.NewBufferString(body))
+	req.SetPathValue("epoch", epoch)
+	w := httptest.NewRecorder()
+	w.Body = &bytes.Buffer{}
+	handler(w, req)
+	return w
+}
+
+func TestDuties_Izar(t *testing.T) {
+	key0 := hexutil.Encode(izarDutyKey(0))
+
+	t.Run("attester duties name the XMSS key and skip validators outside the attesting set", func(t *testing.T) {
+		s := izarDutiesServer(t)
+		w := izarDutiesRequest(t, s.GetAttesterDuties, "0", `["0","40"]`)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		resp := &structs.GetAttesterDutiesResponse{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
+		require.Equal(t, 1, len(resp.Data))
+		require.Equal(t, "0", resp.Data[0].ValidatorIndex)
+		require.Equal(t, key0, resp.Data[0].Pubkey)
+	})
+
+	for name, handler := range map[string]func(*Server) http.HandlerFunc{
+		"proposer duties":    func(s *Server) http.HandlerFunc { return s.GetProposerDuties },
+		"proposer duties v2": func(s *Server) http.HandlerFunc { return s.GetProposerDutiesV2 },
+	} {
+		t.Run(name+" name the XMSS key", func(t *testing.T) {
+			s := izarDutiesServer(t)
+			w := izarDutiesRequest(t, handler(s), "0", "")
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			resp := &structs.GetProposerDutiesResponse{}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
+			require.Equal(t, int(params.BeaconConfig().SlotsPerEpoch)-1, len(resp.Data))
+			for _, duty := range resp.Data {
+				require.Equal(t, "0", duty.ValidatorIndex)
+				require.Equal(t, key0, duty.Pubkey)
+			}
+		})
+	}
+
+	t.Run("PTC duties name the XMSS key", func(t *testing.T) {
+		s := izarDutiesServer(t)
+		w := izarDutiesRequest(t, s.GetPTCDuties, "0", `["0","1"]`)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		resp := &structs.GetPTCDutiesResponse{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
+		require.Equal(t, int(params.BeaconConfig().SlotsPerEpoch), len(resp.Data))
+		for _, duty := range resp.Data {
+			require.Equal(t, "0", duty.ValidatorIndex)
+			require.Equal(t, key0, duty.Pubkey)
+		}
+	})
+
+	t.Run("no sync committee duties", func(t *testing.T) {
+		s := izarDutiesServer(t)
+		s.Stater = nil
+		epoch := strconv.FormatUint(uint64(params.BeaconConfig().AltairForkEpoch), 10)
+		w := izarDutiesRequest(t, s.GetSyncCommitteeDuties, epoch, `["0"]`)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		resp := &structs.GetSyncCommitteeDutiesResponse{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
+		require.NotNil(t, resp.Data)
+		require.Equal(t, 0, len(resp.Data))
+	})
+}
+
+func TestDuties_IzarForkEpochBeforeTheFork(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch, cfg.HezeForkEpoch, cfg.IzarForkEpoch = 0, 0, 2
+	params.OverrideBeaconConfig(cfg)
+	slot := cfg.SlotsPerEpoch
+	chain := &blockchainTesting.ChainService{Slot: &slot}
+	s := &Server{
+		TimeFetcher:           chain,
+		SyncChecker:           &mockSync.Sync{IsSyncing: false},
+		OptimisticModeFetcher: chain,
+		HeadFetcher:           chain,
+	}
+	for name, handler := range map[string]http.HandlerFunc{
+		"attester":    s.GetAttesterDuties,
+		"proposer":    s.GetProposerDuties,
+		"proposer v2": s.GetProposerDutiesV2,
+		"ptc":         s.GetPTCDuties,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := izarDutiesRequest(t, handler, "2", `["0"]`)
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			require.StringContains(t, "Duties for the Izar fork epoch 2 are not available until the fork", w.Body.String())
+		})
+	}
+
+	for _, tc := range []struct {
+		requested, current primitives.Epoch
+		unavailable        bool
+	}{
+		{requested: 2, current: 0, unavailable: true},
+		{requested: 2, current: 1, unavailable: true},
+		{requested: 2, current: 2},
+		{requested: 2, current: 3},
+		{requested: 1, current: 0},
+		{requested: 3, current: 2},
+	} {
+		w := httptest.NewRecorder()
+		w.Body = &bytes.Buffer{}
+		require.Equal(t, tc.unavailable, izarUpgradeDutiesUnavailable(w, tc.requested, tc.current), "requested %d current %d", tc.requested, tc.current)
+	}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/izarpool"
 	p2pMock "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/testutil"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -33,6 +34,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/pkg/errors"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -592,5 +594,227 @@ func TestSubmitPayloadAttestations_Izar(t *testing.T) {
 		f.s.SubmitPayloadAttestations(w, req)
 		require.Equal(t, http.StatusBadRequest, w.Code)
 		require.StringContains(t, "No data submitted", w.Body.String())
+	})
+}
+
+const izarLookupValidators = 8
+
+func izarLookupKey(index int) []byte {
+	return bytes.Repeat([]byte{byte(index + 1)}, fieldparams.XMSSPubkeyLength)
+}
+
+// Validator 3 has exited, the others are active.
+func izarLookupState(t *testing.T, slot primitives.Slot) state.BeaconState {
+	st, err := util.NewBeaconStateIzar(util.WithActiveValidatorsIzar(izarLookupValidators, 32_000_000_000), func(s *eth.BeaconStateIzar) error {
+		s.Slot = slot
+		for i, v := range s.Validators {
+			v.PublicKey = izarLookupKey(i)
+			v.VrfRoot = bytes.Repeat([]byte{byte(0xa0 + i)}, fieldparams.VRFNodeLength)
+			v.ExecutionAddress = bytes.Repeat([]byte{byte(0xb0 + i)}, fieldparams.FeeRecipientLength)
+			v.MaxEffectiveBalance = uint64(64_000_000_000 + i)
+		}
+		s.Validators[3].ExitEpoch = 0
+		s.Validators[3].WithdrawableEpoch = 0
+		return nil
+	})
+	require.NoError(t, err)
+	return st
+}
+
+func izarLookupServer(st state.BeaconState) *Server {
+	chain := &blockchainmock.ChainService{}
+	return &Server{
+		Stater:                &testutil.MockStater{BeaconState: st},
+		HeadFetcher:           chain,
+		OptimisticModeFetcher: chain,
+		FinalizationFetcher:   chain,
+	}
+}
+
+func izarLookup(handler http.HandlerFunc, method, query, body string, pathValues map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "http://example.com/eth/v1/beacon/states/{state_id}/validators"+query, bytes.NewBufferString(body))
+	for k, v := range pathValues {
+		req.SetPathValue(k, v)
+	}
+	w := httptest.NewRecorder()
+	w.Body = &bytes.Buffer{}
+	handler(w, req)
+	return w
+}
+
+func requireIzarValidator(t *testing.T, index int, got *structs.ValidatorContainerIzar) {
+	require.Equal(t, strconv.Itoa(index), got.Index)
+	require.Equal(t, "32000000000", got.Balance)
+	require.DeepEqual(t, &structs.ValidatorIzar{
+		Version:                    "3",
+		Pubkey:                     hexutil.Encode(izarLookupKey(index)),
+		VrfRoot:                    hexutil.Encode(bytes.Repeat([]byte{byte(0xa0 + index)}, fieldparams.VRFNodeLength)),
+		ExecutionAddress:           hexutil.Encode(bytes.Repeat([]byte{byte(0xb0 + index)}, fieldparams.FeeRecipientLength)),
+		MaxEffectiveBalance:        strconv.Itoa(64_000_000_000 + index),
+		EffectiveBalance:           "32000000000",
+		ActivationEligibilityEpoch: "0",
+		ActivationEpoch:            "0",
+		ExitEpoch:                  "18446744073709551615",
+		WithdrawableEpoch:          "18446744073709551615",
+	}, got.Validator)
+}
+
+func TestGetValidators_Izar(t *testing.T) {
+	izarForkAtGenesis(t)
+	s := izarLookupServer(izarLookupState(t, 0))
+	head := map[string]string{"state_id": "head"}
+	key := func(index int) string { return hexutil.Encode(izarLookupKey(index)) }
+	decode := func(t *testing.T, w *httptest.ResponseRecorder) []*structs.ValidatorContainerIzar {
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		resp := &structs.GetValidatorsResponseIzar{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
+		return resp.Data
+	}
+
+	t.Run("every validator in the Izar container", func(t *testing.T) {
+		data := decode(t, izarLookup(s.GetValidators, http.MethodGet, "", "", head))
+		require.Equal(t, izarLookupValidators, len(data))
+		requireIzarValidator(t, 0, data[0])
+		require.Equal(t, "active_ongoing", data[0].Status)
+		requireIzarValidator(t, 5, data[5])
+		require.Equal(t, "withdrawal_possible", data[3].Status)
+		require.Equal(t, key(3), data[3].Validator.Pubkey)
+	})
+
+	t.Run("by XMSS key and by index", func(t *testing.T) {
+		data := decode(t, izarLookup(s.GetValidators, http.MethodGet, "?id="+key(5)+"&id=2", "", head))
+		require.Equal(t, 2, len(data))
+		requireIzarValidator(t, 5, data[0])
+		requireIzarValidator(t, 2, data[1])
+	})
+
+	t.Run("POST by XMSS key", func(t *testing.T) {
+		body, err := json.Marshal(&structs.GetValidatorsRequest{Ids: []string{key(6)}})
+		require.NoError(t, err)
+		data := decode(t, izarLookup(s.GetValidators, http.MethodPost, "", string(body), head))
+		require.Equal(t, 1, len(data))
+		requireIzarValidator(t, 6, data[0])
+	})
+
+	t.Run("unknown XMSS key", func(t *testing.T) {
+		data := decode(t, izarLookup(s.GetValidators, http.MethodGet, "?id="+key(100), "", head))
+		require.Equal(t, 0, len(data))
+	})
+
+	t.Run("filtered by status", func(t *testing.T) {
+		data := decode(t, izarLookup(s.GetValidators, http.MethodGet, "?status=withdrawal", "", head))
+		require.Equal(t, 1, len(data))
+		require.Equal(t, "3", data[0].Index)
+		data = decode(t, izarLookup(s.GetValidators, http.MethodGet, "?status=active_ongoing&id=2&id=3", "", head))
+		require.Equal(t, 1, len(data))
+		require.Equal(t, "2", data[0].Index)
+		data = decode(t, izarLookup(s.GetValidators, http.MethodGet, "?status=active_exiting", "", head))
+		require.Equal(t, 0, len(data))
+	})
+
+	t.Run("invalid status", func(t *testing.T) {
+		w := izarLookup(s.GetValidators, http.MethodGet, "?status=foo", "", head)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.StringContains(t, "Invalid status foo", w.Body.String())
+	})
+
+	t.Run("a key of another length", func(t *testing.T) {
+		w := izarLookup(s.GetValidators, http.MethodGet, "?id="+hexutil.Encode(make([]byte, 39)), "", head)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.StringContains(t, "Pubkey length is 39", w.Body.String())
+	})
+}
+
+func TestGetValidator_Izar(t *testing.T) {
+	izarForkAtGenesis(t)
+	s := izarLookupServer(izarLookupState(t, 0))
+
+	for name, id := range map[string]string{"XMSS key": hexutil.Encode(izarLookupKey(4)), "index": "4"} {
+		t.Run("by "+name, func(t *testing.T) {
+			w := izarLookup(s.GetValidator, http.MethodGet, "", "", map[string]string{"state_id": "head", "validator_id": id})
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			resp := &structs.GetValidatorResponseIzar{}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
+			requireIzarValidator(t, 4, resp.Data)
+			require.Equal(t, "active_ongoing", resp.Data.Status)
+		})
+	}
+
+	t.Run("unknown XMSS key", func(t *testing.T) {
+		w := izarLookup(s.GetValidator, http.MethodGet, "", "", map[string]string{"state_id": "head", "validator_id": hexutil.Encode(izarLookupKey(100))})
+		require.Equal(t, http.StatusNotFound, w.Code)
+	})
+}
+
+func TestValidatorState(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch, cfg.HezeForkEpoch, cfg.IzarForkEpoch = 0, 0, 2
+	params.OverrideBeaconConfig(cfg)
+	forkSlot := 2 * cfg.SlotsPerEpoch
+	heze := func(t *testing.T, slot primitives.Slot) state.BeaconState {
+		st, err := util.NewBeaconStateHeze(func(s *eth.BeaconStateHeze) error {
+			s.Slot = slot
+			return nil
+		})
+		require.NoError(t, err)
+		return st
+	}
+	upgraded := izarLookupState(t, forkSlot)
+	server := func(head state.BeaconState, currentSlot primitives.Slot) *Server {
+		return &Server{
+			Stater:      &testutil.MockStater{BeaconState: head, StatesByEpoch: map[primitives.Epoch]state.BeaconState{2: upgraded, 3: upgraded}},
+			TimeFetcher: &blockchainmock.ChainService{Slot: &currentSlot},
+		}
+	}
+
+	t.Run("the head before the first Izar block is upgraded", func(t *testing.T) {
+		st, err := server(heze(t, forkSlot-1), forkSlot).validatorState(t.Context(), "head")
+		require.NoError(t, err)
+		require.Equal(t, version.Izar, st.Version())
+		st, err = server(heze(t, forkSlot-1), forkSlot+cfg.SlotsPerEpoch).validatorState(t.Context(), "head")
+		require.NoError(t, err)
+		require.Equal(t, version.Izar, st.Version())
+	})
+
+	t.Run("the head before the fork stays", func(t *testing.T) {
+		st, err := server(heze(t, forkSlot-1), forkSlot-1).validatorState(t.Context(), "head")
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, st.Version())
+	})
+
+	t.Run("a head more than an epoch behind the fork stays", func(t *testing.T) {
+		s := server(heze(t, cfg.SlotsPerEpoch-1), forkSlot)
+		s.TimeFetcher = nil
+		st, err := s.validatorState(t.Context(), "head")
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, st.Version())
+	})
+
+	t.Run("another state id stays", func(t *testing.T) {
+		st, err := server(heze(t, forkSlot-1), forkSlot).validatorState(t.Context(), "finalized")
+		require.NoError(t, err)
+		require.Equal(t, version.Heze, st.Version())
+	})
+
+	t.Run("an Izar head is returned as it is", func(t *testing.T) {
+		head := izarLookupState(t, forkSlot+1)
+		s := server(head, forkSlot+1)
+		s.TimeFetcher = nil
+		st, err := s.validatorState(t.Context(), "head")
+		require.NoError(t, err)
+		require.Equal(t, forkSlot+1, st.Slot())
+	})
+
+	t.Run("a lookup by XMSS key reaches the upgraded head", func(t *testing.T) {
+		s := server(heze(t, forkSlot-1), forkSlot)
+		chain := &blockchainmock.ChainService{}
+		s.HeadFetcher, s.OptimisticModeFetcher, s.FinalizationFetcher = chain, chain, chain
+		w := izarLookup(s.GetValidators, http.MethodGet, "?id="+hexutil.Encode(izarLookupKey(1)), "", map[string]string{"state_id": "head"})
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		resp := &structs.GetValidatorsResponseIzar{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), resp))
+		require.Equal(t, 1, len(resp.Data))
+		requireIzarValidator(t, 1, resp.Data[0])
 	})
 }
