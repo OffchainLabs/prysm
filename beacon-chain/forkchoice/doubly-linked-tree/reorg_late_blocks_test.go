@@ -91,6 +91,12 @@ func TestForkChoice_ShouldOverrideFCU(t *testing.T) {
 		f.store.headNode.parent.node.weight = saved
 		driftGenesisTime(f, 2, orphanLateBlockFirstThreshold+time.Second)
 	})
+	t.Run("head is not ffg competitive", func(t *testing.T) {
+		saved := f.store.headNode.unrealizedJustified
+		f.store.headNode.unrealizedJustified.Epoch = f.store.headNode.parent.node.unrealizedJustified.Epoch + 1
+		require.Equal(t, false, f.ShouldOverrideFCU())
+		f.store.headNode.unrealizedJustified = saved
+	})
 	t.Run("Head is strong", func(t *testing.T) {
 		f.store.headNode.weight = f.store.committeeWeight
 		require.Equal(t, false, f.ShouldOverrideFCU())
@@ -176,6 +182,12 @@ func TestForkChoice_GetProposerHead(t *testing.T) {
 		f.store.headNode.parent.weight = 0
 		require.Equal(t, false, f.ShouldOverrideFCU())
 		f.store.headNode.parent.weight = saved
+	})
+	t.Run("head is not ffg competitive", func(t *testing.T) {
+		saved := f.store.headNode.unrealizedJustified
+		f.store.headNode.unrealizedJustified.Epoch = f.store.headNode.parent.node.unrealizedJustified.Epoch + 1
+		require.Equal(t, childRoot, f.GetProposerHead())
+		f.store.headNode.unrealizedJustified = saved
 	})
 	t.Run("Head is strong", func(t *testing.T) {
 		f.store.headNode.weight = f.store.committeeWeight

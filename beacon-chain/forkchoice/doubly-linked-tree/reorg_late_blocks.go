@@ -71,10 +71,12 @@ func (f *ForkChoice) ShouldOverrideFCU() (override bool) {
 	if consensusHead.slot > parent.node.slot+1 {
 		return
 	}
-	// Do not orphan a block that has higher justification than the parent
-	// if head.unrealizedJustified.Epoch > parent.unrealizedJustified.Epoch {
-	//		return
-	// }
+	// is_ffg_competitive: only orphan a block whose unrealized justification
+	// equals the parent's. Head and parent are on the same chain, so equal
+	// epochs mean equal checkpoints.
+	if consensusHead.unrealizedJustified.Epoch != parent.node.unrealizedJustified.Epoch {
+		return
+	}
 
 	// Only orphan a block if the head LMD vote is weak
 	if consensusHead.weight*100 > f.store.committeeWeight*params.BeaconConfig().ReorgHeadWeightThreshold {
@@ -145,6 +147,12 @@ func (f *ForkChoice) GetProposerHead() [32]byte {
 		return consensusHead.root
 	}
 	if consensusHead.slot > parent.node.slot+1 {
+		return consensusHead.root
+	}
+	// is_ffg_competitive: only orphan a block whose unrealized justification
+	// equals the parent's. Head and parent are on the same chain, so equal
+	// epochs mean equal checkpoints.
+	if consensusHead.unrealizedJustified.Epoch != parent.node.unrealizedJustified.Epoch {
 		return consensusHead.root
 	}
 
