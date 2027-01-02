@@ -1,0 +1,260 @@
+// Package signingprotection implements the signing protection database of a leanXMSS validator client.
+//
+// It refuses to sign two kinds of messages:
+//   - A message at an already used leaf. leanXMSS is stateful: signing two different messages
+//     at the same leaf exposes the leaf and lets anyone forge signatures at it.
+//   - A slashable message: a second block for a slot, a second attestation for a target epoch,
+//     or a surround vote. Every signature takes a new leaf: leaf protection alone does not
+//     prevent them.
+//
+// The database stores, for each XMSS public key, the last signed leaf and the watermarks of
+// the EIP-3076 minimal slashing protection database.
+//
+// The database is made of one YAML file per XMSS public key, holding the genesis validators root of its chain.
+// Each file is written atomically and durably, and a file that cannot be parsed or that belongs to another chain
+// is an error, never an empty history.
+package signingprotection
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/OffchainLabs/prysm/v7/io/file"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	DirName       = "signing-protection" // Name of the signing protection directory, in the data directory.
+	PubkeyLength  = 40                   // Length of an XMSS public key, in bytes.
+	fileExtension = ".yaml"
+)
+
+// ErrSigningRefused is returned when signing a message would be slashable, or when the key has no leaf left.
+var ErrSigningRefused = errors.New("signing refused by local signing protection")
+
+type (
+	// ValidatorSigningProtection holds the watermarks of an XMSS public key.
+	ValidatorSigningProtection struct {
+		// Leaf 0 always counts as used, it signs the proof of possession of the key's registration.
+		LastSignedLeaf uint64 `yaml:"lastSignedLeaf"`
+
+		// LastSignedAttestationSourceEpoch and LastSignedAttestationTargetEpoch protect against
+		// surround votes (EIP-3076 minimal).
+		LastSignedAttestationSourceEpoch *uint64 `yaml:"lastSignedAttestationSourceEpoch,omitempty"`
+		LastSignedAttestationTargetEpoch *uint64 `yaml:"lastSignedAttestationTargetEpoch,omitempty"`
+
+		// LastSignedBlockSlot protects against double proposals.
+		LastSignedBlockSlot *uint64 `yaml:"lastSignedBlockSlot,omitempty"`
+	}
+
+	// signingProtectionFile is the content of a signing protection file.
+	signingProtectionFile struct {
+		GenesisValidatorsRoot      string `yaml:"genesisValidatorsRoot"`
+		ValidatorSigningProtection `yaml:",inline"`
+	}
+
+	// Store is the signing protection database.
+	Store struct {
+		dirPath               string
+		genesisValidatorsRoot [32]byte
+
+		locks sync.Map // [PubkeyLength]byte -> *sync.Mutex
+	}
+)
+
+// NewStore creates the signing protection database of the chain of `genesisValidatorsRoot` in `dataDir`.
+// It is a directory of its own, out of the BLS slashing protection databases: no version of the validator client
+// sees it as one of them, clears it with them or converts it.
+func NewStore(dataDir string, genesisValidatorsRoot [32]byte) (*Store, error) {
+	dirPath := filepath.Join(dataDir, DirName)
+	if err := file.MkdirAll(dirPath); err != nil {
+		return nil, fmt.Errorf("create directory %s: %w", dirPath, err)
+	}
+
+	store := &Store{
+		dirPath:               dirPath,
+		genesisValidatorsRoot: genesisValidatorsRoot,
+	}
+
+	return store, nil
+}
+
+// GenesisValidatorsRoot returns the genesis validators root of the chain of the store.
+func (s *Store) GenesisValidatorsRoot() [32]byte {
+	return s.genesisValidatorsRoot
+}
+
+// DirPath returns the directory holding the signing protection files.
+func (s *Store) DirPath() string {
+	return s.dirPath
+}
+
+// PublicKeys returns the XMSS public keys having a signing protection file.
+func (s *Store) PublicKeys() ([][PubkeyLength]byte, error) {
+	entries, err := os.ReadDir(s.dirPath)
+	if err != nil {
+		return nil, fmt.Errorf("read directory %s: %w", s.dirPath, err)
+	}
+
+	pubkeys := make([][PubkeyLength]byte, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+
+		pubkey, ok := pubkeyFromFileName(entry.Name())
+		if !ok {
+			continue
+		}
+
+		pubkeys = append(pubkeys, pubkey)
+	}
+
+	return pubkeys, nil
+}
+
+func (s *Store) HasRecord(pubkey [PubkeyLength]byte) (bool, error) {
+	return file.Exists(s.filePath(pubkey), file.Regular)
+}
+
+// Initialize writes an empty record for `pubkey` unless it has one.
+func (s *Store) Initialize(pubkey [PubkeyLength]byte) error {
+	mu := s.lock(pubkey)
+	defer mu.Unlock()
+
+	exists, err := s.HasRecord(pubkey)
+	if err != nil || exists {
+		return err
+	}
+	return s.save(pubkey, &ValidatorSigningProtection{})
+}
+
+// SigningProtection returns the watermarks of `pubkey`.
+// A public key without a file has the zero watermarks: only reserved leaf 0 is used.
+func (s *Store) SigningProtection(pubkey [PubkeyLength]byte) (*ValidatorSigningProtection, error) {
+	mu := s.lock(pubkey)
+	defer mu.Unlock()
+
+	protection, err := s.load(pubkey)
+	if err != nil {
+		return nil, fmt.Errorf("load: %w", err)
+	}
+
+	return protection, nil
+}
+
+// update loads the watermarks of `pubkey`, applies `fn` and saves the result, all under the lock of `pubkey`.
+// If `fn` returns an error, nothing is saved.
+func (s *Store) update(pubkey [PubkeyLength]byte, fn func(*ValidatorSigningProtection) error) error {
+	mu := s.lock(pubkey)
+	defer mu.Unlock()
+
+	protection, err := s.load(pubkey)
+	if err != nil {
+		return fmt.Errorf("load: %w", err)
+	}
+
+	if err := fn(protection); err != nil {
+		return fmt.Errorf("apply update: %w", err)
+	}
+
+	if err := s.save(pubkey, protection); err != nil {
+		return fmt.Errorf("save: %w", err)
+	}
+
+	return nil
+}
+
+// lock locks and returns the mutex of `pubkey`.
+func (s *Store) lock(pubkey [PubkeyLength]byte) *sync.Mutex {
+	value, _ := s.locks.LoadOrStore(pubkey, &sync.Mutex{})
+	mu := value.(*sync.Mutex)
+	mu.Lock()
+
+	return mu
+}
+
+// load reads the watermarks of `pubkey`. The caller must hold the lock of `pubkey`.
+func (s *Store) load(pubkey [PubkeyLength]byte) (*ValidatorSigningProtection, error) {
+	path := s.filePath(pubkey)
+
+	data, err := os.ReadFile(path) // #nosec G304 -- The path is built from the store directory and a public key.
+	if errors.Is(err, os.ErrNotExist) {
+		return &ValidatorSigningProtection{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+
+	content := new(signingProtectionFile)
+	if err := decoder.Decode(content); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("decode %s: empty file", path)
+		}
+
+		return nil, fmt.Errorf("decode %s: %w", path, err)
+	}
+
+	root, err := hexutil.Decode(content.GenesisValidatorsRoot)
+	if err != nil {
+		return nil, fmt.Errorf("decode genesis validators root of %s: %w", path, err)
+	}
+
+	if !bytes.Equal(root, s.genesisValidatorsRoot[:]) {
+		return nil, fmt.Errorf("genesis validators root %#x of %s does not match expected %#x", root, path, s.genesisValidatorsRoot)
+	}
+
+	return &content.ValidatorSigningProtection, nil
+}
+
+// save writes the watermarks of `pubkey`. The caller must hold the lock of `pubkey`.
+func (s *Store) save(pubkey [PubkeyLength]byte, protection *ValidatorSigningProtection) error {
+	content := &signingProtectionFile{
+		GenesisValidatorsRoot:      hexutil.Encode(s.genesisValidatorsRoot[:]),
+		ValidatorSigningProtection: *protection,
+	}
+
+	data, err := yaml.Marshal(content)
+	if err != nil {
+		return fmt.Errorf("marshal signing protection: %w", err)
+	}
+
+	if err := file.WriteFileAtomic(s.filePath(pubkey), data); err != nil {
+		return fmt.Errorf("write signing protection: %w", err)
+	}
+
+	return nil
+}
+
+// filePath returns the path of the signing protection file of `pubkey`.
+func (s *Store) filePath(pubkey [PubkeyLength]byte) string {
+	return filepath.Join(s.dirPath, hexutil.Encode(pubkey[:])+fileExtension)
+}
+
+// pubkeyFromFileName returns the public key of a signing protection file name.
+func pubkeyFromFileName(name string) ([PubkeyLength]byte, bool) {
+	var pubkey [PubkeyLength]byte
+
+	encoded, ok := strings.CutSuffix(name, fileExtension)
+	if !ok {
+		return pubkey, false
+	}
+
+	decoded, err := hexutil.Decode(encoded)
+	if err != nil || len(decoded) != PubkeyLength {
+		return pubkey, false
+	}
+
+	copy(pubkey[:], decoded)
+	return pubkey, true
+}
