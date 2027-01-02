@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/iface"
+	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -129,7 +130,7 @@ func TestStore_SaveExecutionPayloadEnvelope_NilRejected(t *testing.T) {
 }
 
 func TestCompressEnvelope_UnknownVersion(t *testing.T) {
-	_, err := compressEnvelope(version.Heze+1, []byte{1})
+	_, err := compressEnvelope(version.Izar+1, []byte{1})
 	require.ErrorContains(t, "no storage format", err)
 	_, err = compressEnvelope(version.Fulu, []byte{1})
 	require.ErrorContains(t, "no storage format", err)
@@ -330,4 +331,71 @@ func TestEnvelopeVersionKey(t *testing.T) {
 	v, compressed = splitEnvelopeVersion(heze)
 	require.Equal(t, version.Heze, v)
 	require.DeepEqual(t, heze[len(hezeKey):], compressed)
+}
+
+func testEnvelopeIzar(t *testing.T) *ethpb.SignedExecutionPayloadEnvelopeIzar {
+	t.Helper()
+	gloas := testEnvelope(t)
+	return &ethpb.SignedExecutionPayloadEnvelopeIzar{
+		Message: &ethpb.ExecutionPayloadEnvelopeIzar{
+			Payload: gloas.Message.Payload,
+			ExecutionRequests: &enginev1.ExecutionRequestsIzar{
+				BuilderExits: []*enginev1.BuilderExitRequest{{
+					SourceAddress: bytesutil.PadTo([]byte("address"), 20),
+					Pubkey:        bytesutil.PadTo([]byte("pubkey"), 48),
+				}},
+			},
+			BuilderIndex:          gloas.Message.BuilderIndex,
+			BeaconBlockRoot:       bytesutil.PadTo([]byte("izarroot"), 32),
+			ParentBeaconBlockRoot: gloas.Message.ParentBeaconBlockRoot,
+		},
+		Signature: bytesutil.PadTo([]byte("xmss"), fieldparams.XMSSSignatureLength),
+	}
+}
+
+func TestStore_ExecutionPayloadEnvelope_Izar(t *testing.T) {
+	db := setupDB(t)
+	ctx := context.Background()
+	env := testEnvelopeIzar(t)
+	wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(env)
+	require.NoError(t, err)
+	blockRoot := bytesutil.ToBytes32(env.Message.BeaconBlockRoot)
+	blockHash := bytesutil.ToBytes32(env.Message.Payload.BlockHash)
+
+	require.NoError(t, db.SaveExecutionPayloadEnvelope(ctx, wrapped))
+
+	loaded, err := db.ExecutionPayloadEnvelope(ctx, blockRoot)
+	require.NoError(t, err)
+	require.Equal(t, version.Izar, loaded.Envelope().Version())
+	full, err := loaded.Unblind(env.Message.Payload)
+	require.NoError(t, err)
+	require.DeepEqual(t, env, full.Proto())
+
+	byHash, err := db.ExecutionPayloadEnvelopeByBlockHash(ctx, blockHash)
+	require.NoError(t, err)
+	require.Equal(t, blockRoot, byHash.Envelope().BeaconBlockRoot())
+
+	blinded, err := wrapped.Blind()
+	require.NoError(t, err)
+	outcome, err := db.SaveBlindedExecutionPayloadEnvelope(ctx, blinded)
+	require.NoError(t, err)
+	require.Equal(t, iface.EnvelopeSaveByteIdentical, outcome)
+
+	require.NoError(t, db.DeleteExecutionPayloadEnvelope(ctx, blockRoot))
+	require.Equal(t, false, db.HasExecutionPayloadEnvelope(ctx, blockRoot))
+	_, err = db.ExecutionPayloadEnvelopeByBlockHash(ctx, blockHash)
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestEnvelopeVersionKey_Izar(t *testing.T) {
+	wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(testEnvelopeIzar(t))
+	require.NoError(t, err)
+	blinded, err := wrapped.Blind()
+	require.NoError(t, err)
+	enc, err := encodeBlindedEnvelope(blinded)
+	require.NoError(t, err)
+	require.DeepEqual(t, izarKey, enc[:len(izarKey)])
+	v, compressed := splitEnvelopeVersion(enc)
+	require.Equal(t, version.Izar, v)
+	require.DeepEqual(t, enc[len(izarKey):], compressed)
 }

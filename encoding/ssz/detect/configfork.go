@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	"github.com/OffchainLabs/methodical-ssz/ssz"
@@ -92,6 +93,8 @@ func FromForkVersion(cv [fieldparams.VersionLength]byte) (*VersionedUnmarshaler,
 		fork = version.Gloas
 	case bytesutil.ToBytes4(cfg.HezeForkVersion):
 		fork = version.Heze
+	case bytesutil.ToBytes4(cfg.IzarForkVersion):
+		fork = version.Izar
 	default:
 		return nil, errors.Wrapf(ErrForkNotFound, "version=%#x", cv)
 	}
@@ -201,6 +204,18 @@ func (cf *VersionedUnmarshaler) UnmarshalBeaconState(marshaled []byte) (s state.
 		if err != nil {
 			return nil, errors.Wrapf(err, "failed to init state trie from state, detected fork=%s", forkName)
 		}
+	case version.Izar:
+		st := &ethpb.BeaconStateIzar{}
+
+		err = st.UnmarshalSSZ(marshaled)
+		if err != nil {
+			return nil, errors.Wrapf(err, "failed to unmarshal state, detected fork=%s", forkName)
+		}
+
+		s, err = state_native.NewUnsafe(st)
+		if err != nil {
+			return nil, errors.Wrapf(err, "failed to init state trie from state, detected fork=%s", forkName)
+		}
 	default:
 		return nil, fmt.Errorf("unable to initialize BeaconState for fork version=%s", forkName)
 	}
@@ -208,16 +223,15 @@ func (cf *VersionedUnmarshaler) UnmarshalBeaconState(marshaled []byte) (s state.
 	return s, nil
 }
 
-var beaconBlockSlot = fieldSpec{
-	// ssz variable length offset (not to be confused with the fieldSpec offset) is a uint32
-	// variable length. Offsets come before fixed length data, so that's 4 bytes at the beginning
-	// then signature is 96 bytes, 4+96 = 100
-	offset: 100,
-	t:      typeUint64,
-}
-
 func slotFromBlock(marshaled []byte) (primitives.Slot, error) {
-	slot, err := beaconBlockSlot.uint64(marshaled)
+	// The leading ssz offset points at the block message, which follows a BLS or a longer XMSS signature.
+	messageOffset := fieldSpec{offset: 0, t: typeBytes4}
+	raw, err := messageOffset.bytes4(marshaled)
+	if err != nil {
+		return 0, err
+	}
+	blockSlot := fieldSpec{offset: int(binary.LittleEndian.Uint32(raw[:])), t: typeUint64} // lint:ignore uintcast -- A uint32 fits in an int.
+	slot, err := blockSlot.uint64(marshaled)
 	if err != nil {
 		return 0, err
 	}
@@ -257,6 +271,8 @@ func (cf *VersionedUnmarshaler) UnmarshalBeaconBlock(marshaled []byte) (interfac
 		blk = &ethpb.SignedBeaconBlockGloas{}
 	case version.Heze:
 		blk = &ethpb.SignedBeaconBlockHeze{}
+	case version.Izar:
+		blk = &ethpb.SignedBeaconBlockIzar{}
 	default:
 		forkName := version.String(cf.Fork)
 		return nil, fmt.Errorf("unable to initialize ReadOnlyBeaconBlock for fork version=%s at slot=%d", forkName, slot)
@@ -300,6 +316,8 @@ func (cf *VersionedUnmarshaler) UnmarshalBlindedBeaconBlock(marshaled []byte) (i
 		blk = &ethpb.SignedBeaconBlockGloas{}
 	case version.Heze:
 		blk = &ethpb.SignedBeaconBlockHeze{}
+	case version.Izar:
+		blk = &ethpb.SignedBeaconBlockIzar{}
 	default:
 		forkName := version.String(cf.Fork)
 		return nil, fmt.Errorf("unable to initialize ReadOnlyBeaconBlock for fork version=%s at slot=%d", forkName, slot)

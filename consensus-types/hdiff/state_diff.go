@@ -54,6 +54,9 @@ func validatorWithdrawalCredentials(validator state.ReadOnlyValidator) [fieldpar
 
 // Diff computes the difference between two beacon states and returns it as a serialized HdiffBytes object.
 func Diff(source, target state.ReadOnlyBeaconState) (HdiffBytes, error) {
+	if target.Version() > version.Heze {
+		return HdiffBytes{}, errors.Errorf("unsupported version %s", version.String(target.Version()))
+	}
 	h, err := diffInternal(source, target)
 	if err != nil {
 		return HdiffBytes{}, err

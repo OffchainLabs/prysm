@@ -160,6 +160,17 @@ var blockTests = []struct {
 			return blocks.NewSignedBeaconBlock(b)
 		},
 	},
+	{
+		name: "izar",
+		newBlock: func(slot primitives.Slot, root []byte) (interfaces.ReadOnlySignedBeaconBlock, error) {
+			b := util.HydrateSignedBeaconBlockIzar(&ethpb.SignedBeaconBlockIzar{})
+			b.Block.Slot = slot
+			if root != nil {
+				b.Block.ParentRoot = root
+			}
+			return blocks.NewSignedBeaconBlock(b)
+		},
+	},
 }
 
 func TestStore_SaveBlock_NoDuplicates(t *testing.T) {
@@ -474,7 +485,7 @@ func TestStore_HistoricalDataBeforeSlot(t *testing.T) {
 				states[i] = st
 
 				// Verify validator entries are saved to db
-				valsActual, err := db.validatorEntries(ctx, r)
+				valsActual, err := loadValidatorEntries[ethpb.Validator](ctx, db, r)
 				require.NoError(t, err)
 				for j, val := range valsActual {
 					require.DeepEqual(t, vals[j], val)
@@ -599,7 +610,7 @@ func TestStore_HistoricalDataBeforeSlot(t *testing.T) {
 				require.NoError(t, err)
 
 				// Verify validator entries still exist
-				valsActual, err := db.validatorEntries(ctx, root)
+				valsActual, err := loadValidatorEntries[ethpb.Validator](ctx, db, root)
 				require.NoError(t, err)
 				assert.NotNil(t, valsActual)
 
