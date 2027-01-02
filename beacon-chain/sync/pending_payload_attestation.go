@@ -93,6 +93,10 @@ func (s *Service) processPendingPayloadAttestation(ctx context.Context, root [32
 		if blockSlot != pa.Slot() {
 			continue
 		}
+		if err := s.newPayloadAttestationVerifier(pa, verification.GossipPayloadAttestationMessageRequirements).VerifyCurrentSlot(); err != nil {
+			log.WithError(err).Debug("Dropping pending payload attestation outside its slot")
+			continue
+		}
 		if err := s.processPayloadAttestationMessage(ctx, att); err != nil {
 			log.WithError(err).Debug("Could not process pending payload attestation")
 			continue
