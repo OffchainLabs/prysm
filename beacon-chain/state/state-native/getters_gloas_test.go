@@ -1162,7 +1162,17 @@ func TestPtcWindowOffset(t *testing.T) {
 
 func TestPayloadCommitteeReadOnly(t *testing.T) {
 	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch = 0
+	params.OverrideBeaconConfig(cfg)
 	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+	setGloasForkEpoch := func(t *testing.T, epoch primitives.Epoch) {
+		prev := params.BeaconConfig().Copy()
+		t.Cleanup(func() { params.OverrideBeaconConfig(prev) })
+		cfg := params.BeaconConfig().Copy()
+		cfg.GloasForkEpoch = epoch
+		params.OverrideBeaconConfig(cfg)
+	}
 
 	t.Run("returns error before gloas", func(t *testing.T) {
 		st := &BeaconState{version: version.Fulu}
@@ -1197,10 +1207,11 @@ func TestPayloadCommitteeReadOnly(t *testing.T) {
 	})
 
 	t.Run("rejects pre-gloas slot at the fork epoch", func(t *testing.T) {
+		setGloasForkEpoch(t, 2)
 		st := &BeaconState{
 			version:   version.Gloas,
 			slot:      slotsPerEpoch * 2,
-			fork:      &ethpb.Fork{CurrentVersion: params.BeaconConfig().GloasForkVersion, Epoch: 2},
+			fork:      &ethpb.Fork{CurrentVersion: params.BeaconConfig().GloasForkVersion, Epoch: 0},
 			ptcWindow: testPTCWindow(t),
 		}
 		_, err := st.PayloadCommitteeReadOnly(slotsPerEpoch + 3)
@@ -1209,11 +1220,23 @@ func TestPayloadCommitteeReadOnly(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("allows previous epoch once past the fork epoch", func(t *testing.T) {
+	t.Run("rejects pre-gloas slot after a later fork", func(t *testing.T) {
+		setGloasForkEpoch(t, 2)
 		st := &BeaconState{
 			version:   version.Gloas,
 			slot:      slotsPerEpoch * 2,
-			fork:      &ethpb.Fork{CurrentVersion: params.BeaconConfig().GloasForkVersion, Epoch: 1},
+			fork:      &ethpb.Fork{CurrentVersion: params.BeaconConfig().HezeForkVersion, Epoch: 2},
+			ptcWindow: testPTCWindow(t),
+		}
+		_, err := st.PayloadCommitteeReadOnly(slotsPerEpoch + 3)
+		require.ErrorContains(t, "precedes the gloas fork epoch", err)
+	})
+
+	t.Run("allows previous epoch once past the fork epoch", func(t *testing.T) {
+		setGloasForkEpoch(t, 1)
+		st := &BeaconState{
+			version:   version.Gloas,
+			slot:      slotsPerEpoch * 2,
 			ptcWindow: testPTCWindow(t),
 		}
 		_, err := st.PayloadCommitteeReadOnly(slotsPerEpoch + 3)
