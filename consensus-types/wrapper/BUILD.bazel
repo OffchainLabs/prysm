@@ -1,8 +1,11 @@
-load("@prysm//tools/go:def.bzl", "go_library")
+load("@prysm//tools/go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "go_default_library",
-    srcs = ["metadata.go"],
+    srcs = [
+        "metadata.go",
+        "metadata_izar.go",
+    ],
     importpath = "github.com/OffchainLabs/prysm/v7/consensus-types/wrapper",
     visibility = ["//visibility:public"],
     deps = [
@@ -11,5 +14,17 @@ go_library(
         "//runtime/version:go_default_library",
         "@com_github_prysmaticlabs_go_bitfield//:go_default_library",
         "@org_golang_google_protobuf//proto:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["metadata_izar_test.go"],
+    deps = [
+        ":go_default_library",
+        "//proto/prysm/v1alpha1:go_default_library",
+        "//runtime/version:go_default_library",
+        "//testing/require:go_default_library",
+        "@com_github_prysmaticlabs_go_bitfield//:go_default_library",
     ],
 )

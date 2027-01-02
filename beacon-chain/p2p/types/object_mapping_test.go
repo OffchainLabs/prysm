@@ -177,3 +177,59 @@ func TestInitializeDataMaps_ExecutionPayloadEnvelope(t *testing.T) {
 	_, ok = ExecutionPayloadEnvelopeMap[bytesutil.ToBytes4(params.BeaconConfig().FuluForkVersion)]
 	require.Equal(t, false, ok)
 }
+
+func TestInitializeDataMaps_Izar(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	InitializeDataMaps()
+	izarVersion := bytesutil.ToBytes4(params.BeaconConfig().IzarForkVersion)
+
+	newBlock, ok := BlockMap[izarVersion]
+	require.Equal(t, true, ok)
+	b, err := newBlock()
+	require.NoError(t, err)
+	assert.Equal(t, version.Izar, b.Version())
+
+	newMetadata, ok := MetaDataMap[izarVersion]
+	require.Equal(t, true, ok)
+	md, err := newMetadata()
+	require.NoError(t, err)
+	assert.Equal(t, version.Izar, md.Version())
+	_, ok = md.InnerObject().(*ethpb.MetaDataV3)
+	assert.Equal(t, true, ok)
+
+	newAtt, ok := AttestationMap[izarVersion]
+	require.Equal(t, true, ok)
+	att, err := newAtt()
+	require.NoError(t, err)
+	_, ok = att.(*ethpb.SingleAttestationIzar)
+	assert.Equal(t, true, ok)
+
+	newSlashing, ok := AttesterSlashingMap[izarVersion]
+	require.Equal(t, true, ok)
+	slashing, err := newSlashing()
+	require.NoError(t, err)
+	_, ok = slashing.(*ethpb.AttesterSlashingIzar)
+	assert.Equal(t, true, ok)
+
+	newColumn, ok := DataColumnSidecarMap[izarVersion]
+	require.Equal(t, true, ok)
+	column, err := newColumn()
+	require.NoError(t, err)
+	_, ok = column.(*ethpb.DataColumnSidecarGloas)
+	assert.Equal(t, true, ok)
+
+	newEnvelope, ok := ExecutionPayloadEnvelopeMap[izarVersion]
+	require.Equal(t, true, ok)
+	envelope, err := newEnvelope()
+	require.NoError(t, err)
+	_, ok = envelope.(*ethpb.SignedExecutionPayloadEnvelopeIzar)
+	assert.Equal(t, true, ok)
+
+	// Aggregates and the light client protocol are gone at Izar.
+	_, ok = AggregateAttestationMap[izarVersion]
+	assert.Equal(t, false, ok)
+	_, ok = LightClientOptimisticUpdateMap[izarVersion]
+	assert.Equal(t, false, ok)
+	_, ok = LightClientFinalityUpdateMap[izarVersion]
+	assert.Equal(t, false, ok)
+}

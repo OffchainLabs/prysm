@@ -33,6 +33,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	prysmNetwork "github.com/OffchainLabs/prysm/v7/network"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/assert"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/ethereum/go-ethereum/p2p/discover"
@@ -906,6 +907,7 @@ func TestRefreshPersistentSubnets(t *testing.T) {
 	const (
 		altairForkEpoch = 5
 		fuluForkEpoch   = 10
+		izarForkEpoch   = 15
 	)
 
 	custodyGroupCount := params.BeaconConfig().CustodyRequirement
@@ -915,6 +917,7 @@ func TestRefreshPersistentSubnets(t *testing.T) {
 	cfg := defaultCfg.Copy()
 	cfg.AltairForkEpoch = altairForkEpoch
 	cfg.FuluForkEpoch = fuluForkEpoch
+	cfg.IzarForkEpoch = izarForkEpoch
 	params.OverrideBeaconConfig(cfg)
 
 	// Compute the number of seconds per epoch.
@@ -1016,6 +1019,35 @@ func TestRefreshPersistentSubnets(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:              "Izar",
+			epochSinceGenesis: izarForkEpoch,
+			checks: []check{
+				{
+					pingCount:              0,
+					metadataSequenceNumber: 0,
+					attestationSubnets:     []uint64{},
+				},
+				{
+					pingCount:              1,
+					metadataSequenceNumber: 1,
+					attestationSubnets:     []uint64{0},
+					custodyGroupCount:      &custodyGroupCount,
+				},
+				{
+					pingCount:              1,
+					metadataSequenceNumber: 1,
+					attestationSubnets:     []uint64{0},
+					custodyGroupCount:      &custodyGroupCount,
+				},
+				{
+					pingCount:              1,
+					metadataSequenceNumber: 1,
+					attestationSubnets:     []uint64{0},
+					custodyGroupCount:      &custodyGroupCount,
+				},
+			},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -1097,6 +1129,16 @@ func TestRefreshPersistentSubnets(t *testing.T) {
 
 			// Run a check.
 			checkPingCountCacheMetadataRecord(t, service, tc.checks[3])
+
+			var syncnets bitfield.Bitvector4
+			inRecord := service.dv5Listener.LocalNode().Node().Record().Load(enr.WithEntry(syncCommsSubnetEnrKey, &syncnets)) == nil
+			if tc.epochSinceGenesis >= izarForkEpoch {
+				require.Equal(t, false, inRecord)
+				require.Equal(t, version.Izar, service.metaData.Version())
+				require.DeepEqual(t, bitfield.Bitvector4{0}, service.metaData.SyncnetsBitfield())
+			} else if tc.epochSinceGenesis >= altairForkEpoch {
+				require.Equal(t, true, inRecord)
+			}
 
 			// Clean the test.
 			service.dv5Listener.Close()

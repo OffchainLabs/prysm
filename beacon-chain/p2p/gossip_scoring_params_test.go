@@ -80,7 +80,7 @@ func TestLoggingParameters(_ *testing.T) {
 	logGossipParameters("testing", &pubsub.TopicScoreParams{})
 	// Test out actual gossip parameters.
 	logGossipParameters("testing", defaultBlockTopicParams())
-	p := defaultAggregateSubnetTopicParams(10000)
+	p := defaultAggregateSubnetTopicParams(10000, params.BeaconConfig().AttestationSubnetCount)
 	logGossipParameters("testing", p)
 	p = defaultAggregateTopicParams(10000)
 	logGossipParameters("testing", p)
