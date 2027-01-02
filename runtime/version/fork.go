@@ -39,9 +39,7 @@ var supportedVersions []int
 
 // unsupportedVersions contains fork versions that exist in the enums but are not yet
 // enabled on any supported network. These versions are removed from All().
-var unsupportedVersions = map[int]struct{}{
-	Izar: {},
-}
+var unsupportedVersions = map[int]struct{}{}
 
 // ErrUnrecognizedVersionName means a string does not match the list of canonical version names.
 var ErrUnrecognizedVersionName = errors.New("version name doesn't map to a known value in the enum")
