@@ -60,6 +60,13 @@ var (
 			Buckets: []float64{10, 40, 100, 200, 600},
 		},
 	)
+	batchForkChoiceAttsT3 = promauto.NewHistogram(
+		prometheus.HistogramOpts{
+			Name:    "aggregate_attestations_t3",
+			Help:    "Captures times of attestation aggregation in milliseconds during the third interval per slot",
+			Buckets: []float64{10, 40, 100, 200, 600},
+		},
+	)
 )
 
 func (s *Service) updateMetrics() {

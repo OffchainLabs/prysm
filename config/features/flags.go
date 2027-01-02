@@ -70,7 +70,7 @@ var (
 	}
 	aggregateThirdInterval = &cli.DurationFlag{
 		Name:   "aggregate-third-interval",
-		Usage:  "(Advanced): Specifies the third interval in which attestations are aggregated in the slot.",
+		Usage:  "(Advanced): Specifies the third interval in which attestations are aggregated in the slot. If any of the three intervals is set, this one must be shorter than the slot.",
 		Value:  11800 * time.Millisecond,
 		Hidden: true,
 	}
