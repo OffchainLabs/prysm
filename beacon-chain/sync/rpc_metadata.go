@@ -70,7 +70,7 @@ func (s *Service) metaDataHandler(_ context.Context, _ any, stream libp2pcore.St
 	switch streamVersion {
 	case p2p.SchemaVersionV1:
 		switch metadataVersion {
-		case version.Altair, version.Fulu:
+		case version.Altair, version.Fulu, version.Izar:
 			// If the stream version corresponds to Phase 0 but our metadata
 			// corresponds to Altair or Fulu, convert our metadata to the Phase 0 one.
 			metadata = wrapper.WrappedMetadataV0(
@@ -92,7 +92,7 @@ func (s *Service) metaDataHandler(_ context.Context, _ any, stream libp2pcore.St
 					SeqNumber: metadata.SequenceNumber(),
 					Syncnets:  bitfield.Bitvector4{byte(0x00)},
 				})
-		case version.Fulu:
+		case version.Fulu, version.Izar:
 			// If the stream version corresponds to Altair but our metadata
 			// corresponds to Fulu, convert our metadata to the Altair one.
 			metadata = wrapper.WrappedMetadataV1(
@@ -126,6 +126,24 @@ func (s *Service) metaDataHandler(_ context.Context, _ any, stream libp2pcore.St
 					SeqNumber:         metadata.SequenceNumber(),
 					Syncnets:          metadata.SyncnetsBitfield(),
 					CustodyGroupCount: 0,
+				})
+		case version.Izar:
+			metadata = wrapper.WrappedMetadataV2(
+				&pb.MetaDataV2{
+					Attnets:           metadata.AttnetsBitfield(),
+					SeqNumber:         metadata.SequenceNumber(),
+					Syncnets:          metadata.SyncnetsBitfield(),
+					CustodyGroupCount: metadata.CustodyGroupCount(),
+				})
+		}
+
+	case p2p.SchemaVersionV4:
+		if metadataVersion != version.Izar {
+			metadata = wrapper.WrappedMetadataV3(
+				&pb.MetaDataV3{
+					Attnets:           metadata.AttnetsBitfield(),
+					SeqNumber:         metadata.SequenceNumber(),
+					CustodyGroupCount: metadata.CustodyGroupCount(),
 				})
 		}
 	}
@@ -197,6 +215,8 @@ func (s *Service) sendMetaDataRequest(ctx context.Context, peerID peer.ID) (meta
 		topicVersion = p2p.SchemaVersionV2
 	case version.Fulu:
 		topicVersion = p2p.SchemaVersionV3
+	case version.Izar:
+		topicVersion = p2p.SchemaVersionV4
 	}
 
 	// Validate the version of the topic.

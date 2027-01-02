@@ -105,11 +105,20 @@ func TestMetadataRPCHandler_SendMetadataRequest(t *testing.T) {
 	beaconChainConfig := params.BeaconConfig().Copy()
 	beaconChainConfig.AltairForkEpoch = 5
 	beaconChainConfig.FuluForkEpoch = 15
+	beaconChainConfig.GloasForkEpoch = 20
+	beaconChainConfig.HezeForkEpoch = 22
+	beaconChainConfig.IzarForkEpoch = 25
 	params.OverrideBeaconConfig(beaconChainConfig)
 	params.BeaconConfig().InitializeForkSchedule()
 
 	// Compute the number of seconds in an epoch.
 	secondsPerEpoch := oneEpoch()
+
+	izarMetadata := wrapper.WrappedMetadataV3(&pb.MetaDataV3{
+		SeqNumber:         seqNumber,
+		Attnets:           attnets,
+		CustodyGroupCount: custodyGroupCount,
+	})
 
 	testCases := []struct {
 		name                                             string
@@ -260,6 +269,77 @@ func TestMetadataRPCHandler_SendMetadataRequest(t *testing.T) {
 				Syncnets:          syncnets,
 				CustodyGroupCount: custodyGroupCount,
 			}),
+		},
+		{
+			name:                    "Phase0-Izar",
+			topic:                   p2p.RPCMetaDataTopicV1,
+			epochsSinceGenesisPeer1: 0,
+			epochsSinceGenesisPeer2: 25,
+			metadataPeer2:           izarMetadata,
+			expected: wrapper.WrappedMetadataV0(&pb.MetaDataV0{
+				SeqNumber: seqNumber,
+				Attnets:   attnets,
+			}),
+		},
+		{
+			name:                    "Altair-Izar",
+			topic:                   p2p.RPCMetaDataTopicV2,
+			epochsSinceGenesisPeer1: 5,
+			epochsSinceGenesisPeer2: 25,
+			metadataPeer2:           izarMetadata,
+			expected: wrapper.WrappedMetadataV1(&pb.MetaDataV1{
+				SeqNumber: seqNumber,
+				Attnets:   attnets,
+				Syncnets:  bitfield.Bitvector4{byte(0x00)},
+			}),
+		},
+		{
+			name:                    "Heze-Izar",
+			topic:                   p2p.RPCMetaDataTopicV3,
+			epochsSinceGenesisPeer1: 22,
+			epochsSinceGenesisPeer2: 25,
+			metadataPeer2:           izarMetadata,
+			expected: wrapper.WrappedMetadataV2(&pb.MetaDataV2{
+				SeqNumber:         seqNumber,
+				Attnets:           attnets,
+				Syncnets:          bitfield.Bitvector4{byte(0x00)},
+				CustodyGroupCount: custodyGroupCount,
+			}),
+		},
+		{
+			name:                    "Izar-Phase0",
+			topic:                   p2p.RPCMetaDataTopicV4,
+			epochsSinceGenesisPeer1: 25,
+			epochsSinceGenesisPeer2: 0,
+			metadataPeer2: wrapper.WrappedMetadataV0(&pb.MetaDataV0{
+				SeqNumber: seqNumber,
+				Attnets:   attnets,
+			}),
+			expected: wrapper.WrappedMetadataV3(&pb.MetaDataV3{
+				SeqNumber: seqNumber,
+				Attnets:   attnets,
+			}),
+		},
+		{
+			name:                    "Izar-Heze",
+			topic:                   p2p.RPCMetaDataTopicV4,
+			epochsSinceGenesisPeer1: 25,
+			epochsSinceGenesisPeer2: 22,
+			metadataPeer2: wrapper.WrappedMetadataV2(&pb.MetaDataV2{
+				SeqNumber:         seqNumber,
+				Attnets:           attnets,
+				Syncnets:          syncnets,
+				CustodyGroupCount: custodyGroupCount,
+			}),
+			expected: izarMetadata,
+		},
+		{
+			name:                    "Izar-Izar",
+			topic:                   p2p.RPCMetaDataTopicV4,
+			epochsSinceGenesisPeer1: 25,
+			epochsSinceGenesisPeer2: 25,
+			metadataPeer2:           izarMetadata,
+			expected:                izarMetadata,
 		},
 	}
 
