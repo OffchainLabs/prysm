@@ -191,6 +191,39 @@ func TestValidateDataColumnGloas(t *testing.T) {
 		require.Equal(t, pubsub.ValidationIgnore, result)
 	})
 
+	t.Run("ignores column not after the finalized slot", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig()
+		cfg.DenebForkEpoch = 0
+		cfg.ElectraForkEpoch = 0
+		cfg.FuluForkEpoch = 0
+		cfg.GloasForkEpoch = 0
+		params.OverrideBeaconConfig(cfg)
+
+		sidecar, signedBlock := gloasFixture(t)
+		service, message := serviceAndMessage(t, testVerifierReturnsAll(&verification.MockDataColumnsVerifier{}), sidecar, sidecar.Index)
+
+		db := dbtest.SetupDB(t)
+		chainService := &mock.ChainService{
+			Genesis: time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
+			DB:      db,
+		}
+		service.cfg.beaconDB = db
+		service.cfg.chain = chainService
+		require.NoError(t, db.SaveBlock(ctx, signedBlock))
+
+		result, err := service.validateDataColumn(ctx, "aDummyPID", message)
+		require.NoError(t, err)
+		require.Equal(t, pubsub.ValidationAccept, result)
+
+		chainService.FinalizedCheckPoint = &ethpb.Checkpoint{Epoch: 1}
+		service.pruneDataColumnCache()
+
+		result, err = service.validateDataColumn(ctx, "aDummyPID", message)
+		require.ErrorContains(t, "not after the finalized slot", err)
+		require.Equal(t, pubsub.ValidationIgnore, result)
+	})
+
 	t.Run("rejects slot mismatch", func(t *testing.T) {
 		params.SetupTestConfigCleanup(t)
 		cfg := params.BeaconConfig()

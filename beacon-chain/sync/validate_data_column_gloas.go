@@ -67,6 +67,15 @@ func (s *Service) validateDataColumnGloas(
 		return blocks.VerifiedRODataColumn{}, ignoreValidation(errors.New("gloas data column block not yet seen"))
 	}
 
+	finalizedSlot, err := slots.EpochStart(s.cfg.chain.FinalizedCheckpt().GetEpoch())
+	if err != nil {
+		return blocks.VerifiedRODataColumn{}, ignoreValidation(err)
+	}
+	// Finalized blocks stay in the database, so a known block root does not bound the sidecar's age.
+	if roDataColumn.Slot() <= finalizedSlot {
+		return blocks.VerifiedRODataColumn{}, ignoreValidation(errors.Errorf("gloas data column slot %d is not after the finalized slot %d", roDataColumn.Slot(), finalizedSlot))
+	}
+
 	block, err := s.cfg.beaconDB.Block(ctx, roDataColumn.BlockRoot())
 	if err != nil {
 		return blocks.VerifiedRODataColumn{}, ignoreValidation(err)
