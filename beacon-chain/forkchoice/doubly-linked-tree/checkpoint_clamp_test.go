@@ -27,7 +27,9 @@ func unfinalizedAnchorForkchoice(t *testing.T) (*ForkChoice, [32]byte, primitive
 	require.NoError(t, err)
 
 	f := New()
-	f.SetBalancesByRooter(func(_ context.Context, _ [32]byte) ([]uint64, error) { return f.justifiedBalances, nil })
+	f.SetBalancesByRooter(func(_ context.Context, _ [32]byte, _ primitives.Epoch) ([]uint64, error) {
+		return f.justifiedBalances, nil
+	})
 	f.SetGenesisTime(time.Now().Add(-params.SlotsDuration(currentSlot, params.BeaconConfig())))
 
 	anchorRoot := indexToHash(1)

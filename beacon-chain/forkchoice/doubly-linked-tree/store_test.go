@@ -641,7 +641,7 @@ func TestStore_DependentRoot_CheckpointStartup(t *testing.T) {
 			require.NotEqual(t, [32]byte{}, want)
 
 			f := New()
-			f.SetBalancesByRooter(func(context.Context, [32]byte) ([]uint64, error) { return nil, nil })
+			f.SetBalancesByRooter(func(context.Context, [32]byte, primitives.Epoch) ([]uint64, error) { return nil, nil })
 			cp := &forkchoicetypes.Checkpoint{Epoch: 2, Root: anchor.Root()}
 			require.NoError(t, f.UpdateJustifiedCheckpoint(ctx, cp))
 			require.NoError(t, f.UpdateFinalizedCheckpoint(cp))

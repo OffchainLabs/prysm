@@ -50,6 +50,9 @@ func (s *Service) OnAttestation(ctx context.Context, a ethpb.Att, disparity time
 		return err
 	}
 	tgt := a.GetData().Target.Copy()
+	if s.targetBeforeIzar(tgt.Epoch) {
+		return errTargetBeforeIzar
+	}
 
 	// Note that target root check is ignored here because it was performed in sync's validation pipeline:
 	// validate_aggregate_proof.go and validate_beacon_attestation.go

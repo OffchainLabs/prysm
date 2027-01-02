@@ -594,6 +594,9 @@ func (s *Service) handleEpochBoundary(ctx context.Context, slot primitives.Slot,
 func (s *Service) handleBlockAttestations(ctx context.Context, blk interfaces.ReadOnlyBeaconBlock, st state.BeaconState) error {
 	// Feed in block's attestations to fork choice store.
 	for _, a := range blk.Body().Attestations() {
+		if s.targetBeforeIzar(a.GetData().Target.Epoch) {
+			continue
+		}
 		committees, err := helpers.AttestationCommitteesFromState(ctx, st, a)
 		if err != nil {
 			return err
@@ -626,7 +629,7 @@ func (s *Service) handleBlockAttestations(ctx context.Context, blk interfaces.Re
 
 // handleBlockPayloadAttestations feeds payload attestations included in a Gloas block into forkchoice.
 func (s *Service) handleBlockPayloadAttestations(ctx context.Context, blk interfaces.ReadOnlyBeaconBlock, st state.BeaconState) error {
-	if blk.Version() < version.Gloas {
+	if blk.Version() < version.Gloas || blk.Version() >= version.Izar {
 		return nil
 	}
 	atts, err := blk.Body().PayloadAttestations()
