@@ -12,6 +12,7 @@ import (
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	logTest "github.com/sirupsen/logrus/hooks/test"
 )
 
@@ -235,6 +236,35 @@ func TestProcessBlock_AllEventsTrackedVals(t *testing.T) {
 	require.LogsContain(t, hook, wanted2)
 	require.LogsContain(t, hook, wanted3)
 	require.LogsContain(t, hook, wanted4)
+}
+
+func TestProcessBlockRefreshesMonitorAcrossSyncPeriods(t *testing.T) {
+	ctx := t.Context()
+	s := setupService(t)
+	epoch := params.BeaconConfig().EpochsPerSyncCommitteePeriod
+	s.lastSyncedEpoch = epoch - 1
+
+	st, err := s.config.HeadFetcher.HeadState(ctx)
+	require.NoError(t, err)
+	slot, err := slots.EpochStart(epoch)
+	require.NoError(t, err)
+	require.NoError(t, st.SetSlot(slot))
+
+	b := util.NewBeaconBlockAltair()
+	b.Block.Slot = slot
+	// Position 2 moves from validator 1 in the monitor to validator 2 in the new committee.
+	b.Block.Body.SyncAggregate.SyncCommitteeBits[0] = 1 << 2
+	root, err := b.Block.HashTreeRoot()
+	require.NoError(t, err)
+	require.NoError(t, s.config.StateGen.SaveState(ctx, root, st))
+	wrapped, err := blocks.NewSignedBeaconBlock(b)
+	require.NoError(t, err)
+
+	s.processBlock(ctx, wrapped)
+
+	require.Equal(t, epoch, s.lastSyncedEpoch)
+	require.Equal(t, uint64(1), s.aggregatedPerformance[2].totalSyncCommitteeContributions)
+	require.Equal(t, uint64(0), s.aggregatedPerformance[1].totalSyncCommitteeContributions)
 }
 
 func TestLogAggregatedPerformance(t *testing.T) {

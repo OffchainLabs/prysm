@@ -49,8 +49,7 @@ func (s *Service) processBlock(ctx context.Context, b interfaces.ReadOnlySignedB
 	lastSyncedEpoch := s.lastSyncedEpoch
 	s.RUnlock()
 
-	if currEpoch != lastSyncedEpoch &&
-		slots.SyncCommitteePeriod(currEpoch) == slots.SyncCommitteePeriod(lastSyncedEpoch) {
+	if currEpoch != lastSyncedEpoch {
 		s.updateSyncCommitteeTrackedVals(st)
 	}
 
