@@ -3,8 +3,10 @@ package client
 import (
 	"context"
 	"fmt"
+	"iter"
 	"math"
 	"sync"
+	"sync/atomic"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/altair"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
@@ -207,6 +209,8 @@ type distributedSelector struct {
 	refreshedEpoch primitives.Epoch
 	readyCh        chan struct{}
 	refreshErr     error
+	// nextFetchInFlight guards against overlapping next-epoch proof fetches.
+	nextFetchInFlight atomic.Bool
 }
 
 func newDistributedSelector(v *validator) *distributedSelector {
@@ -225,6 +229,17 @@ func (p *distributedSelector) RefreshSelectionProofs(ctx context.Context) error 
 	defer span.End()
 
 	epoch := slots.ToEpoch(slots.CurrentSlot(p.v.genesisTime))
+	snap := p.v.duties.snapshot()
+
+	// Fetch next-epoch proofs ahead, so its first slot does not wait on the DVT middleware.
+	if p.nextFetchInFlight.CompareAndSwap(false, true) {
+		go func() {
+			defer p.nextFetchInFlight.Store(false)
+			if err := p.fetchSelectionProofs(ctx, snap.nextDuties()); err != nil {
+				log.WithError(err).Debug("Could not fetch next-epoch selection proofs")
+			}
+		}()
+	}
 
 	p.attSelLock.Lock()
 	if p.refreshedEpoch == epoch {
@@ -246,14 +261,16 @@ func (p *distributedSelector) RefreshSelectionProofs(ctx context.Context) error 
 	p.readyCh = ch
 	p.refreshedEpoch = epoch
 	p.refreshErr = nil
+	for k := range p.attSelections {
+		if slots.ToEpoch(k.slot) < epoch {
+			delete(p.attSelections, k)
+		}
+	}
 	p.attSelLock.Unlock()
 
-	newSelections, err := p.fetchSelectionProofs(ctx)
+	err := p.fetchSelectionProofs(ctx, snap.currentDuties())
 
 	p.attSelLock.Lock()
-	if err == nil {
-		p.attSelections = newSelections
-	}
 	p.refreshErr = err
 	close(ch)
 	p.attSelLock.Unlock()
@@ -261,15 +278,19 @@ func (p *distributedSelector) RefreshSelectionProofs(ctx context.Context) error 
 	return err
 }
 
-func (p *distributedSelector) fetchSelectionProofs(ctx context.Context) (map[attSelectionKey]iface.BeaconCommitteeSelection, error) {
+// fetchSelectionProofs fetches and caches the aggregated selection proofs missing for the duties.
+func (p *distributedSelector) fetchSelectionProofs(ctx context.Context, duties iter.Seq2[pubkey, *ethpb.ValidatorDuty]) error {
 	var req []iface.BeaconCommitteeSelection
-	for pk, duty := range p.v.duties.snapshot().currentDuties() {
+	for pk, duty := range duties {
 		if duty.Status != ethpb.ValidatorStatus_ACTIVE && duty.Status != ethpb.ValidatorStatus_EXITING {
+			continue
+		}
+		if p.isCached(attSelectionKey{slot: duty.AttesterSlot, index: duty.ValidatorIndex}) {
 			continue
 		}
 		slotSig, err := p.v.signSlotWithSelectionProof(ctx, pk, duty.AttesterSlot)
 		if err != nil {
-			return nil, errors.Wrap(err, "sign selection proof")
+			return errors.Wrap(err, "sign selection proof")
 		}
 		req = append(req, iface.BeaconCommitteeSelection{
 			SelectionProof: slotSig,
@@ -278,19 +299,31 @@ func (p *distributedSelector) fetchSelectionProofs(ctx context.Context) (map[att
 		})
 	}
 
-	resp, err := p.v.validatorClient.AggregatedSelections(ctx, req)
-	if err != nil {
-		return nil, errors.Wrap(err, "aggregated selections")
+	if len(req) == 0 {
+		return nil
 	}
 
-	selections := make(map[attSelectionKey]iface.BeaconCommitteeSelection, len(resp))
+	resp, err := p.v.validatorClient.AggregatedSelections(ctx, req)
+	if err != nil {
+		return errors.Wrap(err, "aggregated selections")
+	}
+
+	p.attSelLock.Lock()
+	defer p.attSelLock.Unlock()
 	for _, s := range resp {
-		selections[attSelectionKey{
+		p.attSelections[attSelectionKey{
 			slot:  s.Slot,
 			index: s.ValidatorIndex,
 		}] = s
 	}
-	return selections, nil
+	return nil
+}
+
+func (p *distributedSelector) isCached(key attSelectionKey) bool {
+	p.attSelLock.Lock()
+	defer p.attSelLock.Unlock()
+	_, ok := p.attSelections[key]
+	return ok
 }
 
 func (p *distributedSelector) AttestationSelectionProof(ctx context.Context, slot primitives.Slot, pubKey [fieldparams.BLSPubkeyLength]byte) ([]byte, error) {

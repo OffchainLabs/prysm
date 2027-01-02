@@ -205,6 +205,118 @@ func TestDistributedSelector_EpochGuard(t *testing.T) {
 	assert.Equal(t, 1, len(ds.attSelections))
 }
 
+func TestDistributedSelector_FetchesNextEpochProofs(t *testing.T) {
+	v, client, keys := newDistributedTestValidator(t, 2)
+	ds := v.aggSelector.(*distributedSelector)
+
+	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+	slot := primitives.Slot(2) * slotsPerEpoch
+	nextSlot := slot + slotsPerEpoch
+	duty := func(s primitives.Slot) []*ethpb.ValidatorDuty {
+		return []*ethpb.ValidatorDuty{{
+			AttesterSlot:   s,
+			ValidatorIndex: 200,
+			PublicKey:      keys.pub[:],
+			Status:         ethpb.ValidatorStatus_ACTIVE,
+		}}
+	}
+	{
+		var data dutyStoreData
+		data.setFromContainer(&ethpb.ValidatorDutiesContainer{
+			CurrentEpochDuties: duty(slot),
+			NextEpochDuties:    duty(nextSlot),
+		})
+		ds.v.duties.write(data)
+	}
+
+	sigDomain := make([]byte, 32)
+	client.EXPECT().DomainData(gomock.Any(), gomock.Any()).
+		Return(&ethpb.DomainResponse{SignatureDomain: sigDomain}, nil).Times(2)
+	client.EXPECT().AggregatedSelections(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, sels []iface.BeaconCommitteeSelection) ([]iface.BeaconCommitteeSelection, error) {
+			return sels, nil
+		}).Times(2) // One RPC call per epoch, none when the next epoch starts.
+
+	require.NoError(t, ds.RefreshSelectionProofs(t.Context()))
+	require.Eventually(t, func() bool {
+		return ds.isCached(attSelectionKey{slot: nextSlot, index: 200})
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Next epoch starts: its duties become current and their proof is already cached.
+	v.genesisTime = v.genesisTime.Add(-time.Duration(uint64(slotsPerEpoch)*params.BeaconConfig().SecondsPerSlot) * time.Second)
+	{
+		var data dutyStoreData
+		data.setFromContainer(&ethpb.ValidatorDutiesContainer{CurrentEpochDuties: duty(nextSlot)})
+		ds.v.duties.write(data)
+	}
+
+	require.NoError(t, ds.RefreshSelectionProofs(t.Context()))
+	_, err := ds.AttestationSelectionProof(t.Context(), nextSlot, keys.pub)
+	require.NoError(t, err)
+	assert.Equal(t, 1, len(ds.attSelections), "past-epoch proof should be pruned")
+}
+
+func TestDistributedSelector_FailedNextEpochFetchFallsBack(t *testing.T) {
+	v, client, keys := newDistributedTestValidator(t, 2)
+	ds := v.aggSelector.(*distributedSelector)
+
+	slotsPerEpoch := params.BeaconConfig().SlotsPerEpoch
+	slot := primitives.Slot(2) * slotsPerEpoch
+	nextSlot := slot + slotsPerEpoch
+	duty := func(s primitives.Slot) []*ethpb.ValidatorDuty {
+		return []*ethpb.ValidatorDuty{{
+			AttesterSlot:   s,
+			ValidatorIndex: 200,
+			PublicKey:      keys.pub[:],
+			Status:         ethpb.ValidatorStatus_ACTIVE,
+		}}
+	}
+	{
+		var data dutyStoreData
+		data.setFromContainer(&ethpb.ValidatorDutiesContainer{
+			CurrentEpochDuties: duty(slot),
+			NextEpochDuties:    duty(nextSlot),
+		})
+		ds.v.duties.write(data)
+	}
+
+	sigDomain := make([]byte, 32)
+	client.EXPECT().DomainData(gomock.Any(), gomock.Any()).
+		Return(&ethpb.DomainResponse{SignatureDomain: sigDomain}, nil).Times(3)
+
+	// The first next-epoch request fails, e.g. the middleware's peers are not ready.
+	failed := make(chan struct{})
+	client.EXPECT().AggregatedSelections(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, sels []iface.BeaconCommitteeSelection) ([]iface.BeaconCommitteeSelection, error) {
+			select {
+			case <-failed:
+				return sels, nil
+			default:
+			}
+			if sels[0].Slot == nextSlot {
+				close(failed)
+				return nil, errors.New("peers not ready")
+			}
+			return sels, nil
+		}).Times(3)
+
+	require.NoError(t, ds.RefreshSelectionProofs(t.Context()), "next-epoch failure should not fail the refresh")
+	<-failed
+	require.Eventually(t, func() bool { return !ds.nextFetchInFlight.Load() }, 2*time.Second, 10*time.Millisecond)
+
+	// Next epoch starts: the refresh fetches the missing proof as before.
+	v.genesisTime = v.genesisTime.Add(-time.Duration(uint64(slotsPerEpoch)*params.BeaconConfig().SecondsPerSlot) * time.Second)
+	{
+		var data dutyStoreData
+		data.setFromContainer(&ethpb.ValidatorDutiesContainer{CurrentEpochDuties: duty(nextSlot)})
+		ds.v.duties.write(data)
+	}
+
+	require.NoError(t, ds.RefreshSelectionProofs(t.Context()))
+	_, err := ds.AttestationSelectionProof(t.Context(), nextSlot, keys.pub)
+	require.NoError(t, err)
+}
+
 func TestDistributedSelector_ReadyCh_BlocksUntilRefresh(t *testing.T) {
 	v, client, keys := newDistributedTestValidator(t, 3)
 	ds := v.aggSelector.(*distributedSelector)
