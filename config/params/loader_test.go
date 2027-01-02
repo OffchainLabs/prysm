@@ -56,7 +56,6 @@ var placeholderFields = []string{
 	"MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS",
 	"NUMBER_OF_COLUMNS", // Configured as a constant in config/fieldparams/mainnet.go
 	"SLOT_DURATION_MS_EIP8198",
-	"SUBNETS_PER_NODE_IZAR",
 	"TARGET_NUMBER_OF_PEERS",
 	"UPDATE_TIMEOUT",
 	"WHISK_EPOCHS_PER_SHUFFLING_PHASE",

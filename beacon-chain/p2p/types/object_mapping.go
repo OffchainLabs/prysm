@@ -100,6 +100,11 @@ func InitializeDataMaps() {
 				&ethpb.SignedBeaconBlockHeze{Block: &ethpb.BeaconBlockHeze{Body: &ethpb.BeaconBlockBodyHeze{}}},
 			)
 		},
+		bytesutil.ToBytes4(params.BeaconConfig().IzarForkVersion): func() (interfaces.ReadOnlySignedBeaconBlock, error) {
+			return blocks.NewSignedBeaconBlock(
+				&ethpb.SignedBeaconBlockIzar{Block: &ethpb.BeaconBlockIzar{Body: &ethpb.BeaconBlockBodyIzar{}}},
+			)
+		},
 	}
 
 	// Reset our metadata map.
@@ -131,6 +136,9 @@ func InitializeDataMaps() {
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (metadata.Metadata, error) {
 			return wrapper.WrappedMetadataV2(&ethpb.MetaDataV2{}), nil
 		},
+		bytesutil.ToBytes4(params.BeaconConfig().IzarForkVersion): func() (metadata.Metadata, error) {
+			return wrapper.WrappedMetadataV3(&ethpb.MetaDataV3{}), nil
+		},
 	}
 
 	// Reset our attestation map.
@@ -161,6 +169,9 @@ func InitializeDataMaps() {
 		},
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (ethpb.Att, error) {
 			return &ethpb.SingleAttestation{}, nil
+		},
+		bytesutil.ToBytes4(params.BeaconConfig().IzarForkVersion): func() (ethpb.Att, error) {
+			return &ethpb.SingleAttestationIzar{}, nil
 		},
 	}
 
@@ -223,6 +234,9 @@ func InitializeDataMaps() {
 		},
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (ethpb.AttSlashing, error) {
 			return &ethpb.AttesterSlashingElectra{}, nil
+		},
+		bytesutil.ToBytes4(params.BeaconConfig().IzarForkVersion): func() (ethpb.AttSlashing, error) {
+			return &ethpb.AttesterSlashingIzar{}, nil
 		},
 	}
 
@@ -292,6 +306,9 @@ func InitializeDataMaps() {
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (ssz.Unmarshaler, error) {
 			return &ethpb.DataColumnSidecarGloas{}, nil
 		},
+		bytesutil.ToBytes4(params.BeaconConfig().IzarForkVersion): func() (ssz.Unmarshaler, error) {
+			return &ethpb.DataColumnSidecarGloas{}, nil
+		},
 	}
 
 	ExecutionPayloadEnvelopeMap = map[[4]byte]func() (ssz.Unmarshaler, error){
@@ -300,6 +317,9 @@ func InitializeDataMaps() {
 		},
 		bytesutil.ToBytes4(params.BeaconConfig().HezeForkVersion): func() (ssz.Unmarshaler, error) {
 			return &ethpb.SignedExecutionPayloadEnvelopeHeze{}, nil
+		},
+		bytesutil.ToBytes4(params.BeaconConfig().IzarForkVersion): func() (ssz.Unmarshaler, error) {
+			return &ethpb.SignedExecutionPayloadEnvelopeIzar{}, nil
 		},
 	}
 }

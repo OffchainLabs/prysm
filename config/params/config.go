@@ -348,6 +348,7 @@ type BeaconChainConfig struct {
 	MaxAttestationsIzar                       uint64           `yaml:"MAX_ATTESTATIONS_IZAR" spec:"true"`
 	UnregisteredValidatorWithdrawabilityDelay primitives.Epoch `yaml:"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY" spec:"true"`
 	AttestationSubnetCountIzar                uint64           `yaml:"ATTESTATION_SUBNET_COUNT_IZAR" spec:"true"`
+	SubnetsPerNodeIzar                        uint64           `yaml:"SUBNETS_PER_NODE_IZAR" spec:"true"`
 	MaxAttestationSignaturesPerBlock          uint64           `yaml:"MAX_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
 	MaxOrbitAttestationSignaturesPerBlock     uint64           `yaml:"MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK" spec:"true"`
 	TimelySourceWeightIzar                    uint64           `yaml:"TIMELY_SOURCE_WEIGHT_IZAR" spec:"true"`

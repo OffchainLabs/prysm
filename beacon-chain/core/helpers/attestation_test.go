@@ -373,3 +373,20 @@ func TestValidateSlotTargetEpoch(t *testing.T) {
 		})
 	}
 }
+
+func TestComputeSubnetForCommitteesPerSlot_Izar(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.IzarForkEpoch = 4
+	params.OverrideBeaconConfig(cfg)
+	fork, err := slots.EpochStart(cfg.IzarForkEpoch)
+	require.NoError(t, err)
+
+	require.Equal(t, uint64(5), helpers.ComputeSubnetForCommitteesPerSlot(4, 1, fork-primitives.Slot(cfg.SlotsPerEpoch)+1))
+	require.Equal(t, uint64(63), helpers.ComputeSubnetForCommitteesPerSlot(4, 3, fork-1)%cfg.AttestationSubnetCount)
+	for _, slot := range []primitives.Slot{fork, fork + 1, fork + primitives.Slot(cfg.SlotsPerEpoch) + 7} {
+		for committee := range primitives.CommitteeIndex(4) {
+			require.Equal(t, uint64(0), helpers.ComputeSubnetForCommitteesPerSlot(4, committee, slot))
+		}
+	}
+}
