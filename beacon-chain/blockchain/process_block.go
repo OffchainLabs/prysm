@@ -217,9 +217,9 @@ func (s *Service) onBlockBatch(ctx context.Context, blks []consensusblocks.ROBlo
 	sigSet := bls.NewSet()
 	if applied {
 		eidx = 1
-		envSigSet, err := gloas.ExecutionPayloadEnvelopeSignatureBatch(preState, envelopes[0])
+		envSigSet, err := gloas.VerifyExecutionPayloadEnvelopeWithDeferredSig(ctx, preState, envelopes[0])
 		if err != nil {
-			return err
+			return errors.Wrap(err, "could not verify parent execution payload envelope")
 		}
 		sigSet.Join(envSigSet)
 	}
