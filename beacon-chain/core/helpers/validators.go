@@ -101,7 +101,7 @@ func ActiveValidatorIndices(ctx context.Context, s state.ReadOnlyBeaconState, ep
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get seed")
 	}
-	key, err := committeeCacheKey(s, epoch, seed)
+	key, err := CommitteeCacheKey(s, epoch, seed)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get committee cache key")
 	}
