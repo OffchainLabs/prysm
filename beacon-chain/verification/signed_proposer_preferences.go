@@ -49,24 +49,25 @@ func (v *ProposerPreferencesVerifier) VerifyDependentRootSeen(seen func([32]byte
 	return fmt.Errorf("%w: root=%#x", ErrProposerPreferencesDependentRootNotSeen, root)
 }
 
-// VerifyCurrentOrNextEpoch checks proposal_slot is in current or next epoch
-// (wall-clock) and not already passed.
+// VerifyCurrentOrNextEpoch checks proposal_slot is at most one epoch after the
+// current epoch and has not already passed, both with MAXIMUM_GOSSIP_CLOCK_DISPARITY.
 func (v *ProposerPreferencesVerifier) VerifyCurrentOrNextEpoch() (err error) {
 	defer v.record(RequireProposerPreferencesCurrentOrNextEpoch, &err)
 
 	msg := v.message()
+	disparity := params.BeaconConfig().MaximumGossipClockDisparityDuration()
 	currentSlot := v.clock.CurrentSlot()
-	currentEpoch := slots.ToEpoch(currentSlot)
+	latestEpoch := slots.ToEpoch(slots.At(v.clock.GenesisTime(), v.clock.Now().Add(disparity))).Add(1)
 	proposalEpoch := slots.ToEpoch(msg.ProposalSlot)
-	if proposalEpoch < currentEpoch || proposalEpoch > currentEpoch.Add(1) {
-		return fmt.Errorf("%w: proposal epoch %d, current epoch %d",
-			ErrProposerPreferencesNotCurrentOrNextEpoch, proposalEpoch, currentEpoch)
+	if proposalEpoch > latestEpoch {
+		return fmt.Errorf("%w: proposal epoch %d, latest allowed epoch %d",
+			ErrProposerPreferencesNotCurrentOrNextEpoch, proposalEpoch, latestEpoch)
 	}
 	start, err := v.clock.SlotStart(msg.ProposalSlot)
 	if err != nil {
 		return err
 	}
-	if v.clock.Now().After(start.Add(params.BeaconConfig().MaximumGossipClockDisparityDuration())) {
+	if v.clock.Now().After(start.Add(disparity)) {
 		return fmt.Errorf("%w: proposal slot %d <= current slot %d",
 			ErrProposerPreferencesSlotAlreadyPassed, msg.ProposalSlot, currentSlot)
 	}

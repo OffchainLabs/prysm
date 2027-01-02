@@ -25,6 +25,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/startup"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
+	lruwrpr "github.com/OffchainLabs/prysm/v7/cache/lru"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
@@ -97,6 +98,7 @@ func TestValidateDataColumnGloas(t *testing.T) {
 			newColumnsVerifier:  newDataColumnsVerifier,
 			seenDataColumnCache: newSlotAwareCache(seenDataColumnSize),
 			pendingGloasColumns: make(map[[32]byte]*pendingGloasEntry),
+			badBlockCache:       lruwrpr.New(10),
 		}
 
 		buf := new(bytes.Buffer)
@@ -135,6 +137,32 @@ func TestValidateDataColumnGloas(t *testing.T) {
 		require.NotNil(t, entry)
 		require.NotNil(t, entry.columns[sidecar.Index])
 		require.Equal(t, peer.ID("aDummyPID"), entry.columns[sidecar.Index].peer)
+	})
+
+	t.Run("rejects failed block", func(t *testing.T) {
+		params.SetupTestConfigCleanup(t)
+		cfg := params.BeaconConfig()
+		cfg.DenebForkEpoch = 0
+		cfg.ElectraForkEpoch = 0
+		cfg.FuluForkEpoch = 0
+		cfg.GloasForkEpoch = 0
+		params.OverrideBeaconConfig(cfg)
+
+		sidecar, _ := gloasFixture(t)
+		service, message := serviceAndMessage(t, testNewDataColumnSidecarsVerifier(verification.MockDataColumnsVerifier{}), sidecar, sidecar.Index)
+		blockRoot := bytesutil.ToBytes32(sidecar.BeaconBlockRoot)
+		service.setBadBlock(ctx, blockRoot)
+		result, err := service.validateDataColumn(ctx, "aDummyPID", message)
+		require.ErrorContains(t, "gloas data column block failed validation", err)
+		require.Equal(t, pubsub.ValidationReject, result)
+		require.Equal(t, 0, len(service.pendingGloasColumns))
+
+		sidecar.Slot = ^primitives.Slot(0) - 1
+		service, message = serviceAndMessage(t, testNewDataColumnSidecarsVerifier(verification.MockDataColumnsVerifier{}), sidecar, sidecar.Index)
+		service.setBadBlock(ctx, blockRoot)
+		result, err = service.validateDataColumn(ctx, "aDummyPID", message)
+		require.NotNil(t, err)
+		require.Equal(t, pubsub.ValidationIgnore, result)
 	})
 
 	t.Run("ignores future slot without queueing", func(t *testing.T) {

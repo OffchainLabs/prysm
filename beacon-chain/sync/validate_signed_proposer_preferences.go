@@ -56,7 +56,7 @@ func (s *Service) validateSignedProposerPreferencesGossip(ctx context.Context, p
 
 	v := s.newSignedProposerPreferencesVerifier(signedPreferences, verification.SignedProposerPreferencesGossipRequirements)
 
-	// [IGNORE] proposal_slot is in current or next epoch and not already passed (wall-clock only).
+	// [IGNORE] The proposal slot has not started and its proposer is known.
 	if err := v.VerifyCurrentOrNextEpoch(); err != nil {
 		return pubsub.ValidationIgnore, err
 	}
