@@ -2,6 +2,7 @@
 package time
 
 import (
+	"fmt"
 	"time"
 )
 
@@ -18,4 +19,8 @@ func Until(t time.Time) time.Duration {
 // Now returns the current local time.
 func Now() time.Time {
 	return time.Now()
+}
+
+func PrettyMinMaxAverage(min, max, average time.Duration) string {
+	return fmt.Sprintf("[min: %v, avg: %v, max: %v]", min, average, max)
 }

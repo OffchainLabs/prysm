@@ -1,15 +1,18 @@
 package client
 
 import (
+	"encoding/binary"
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	prysmTime "github.com/OffchainLabs/prysm/v7/time"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
@@ -19,12 +22,14 @@ type submittedAttData struct {
 	beaconBlockRoot []byte
 	source          *ethpb.Checkpoint
 	target          *ethpb.Checkpoint
+	payloadStatus   primitives.CommitteeIndex
 }
 
 type submittedAtt struct {
-	data       submittedAttData
-	pubkeys    [][]byte
-	committees []primitives.CommitteeIndex
+	data         submittedAttData
+	pubkeys      [][]byte
+	committees   []primitives.CommitteeIndex
+	signingTimes []time.Duration
 }
 
 // slotRootKey groups submissions made for the same slot and block root.
@@ -53,7 +58,8 @@ type submittedPayloadAttKey struct {
 //   - AttestationData.BeaconBlockRoot
 //   - AttestationData.Source.HashTreeRoot()
 //   - AttestationData.Target.HashTreeRoot()
-type submittedAttKey [96]byte
+//   - AttestationData.CommitteeIndex, the payload status, at Izar only
+type submittedAttKey [104]byte
 
 func (k *submittedAttKey) FromAttData(data *ethpb.AttestationData) error {
 	sourceRoot, err := data.Source.HashTreeRoot()
@@ -73,6 +79,14 @@ func (k *submittedAttKey) FromAttData(data *ethpb.AttestationData) error {
 // saveSubmittedAtt saves the submitted attestation data along with the attester's pubkey.
 // The purpose of this is to display combined attesting logs for all keys managed by the validator client.
 func (v *validator) saveSubmittedAtt(att ethpb.Att, pubkey []byte, isAggregate bool) error {
+	return v.saveSubmittedAttWithSigningTimes(att, pubkey, isAggregate, nil)
+}
+
+func (v *validator) saveSubmittedAttIzar(att ethpb.Att, pubkey []byte, signingTime time.Duration) error {
+	return v.saveSubmittedAttWithSigningTimes(att, pubkey, false, []time.Duration{signingTime})
+}
+
+func (v *validator) saveSubmittedAttWithSigningTimes(att ethpb.Att, pubkey []byte, isAggregate bool, signingTimes []time.Duration) error {
 	v.submissionLogsLock.Lock()
 	defer v.submissionLogsLock.Unlock()
 	data := att.GetData()
@@ -86,6 +100,12 @@ func (v *validator) saveSubmittedAtt(att ethpb.Att, pubkey []byte, isAggregate b
 		target:          data.Target,
 	}
 
+	// At Izar the index of the attestation data is the payload status, so attestations are grouped by it too.
+	if isIzarSlot(data.Slot) {
+		binary.LittleEndian.PutUint64(key[96:], uint64(data.CommitteeIndex))
+		d.payloadStatus = data.CommitteeIndex
+	}
+
 	var submittedAtts map[submittedAttKey]*submittedAtt
 	if isAggregate {
 		submittedAtts = v.submittedAggregates
@@ -96,15 +116,16 @@ func (v *validator) saveSubmittedAtt(att ethpb.Att, pubkey []byte, isAggregate b
 
 	if submittedAtts[key] == nil {
 		submittedAtts[key] = &submittedAtt{
-			d,
-			[][]byte{},
-			[]primitives.CommitteeIndex{},
+			data:       d,
+			pubkeys:    [][]byte{},
+			committees: []primitives.CommitteeIndex{},
 		}
 	}
 	submittedAtts[key] = &submittedAtt{
-		d,
-		append(submittedAtts[key].pubkeys, pubkey),
-		append(submittedAtts[key].committees, att.GetCommitteeIndex()),
+		data:         d,
+		pubkeys:      append(submittedAtts[key].pubkeys, pubkey),
+		committees:   append(submittedAtts[key].committees, att.GetCommitteeIndex()),
+		signingTimes: append(submittedAtts[key].signingTimes, signingTimes...),
 	}
 
 	return nil
@@ -224,7 +245,7 @@ func (v *validator) logSubmittedAtts(slot primitives.Slot) {
 		for i, c := range attLog.committees {
 			committees[i] = strconv.FormatUint(uint64(c), 10)
 		}
-		log.WithFields(logrus.Fields{
+		fields := logrus.Fields{
 			"slot":               slot,
 			"sinceSlotStartTime": sinceSlotStartTime,
 			"committeeIndices":   committees,
@@ -234,7 +255,19 @@ func (v *validator) logSubmittedAtts(slot primitives.Slot) {
 			"sourceRoot":         bytesutil.ShortRoot(attLog.data.source.Root),
 			"targetEpoch":        attLog.data.target.Epoch,
 			"targetRoot":         bytesutil.ShortRoot(attLog.data.target.Root),
-		}).Info("Submitted new attestations")
+		}
+
+		if isIzarSlot(slot) {
+			fields["payloadStatus"] = attLog.data.payloadStatus
+			if len(attLog.signingTimes) > 0 {
+				fields["signingTime"] = prettySigningTimes(attLog.signingTimes)
+			}
+
+			log.WithFields(fields).Info("Submitted new Izar attestations")
+			continue
+		}
+
+		log.WithFields(fields).Info("Submitted new attestations")
 	}
 	for _, attLog := range v.submittedAggregates {
 		pubkeys := make([]string, len(attLog.pubkeys))
@@ -318,4 +351,19 @@ func (v *validator) logSubmittedSyncCommitteeContributions(slot primitives.Slot)
 	}
 
 	v.submittedSyncContributions = make(map[slotRootKey]*submittedSyncContribution)
+}
+
+func prettySigningTimes(signingTimes []time.Duration) string {
+	sum := time.Duration(0)
+	for _, signingTime := range signingTimes {
+		sum += signingTime
+	}
+
+	average := sum / time.Duration(len(signingTimes))
+
+	return prysmTime.PrettyMinMaxAverage(
+		slices.Min(signingTimes).Round(time.Millisecond),
+		slices.Max(signingTimes).Round(time.Millisecond),
+		average.Round(time.Millisecond),
+	)
 }

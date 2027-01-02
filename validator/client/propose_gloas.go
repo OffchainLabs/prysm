@@ -61,7 +61,7 @@ func (v *validator) signExecutionPayloadEnvelope(
 	default:
 		return nil, errors.Errorf("unsupported execution payload envelope type %T", e)
 	}
-	sig, err := v.km.Sign(ctx, req)
+	sig, err := v.currentKeymanager().Sign(ctx, req)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not sign execution payload envelope")
 	}

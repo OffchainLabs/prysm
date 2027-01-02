@@ -42,8 +42,10 @@ import (
 	"github.com/OffchainLabs/prysm/v7/validator/db"
 	"github.com/OffchainLabs/prysm/v7/validator/graffiti"
 	validatorHelpers "github.com/OffchainLabs/prysm/v7/validator/helpers"
+	"github.com/OffchainLabs/prysm/v7/validator/izarkeys"
 	"github.com/OffchainLabs/prysm/v7/validator/keymanager"
 	remoteweb3signer "github.com/OffchainLabs/prysm/v7/validator/keymanager/remote-web3signer"
+	"github.com/OffchainLabs/prysm/v7/validator/xmsssigner"
 	"github.com/dgraph-io/ristretto/v2"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -67,10 +69,12 @@ var (
 
 type validator struct {
 	distributed                  bool
+	izarInitSigningProtection    bool
 	enableAPI                    bool
 	disableDutiesPolling         bool
 	emitAccountMetrics           bool
 	logValidatorPerformance      bool
+	izarReloadPending            bool
 	submissionLogsLock           sync.Mutex
 	highestValidSlotLock         sync.Mutex
 	blacklistedPubkeysLock       sync.RWMutex
@@ -126,6 +130,12 @@ type validator struct {
 	accountChangedSub            event.Subscription
 	ticker                       slots.Ticker
 	km                           keymanager.IKeymanager
+	kmLock                       sync.RWMutex
+	izarKeys                     *izarkeys.Registry
+	izarSigner                   *xmsssigner.Signer
+	izarSignerLock               sync.Mutex
+	izarSignedPreferences        izarSignedPreferences
+	izarDataDir                  string
 	graffiti                     []byte
 	genesisTime                  time.Time
 	genesisTimeLock              sync.RWMutex // guards genesisTime writes against GenesisTime readers
@@ -186,7 +196,14 @@ func (v *validator) WaitForKeymanagerInitialization(ctx context.Context) error {
 	ctx, span := trace.StartSpan(ctx, "validator.WaitForKeymanagerInitialization")
 	defer span.End()
 
+	var km keymanager.IKeymanager
 	switch {
+	// Before the fork the XMSS keys are loaded next to the BLS keymanager, below.
+	case v.usesIzarKeymanager():
+		if err := v.izarKeys.Load(ctx); err != nil {
+			return fmt.Errorf("load XMSS keys: %w", err)
+		}
+		km = izarKeymanager{keys: v.izarKeys}
 	// When Web3Signer is configured, initialize the keymanager separately.
 	case v.web3SignerConfig != nil:
 		gvr, err := v.db.GenesisValidatorsRoot(ctx)
@@ -199,35 +216,53 @@ func (v *validator) WaitForKeymanagerInitialization(ctx context.Context) error {
 		if err != nil {
 			return errors.Wrap(err, "could not initialize web3signer keymanager")
 		}
-		v.km = keyManager
+		km = keyManager
 	case v.wallet != nil:
 		keyManager, err := v.wallet.InitializeKeymanager(ctx, accountsiface.InitKeymanagerConfig{ListenForChanges: true})
 		if err != nil {
 			return errors.Wrap(err, "could not initialize key manager")
 		}
-		v.km = keyManager
+		km = keyManager
 	case v.enableAPI:
-		km, err := waitForWebWalletInitialization(ctx, v.walletInitializedFeed, v.walletInitializedChan)
+		webKm, err := waitForWebWalletInitialization(ctx, v.walletInitializedFeed, v.walletInitializedChan)
 		if err != nil {
 			return err
 		}
-		v.km = km
+		km = webKm
 	default:
 		return wallet.ErrNoWalletFound
 	}
 
-	if v.km == nil {
+	if km == nil {
 		return errors.New("key manager not set")
 	}
-	recheckKeys(ctx, v.db, v.km)
+	v.setKeymanager(km)
+	recheckKeys(ctx, v.db, km)
+	if err := v.loadIzarKeys(ctx); err != nil {
+		return fmt.Errorf("load XMSS keys: %w", err)
+	}
 	if err := v.snapshotBootKeysForDoppelGanger(ctx); err != nil {
 		return err
 	}
 	if v.accountChangedSub != nil {
 		v.accountChangedSub.Unsubscribe()
 	}
-	v.accountChangedSub = v.km.SubscribeAccountChanges(v.accountsChangedChannel)
+	v.accountChangedSub = km.SubscribeAccountChanges(v.accountsChangedChannel)
 	return nil
+}
+
+func (v *validator) currentKeymanager() keymanager.IKeymanager {
+	v.kmLock.RLock()
+	defer v.kmLock.RUnlock()
+
+	return v.km
+}
+
+func (v *validator) setKeymanager(km keymanager.IKeymanager) {
+	v.kmLock.Lock()
+	defer v.kmLock.Unlock()
+
+	v.km = km
 }
 
 // subscribe to channel for when the wallet is initialized
@@ -561,10 +596,11 @@ func (v *validator) RolesAt(ctx context.Context, slot primitives.Slot) (map[[fie
 
 // Keymanager returns the underlying validator's keymanager.
 func (v *validator) Keymanager() (keymanager.IKeymanager, error) {
-	if v.km == nil {
+	km := v.currentKeymanager()
+	if km == nil {
 		return nil, errors.New("keymanager is not initialized")
 	}
-	return v.km, nil
+	return km, nil
 }
 
 // isAggregator checks if a validator is an aggregator of a given slot and committee,
@@ -577,6 +613,10 @@ func (v *validator) isAggregator(
 ) (bool, error) {
 	ctx, span := trace.StartSpan(ctx, "validator.isAggregator")
 	defer span.End()
+
+	if isIzarSlot(slot) {
+		return false, nil
+	}
 
 	modulo := uint64(1)
 	if committeeLength/params.BeaconConfig().TargetAggregatorsPerCommittee > 1 {
@@ -868,6 +908,12 @@ func (v *validator) pushPreferences(ctx context.Context, km keymanager.IKeymanag
 		// Nothing was reserved in the dedup cache, so there is no suppressed
 		// batch to retry; safe to consume the switch signal.
 		v.connTracker.confirm(proposerPrefsPush, connGen)
+	}
+
+	// The builder preferences are signed with BLS keys, Izar has none.
+	if isIzarSlot(slot) {
+		v.connTracker.confirm(builderPrefsPush, connGen)
+		return
 	}
 
 	if entries := v.warmBuilderRequestAuths(ctx, km, slot, forceFullPush || builderPrefsChanged); len(entries) > 0 {
@@ -1454,7 +1500,7 @@ func (v *validator) warmBuilderRequestAuthsForDuties(ctx context.Context, km key
 			continue
 		}
 		for _, proposalSlot := range duty.ProposerSlots {
-			if proposalSlot <= slot {
+			if proposalSlot <= slot || isIzarSlot(proposalSlot) {
 				continue
 			}
 			if !v.submittedBuilderPrefSlots.reserve(proposalSlot) {
@@ -1486,15 +1532,41 @@ func (v *validator) warmBuilderRequestAuthsForDuties(ctx context.Context, km key
 // submitProposerPreferenceBatch submits a batch, un-reserving its slots on
 // failure so a later build retries them. Reports whether the RPC succeeded.
 func (v *validator) submitProposerPreferenceBatch(ctx context.Context, prefs []*ethpb.SignedProposerPreferences) bool {
-	if _, err := v.validatorClient.SubmitSignedProposerPreferences(ctx, &ethpb.SubmitSignedProposerPreferencesRequest{
-		SignedProposerPreferences: prefs,
-	}); err != nil {
+	if err := v.submitProposerPreferences(ctx, prefs); err != nil {
 		log.WithError(err).Warn("Failed to submit proposer preferences")
 		v.releasePrefSlots(prefs)
 		return false
 	}
 	log.WithField("count", len(prefs)).Debug("Submitted proposer preferences")
 	return true
+}
+
+func (v *validator) submitProposerPreferences(ctx context.Context, prefs []*ethpb.SignedProposerPreferences) error {
+	blsPrefs := make([]*ethpb.SignedProposerPreferences, 0, len(prefs))
+	izarPrefs := make([]*ethpb.SignedProposerPreferences, 0, len(prefs))
+	for _, pref := range prefs {
+		if isIzarSlot(pref.Message.ProposalSlot) {
+			izarPrefs = append(izarPrefs, pref)
+			continue
+		}
+
+		blsPrefs = append(blsPrefs, pref)
+	}
+
+	if len(blsPrefs) > 0 {
+		request := &ethpb.SubmitSignedProposerPreferencesRequest{SignedProposerPreferences: blsPrefs}
+		if _, err := v.validatorClient.SubmitSignedProposerPreferences(ctx, request); err != nil {
+			return fmt.Errorf("submit signed proposer preferences: %w", err)
+		}
+	}
+
+	if len(izarPrefs) > 0 {
+		if err := v.submitProposerPreferencesIzar(ctx, izarPrefs); err != nil {
+			return fmt.Errorf("submit Izar proposer preferences: %w", err)
+		}
+	}
+
+	return nil
 }
 
 // submitBuilderPreferenceBatch submits a batch, un-reserving its slots on

@@ -9,6 +9,7 @@ import (
 	grpcutil "github.com/OffchainLabs/prysm/v7/api/grpc"
 	"github.com/OffchainLabs/prysm/v7/api/rest"
 	"github.com/OffchainLabs/prysm/v7/async/event"
+	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/proposer"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
@@ -55,6 +56,7 @@ type ValidatorService struct {
 	distributed             bool
 	disableDutiesPolling    bool
 	stateless               bool
+	izarKeys                izarKeysConfig
 	closeClientFunc         func() // validator client stop function is used here
 }
 
@@ -85,6 +87,16 @@ type Config struct {
 	Distributed             bool
 	DisableDutiesPolling    bool
 	Stateless               bool
+	InitSigningProtection   bool
+	XMSSAllowPrunedKeys     bool
+	DataDir                 string
+	XMSSMnemonicFile        string
+	XMSSAccounts            string
+	XMSSKeysDir             string
+	XMSSSecretsDir          string
+	XMSSLeaves              string
+	XMSSCacheURL            string
+	VRFSlots                string
 	CloseClientFunc         func()
 }
 
@@ -109,6 +121,7 @@ func NewValidatorService(ctx context.Context, cfg *Config) (*ValidatorService, e
 		distributed:             cfg.Distributed,
 		disableDutiesPolling:    cfg.DisableDutiesPolling,
 		stateless:               cfg.Stateless,
+		izarKeys:                izarKeysConfig{mnemonicFile: cfg.XMSSMnemonicFile, accounts: cfg.XMSSAccounts, keysDir: cfg.XMSSKeysDir, secretsDir: cfg.XMSSSecretsDir, initSigningProtection: cfg.InitSigningProtection, dataDir: cfg.DataDir, xmssLeaves: cfg.XMSSLeaves, xmssCacheURL: cfg.XMSSCacheURL, vrfSlots: cfg.VRFSlots, allowPruned: cfg.XMSSAllowPrunedKeys},
 		closeClientFunc:         cfg.CloseClientFunc,
 		maxHealthChecks:         cfg.MaxHealthChecks,
 		dutyAwareShutdown:       newDutyAwareShutdownTracker(),
@@ -185,7 +198,17 @@ func (v *ValidatorService) Start() {
 		return
 	}
 
-	validatorClient := NewValidatorClient(v.conn, iface.WithStateless(v.stateless))
+	izarKeys, err := newIzarKeys(v.izarKeys)
+	if err != nil {
+		log.WithError(err).Error("Could not start the validator client")
+		return
+	}
+	if izarKeys != nil && !features.Get().EnableBeaconRESTApi {
+		log.Error("The Izar fork requires the beacon REST API: set --enable-beacon-rest-api")
+		return
+	}
+
+	validatorClient := NewValidatorClient(v.conn, iface.WithStateless(v.stateless), iface.WithIzarKeys(izarKeys))
 	hm := newHealthMonitor(v.ctx, v.cancel, v.maxHealthChecks, validatorClient)
 
 	v.validator = &validator{
@@ -208,6 +231,9 @@ func (v *ValidatorService) Start() {
 		nodeClient:                   NewNodeClient(v.conn),
 		db:                           v.db,
 		km:                           nil,
+		izarKeys:                     izarKeys,
+		izarInitSigningProtection:    v.izarKeys.initSigningProtection,
+		izarDataDir:                  v.izarKeys.dataDir,
 		web3SignerConfig:             v.web3SignerConfig,
 		proposerSettings:             v.proposerSettings,
 		signedValidatorRegistrations: make(map[[fieldparams.BLSPubkeyLength]byte]*ethpb.SignedValidatorRegistrationV1),

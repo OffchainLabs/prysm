@@ -58,6 +58,8 @@ func newRunner(ctx context.Context, v *validator) (*runner, error) {
 	}
 	startCancel()
 
+	v.logMissingIzarKeys(currentSlot)
+
 	// check if proposer settings is still nil
 	// Set properties on the beacon node like the fee recipient for validators that are being used & active.
 	if v.ProposerSettings() == nil {
@@ -115,7 +117,12 @@ func (r *runner) run(ctx context.Context) {
 			log.WithField("deadline", deadline).Debug("Set deadline for proposals and attestations")
 
 			// Refresh assignments at the epoch boundary.
-			if slots.IsEpochStart(slot) {
+			if slots.IsEpochStart(slot) || v.retryIzarKeyReload(slotCtx) {
+				// Duties after the Izar fork are fetched under the XMSS names of the validators.
+				if err := v.switchToIzarKeymanager(slotCtx, slot); err != nil {
+					log.WithError(err).Error("Could not name the validators by their XMSS keys at the Izar fork")
+				}
+
 				dutiesDeadline := v.SlotDeadline(slot + params.BeaconConfig().SlotsPerEpoch - 1)
 				dutiesCtx, dutiesCancel := context.WithDeadline(ctx, dutiesDeadline)
 				if err := v.UpdateDuties(dutiesCtx); err != nil {
@@ -127,6 +134,8 @@ func (r *runner) run(ctx context.Context) {
 					continue
 				}
 				dutiesCancel()
+
+				v.logMissingIzarKeys(slot)
 			}
 
 			// Fetch the deferred next-epoch duties in the background. Pre-Gloas this
@@ -181,10 +190,15 @@ func onAccountsChanged(ctx context.Context, v *validator, current [][48]byte) {
 	ctx, span := prysmTrace.StartSpan(ctx, "validator.accountsChanged")
 	defer span.End()
 
+	if err := v.loadIzarKeys(ctx); err != nil {
+		log.WithError(err).Error("Could not derive the XMSS keys of the reloaded keys")
+	}
+
 	anyActive, err := v.HandleKeyReload(ctx, current)
 	if err != nil {
 		log.WithError(err).Error("Could not properly handle reloaded keys")
 	}
+
 	if !anyActive {
 		log.Warn("No active keys found. Waiting for activation...")
 		err := v.WaitForActivation(ctx)
@@ -279,6 +293,11 @@ func performRoles(slotCtx context.Context, allRoles map[[48]byte][]validatorRole
 			wg.Go(func() {
 				if rewarded {
 					defer rewardedWg.Done()
+				}
+
+				if isIzarSlot(slot) {
+					v.performRoleIzar(slotCtx, role, slot, pubKey)
+					return
 				}
 
 				switch role {

@@ -22,10 +22,17 @@ import (
 // stubAggregatorSelector returns a fixed selection proof per pubkey so tests
 // can drive isAggregator outcomes deterministically without touching BLS.
 type stubAggregatorSelector struct {
-	proofs map[[fieldparams.BLSPubkeyLength]byte][]byte
+	proofs    map[[fieldparams.BLSPubkeyLength]byte][]byte
+	refreshed func()
 }
 
-func (s *stubAggregatorSelector) RefreshSelectionProofs(context.Context) error { return nil }
+func (s *stubAggregatorSelector) RefreshSelectionProofs(context.Context) error {
+	if s.refreshed != nil {
+		s.refreshed()
+	}
+
+	return nil
+}
 
 func (s *stubAggregatorSelector) AttestationSelectionProof(_ context.Context, _ primitives.Slot, pk [fieldparams.BLSPubkeyLength]byte) ([]byte, error) {
 	sig, ok := s.proofs[pk]
