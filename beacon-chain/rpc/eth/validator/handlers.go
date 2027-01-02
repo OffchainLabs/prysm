@@ -272,6 +272,10 @@ func (s *Server) SubmitSignedProposerPreferences(w http.ResponseWriter, r *http.
 		httputil.HandleError(w, "Signed proposer preferences are only supported from the gloas fork", http.StatusBadRequest)
 		return
 	}
+	if v >= version.Izar {
+		s.submitSignedProposerPreferencesIzar(ctx, w, r)
+		return
+	}
 
 	var (
 		prefs     []*ethpbalpha.SignedProposerPreferences

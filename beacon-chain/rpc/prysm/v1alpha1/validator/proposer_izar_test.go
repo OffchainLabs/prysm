@@ -11,6 +11,8 @@ import (
 	mock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
 	builderTest "github.com/OffchainLabs/prysm/v7/beacon-chain/builder/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
+	opfeed "github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
@@ -19,7 +21,9 @@ import (
 	doublylinkedtree "github.com/OffchainLabs/prysm/v7/beacon-chain/forkchoice/doubly-linked-tree"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/izarpool"
 	slashingsmock "github.com/OffchainLabs/prysm/v7/beacon-chain/operations/slashings/mock"
+	p2pmock "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	"github.com/OffchainLabs/prysm/v7/config/features"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -35,6 +39,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 func izarForkConfig(t *testing.T) {
@@ -642,4 +647,109 @@ func TestGetBeaconBlock_IzarVRFProofLength(t *testing.T) {
 	require.ErrorContains(t, "VRF proof is 1319 bytes, want 1320", err)
 	_, err = vs.GetBeaconBlock(t.Context(), &ethpb.BlockRequest{Slot: 1, RandaoReveal: make([]byte, vrfProofLength+1)})
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
+func TestSubmitSignedProposerPreferencesIzar(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig().Copy()
+	cfg.GloasForkEpoch, cfg.HezeForkEpoch, cfg.IzarForkEpoch = 0, 0, 1
+	params.OverrideBeaconConfig(cfg)
+	forkSlot := cfg.SlotsPerEpoch
+	xmssSig := bytes.Repeat([]byte{0x5a}, fieldparams.XMSSSignatureLength)
+	blsSig := bytes.Repeat([]byte{0x6b}, fieldparams.BLSSignatureLength)
+	root := [32]byte{0xcc}
+
+	message := func(slot primitives.Slot) *ethpb.ProposerPreferences {
+		return &ethpb.ProposerPreferences{
+			DependentRoot:  root[:],
+			ProposalSlot:   slot,
+			ValidatorIndex: 2,
+			FeeRecipient:   bytes.Repeat([]byte{0x11}, 20),
+			TargetGasLimit: 30_000_000,
+		}
+	}
+	setup := func(t *testing.T, currentSlot primitives.Slot) (*Server, *p2pmock.MockBroadcaster, chan *feed.Event) {
+		chain := &mock.ChainService{Slot: &currentSlot}
+		p2p := &p2pmock.MockBroadcaster{}
+		vs := &Server{
+			SyncChecker:              &mockSync.Sync{IsSyncing: false},
+			TimeFetcher:              chain,
+			OperationNotifier:        chain.OperationNotifier(),
+			P2P:                      p2p,
+			ProposerPreferencesCache: cache.NewProposerPreferencesCache(),
+		}
+		events := make(chan *feed.Event, 1)
+		sub := vs.OperationNotifier.OperationFeed().Subscribe(events)
+		t.Cleanup(sub.Unsubscribe)
+		return vs, p2p, events
+	}
+
+	t.Run("cached with the XMSS signature and broadcast for the proposal epoch", func(t *testing.T) {
+		vs, p2p, events := setup(t, forkSlot-1)
+		signed := &ethpb.SignedProposerPreferencesIzar{Message: message(forkSlot), Signature: xmssSig}
+		require.NoError(t, vs.SubmitSignedProposerPreferencesIzar(t.Context(), []*ethpb.SignedProposerPreferencesIzar{signed}))
+		require.DeepEqual(t, []proto.Message{signed}, p2p.BroadcastMessages)
+		require.DeepEqual(t, []primitives.Epoch{1}, p2p.BroadcastEpochs)
+		pref, ok := vs.ProposerPreferencesCache.Get(root, forkSlot)
+		require.Equal(t, true, ok)
+		require.DeepEqual(t, cache.ProposerPreference{
+			DependentRoot:  root,
+			ValidatorIndex: 2,
+			FeeRecipient:   primitives.ExecutionAddress(bytes.Repeat([]byte{0x11}, 20)),
+			TargetGasLimit: 30_000_000,
+			XMSSSignature:  xmssSig,
+		}, pref)
+		require.Equal(t, 0, len(events))
+	})
+
+	t.Run("BLS preferences keep the BLS signature and reach the event feed", func(t *testing.T) {
+		vs, _, events := setup(t, forkSlot-2)
+		signed := &ethpb.SignedProposerPreferences{Message: message(forkSlot - 1), Signature: blsSig}
+		_, err := vs.SubmitSignedProposerPreferences(t.Context(), &ethpb.SubmitSignedProposerPreferencesRequest{SignedProposerPreferences: []*ethpb.SignedProposerPreferences{signed}})
+		require.NoError(t, err)
+		pref, ok := vs.ProposerPreferencesCache.Get(root, forkSlot-1)
+		require.Equal(t, true, ok)
+		require.Equal(t, [fieldparams.BLSSignatureLength]byte(blsSig), pref.Signature)
+		require.Equal(t, 0, len(pref.XMSSSignature))
+		require.Equal(t, 1, len(events))
+		event := <-events
+		require.Equal(t, opfeed.ProposerPreferencesReceived, int(event.Type))
+		require.DeepEqual(t, &opfeed.ProposerPreferencesReceivedData{Data: signed}, event.Data)
+	})
+
+	t.Run("Izar preferences for a slot before the fork", func(t *testing.T) {
+		vs, p2p, _ := setup(t, forkSlot-2)
+		signed := &ethpb.SignedProposerPreferencesIzar{Message: message(forkSlot - 1), Signature: xmssSig}
+		err := vs.SubmitSignedProposerPreferencesIzar(t.Context(), []*ethpb.SignedProposerPreferencesIzar{signed})
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
+		require.ErrorContains(t, "do not match the fork of slot", err)
+		require.Equal(t, 0, p2p.NumMessages())
+		require.Equal(t, false, vs.ProposerPreferencesCache.Has(root, forkSlot-1))
+	})
+
+	t.Run("BLS preferences for a slot after the fork", func(t *testing.T) {
+		vs, p2p, _ := setup(t, forkSlot-1)
+		signed := &ethpb.SignedProposerPreferences{Message: message(forkSlot), Signature: blsSig}
+		_, err := vs.SubmitSignedProposerPreferences(t.Context(), &ethpb.SubmitSignedProposerPreferencesRequest{SignedProposerPreferences: []*ethpb.SignedProposerPreferences{signed}})
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
+		require.ErrorContains(t, "do not match the fork of slot", err)
+		require.Equal(t, 0, p2p.NumMessages())
+		require.Equal(t, false, vs.ProposerPreferencesCache.Has(root, forkSlot))
+	})
+
+	t.Run("nil message", func(t *testing.T) {
+		vs, _, _ := setup(t, forkSlot-1)
+		err := vs.SubmitSignedProposerPreferencesIzar(t.Context(), []*ethpb.SignedProposerPreferencesIzar{nil})
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
+		err = vs.SubmitSignedProposerPreferencesIzar(t.Context(), []*ethpb.SignedProposerPreferencesIzar{{Signature: xmssSig}})
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
+	})
+
+	t.Run("syncing", func(t *testing.T) {
+		vs, _, _ := setup(t, forkSlot-1)
+		vs.SyncChecker = &mockSync.Sync{IsSyncing: true}
+		signed := &ethpb.SignedProposerPreferencesIzar{Message: message(forkSlot), Signature: xmssSig}
+		err := vs.SubmitSignedProposerPreferencesIzar(t.Context(), []*ethpb.SignedProposerPreferencesIzar{signed})
+		require.Equal(t, codes.Unavailable, status.Code(err))
+	})
 }

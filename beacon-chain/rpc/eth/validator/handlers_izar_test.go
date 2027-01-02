@@ -12,10 +12,14 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	blockchainTesting "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/cache"
+	p2pmock "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
 	rewardtesting "github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/eth/rewards/testing"
+	validatorv1alpha1 "github.com/OffchainLabs/prysm/v7/beacon-chain/rpc/prysm/v1alpha1/validator"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -24,6 +28,8 @@ import (
 	"github.com/OffchainLabs/prysm/v7/testing/util"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func izarForkAtGenesis(t *testing.T) {
@@ -209,5 +215,124 @@ func TestExecutionPayloadEnvelope_Izar(t *testing.T) {
 		gotHTR, err := decoded.HashTreeRoot()
 		require.NoError(t, err)
 		require.Equal(t, wantHTR, gotHTR)
+	})
+}
+
+type izarPreferencesStub struct {
+	err error
+	got []*eth.SignedProposerPreferencesIzar
+}
+
+func (s *izarPreferencesStub) SubmitSignedProposerPreferencesIzar(_ context.Context, prefs []*eth.SignedProposerPreferencesIzar) error {
+	s.got = prefs
+	return s.err
+}
+
+func TestSubmitSignedProposerPreferences_Izar(t *testing.T) {
+	izarForkAtGenesis(t)
+	currentSlot, proposalSlot := primitives.Slot(31), primitives.Slot(32)
+	signed := &eth.SignedProposerPreferencesIzar{
+		Message: &eth.ProposerPreferences{
+			DependentRoot:  bytes.Repeat([]byte{0xcc}, 32),
+			ProposalSlot:   proposalSlot,
+			ValidatorIndex: 2,
+			FeeRecipient:   bytes.Repeat([]byte{0x11}, 20),
+			TargetGasLimit: 30_000_000,
+		},
+		Signature: bytes.Repeat([]byte{0x5a}, fieldparams.XMSSSignatureLength),
+	}
+	jsonBody, err := json.Marshal([]*structs.SignedProposerPreferences{structs.SignedProposerPreferencesIzarFromConsensus(signed)})
+	require.NoError(t, err)
+	sszBody, err := signed.MarshalSSZ()
+	require.NoError(t, err)
+	submit := func(s *Server, body []byte, ssz bool, v int) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://example.com/eth/v1/validator/proposer_preferences", bytes.NewReader(body))
+		req.Header.Set(api.VersionHeader, version.String(v))
+		if ssz {
+			req.Header.Set("Content-Type", api.OctetStreamMediaType)
+		}
+		w := httptest.NewRecorder()
+		w.Body = &bytes.Buffer{}
+		s.SubmitSignedProposerPreferences(w, req)
+		return w
+	}
+	nodeServer := func() *validatorv1alpha1.Server {
+		return &validatorv1alpha1.Server{
+			SyncChecker:              &mockSync.Sync{IsSyncing: false},
+			TimeFetcher:              &blockchainTesting.ChainService{Slot: &currentSlot},
+			P2P:                      &p2pmock.MockBroadcaster{},
+			ProposerPreferencesCache: cache.NewProposerPreferencesCache(),
+			OperationNotifier:        (&blockchainTesting.ChainService{}).OperationNotifier(),
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		body []byte
+		ssz  bool
+	}{
+		{name: "json", body: jsonBody},
+		{name: "ssz", body: sszBody, ssz: true},
+	} {
+		t.Run(tc.name+" reaches the cache with the XMSS signature", func(t *testing.T) {
+			node := nodeServer()
+			w := submit(&Server{V1Alpha1Server: node, IzarPreferencesSubmitter: node}, tc.body, tc.ssz, version.Izar)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			pref, ok := node.ProposerPreferencesCache.Get([32]byte(signed.Message.DependentRoot), proposalSlot)
+			require.Equal(t, true, ok)
+			require.Equal(t, primitives.ValidatorIndex(2), pref.ValidatorIndex)
+			require.DeepEqual(t, signed.Signature, pref.XMSSSignature)
+		})
+	}
+
+	t.Run("the decoded list is handed over unchanged", func(t *testing.T) {
+		stub := &izarPreferencesStub{}
+		w := submit(&Server{IzarPreferencesSubmitter: stub}, jsonBody, false, version.Izar)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.DeepEqual(t, []*eth.SignedProposerPreferencesIzar{signed}, stub.got)
+	})
+
+	t.Run("BLS preferences after the fork", func(t *testing.T) {
+		node := nodeServer()
+		w := submit(&Server{V1Alpha1Server: node, IzarPreferencesSubmitter: node}, []byte(validProposerPreferencesBody()), false, version.Heze)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.StringContains(t, "do not match the fork of slot", w.Body.String())
+	})
+
+	for _, tc := range []struct {
+		code codes.Code
+		want int
+	}{
+		{code: codes.InvalidArgument, want: http.StatusBadRequest},
+		{code: codes.Unavailable, want: http.StatusServiceUnavailable},
+		{code: codes.Internal, want: http.StatusInternalServerError},
+	} {
+		t.Run(tc.code.String(), func(t *testing.T) {
+			stub := &izarPreferencesStub{err: status.Error(tc.code, "boom")}
+			w := submit(&Server{IzarPreferencesSubmitter: stub}, jsonBody, false, version.Izar)
+			require.Equal(t, tc.want, w.Code)
+			require.StringContains(t, "boom", w.Body.String())
+		})
+	}
+
+	t.Run("empty list", func(t *testing.T) {
+		stub := &izarPreferencesStub{}
+		w := submit(&Server{IzarPreferencesSubmitter: stub}, []byte("[]"), false, version.Izar)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.StringContains(t, "No data submitted", w.Body.String())
+	})
+
+	t.Run("ssz of the wrong size", func(t *testing.T) {
+		stub := &izarPreferencesStub{}
+		w := submit(&Server{IzarPreferencesSubmitter: stub}, sszBody[:len(sszBody)-1], true, version.Izar)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.Equal(t, 0, len(stub.got))
+	})
+
+	t.Run("json with a BLS signature", func(t *testing.T) {
+		stub := &izarPreferencesStub{}
+		w := submit(&Server{IzarPreferencesSubmitter: stub}, []byte(validProposerPreferencesBody()), false, version.Izar)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.Equal(t, 0, len(stub.got))
 	})
 }
