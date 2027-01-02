@@ -21,6 +21,7 @@ const (
 	XMSSSignatureLength                   = 2264              // XMSS_SIGNATURE_SIZE
 	XMSSPubkeyLength                      = 40                // XMSSPubkey
 	VRFNodeLength                         = 40                // VRFNode
+	VRFProofNodes                         = 33                // VRF_TREE_DEPTH + 1
 	PQPubkeyLength                        = 40                // PQPubkeyLength defines the byte length of a post-quantum public key, the first bytes of PQ data.
 	ValidatorPQDataLength                 = 80                // ValidatorPQDataLength defines the byte length of validator PQ data (EIP-8483).
 	BuilderPQDataLength                   = 40                // BuilderPQDataLength defines the byte length of builder PQ data (EIP-8483).
