@@ -79,7 +79,7 @@ func ProcessEpoch(ctx context.Context, state state.BeaconState) error {
 	if err != nil {
 		return errors.Wrap(err, "could not process rewards and penalties")
 	}
-	if err := ProcessRegistryUpdates(ctx, state); err != nil {
+	if err := ProcessRegistryUpdates(ctx, state, vp); err != nil {
 		return errors.Wrap(err, "could not process registry updates")
 	}
 	if err := ProcessSlashings(ctx, state); err != nil {
@@ -95,7 +95,7 @@ func ProcessEpoch(ctx context.Context, state state.BeaconState) error {
 	if err = ProcessPendingConsolidations(ctx, state); err != nil {
 		return err
 	}
-	if err = ProcessEffectiveBalanceUpdates(state); err != nil {
+	if err = ProcessEffectiveBalanceUpdates(state, vp); err != nil {
 		return err
 	}
 	state, err = ProcessSlashingsReset(state)

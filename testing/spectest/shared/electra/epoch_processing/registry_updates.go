@@ -28,5 +28,9 @@ func RunRegistryUpdatesTests(t *testing.T, config string) {
 }
 
 func processRegistryUpdatesWrapper(_ *testing.T, state state.BeaconState) (state.BeaconState, error) {
-	return state, electra.ProcessRegistryUpdates(context.Background(), state)
+	vp, _, err := electra.InitializePrecomputeValidators(context.Background(), state)
+	if err != nil {
+		return nil, err
+	}
+	return state, electra.ProcessRegistryUpdates(context.Background(), state, vp)
 }

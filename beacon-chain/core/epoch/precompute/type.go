@@ -27,6 +27,9 @@ type Validator struct {
 	// IsPrevEpochHeadAttester is true if the validator attested the previous epoch head.
 	IsPrevEpochHeadAttester bool
 
+	// IsFrozen is true if the validator exited, is withdrawable and has zero effective balance.
+	IsFrozen bool
+
 	// CurrentEpochEffectiveBalance is how much effective balance this validator has current epoch.
 	CurrentEpochEffectiveBalance uint64
 	// InclusionSlot is the slot of when the attestation gets included in the chain.

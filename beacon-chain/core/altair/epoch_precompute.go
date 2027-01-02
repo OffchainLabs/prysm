@@ -49,6 +49,8 @@ func InitializePrecomputeValidators(ctx context.Context, beaconState state.Beaco
 		v.InactivityScore = inactivityScores[idx]
 		v.IsSlashed = val.Slashed()
 		v.IsWithdrawableCurrentEpoch = currentEpoch >= val.WithdrawableEpoch()
+		v.IsFrozen = v.IsWithdrawableCurrentEpoch && val.ExitEpoch() <= currentEpoch &&
+			val.EffectiveBalance() == 0 && val.ActivationEpoch() != params.BeaconConfig().FarFutureEpoch
 		// Set validator's active status for current epoch.
 		if helpers.IsActiveValidatorUsingTrie(val, currentEpoch) {
 			v.IsActiveCurrentEpoch = true
