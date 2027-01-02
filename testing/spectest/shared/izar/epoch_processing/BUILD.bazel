@@ -12,6 +12,7 @@ go_library(
         "inactivity_updates.go",
         "justification_and_finalization.go",
         "participation_flag_updates.go",
+        "pending_deposits.go",
         "proposer_lookahead.go",
         "ptc_window.go",
         "randao_mixes_reset.go",

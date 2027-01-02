@@ -11,6 +11,8 @@ go_test(
         "izar__epoch_processing__inactivity_updates_test.go",
         "izar__epoch_processing__justification_and_finalization_test.go",
         "izar__epoch_processing__participation_flag_updates_test.go",
+        "izar__epoch_processing__pending_deposits_churn_test.go",
+        "izar__epoch_processing__pending_deposits_test.go",
         "izar__epoch_processing__proposer_lookahead_test.go",
         "izar__epoch_processing__ptc_window_test.go",
         "izar__epoch_processing__randao_mixes_reset_test.go",
