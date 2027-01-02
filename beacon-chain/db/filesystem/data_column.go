@@ -70,8 +70,8 @@ type (
 		cacheSnapshot   bool // Persist the cache across graceful restarts.
 		warmed, closed  bool
 
-		mu      sync.Mutex // protects muChans
-		muChans map[[fieldparams.RootLength]byte]*muChan
+		mu         sync.Mutex // protects fileStates, and the pending batch of each of them
+		fileStates map[[fieldparams.RootLength]byte]*fileState
 	}
 
 	// DataColumnStorageOption is a functional option for configuring a DataColumnStorage.
@@ -101,9 +101,18 @@ type (
 		blockRoot [fieldparams.RootLength]byte
 	}
 
-	muChan struct {
-		mu      *sync.RWMutex
-		toStore chan []blocks.VerifiedRODataColumn
+	// fileState is the state shared by all the users of a data column sidecars file.
+	fileState struct {
+		mu      sync.RWMutex // protects the file
+		pending *saveBatch   // batch not yet picked up by a writer, protected by DataColumnStorage.mu
+	}
+
+	// saveBatch groups the data column sidecars of concurrent saves for the same block.
+	// It is written once, by the first of its callers acquiring the file mutex.
+	saveBatch struct {
+		sidecars []blocks.VerifiedRODataColumn // protected by DataColumnStorage.mu while the batch is pending
+		done     bool                          // protected by fileState.mu
+		err      error                         // protected by fileState.mu
 	}
 )
 
@@ -155,7 +164,7 @@ func WithDataColumnCacheSnapshot(enabled bool) DataColumnStorageOption {
 func NewDataColumnStorage(ctx context.Context, opts ...DataColumnStorageOption) (*DataColumnStorage, error) {
 	storage := &DataColumnStorage{
 		dataColumnFeed: new(event.Feed),
-		muChans:        make(map[[fieldparams.RootLength]byte]*muChan),
+		fileStates:     make(map[[fieldparams.RootLength]byte]*fileState),
 	}
 
 	for _, o := range opts {
@@ -489,10 +498,9 @@ func (dcs *DataColumnStorage) Subscribe() (event.Subscription, <-chan DataColumn
 
 // saveFilesystem saves data column sidecars into the database.
 // This function expects all data column sidecars to belong to the same block.
+// Concurrent calls for the same block are grouped into batches. Each batch is written and synced once,
+// and all its callers get the same result.
 func (dcs *DataColumnStorage) saveFilesystem(root [fieldparams.RootLength]byte, epoch primitives.Epoch, dataColumnSidecars []blocks.VerifiedRODataColumn) error {
-	// Compute the file path.
-	filePath := filePath(root, epoch)
-
 	dcs.pruneMu.RLock()
 	defer dcs.pruneMu.RUnlock()
 
@@ -500,31 +508,91 @@ func (dcs *DataColumnStorage) saveFilesystem(root [fieldparams.RootLength]byte, 
 		return errDataColumnStorageClosed
 	}
 
-	fileMu, toStore := dcs.fileMutexChan(root)
-	toStore <- dataColumnSidecars
+	state, batch := dcs.joinBatch(root, dataColumnSidecars)
 
-	fileMu.Lock()
-	defer fileMu.Unlock()
+	state.mu.Lock()
+	defer state.mu.Unlock()
 
-	// Check if the file exists.
+	// Another caller of the same batch already wrote it.
+	if batch.done {
+		return batch.err
+	}
+
+	// From now on, new callers join another batch.
+	dcs.detachBatch(state)
+
+	batch.err = dcs.writeSidecars(root, epoch, batch.sidecars)
+	batch.done = true
+
+	return batch.err
+}
+
+// joinBatch adds data column sidecars to the pending batch of the given root, and creates this batch if needed.
+// The caller must hold dcs.pruneMu, which prevents the file state from being dropped by a concurrent prune.
+func (dcs *DataColumnStorage) joinBatch(root [fieldparams.RootLength]byte, dataColumnSidecars []blocks.VerifiedRODataColumn) (*fileState, *saveBatch) {
+	state := dcs.fileState(root)
+
+	dcs.mu.Lock()
+	defer dcs.mu.Unlock()
+
+	if state.pending == nil {
+		state.pending = new(saveBatch)
+	}
+
+	batch := state.pending
+	batch.sidecars = append(batch.sidecars, dataColumnSidecars...)
+
+	return state, batch
+}
+
+// detachBatch removes the pending batch from the file state. No sidecar can be added to this batch afterwards.
+func (dcs *DataColumnStorage) detachBatch(state *fileState) {
+	dcs.mu.Lock()
+	defer dcs.mu.Unlock()
+
+	state.pending = nil
+}
+
+// writeSidecars writes data column sidecars of the same block into the file of this block.
+// The caller must hold the file mutex.
+func (dcs *DataColumnStorage) writeSidecars(root [fieldparams.RootLength]byte, epoch primitives.Epoch, dataColumnSidecars []blocks.VerifiedRODataColumn) error {
+	filePath := filePath(root, epoch)
+
 	exists, err := afero.Exists(dcs.fs, filePath)
 	if err != nil {
-		return errors.Wrap(err, "afero exists")
+		return fmt.Errorf("afero exists: %w", err)
 	}
 
 	if exists {
-		if err := dcs.saveDataColumnSidecarsExistingFile(filePath, toStore); err != nil {
-			return errors.Wrap(err, "save data column existing file")
+		if err := dcs.saveDataColumnSidecarsExistingFile(filePath, root, dataColumnSidecars); err != nil {
+			return fmt.Errorf("save data column existing file: %w", err)
 		}
 
 		return nil
 	}
 
-	if err := dcs.saveDataColumnSidecarsNewFile(filePath, toStore); err != nil {
-		return errors.Wrap(err, "save data columns new file")
+	if err := dcs.saveDataColumnSidecarsNewFile(filePath, dataColumnSidecars); err != nil {
+		return fmt.Errorf("save data columns new file: %w", err)
 	}
 
 	return nil
+}
+
+// isCached returns true if all the data column sidecars are in the cache.
+// Sidecars are cached only after a successful save.
+func (dcs *DataColumnStorage) isCached(root [fieldparams.RootLength]byte, dataColumnSidecars []blocks.VerifiedRODataColumn) bool {
+	summary, ok := dcs.cache.get(root)
+	if !ok {
+		return false
+	}
+
+	for _, dataColumnSidecar := range dataColumnSidecars {
+		if !summary.HasIndex(dataColumnSidecar.Index()) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // Get retrieves data column sidecars from the database.
@@ -541,7 +609,7 @@ func (dcs *DataColumnStorage) Get(root [fieldparams.RootLength]byte, indices []u
 		return nil, nil
 	}
 
-	fileMu, _ := dcs.fileMutexChan(root)
+	fileMu := &dcs.fileState(root).mu
 	fileMu.RLock()
 	defer fileMu.RUnlock()
 
@@ -632,7 +700,7 @@ func (dcs *DataColumnStorage) Remove(blockRoot [fieldparams.RootLength]byte) err
 		return errDataColumnStorageClosed
 	}
 
-	fileMu, _ := dcs.fileMutexChan(blockRoot)
+	fileMu := &dcs.fileState(blockRoot).mu
 	fileMu.Lock()
 	defer fileMu.Unlock()
 
@@ -770,12 +838,12 @@ func (dcs *DataColumnStorage) prune() {
 
 	dcs.mu.Lock()
 	defer dcs.mu.Unlock()
-	clear(dcs.muChans)
+	clear(dcs.fileStates)
 }
 
 // saveDataColumnSidecarsExistingFile saves data column sidecars into an existing file.
 // This function expects all data column sidecars to belong to the same block.
-func (dcs *DataColumnStorage) saveDataColumnSidecarsExistingFile(filePath string, inputDataColumnSidecars chan []blocks.VerifiedRODataColumn) (err error) {
+func (dcs *DataColumnStorage) saveDataColumnSidecarsExistingFile(filePath string, root [fieldparams.RootLength]byte, dataColumnSidecars []blocks.VerifiedRODataColumn) (err error) {
 	// Open the data column sidecars file.
 	file, err := dcs.fs.OpenFile(filePath, os.O_RDWR, os.FileMode(0600))
 	if err != nil {
@@ -802,58 +870,57 @@ func (dcs *DataColumnStorage) saveDataColumnSidecarsExistingFile(filePath string
 	// Initialize the count of the saved SSZ encoded data column sidecar.
 	storedCount := uint8(0)
 
-	for {
-		dataColumnSidecars := pullChan(inputDataColumnSidecars)
-		if len(dataColumnSidecars) == 0 {
-			break
+	for _, dataColumnSidecar := range dataColumnSidecars {
+		// Extract the data columns index.
+		dataColumnIndex := dataColumnSidecar.Index()
+
+		ok, _, err := metadata.indices.get(dataColumnIndex)
+		if err != nil {
+			return errors.Wrap(err, "get index")
 		}
 
-		for _, dataColumnSidecar := range dataColumnSidecars {
-			// Extract the data columns index.
-			dataColumnIndex := dataColumnSidecar.Index()
-
-			ok, _, err := metadata.indices.get(dataColumnIndex)
-			if err != nil {
-				return errors.Wrap(err, "get index")
-			}
-
-			// Skip if the data column is already saved.
-			if ok {
-				continue
-			}
-
-			// Check if the number of saved data columns is too large.
-			// This is impossible to happen in practice is this function is called
-			// by SaveDataColumnSidecars.
-			if metadata.indices.len() >= mandatoryNumberOfColumns {
-				return errTooManyDataColumns
-			}
-
-			// SSZ encode the data column sidecar.
-			sszEncodedDataColumnSidecar, err := dataColumnSidecar.MarshalSSZ()
-			if err != nil {
-				return errors.Wrap(err, "data column sidecar marshal SSZ")
-			}
-
-			// Compute the size of the SSZ encoded data column sidecar.
-			incomingSszEncodedDataColumnSidecarSize := uint32(len(sszEncodedDataColumnSidecar))
-
-			// Check if the incoming encoded data column sidecar size corresponds to the one read from the file.
-			if incomingSszEncodedDataColumnSidecarSize != metadata.sszEncodedDataColumnSidecarSize {
-				return errWrongSszEncodedDataColumnSidecarSize
-			}
-
-			// Alter indices to mark the data column as saved.
-			if err := metadata.indices.set(dataColumnIndex, uint8(metadata.indices.len())); err != nil {
-				return errors.Wrap(err, "set index")
-			}
-
-			// Increment the count of the saved SSZ encoded data column sidecar.
-			storedCount++
-
-			// Append the SSZ encoded data column sidecar to the SSZ encoded data column sidecars.
-			sszEncodedDataColumnSidecars = append(sszEncodedDataColumnSidecars, sszEncodedDataColumnSidecar...)
+		// Skip if the data column is already saved.
+		if ok {
+			continue
 		}
+
+		// Check if the number of saved data columns is too large.
+		// This is impossible to happen in practice is this function is called
+		// by SaveDataColumnSidecars.
+		if metadata.indices.len() >= mandatoryNumberOfColumns {
+			return errTooManyDataColumns
+		}
+
+		// SSZ encode the data column sidecar.
+		sszEncodedDataColumnSidecar, err := dataColumnSidecar.MarshalSSZ()
+		if err != nil {
+			return errors.Wrap(err, "data column sidecar marshal SSZ")
+		}
+
+		// Compute the size of the SSZ encoded data column sidecar.
+		incomingSszEncodedDataColumnSidecarSize := uint32(len(sszEncodedDataColumnSidecar))
+
+		// Check if the incoming encoded data column sidecar size corresponds to the one read from the file.
+		if incomingSszEncodedDataColumnSidecarSize != metadata.sszEncodedDataColumnSidecarSize {
+			return errWrongSszEncodedDataColumnSidecarSize
+		}
+
+		// Alter indices to mark the data column as saved.
+		if err := metadata.indices.set(dataColumnIndex, uint8(metadata.indices.len())); err != nil {
+			return errors.Wrap(err, "set index")
+		}
+
+		// Increment the count of the saved SSZ encoded data column sidecar.
+		storedCount++
+
+		// Append the SSZ encoded data column sidecar to the SSZ encoded data column sidecars.
+		sszEncodedDataColumnSidecars = append(sszEncodedDataColumnSidecars, sszEncodedDataColumnSidecar...)
+	}
+
+	// Nothing to do if all the sidecars were already successfully saved.
+	// Being in the file is not enough: the sync of the save that wrote them may have failed.
+	if storedCount == 0 && dcs.isCached(root, dataColumnSidecars) {
+		return nil
 	}
 
 	// Save indices to the file.
@@ -887,7 +954,7 @@ func (dcs *DataColumnStorage) saveDataColumnSidecarsExistingFile(filePath string
 
 // saveDataColumnSidecarsNewFile saves data column sidecars into a new file.
 // This function expects all data column sidecars to belong to the same block.
-func (dcs *DataColumnStorage) saveDataColumnSidecarsNewFile(filePath string, inputDataColumnSidecars chan []blocks.VerifiedRODataColumn) (err error) {
+func (dcs *DataColumnStorage) saveDataColumnSidecarsNewFile(filePath string, dataColumnSidecars []blocks.VerifiedRODataColumn) (err error) {
 	// Initialize the indices.
 	var indices storageIndices
 
@@ -899,51 +966,44 @@ func (dcs *DataColumnStorage) saveDataColumnSidecarsNewFile(filePath string, inp
 	// Initialize the count of the saved SSZ encoded data column sidecar.
 	storedCount := uint8(0)
 
-	for {
-		dataColumnSidecars := pullChan(inputDataColumnSidecars)
-		if len(dataColumnSidecars) == 0 {
-			break
+	for _, dataColumnSidecar := range dataColumnSidecars {
+		// Extract the data column index.
+		dataColumnIndex := dataColumnSidecar.Index()
+
+		// Skip if the data column is already stored.
+		ok, _, err := indices.get(dataColumnIndex)
+		if err != nil {
+			return errors.Wrap(err, "get index")
+		}
+		if ok {
+			continue
 		}
 
-		for _, dataColumnSidecar := range dataColumnSidecars {
-			// Extract the data column index.
-			dataColumnIndex := dataColumnSidecar.Index()
-
-			// Skip if the data column is already stored.
-			ok, _, err := indices.get(dataColumnIndex)
-			if err != nil {
-				return errors.Wrap(err, "get index")
-			}
-			if ok {
-				continue
-			}
-
-			// Alter the indices to mark the first data column sidecar as saved.
-			// savedCount can safely be cast to uint8 since it is less than limit.
-			if err := indices.set(dataColumnIndex, storedCount); err != nil {
-				return errors.Wrap(err, "set index")
-			}
-
-			// Increment the count of the saved SSZ encoded data column sidecar.
-			storedCount++
-
-			// SSZ encode the first data column sidecar.
-			sszEncodedDataColumnSidecar, err := dataColumnSidecar.MarshalSSZ()
-			if err != nil {
-				return errors.Wrap(err, "data column sidecar marshal SSZ")
-			}
-
-			// Check if the size of the SSZ encoded data column sidecar is correct.
-			if sszEncodedDataColumnSidecarRefSize != 0 && len(sszEncodedDataColumnSidecar) != sszEncodedDataColumnSidecarRefSize {
-				return errWrongSszEncodedDataColumnSidecarSize
-			}
-
-			// Set the SSZ encoded data column sidecar reference size.
-			sszEncodedDataColumnSidecarRefSize = len(sszEncodedDataColumnSidecar)
-
-			// Append the first SSZ encoded data column sidecar to the SSZ encoded data column sidecars.
-			sszEncodedDataColumnSidecars = append(sszEncodedDataColumnSidecars, sszEncodedDataColumnSidecar...)
+		// Alter the indices to mark the first data column sidecar as saved.
+		// savedCount can safely be cast to uint8 since it is less than limit.
+		if err := indices.set(dataColumnIndex, storedCount); err != nil {
+			return errors.Wrap(err, "set index")
 		}
+
+		// Increment the count of the saved SSZ encoded data column sidecar.
+		storedCount++
+
+		// SSZ encode the first data column sidecar.
+		sszEncodedDataColumnSidecar, err := dataColumnSidecar.MarshalSSZ()
+		if err != nil {
+			return errors.Wrap(err, "data column sidecar marshal SSZ")
+		}
+
+		// Check if the size of the SSZ encoded data column sidecar is correct.
+		if sszEncodedDataColumnSidecarRefSize != 0 && len(sszEncodedDataColumnSidecar) != sszEncodedDataColumnSidecarRefSize {
+			return errWrongSszEncodedDataColumnSidecarSize
+		}
+
+		// Set the SSZ encoded data column sidecar reference size.
+		sszEncodedDataColumnSidecarRefSize = len(sszEncodedDataColumnSidecar)
+
+		// Append the first SSZ encoded data column sidecar to the SSZ encoded data column sidecars.
+		sszEncodedDataColumnSidecars = append(sszEncodedDataColumnSidecars, sszEncodedDataColumnSidecar...)
 	}
 
 	if storedCount == 0 {
@@ -1056,22 +1116,18 @@ func (dcs *DataColumnStorage) metadata(file afero.File) (*metadata, error) {
 	return metadata, nil
 }
 
-func (dcs *DataColumnStorage) fileMutexChan(root [fieldparams.RootLength]byte) (*sync.RWMutex, chan []blocks.VerifiedRODataColumn) {
+// fileState returns the file state of the given root, and creates it if needed.
+func (dcs *DataColumnStorage) fileState(root [fieldparams.RootLength]byte) *fileState {
 	dcs.mu.Lock()
 	defer dcs.mu.Unlock()
 
-	mc, ok := dcs.muChans[root]
+	state, ok := dcs.fileStates[root]
 	if !ok {
-		mc = &muChan{
-			mu:      new(sync.RWMutex),
-			toStore: make(chan []blocks.VerifiedRODataColumn, 1),
-		}
-		dcs.muChans[root] = mc
-
-		return mc.mu, mc.toStore
+		state = new(fileState)
+		dcs.fileStates[root] = state
 	}
 
-	return mc.mu, mc.toStore
+	return state
 }
 
 func newStorageIndices(originalIndices []byte) (*storageIndices, error) {
@@ -1150,20 +1206,6 @@ func (si *storageIndices) set(dataColumnIndex uint64, position uint8) error {
 	si.indices[dataColumnIndex] = nonZeroOffset + position
 
 	return nil
-}
-
-// pullChan pulls data column sidecars from the input channel until it is empty.
-func pullChan(inputRoDataColumns chan []blocks.VerifiedRODataColumn) []blocks.VerifiedRODataColumn {
-	dataColumnSidecars := make([]blocks.VerifiedRODataColumn, 0, fieldparams.NumberOfColumns)
-
-	for {
-		select {
-		case dataColumnSidecar := <-inputRoDataColumns:
-			dataColumnSidecars = append(dataColumnSidecars, dataColumnSidecar...)
-		default:
-			return dataColumnSidecars
-		}
-	}
 }
 
 // filePath builds the file path in database for a given root and epoch.
