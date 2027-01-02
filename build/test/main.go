@@ -31,8 +31,9 @@ var validKinds = []kind{mainnet, mainnetSpectest, minimal, minimalSpectest}
 var fakeCryptoKinds = []kind{mainnetSpectest, minimalSpectest}
 
 const (
-	totalRuns = 5
-	rerunMax  = 1000
+	totalRuns       = 5
+	rerunMax        = 1000
+	spectestTimeout = "30m"
 )
 
 // joinKinds renders kinds as a space-separated string (for messages / summaries).
@@ -91,10 +92,7 @@ func run() error {
 			header, tagFlag = strings.TrimSuffix(header, "===")+"(fake crypto) ===", tagFlag+",fake_crypto"
 		}
 
-		testFlags := []string{tagFlag}
-		if *race {
-			testFlags = append(testFlags, "-race")
-		}
+		testFlags := goTestFlags(kind, tagFlag, *race)
 
 		fmt.Printf("\n%s\n", header)
 		if err := gotestsum(goBin, gotestsumFlags, pkgs, testFlags); err != nil {
@@ -234,6 +232,18 @@ func selectKinds(args []string, race bool) ([]kind, error) {
 	}
 
 	return kinds, nil
+}
+
+func goTestFlags(k kind, tagFlag string, race bool) []string {
+	flags := []string{tagFlag}
+	if race {
+		flags = append(flags, "-race")
+	}
+	if k == mainnetSpectest || k == minimalSpectest {
+		flags = append(flags, "-timeout="+spectestTimeout)
+	}
+
+	return flags
 }
 
 func gotestsum(goBin string, gotestsumFlags, pkgs, testFlags []string) error {

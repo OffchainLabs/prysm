@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/OffchainLabs/methodical-ssz/ssz"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/transition"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -35,6 +37,23 @@ var proposerBoostTests3s = []string{
 	"proposer_boost_is_first_block",
 	"proposer_boost",
 	"is_one_confirmed_fails_with_competing_branch",
+}
+
+// proposerBoostTick moves a tick just before the proposer boost deadline earlier in its slot: fork choice
+// reads the wall clock, so the block import after the tick can otherwise land past the deadline.
+func proposerBoostTick(fork int, tick int64) int64 {
+	cfg := params.BeaconConfig()
+	if fork >= version.Gloas {
+		intoSlot := time.Duration(tick) * time.Second % cfg.SlotDuration()
+		if intoSlot < cfg.SlotComponentDuration(cfg.AttestationDueBPSGloas) {
+			return tick - int64(intoSlot/time.Second)
+		}
+		return tick
+	}
+	if uint64(tick)%cfg.SecondsPerSlot == cfg.SecondsPerSlot/cfg.IntervalsPerSlot-1 {
+		return tick - 1
+	}
+	return tick
 }
 
 func init() {
@@ -117,15 +136,8 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 				for _, step := range steps {
 					if step.Tick != nil {
 						tick := int64(*step.Tick)
-						// If the test is for proposer boost starting 3 seconds into the slot and the tick aligns with this,
-						// we provide an additional second buffer. Instead of starting 3 seconds into the slot, we start 2 seconds in to avoid missing the proposer boost.
-						// A 1-second buffer has proven insufficient during parallel spec test runs, as the likelihood of missing the proposer boost increases significantly,
-						// often extending to 4 seconds. Starting 2 seconds into the slot ensures close to a 100% pass rate.
 						if slices.Contains(proposerBoostTests3s, folder.Name()) {
-							deadline := params.BeaconConfig().SecondsPerSlot / params.BeaconConfig().IntervalsPerSlot
-							if uint64(tick)%params.BeaconConfig().SecondsPerSlot == deadline-1 {
-								tick--
-							}
+							tick = proposerBoostTick(fork, tick)
 						}
 						builder.Tick(t, tick)
 					}
@@ -153,7 +165,7 @@ func runTest(t *testing.T, config string, fork int, basePath string, fcr bool) {
 					if step.PayloadStatus != nil {
 						require.NoError(t, builder.SetPayloadStatus(step.PayloadStatus))
 					}
-					runExecutionPayloadStep(t, step, folder, testsFolderPath, builder)
+					runExecutionPayloadStep(t, step, fork, folder, testsFolderPath, builder)
 					runPayloadAttestationStep(t, step, folder, testsFolderPath, builder)
 					runPowBlockStep(t, step, folder, testsFolderPath, builder)
 					builder.Check(t, step.Check)
@@ -197,7 +209,7 @@ func runAttestationStep(t *testing.T, step Step, fork int, folder os.DirEntry, t
 	builder.Attestation(t, att)
 }
 
-func runExecutionPayloadStep(t *testing.T, step Step, folder os.DirEntry, testsFolderPath string, builder *Builder) {
+func runExecutionPayloadStep(t *testing.T, step Step, fork int, folder os.DirEntry, testsFolderPath string, builder *Builder) {
 	if step.ExecutionPayload == nil {
 		return
 	}
@@ -205,10 +217,20 @@ func runExecutionPayloadStep(t *testing.T, step Step, folder os.DirEntry, testsF
 	require.NoError(t, err)
 	envSSZ, err := snappy.Decode(nil /* dst */, envFile)
 	require.NoError(t, err)
-	signed := &ethpb.SignedExecutionPayloadEnvelope{}
-	require.NoError(t, signed.UnmarshalSSZ(envSSZ), "Failed to unmarshal signed envelope")
 	expectValid := step.Valid == nil || *step.Valid
-	builder.ExecutionPayloadEnvelope(t, signed, expectValid)
+	builder.ExecutionPayloadEnvelope(t, UnmarshalSignedEnvelope(t, fork, envSSZ), expectValid)
+}
+
+// UnmarshalSignedEnvelope decodes a signed execution payload envelope of the given fork.
+func UnmarshalSignedEnvelope(t testing.TB, fork int, envSSZ []byte) interfaces.ROSignedExecutionPayloadEnvelope {
+	var signed ssz.Unmarshaler = &ethpb.SignedExecutionPayloadEnvelope{}
+	if fork >= version.Heze {
+		signed = &ethpb.SignedExecutionPayloadEnvelopeHeze{}
+	}
+	require.NoError(t, signed.UnmarshalSSZ(envSSZ), "Failed to unmarshal signed envelope")
+	ro, err := blocks.WrappedROSignedExecutionPayloadEnvelope(signed)
+	require.NoError(t, err)
+	return ro
 }
 
 func runPowBlockStep(t *testing.T, step Step, folder os.DirEntry, testsFolderPath string, builder *Builder) {
@@ -253,6 +275,8 @@ func unmarshalAnchor(t *testing.T, fork int, stateSSZ, blockSSZ []byte) (state.B
 		return unmarshalState(t, stateSSZ, &ethpb.BeaconStateFulu{}), unmarshalFuluBlock(t, blockSSZ)
 	case version.Gloas:
 		return unmarshalState(t, stateSSZ, &ethpb.BeaconStateGloas{}), unmarshalGloasBlock(t, blockSSZ)
+	case version.Heze:
+		return unmarshalState(t, stateSSZ, &ethpb.BeaconStateHeze{}), unmarshalHezeBlock(t, blockSSZ)
 	default:
 		t.Fatalf("unknown fork version: %v", fork)
 		return nil, nil
@@ -278,6 +302,8 @@ func UnmarshalSignedBlock(t *testing.T, fork int, blockSSZ []byte) interfaces.Re
 		return unmarshalSignedFuluBlock(t, blockSSZ)
 	case version.Gloas:
 		return unmarshalSignedGloasBlock(t, blockSSZ)
+	case version.Heze:
+		return unmarshalSignedHezeBlock(t, blockSSZ)
 	default:
 		t.Fatalf("unknown fork version: %v", fork)
 		return nil
@@ -713,6 +739,22 @@ func unmarshalGloasBlock(t *testing.T, raw []byte) interfaces.SignedBeaconBlock 
 
 func unmarshalSignedGloasBlock(t *testing.T, raw []byte) interfaces.SignedBeaconBlock {
 	base := &ethpb.SignedBeaconBlockGloas{}
+	require.NoError(t, base.UnmarshalSSZ(raw))
+	blk, err := blocks.NewSignedBeaconBlock(base)
+	require.NoError(t, err)
+	return blk
+}
+
+func unmarshalHezeBlock(t *testing.T, raw []byte) interfaces.SignedBeaconBlock {
+	base := &ethpb.BeaconBlockHeze{}
+	require.NoError(t, base.UnmarshalSSZ(raw))
+	blk, err := blocks.NewSignedBeaconBlock(&ethpb.SignedBeaconBlockHeze{Block: base, Signature: make([]byte, fieldparams.BLSSignatureLength)})
+	require.NoError(t, err)
+	return blk
+}
+
+func unmarshalSignedHezeBlock(t *testing.T, raw []byte) interfaces.SignedBeaconBlock {
+	base := &ethpb.SignedBeaconBlockHeze{}
 	require.NoError(t, base.UnmarshalSSZ(raw))
 	blk, err := blocks.NewSignedBeaconBlock(base)
 	require.NoError(t, err)

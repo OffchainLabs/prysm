@@ -12,6 +12,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	state_native "github.com/OffchainLabs/prysm/v7/beacon-chain/state/state-native"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/blocks"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/container/trie"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
@@ -44,7 +45,7 @@ func RunLightClientSingleMerkleProofTests(t *testing.T, config string, v int) {
 					runLightClientSingleMerkleProofTestBeaconState(t, folderPath, folder.Name(), v)
 				case "BeaconBlockBody":
 					if v >= version.Gloas {
-						runLightClientSingleMerkleProofTestBeaconBlockBodyGloas(t, folderPath)
+						runLightClientSingleMerkleProofTestBeaconBlockBodyGloas(t, folderPath, v)
 					} else {
 						runLightClientSingleMerkleProofTestBeaconBlockBody(t, folderPath, v)
 					}
@@ -210,17 +211,33 @@ func runLightClientSingleMerkleProofTestBeaconBlockBody(t *testing.T, testFolder
 	require.Equal(t, true, trie.VerifyMerkleProof(beaconBlockBodyRoot[:], executionPayloadRoot[:], proof.LeafIndex, branch))
 }
 
-func runLightClientSingleMerkleProofTestBeaconBlockBodyGloas(t *testing.T, testFolderPath string) {
+func runLightClientSingleMerkleProofTestBeaconBlockBodyGloas(t *testing.T, testFolderPath string, v int) {
 	beaconBlockBodyFile, err := util.BazelFileBytes(path.Join(testFolderPath, "object.ssz_snappy"))
 	require.NoError(t, err)
 	beaconBlockBodySSZ, err := snappy.Decode(nil, beaconBlockBodyFile)
 	require.NoError(t, err, "Failed to decompress")
-	beaconBlockBody := &ethpb.BeaconBlockBodyGloas{}
-	require.NoError(t, beaconBlockBody.UnmarshalSSZ(beaconBlockBodySSZ), "Failed to unmarshal")
-	beaconBlockBodyRoot, err := beaconBlockBody.HashTreeRoot()
-	require.NoError(t, err)
-	block, err := blocks.NewBeaconBlock(&ethpb.BeaconBlockGloas{Body: beaconBlockBody})
-	require.NoError(t, err)
+	var (
+		beaconBlockBodyRoot [32]byte
+		parentBlockHash     []byte
+		block               interfaces.ReadOnlyBeaconBlock
+	)
+	if v >= version.Heze {
+		beaconBlockBody := &ethpb.BeaconBlockBodyHeze{}
+		require.NoError(t, beaconBlockBody.UnmarshalSSZ(beaconBlockBodySSZ), "Failed to unmarshal")
+		beaconBlockBodyRoot, err = beaconBlockBody.HashTreeRoot()
+		require.NoError(t, err)
+		parentBlockHash = beaconBlockBody.SignedExecutionPayloadBid.Message.ParentBlockHash
+		block, err = blocks.NewBeaconBlock(&ethpb.BeaconBlockHeze{Body: beaconBlockBody})
+		require.NoError(t, err)
+	} else {
+		beaconBlockBody := &ethpb.BeaconBlockBodyGloas{}
+		require.NoError(t, beaconBlockBody.UnmarshalSSZ(beaconBlockBodySSZ), "Failed to unmarshal")
+		beaconBlockBodyRoot, err = beaconBlockBody.HashTreeRoot()
+		require.NoError(t, err)
+		parentBlockHash = beaconBlockBody.SignedExecutionPayloadBid.Message.ParentBlockHash
+		block, err = blocks.NewBeaconBlock(&ethpb.BeaconBlockGloas{Body: beaconBlockBody})
+		require.NoError(t, err)
+	}
 
 	type Proof struct {
 		Leaf      string   `json:"leaf"`
@@ -240,7 +257,6 @@ func runLightClientSingleMerkleProofTestBeaconBlockBodyGloas(t *testing.T, testF
 		branch = append(branch, bBytes)
 	}
 
-	parentBlockHash := beaconBlockBody.SignedExecutionPayloadBid.Message.ParentBlockHash
 	require.DeepSSZEqual(t, parentBlockHash, leaf)
 	actual, err := blocks.ExecutionBlockHashProof(t.Context(), block)
 	require.NoError(t, err)
