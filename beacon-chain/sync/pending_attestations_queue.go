@@ -315,6 +315,11 @@ func (s *Service) processAttestationBucket(ctx context.Context, bucket *attestat
 			continue
 		}
 
+		if single, ok := att.(*ethpb.SingleAttestationIzar); ok {
+			s.processPendingAttestationIzar(ctx, single, preState)
+			continue
+		}
+
 		var conv ethpb.Att
 		if att.Version() >= version.Electra {
 			single, ok := att.(*ethpb.SingleAttestation)

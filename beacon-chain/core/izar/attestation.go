@@ -42,6 +42,22 @@ func VerifyIndexedAttestationSignature(st state.ReadOnlyBeaconState, att *ethpb.
 	return nil
 }
 
+// Spec: validate_beacon_attestation_gossip, the signature condition.
+func VerifySingleAttestationSignature(st state.ReadOnlyBeaconState, att *ethpb.SingleAttestationIzar) error {
+	if uint64(att.AttesterIndex) >= uint64(st.NumValidators()) {
+		return errors.Errorf("attester %d is not a validator", att.AttesterIndex)
+	}
+	domain, err := signing.Domain(st.Fork(), att.Data.Target.Epoch, params.BeaconConfig().DomainBeaconAttester, st.GenesisValidatorsRoot())
+	if err != nil {
+		return err
+	}
+	root, err := att.Data.HashTreeRoot()
+	if err != nil {
+		return err
+	}
+	return VerifySigningRoot(st.PubkeyAtIndex(att.AttesterIndex), root, domain, att.Signature)
+}
+
 func VerifyBlockAttestationSignatures(ctx context.Context, st state.ReadOnlyBeaconState, atts []ethpb.Att) error {
 	for _, att := range atts {
 		committees, err := helpers.AttestationCommitteesFromState(ctx, st, att)

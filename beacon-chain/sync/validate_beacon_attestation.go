@@ -13,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/feed/operation"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/izar"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/slasher/types"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -97,6 +98,9 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 	if err := validateAttestationDataIndex(att); err != nil {
 		return pubsub.ValidationReject, wrapAttestationError(err, att)
 	}
+	if att.Version() >= version.Izar && data.Target.Epoch < params.BeaconConfig().IzarForkEpoch {
+		return pubsub.ValidationIgnore, nil
+	}
 
 	committeeIndex := att.GetCommitteeIndex()
 
@@ -149,10 +153,22 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 	if res, err := s.validateGloasCommitteeIndexForKnownBlock(ctx, att); res != pubsub.ValidationAccept {
 		return res, wrapAttestationError(err, att)
 	}
+	if att.Version() >= version.Izar && !s.blockStateHoldsAttestingSet(blockRoot, data.Target.Epoch) {
+		return pubsub.ValidationIgnore, nil
+	}
 
 	attForValidation, validationRes, err := s.validateUnaggregatedAttWithTargetState(ctx, att, *msg.Topic)
 	if validationRes != pubsub.ValidationAccept {
 		return validationRes, err
+	}
+
+	// The event feed and the slasher take BLS attestations.
+	if att.Version() >= version.Izar {
+		if first := s.setSeenUnaggregatedAtt(attKey); !first {
+			return pubsub.ValidationIgnore, nil
+		}
+		msg.ValidatorData = attForValidation
+		return pubsub.ValidationAccept, nil
 	}
 
 	var (
@@ -245,6 +261,14 @@ func (s *Service) validateUnaggregatedAttWithTargetState(ctx context.Context, at
 	validationRes, err = validateAttesterData(ctx, att, committee)
 	if validationRes != pubsub.ValidationAccept {
 		return nil, validationRes, wrapAttestationError(err, att)
+	}
+
+	if single, ok := att.(*eth.SingleAttestationIzar); ok {
+		if err := izar.VerifySingleAttestationSignature(preState, single); err != nil {
+			attBadSignatureBatchCount.Inc()
+			return nil, pubsub.ValidationReject, wrapAttestationError(err, att)
+		}
+		return single, pubsub.ValidationAccept, nil
 	}
 
 	attForValidation := att
@@ -346,11 +370,10 @@ func validateAttesterData(
 	committee []primitives.ValidatorIndex,
 ) (pubsub.ValidationResult, error) {
 	if a.Version() >= version.Electra {
-		singleAtt, ok := a.(*eth.SingleAttestation)
-		if !ok {
-			return pubsub.ValidationIgnore, fmt.Errorf("attestation has wrong type (expected %T, got %T)", &eth.SingleAttestation{}, a)
+		if !a.IsSingle() {
+			return pubsub.ValidationIgnore, fmt.Errorf("attestation of type %T is not a single attestation", a)
 		}
-		return validateAttestingIndex(ctx, singleAtt.AttesterIndex, committee)
+		return validateAttestingIndex(ctx, a.GetAttestingIndex(), committee)
 	}
 
 	// Verify number of aggregation bits matches the committee size.
@@ -452,6 +475,9 @@ func (s *Service) validateGloasCommitteeIndex(ctx context.Context, data *eth.Att
 
 // generateUnaggregatedAttCacheKey generates the cache key for unaggregated attestation tracking.
 func generateUnaggregatedAttCacheKey(att eth.Att) (string, error) {
+	if att.Version() >= version.Izar {
+		return izarAttCacheKey(att), nil
+	}
 	var attester uint64
 	if att.Version() >= version.Electra {
 		if !att.IsSingle() {
