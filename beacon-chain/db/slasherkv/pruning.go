@@ -4,184 +4,125 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	"github.com/pkg/errors"
+	"github.com/prometheus/client_golang/prometheus"
 	bolt "go.etcd.io/bbolt"
 )
 
-var errTimeOut = errors.New("operation timed out")
+const (
+	pruneTimeout   = time.Minute
+	pruneBatchSize = 10_000
+)
 
 // PruneAttestationsAtEpoch deletes all attestations from the slasher DB with target epoch
 // less than or equal to the specified epoch.
 func (s *Store) PruneAttestationsAtEpoch(
 	ctx context.Context, maxEpoch primitives.Epoch,
-) (numPruned uint, err error) {
-	// In some cases, pruning may take a very long time and consume significant memory in the
-	// open Update transaction. Therefore, we impose a 1 minute timeout on this operation.
-	ctx, cancel := context.WithTimeout(ctx, 1*time.Minute)
-	defer cancel()
-
-	// We can prune everything less than the current epoch - history length.
+) (uint, error) {
 	encodedEndPruneEpoch := make([]byte, 8)
 	binary.BigEndian.PutUint64(encodedEndPruneEpoch, uint64(maxEpoch))
 
-	// We retrieve the lowest stored epoch in the attestations bucket.
-	var lowestEpoch primitives.Epoch
-	var hasData bool
-	if err = s.db.View(func(tx *bolt.Tx) error {
-		bkt := tx.Bucket(attestationDataRootsBucket)
-		c := bkt.Cursor()
-		k, _ := c.First()
-		if k == nil {
+	return s.pruneBucket(ctx, attestationDataRootsBucket, encodedEndPruneEpoch, slasherAttestationsPrunedTotal,
+		func(tx *bolt.Tx, k, v []byte) error {
+			if err := tx.Bucket(attestationDataRootsBucket).Delete(k); err != nil {
+				return fmt.Errorf("delete attestation signing root: %w", err)
+			}
+			if err := tx.Bucket(attestationRecordsBucket).Delete(v); err != nil {
+				return fmt.Errorf("delete attestation record: %w", err)
+			}
 			return nil
-		}
-		hasData = true
-		lowestEpoch = primitives.Epoch(binary.BigEndian.Uint64(k))
-		return nil
-	}); err != nil {
-		return
-	}
-
-	// If there is no data stored, just exit early.
-	if !hasData {
-		return
-	}
-
-	// If the lowest epoch is greater than the end pruning epoch,
-	// there is nothing to prune, so we return early.
-	if lowestEpoch > maxEpoch {
-		log.Debugf("Lowest epoch %d is > pruning epoch %d, nothing to prune", lowestEpoch, maxEpoch)
-		return
-	}
-
-	err = s.db.Update(func(tx *bolt.Tx) error {
-		signingRootsBkt := tx.Bucket(attestationDataRootsBucket)
-		attRecordsBkt := tx.Bucket(attestationRecordsBucket)
-		c := signingRootsBkt.Cursor()
-
-		// We begin a pruning iteration starting from the first item in the bucket.
-		for k, v := c.First(); k != nil; k, v = c.Next() {
-			if ctx.Err() != nil {
-				// Exit the routine if the context has expired.
-				return errTimeOut
-			}
-
-			// We check the epoch from the current key in the database.
-			// If we have hit an epoch that is greater than the end epoch of the pruning process,
-			// we then completely exit the process as we are done.
-			if uint64PrefixGreaterThan(k, encodedEndPruneEpoch) {
-				return nil
-			}
-
-			// Attestation in the database look like this:
-			//  (target_epoch ++ _) => encode(attestation)
-			// so it is possible we have a few adjacent objects that have the same slot, such as
-			//  (target_epoch = 3 ++ _) => encode(attestation)
-			if err := signingRootsBkt.Delete(k); err != nil {
-				return errors.Wrap(err, "delete attestation signing root")
-			}
-			if err := attRecordsBkt.Delete(v); err != nil {
-				return errors.Wrap(err, "delete attestation record")
-			}
-			slasherAttestationsPrunedTotal.Inc()
-			numPruned++
-		}
-		return nil
-	})
-
-	if errors.Is(err, errTimeOut) {
-		log.Warning("Aborting pruning routine")
-		return
-	}
-
-	if err != nil {
-		log.WithError(err).Error("Failed to prune attestations")
-		return
-	}
-
-	return
+		},
+	)
 }
 
 // PruneProposalsAtEpoch deletes all proposals from the slasher DB with epoch
 // less than or equal to the specified epoch.
 func (s *Store) PruneProposalsAtEpoch(
 	ctx context.Context, maxEpoch primitives.Epoch,
-) (numPruned uint, err error) {
-	var endPruneSlot primitives.Slot
-	endPruneSlot, err = slots.EpochEnd(maxEpoch)
+) (uint, error) {
+	endPruneSlot, err := slots.EpochEnd(maxEpoch)
 	if err != nil {
-		return
+		return 0, fmt.Errorf("epoch end: %w", err)
 	}
 	encodedEndPruneSlot := make([]byte, 8)
 	binary.BigEndian.PutUint64(encodedEndPruneSlot, uint64(endPruneSlot))
 
-	// We retrieve the lowest stored slot in the proposals bucket.
-	var lowestSlot primitives.Slot
-	var hasData bool
-	if err = s.db.View(func(tx *bolt.Tx) error {
-		proposalBkt := tx.Bucket(proposalRecordsBucket)
-		c := proposalBkt.Cursor()
-		k, _ := c.First()
-		if k == nil {
+	return s.pruneBucket(ctx, proposalRecordsBucket, encodedEndPruneSlot, slasherProposalsPrunedTotal,
+		func(tx *bolt.Tx, k, _ []byte) error {
+			if err := tx.Bucket(proposalRecordsBucket).Delete(k); err != nil {
+				return fmt.Errorf("delete proposal: %w", err)
+			}
 			return nil
-		}
-		hasData = true
-		lowestSlot = slotFromProposalKey(k)
-		return nil
-	}); err != nil {
-		return
-	}
-
-	// If there is no data stored, just exit early.
-	if !hasData {
-		return
-	}
-
-	// If the lowest slot is greater than the end pruning slot,
-	// there is nothing to prune, so we return early.
-	if lowestSlot > endPruneSlot {
-		log.Debugf("Lowest slot %d is > pruning slot %d, nothing to prune", lowestSlot, endPruneSlot)
-		return
-	}
-
-	if err = s.db.Update(func(tx *bolt.Tx) error {
-		proposalBkt := tx.Bucket(proposalRecordsBucket)
-		c := proposalBkt.Cursor()
-		// We begin a pruning iteration starting from the first item in the bucket.
-		for k, _ := c.First(); k != nil; k, _ = c.Next() {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			// We check the slot from the current key in the database.
-			// If we have hit a slot that is greater than the end slot of the pruning process,
-			// we then completely exit the process as we are done.
-			if uint64PrefixGreaterThan(k, encodedEndPruneSlot) {
-				return nil
-			}
-			// Proposals in the database look like this:
-			//  (slot ++ validatorIndex) => encode(proposal)
-			// so it is possible we have a few adjacent objects that have the same slot, such as
-			//  (slot = 3 ++ validatorIndex = 0) => ...
-			//  (slot = 3 ++ validatorIndex = 1) => ...
-			//  (slot = 3 ++ validatorIndex = 2) => ...
-			if err := proposalBkt.Delete(k); err != nil {
-				return err
-			}
-			slasherProposalsPrunedTotal.Inc()
-			numPruned++
-		}
-		return nil
-	}); err != nil {
-		return
-	}
-	return
+		},
+	)
 }
 
-func slotFromProposalKey(key []byte) primitives.Slot {
-	return primitives.Slot(binary.BigEndian.Uint64(key[:8]))
+// pruneBucket deletes keys up to the 8 byte prefix end, one transaction per batch so that a timeout
+// keeps the progress made and writers run between batches.
+func (s *Store) pruneBucket(
+	ctx context.Context,
+	bucket, end []byte,
+	counter prometheus.Counter,
+	deleteFn func(tx *bolt.Tx, k, v []byte) error,
+) (uint, error) {
+	var hasWork bool
+	if err := s.db.View(func(tx *bolt.Tx) error {
+		k, _ := tx.Bucket(bucket).Cursor().First()
+		hasWork = k != nil && !uint64PrefixGreaterThan(k, end)
+		return nil
+	}); err != nil {
+		return 0, fmt.Errorf("find first key: %w", err)
+	}
+	// An empty bolt Update still writes the freelist and meta page and fsyncs.
+	if !hasWork {
+		return 0, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, pruneTimeout)
+	defer cancel()
+
+	var numPruned uint
+	for {
+		var (
+			batchPruned int
+			done        bool
+		)
+		if err := s.db.Update(func(tx *bolt.Tx) error {
+			keys := make([][]byte, 0, pruneBatchSize)
+			values := make([][]byte, 0, pruneBatchSize)
+			c := tx.Bucket(bucket).Cursor()
+			for k, v := c.First(); k != nil && len(keys) < pruneBatchSize; k, v = c.Next() {
+				if uint64PrefixGreaterThan(k, end) {
+					break
+				}
+				keys = append(keys, bytes.Clone(k))
+				values = append(values, bytes.Clone(v))
+			}
+			done = len(keys) < pruneBatchSize
+			for i := range keys {
+				if err := deleteFn(tx, keys[i], values[i]); err != nil {
+					return fmt.Errorf("key %#x: %w", keys[i], err)
+				}
+			}
+			batchPruned = len(keys)
+			return nil
+		}); err != nil {
+			return numPruned, fmt.Errorf("prune batch: %w", err)
+		}
+		numPruned += uint(batchPruned)
+		counter.Add(float64(batchPruned))
+		if done {
+			return numPruned, nil
+		}
+		if ctx.Err() != nil {
+			log.WithField("numPruned", numPruned).Warning("Pruning time budget exhausted, continuing at next slot")
+			return numPruned, nil
+		}
+	}
 }
 
 func uint64PrefixGreaterThan(key, lessThan []byte) bool {

@@ -1,8 +1,10 @@
 package slasherkv
 
 import (
+	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	slashertypes "github.com/OffchainLabs/prysm/v7/beacon-chain/slasher/types"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -10,7 +12,6 @@ import (
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
-	logTest "github.com/sirupsen/logrus/hooks/test"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -20,7 +21,6 @@ func TestStore_PruneProposalsAtEpoch(t *testing.T) {
 	// If the lowest stored epoch in the database is >= the end epoch of the pruning process,
 	// there is nothing to prune, so we also expect exiting early.
 	t.Run("lowest_stored_epoch_greater_than_pruning_limit_epoch", func(t *testing.T) {
-		hook := logTest.NewGlobal()
 		beaconDB := setupDB(t)
 
 		// With a current epoch of 30 and a history length of 10, we should be pruning
@@ -39,13 +39,11 @@ func TestStore_PruneProposalsAtEpoch(t *testing.T) {
 		})
 		require.NoError(t, err)
 
+		txID := lastTxID(t, beaconDB)
 		numPruned, err := beaconDB.PruneProposalsAtEpoch(ctx, pruningLimitEpoch)
 		require.NoError(t, err)
 		require.Equal(t, uint(0), numPruned)
-		expectedLog := fmt.Sprintf(
-			"Lowest slot %d is > pruning slot %d, nothing to prune", lowestStoredSlot+1, lowestStoredSlot,
-		)
-		require.LogsContain(t, hook, expectedLog)
+		require.Equal(t, txID, lastTxID(t, beaconDB))
 	})
 
 	t.Run("prune_and_verify_deletions", func(t *testing.T) {
@@ -116,7 +114,6 @@ func TestStore_PruneAttestations_OK(t *testing.T) {
 	// If the lowest stored epoch in the database is >= the end epoch of the pruning process,
 	// there is nothing to prune, so we also expect exiting early.
 	t.Run("lowest_stored_epoch_greater_than_pruning_limit_epoch", func(t *testing.T) {
-		hook := logTest.NewGlobal()
 		beaconDB := setupDB(t)
 
 		// With a current epoch of 30 and a history length of 10, we should be pruning
@@ -137,13 +134,11 @@ func TestStore_PruneAttestations_OK(t *testing.T) {
 		})
 		require.NoError(t, err)
 
+		txID := lastTxID(t, beaconDB)
 		numPruned, err := beaconDB.PruneAttestationsAtEpoch(ctx, pruningLimitEpoch)
 		require.Equal(t, uint(0), numPruned)
 		require.NoError(t, err)
-		expectedLog := fmt.Sprintf(
-			"Lowest epoch %d is > pruning epoch %d, nothing to prune", lowestStoredEpoch+1, lowestStoredEpoch,
-		)
-		require.LogsContain(t, hook, expectedLog)
+		require.Equal(t, txID, lastTxID(t, beaconDB))
 	})
 
 	t.Run("prune_and_verify_deletions", func(t *testing.T) {
@@ -215,4 +210,53 @@ func TestStore_PruneAttestations_OK(t *testing.T) {
 			require.NoError(t, err)
 		}
 	})
+}
+
+func TestStore_PruneAttestations_KeepsProgressAfterTimeout(t *testing.T) {
+	beaconDB := setupDB(t)
+	const pruneEpoch, vals = primitives.Epoch(2), 10_000
+
+	err := beaconDB.db.Update(func(tx *bolt.Tx) error {
+		bkt := tx.Bucket(attestationDataRootsBucket)
+		for e := range pruneEpoch + 2 {
+			for v := range primitives.ValidatorIndex(vals) {
+				if err := bkt.Put(append(encodeTargetEpoch(e), encodeValidatorIndex(v)...), []byte("root")); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	require.NoError(t, err)
+
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	numPruned, err := beaconDB.PruneAttestationsAtEpoch(expired, pruneEpoch)
+	require.NoError(t, err)
+	require.Equal(t, true, numPruned > 0 && numPruned < uint(pruneEpoch+1)*vals)
+	total := numPruned
+	for numPruned > 0 {
+		numPruned, err = beaconDB.PruneAttestationsAtEpoch(expired, pruneEpoch)
+		require.NoError(t, err)
+		total += numPruned
+	}
+	require.Equal(t, uint(pruneEpoch+1)*vals, total)
+
+	err = beaconDB.db.View(func(tx *bolt.Tx) error {
+		k, _ := tx.Bucket(attestationDataRootsBucket).Cursor().First()
+		require.DeepEqual(t, encodeTargetEpoch(pruneEpoch+1), k[:8])
+		require.Equal(t, vals, tx.Bucket(attestationDataRootsBucket).Stats().KeyN)
+		return nil
+	})
+	require.NoError(t, err)
+}
+
+func lastTxID(t *testing.T, s *Store) int {
+	var id int
+	require.NoError(t, s.db.View(func(tx *bolt.Tx) error {
+		id = tx.ID()
+		return nil
+	}))
+	return id
 }
