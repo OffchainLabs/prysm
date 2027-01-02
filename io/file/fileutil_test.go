@@ -602,3 +602,30 @@ func TestWriteLinesToFile(t *testing.T) {
 		}
 	})
 }
+
+func TestWriteFileAtomic(t *testing.T) {
+	t.Run("creates and replaces a file", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "file.yaml")
+
+		require.NoError(t, file.WriteFileAtomic(path, []byte("first")))
+		require.NoError(t, file.WriteFileAtomic(path, []byte("second")))
+
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, "second", string(data))
+
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		require.Equal(t, params.BeaconIoConfig().ReadWritePermissions, info.Mode().Perm())
+
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		require.Equal(t, 1, len(entries))
+	})
+
+	t.Run("missing directory", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "missing", "file.yaml")
+		require.ErrorContains(t, "create temporary file", file.WriteFileAtomic(path, []byte("data")))
+	})
+}
