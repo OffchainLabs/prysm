@@ -501,9 +501,13 @@ func TestValidateBeaconBlockPubSub_ValidProposerSignature(t *testing.T) {
 	msg.Signature, err = signing.ComputeDomainAndSign(beaconState, 0, msg.Block, params.BeaconConfig().DomainBeaconProposer, privKeys[proposerIdx])
 	require.NoError(t, err)
 
+	signedMsg, err := blocks.NewSignedBeaconBlock(msg)
+	require.NoError(t, err)
+
 	stateGen := stategen.New(db, doublylinkedtree.New())
 	chainService := &mock.ChainService{Genesis: time.Unix(time.Now().Unix()-int64(params.BeaconConfig().SecondsPerSlot), 0),
 		State: beaconState,
+		Block: signedMsg,
 		FinalizedCheckPoint: &ethpb.Checkpoint{
 			Epoch: 0,
 			Root:  make([]byte, 32),
@@ -520,6 +524,7 @@ func TestValidateBeaconBlockPubSub_ValidProposerSignature(t *testing.T) {
 			blockNotifier:     chainService.BlockNotifier(),
 			operationNotifier: chainService.OperationNotifier(),
 			stateGen:          stateGen,
+			slashingPool:      &slashingsmock.PoolMock{},
 		},
 		seenBlockCache:      lruwrpr.New(10),
 		badBlockCache:       lruwrpr.New(10),
@@ -558,6 +563,30 @@ func TestValidateBeaconBlockPubSub_ValidProposerSignature(t *testing.T) {
 		// this case is needed, otherwise the test will never finish
 	}
 	assert.Equal(t, true, blockGossipFound, "BlockGossipReceived event should be sent")
+
+	// The validator marks the proposer and slot as seen, not only the subscriber.
+	assert.Equal(t, true, r.hasSeenBlockIndexSlot(msg.Block.Slot, msg.Block.ProposerIndex), "proposer and slot should be seen after ACCEPT")
+
+	// A conflicting block of the same proposer and slot is ignored.
+	variant := util.NewBeaconBlock()
+	variant.Block.ParentRoot = bRoot[:]
+	variant.Block.Slot = 1
+	variant.Block.ProposerIndex = proposerIdx
+	variant.Block.Body.Graffiti = bytes.Repeat([]byte{1}, 32)
+	variant.Signature, err = signing.ComputeDomainAndSign(beaconState, 0, variant.Block, params.BeaconConfig().DomainBeaconProposer, privKeys[proposerIdx])
+	require.NoError(t, err)
+	buf = new(bytes.Buffer)
+	_, err = p.Encoding().EncodeGossip(buf, variant)
+	require.NoError(t, err)
+	m2 := &pubsub.Message{
+		Message: &pubsubpb.Message{
+			Data:  buf.Bytes(),
+			Topic: &topic,
+		},
+	}
+	res, err = r.validateBeaconBlockPubSub(ctx, "", m2)
+	assert.NoError(t, err)
+	assert.Equal(t, pubsub.ValidationIgnore, res, "conflicting block should be ignored")
 }
 
 func TestValidateBeaconBlockPubSub_RejectAttesterSlashings(t *testing.T) {
