@@ -42,8 +42,8 @@ func createUpdate(t *testing.T, v int) (interfaces.LightClientUpdate, error) {
 	}
 
 	switch v {
-	case version.Gloas:
-		slot = primitives.Slot(config.GloasForkEpoch * primitives.Epoch(config.SlotsPerEpoch)).Add(1)
+	case version.Gloas, version.Heze:
+		slot = primitives.Slot(config.VersionToForkEpochMap()[v] * primitives.Epoch(config.SlotsPerEpoch)).Add(1)
 		return createGloasLightClientUpdate(slot)
 	case version.Altair:
 		slot = primitives.Slot(config.AltairForkEpoch * primitives.Epoch(config.SlotsPerEpoch)).Add(1)
@@ -215,6 +215,7 @@ func TestStore_LightClientUpdate_CanSaveRetrieve(t *testing.T) {
 	cfg.ElectraForkEpoch = 4
 	cfg.FuluForkEpoch = 5
 	cfg.GloasForkEpoch = 6
+	cfg.HezeForkEpoch = 7
 	params.OverrideBeaconConfig(cfg)
 
 	db := setupDB(t)
@@ -566,6 +567,7 @@ func TestStore_LightClientBootstrap_CanSaveRetrieve(t *testing.T) {
 	cfg.ElectraForkEpoch = 4
 	cfg.FuluForkEpoch = 5
 	cfg.GloasForkEpoch = 6
+	cfg.HezeForkEpoch = 7
 	cfg.EpochsPerSyncCommitteePeriod = 1
 	params.OverrideBeaconConfig(cfg)
 

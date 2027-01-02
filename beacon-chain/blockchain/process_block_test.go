@@ -2926,6 +2926,10 @@ func fakeResult(missing []uint64) map[uint64]struct{} {
 }
 
 func TestProcessLightClientUpdate(t *testing.T) {
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig()
+	cfg.HezeForkEpoch = cfg.GloasForkEpoch + cfg.EpochsPerSyncCommitteePeriod
+	params.OverrideBeaconConfig(cfg)
 	featCfg := &features.Flags{}
 	featCfg.EnableLightClient = true
 	reset := features.InitWithReset(featCfg)

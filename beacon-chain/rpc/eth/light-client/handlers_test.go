@@ -47,6 +47,7 @@ func TestLightClientHandler_GetLightClientBootstrap(t *testing.T) {
 	cfg.ElectraForkEpoch = 4
 	cfg.FuluForkEpoch = 5
 	cfg.GloasForkEpoch = 6
+	cfg.HezeForkEpoch = 7
 	params.OverrideBeaconConfig(cfg)
 
 	for _, testVersion := range version.All()[1:] {
@@ -136,7 +137,7 @@ func TestLightClientHandler_GetLightClientBootstrap(t *testing.T) {
 				resp = &pb.LightClientBootstrapDeneb{}
 			case version.Electra, version.Fulu:
 				resp = &pb.LightClientBootstrapElectra{}
-			case version.Gloas:
+			case version.Gloas, version.Heze:
 				resp = &pb.LightClientBootstrapGloas{}
 			default:
 				t.Fatalf("Unsupported version %s", version.String(testVersion))
@@ -180,6 +181,7 @@ func TestLightClientHandler_GetLightClientByRange(t *testing.T) {
 	config.ElectraForkEpoch = 4
 	config.FuluForkEpoch = 5
 	config.GloasForkEpoch = 6
+	config.HezeForkEpoch = 7
 	params.OverrideBeaconConfig(config)
 
 	t.Run("can save retrieve", func(t *testing.T) {
@@ -261,7 +263,7 @@ func TestLightClientHandler_GetLightClientByRange(t *testing.T) {
 						resp = &pb.LightClientUpdateDeneb{}
 					case version.Electra, version.Fulu:
 						resp = &pb.LightClientUpdateElectra{}
-					case version.Gloas:
+					case version.Gloas, version.Heze:
 						resp = &pb.LightClientUpdateGloas{}
 					default:
 						t.Fatalf("Unsupported version %s", version.String(testVersion))
@@ -324,7 +326,7 @@ func TestLightClientHandler_GetLightClientByRange(t *testing.T) {
 							resp = &pb.LightClientUpdateDeneb{}
 						case version.Electra, version.Fulu:
 							resp = &pb.LightClientUpdateElectra{}
-						case version.Gloas:
+						case version.Gloas, version.Heze:
 							resp = &pb.LightClientUpdateGloas{}
 						default:
 							t.Fatalf("Unsupported version %s", version.String(testVersion))
@@ -852,6 +854,10 @@ func TestLightClientHandler_GetLightClientByRange(t *testing.T) {
 
 func TestLightClientHandler_GetLightClientFinalityUpdate(t *testing.T) {
 	helpers.ClearCache()
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig()
+	cfg.HezeForkEpoch = cfg.GloasForkEpoch + 1
+	params.OverrideBeaconConfig(cfg)
 
 	t.Run("no update", func(t *testing.T) {
 		s := &Server{LCStore: &lightclient.Store{}}
@@ -927,7 +933,7 @@ func TestLightClientHandler_GetLightClientFinalityUpdate(t *testing.T) {
 				resp = &pb.LightClientFinalityUpdateDeneb{}
 			case version.Electra, version.Fulu:
 				resp = &pb.LightClientFinalityUpdateElectra{}
-			case version.Gloas:
+			case version.Gloas, version.Heze:
 				resp = &pb.LightClientFinalityUpdateGloas{}
 			default:
 				t.Fatalf("Unsupported version %s", version.String(testVersion))
@@ -944,6 +950,10 @@ func TestLightClientHandler_GetLightClientFinalityUpdate(t *testing.T) {
 
 func TestLightClientHandler_GetLightClientOptimisticUpdate(t *testing.T) {
 	helpers.ClearCache()
+	params.SetupTestConfigCleanup(t)
+	cfg := params.BeaconConfig()
+	cfg.HezeForkEpoch = cfg.GloasForkEpoch + 1
+	params.OverrideBeaconConfig(cfg)
 
 	t.Run("no update", func(t *testing.T) {
 		lcStore := lightclient.NewLightClientStore(&p2ptesting.FakeP2P{}, new(event.Feed), dbtesting.SetupDB(t))
@@ -1022,7 +1032,7 @@ func TestLightClientHandler_GetLightClientOptimisticUpdate(t *testing.T) {
 				resp = &pb.LightClientOptimisticUpdateDeneb{}
 			case version.Electra, version.Fulu:
 				resp = &pb.LightClientOptimisticUpdateDeneb{}
-			case version.Gloas:
+			case version.Gloas, version.Heze:
 				resp = &pb.LightClientOptimisticUpdateGloas{}
 			default:
 				t.Fatalf("Unsupported version %s", version.String(testVersion))
@@ -1198,8 +1208,8 @@ func createUpdate(t *testing.T, v int) (interfaces.LightClientUpdate, error) {
 		require.NoError(t, err)
 		blk, err = blocks.NewSignedBeaconBlock(util.NewBeaconBlockFulu())
 		require.NoError(t, err)
-	case version.Gloas:
-		slot = primitives.Slot(config.GloasForkEpoch * primitives.Epoch(config.SlotsPerEpoch)).Add(1)
+	case version.Gloas, version.Heze:
+		slot = primitives.Slot(config.VersionToForkEpochMap()[v] * primitives.Epoch(config.SlotsPerEpoch)).Add(1)
 		executionBranch := make([][]byte, fieldparams.ExecutionBranchDepthGloas)
 		for i := range executionBranch {
 			executionBranch[i] = sampleRoot
@@ -1216,7 +1226,11 @@ func createUpdate(t *testing.T, v int) (interfaces.LightClientUpdate, error) {
 			ExecutionBranch:    executionBranch,
 		})
 		require.NoError(t, err)
-		blk, err = blocks.NewSignedBeaconBlock(util.NewBeaconBlockGloas())
+		if v >= version.Heze {
+			blk, err = blocks.NewSignedBeaconBlock(util.NewBeaconBlockHeze())
+		} else {
+			blk, err = blocks.NewSignedBeaconBlock(util.NewBeaconBlockGloas())
+		}
 		require.NoError(t, err)
 	default:
 		return nil, fmt.Errorf("unsupported version %s", version.String(v))
