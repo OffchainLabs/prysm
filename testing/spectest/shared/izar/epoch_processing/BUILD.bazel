@@ -6,10 +6,14 @@ go_library(
     srcs = [
         "attesting_set_update.go",
         "helpers.go",
+        "proposer_lookahead.go",
+        "ptc_window.go",
     ],
     importpath = "github.com/OffchainLabs/prysm/v7/testing/spectest/shared/izar/epoch_processing",
     visibility = ["//visibility:public"],
     deps = [
+        "//beacon-chain/core/gloas:go_default_library",
+        "//beacon-chain/core/helpers:go_default_library",
         "//beacon-chain/core/izar:go_default_library",
         "//beacon-chain/state:go_default_library",
         "//beacon-chain/state/state-native:go_default_library",

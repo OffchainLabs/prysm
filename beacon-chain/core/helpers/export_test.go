@@ -4,3 +4,5 @@ package helpers
 func WaitForSyncCommitteeCacheFills() {
 	pendingSyncCommitteeCacheFills.Wait()
 }
+
+var CommitteeCacheKey = committeeCacheKey

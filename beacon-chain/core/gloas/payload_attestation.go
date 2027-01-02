@@ -22,6 +22,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing/trace"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -142,15 +143,16 @@ func computePTC(ctx context.Context, st state.ReadOnlyBeaconState, slot primitiv
 
 	committeesPerSlot := helpers.SlotCommitteeCount(activeCount)
 
-	selected := make([]primitives.ValidatorIndex, 0, fieldparams.PTCSize)
+	size := ptcSize(st.Version())
+	selected := make([]primitives.ValidatorIndex, 0, size)
 	var i uint64
-	for uint64(len(selected)) < fieldparams.PTCSize {
+	for uint64(len(selected)) < size {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 
 		for committeeIndex := primitives.CommitteeIndex(0); committeeIndex < primitives.CommitteeIndex(committeesPerSlot); committeeIndex++ {
-			if uint64(len(selected)) >= fieldparams.PTCSize {
+			if uint64(len(selected)) >= size {
 				break
 			}
 
@@ -167,6 +169,14 @@ func computePTC(ctx context.Context, st state.ReadOnlyBeaconState, slot primitiv
 	}
 
 	return selected, nil
+}
+
+// Spec: PTC_SIZE and PTC_SIZE_IZAR
+func ptcSize(stateVersion int) uint64 {
+	if stateVersion >= version.Izar {
+		return fieldparams.PTCSizeIzar
+	}
+	return fieldparams.PTCSize
 }
 
 // PayloadCommitteeIndex returns the validator's index position in the payload committee for a slot.
@@ -269,6 +279,10 @@ func selectByBalanceFill(
 	var buf [40]byte
 	copy(buf[:], seed[:])
 	maxBalance := params.BeaconConfig().MaxEffectiveBalanceElectra
+	if st.Version() >= version.Izar {
+		maxBalance = params.BeaconConfig().MaxEffectiveBalanceIzar
+	}
+	size := ptcSize(st.Version())
 
 	var randomBytes [32]byte
 	cachedBlock := uint64(math.MaxUint64)
@@ -294,7 +308,7 @@ func selectByBalanceFill(
 		if eb*fieldparams.MaxRandomValueElectra >= maxBalance*randomValue {
 			selected = append(selected, idx)
 		}
-		if uint64(len(selected)) == fieldparams.PTCSize {
+		if uint64(len(selected)) == size {
 			break
 		}
 		i++
