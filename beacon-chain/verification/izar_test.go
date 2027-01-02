@@ -79,30 +79,34 @@ func TestPayloadAttestationVerifySignature_Izar(t *testing.T) {
 	require.Equal(t, false, v.results.allSatisfied())
 }
 
+func izarEnvelope(slot primitives.Slot, requests *enginev1.ExecutionRequestsIzar) *ethpb.ExecutionPayloadEnvelopeIzar {
+	return &ethpb.ExecutionPayloadEnvelopeIzar{
+		Payload: &enginev1.ExecutionPayloadGloas{
+			ParentHash:    make([]byte, fieldparams.RootLength),
+			FeeRecipient:  make([]byte, fieldparams.FeeRecipientLength),
+			StateRoot:     make([]byte, fieldparams.RootLength),
+			ReceiptsRoot:  make([]byte, fieldparams.RootLength),
+			LogsBloom:     make([]byte, fieldparams.LogsBloomLength),
+			PrevRandao:    make([]byte, fieldparams.RootLength),
+			BaseFeePerGas: make([]byte, fieldparams.RootLength),
+			BlockHash:     make([]byte, fieldparams.RootLength),
+			Transactions:  &enginev1.ProgressiveTransactionList{},
+			Withdrawals:   []*enginev1.Withdrawal{},
+			SlotNumber:    slot,
+		},
+		ExecutionRequests:     requests,
+		BeaconBlockRoot:       make([]byte, fieldparams.RootLength),
+		ParentBeaconBlockRoot: make([]byte, fieldparams.RootLength),
+	}
+}
+
 func TestEnvelopeVerifier_VerifySignature_Izar(t *testing.T) {
 	proposer, builder := xmsstest.NewKey(t, 1), xmsstest.NewKey(t, 2)
 	st, slot := izarSignatureState(t, proposer, builder)
 	genesisValidatorsRoot := [32]byte(st.GenesisValidatorsRoot())
 
 	envelope := func(t *testing.T, signer xmsstest.Key) *EnvelopeVerifier {
-		message := &ethpb.ExecutionPayloadEnvelopeIzar{
-			Payload: &enginev1.ExecutionPayloadGloas{
-				ParentHash:    make([]byte, fieldparams.RootLength),
-				FeeRecipient:  make([]byte, fieldparams.FeeRecipientLength),
-				StateRoot:     make([]byte, fieldparams.RootLength),
-				ReceiptsRoot:  make([]byte, fieldparams.RootLength),
-				LogsBloom:     make([]byte, fieldparams.LogsBloomLength),
-				PrevRandao:    make([]byte, fieldparams.RootLength),
-				BaseFeePerGas: make([]byte, fieldparams.RootLength),
-				BlockHash:     make([]byte, fieldparams.RootLength),
-				Transactions:  &enginev1.ProgressiveTransactionList{},
-				Withdrawals:   []*enginev1.Withdrawal{},
-				SlotNumber:    slot,
-			},
-			ExecutionRequests:     &enginev1.ExecutionRequestsIzar{},
-			BeaconBlockRoot:       make([]byte, fieldparams.RootLength),
-			ParentBeaconBlockRoot: make([]byte, fieldparams.RootLength),
-		}
+		message := izarEnvelope(slot, &enginev1.ExecutionRequestsIzar{})
 		domain, err := signing.Domain(st.Fork(), slots.ToEpoch(slot), params.BeaconConfig().DomainBeaconBuilder, st.GenesisValidatorsRoot())
 		require.NoError(t, err)
 		signingRoot, err := signing.ComputeSigningRoot(message, domain)
@@ -233,4 +237,35 @@ func TestBidVerifier_Izar(t *testing.T) {
 		v = &BidVerifier{results: newResults(RequireBidBuilderNotExiting), b: wrapped}
 		require.NoError(t, v.VerifyBuilderNotExiting(st, exitOf(suffixed)))
 	})
+
+func TestEnvelopeVerifier_VerifyExecutionRequestsLimits_Izar(t *testing.T) {
+	cfg := params.BeaconConfig()
+	verify := func(t *testing.T, requests *enginev1.ExecutionRequestsIzar) error {
+		wrapped, err := blocks.WrappedROSignedExecutionPayloadEnvelope(&ethpb.SignedExecutionPayloadEnvelopeIzar{
+			Message:   izarEnvelope(1, requests),
+			Signature: make([]byte, fieldparams.XMSSSignatureLength),
+		})
+		require.NoError(t, err)
+		v := &EnvelopeVerifier{results: newResults(RequireExecutionRequestsLimitsValid), e: wrapped}
+		return v.VerifyExecutionRequestsLimits()
+	}
+
+	deposits := func(n uint64) []*enginev1.BuilderDepositRequestIzar {
+		out := make([]*enginev1.BuilderDepositRequestIzar, n)
+		for i := range out {
+			out[i] = &enginev1.BuilderDepositRequestIzar{}
+		}
+		return out
+	}
+
+	require.NoError(t, verify(t, &enginev1.ExecutionRequestsIzar{
+		BuilderExits:    make([]*enginev1.BuilderExitRequest, cfg.MaxBuilderExitRequestsPerPayload),
+		BuilderDeposits: deposits(cfg.MaxBuilderDepositRequestsPerPayload),
+	}))
+	require.ErrorContains(t, "too many builder exit requests", verify(t, &enginev1.ExecutionRequestsIzar{
+		BuilderExits: make([]*enginev1.BuilderExitRequest, cfg.MaxBuilderExitRequestsPerPayload+1),
+	}))
+	require.ErrorContains(t, "too many builder deposit requests", verify(t, &enginev1.ExecutionRequestsIzar{
+		BuilderDeposits: deposits(cfg.MaxBuilderDepositRequestsPerPayload + 1),
+	}))
 }
