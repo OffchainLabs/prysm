@@ -58,9 +58,20 @@ func gloasOperations(ctx context.Context, st state.BeaconState, block interfaces
 	var err error
 
 	bb := block.Body()
-	st, err = blocks.ProcessProposerSlashings(ctx, st, bb.ProposerSlashings(), nil /* post-Electra */)
-	if err != nil {
-		return nil, errors.Wrap(ErrProcessProposerSlashingsFailed, err.Error())
+	if st.Version() >= version.Izar {
+		slashings, err := bb.ProposerSlashingsIzar()
+		if err != nil {
+			return nil, errors.Wrap(ErrProcessProposerSlashingsFailed, err.Error())
+		}
+		st, err = blocks.ProcessProposerSlashingsIzar(ctx, st, slashings)
+		if err != nil {
+			return nil, errors.Wrap(ErrProcessProposerSlashingsFailed, err.Error())
+		}
+	} else {
+		st, err = blocks.ProcessProposerSlashings(ctx, st, bb.ProposerSlashings(), nil /* post-Electra */)
+		if err != nil {
+			return nil, errors.Wrap(ErrProcessProposerSlashingsFailed, err.Error())
+		}
 	}
 	st, err = blocks.ProcessAttesterSlashings(ctx, st, bb.AttesterSlashings(), nil /* post-Electra */)
 	if err != nil {

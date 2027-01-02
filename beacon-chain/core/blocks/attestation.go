@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/izar"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/time"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
@@ -262,6 +263,9 @@ func VerifyIndexedAttestation(ctx context.Context, beaconState state.ReadOnlyBea
 
 	if err := attestation.IsValidAttestationIndices(ctx, indexedAtt, params.BeaconConfig().MaxValidatorsPerCommittee, params.BeaconConfig().MaxCommitteesPerSlot); err != nil {
 		return err
+	}
+	if izarAtt, ok := indexedAtt.(*ethpb.IndexedAttestationIzar); ok {
+		return izar.VerifyIndexedAttestationSignature(beaconState, izarAtt)
 	}
 	domain, err := signing.Domain(
 		beaconState.Fork(),
