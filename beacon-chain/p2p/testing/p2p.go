@@ -48,6 +48,7 @@ const (
 	metadataV1Topic = "/eth2/beacon_chain/req/metadata/1"
 	metadataV2Topic = "/eth2/beacon_chain/req/metadata/2"
 	metadataV3Topic = "/eth2/beacon_chain/req/metadata/3"
+	metadataV4Topic = "/eth2/beacon_chain/req/metadata/4"
 )
 
 // TestP2P represents a p2p implementation that can be used for testing.
@@ -416,7 +417,7 @@ func (p *TestP2P) AddDisconnectionHandler(f func(ctx context.Context, id peer.ID
 
 // Send a message to a specific peer.
 func (p *TestP2P) Send(ctx context.Context, msg any, topic string, pid peer.ID) (network.Stream, error) {
-	metadataTopics := map[string]bool{metadataV1Topic: true, metadataV2Topic: true, metadataV3Topic: true}
+	metadataTopics := map[string]bool{metadataV1Topic: true, metadataV2Topic: true, metadataV3Topic: true, metadataV4Topic: true}
 
 	t := topic
 	if t == "" {

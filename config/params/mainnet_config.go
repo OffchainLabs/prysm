@@ -385,6 +385,7 @@ var mainnetBeaconConfig = &BeaconChainConfig{
 	MaxAttestationsIzar:                       16,
 	UnregisteredValidatorWithdrawabilityDelay: 2048,
 	AttestationSubnetCountIzar:                1,
+	SubnetsPerNodeIzar:                        1,
 	MaxAttestationSignaturesPerBlock:          576,
 	MaxOrbitAttestationSignaturesPerBlock:     96,
 	TimelySourceWeightIzar:                    15,

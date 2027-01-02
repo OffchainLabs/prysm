@@ -199,6 +199,11 @@ func (s *Service) RefreshPersistentSubnets() {
 	// Is our attestation bitvector record up to date?
 	isBitVUpToDate := bytes.Equal(bitV, inRecordBitV) && bytes.Equal(bitV, inMetadataBitV)
 
+	if currentEpoch >= params.BeaconConfig().IzarForkEpoch {
+		s.refreshSubnetRecordIzar(record, bitV, isBitVUpToDate)
+		return
+	}
+
 	// Compare current epoch with Altair fork epoch
 	altairForkEpoch := params.BeaconConfig().AltairForkEpoch
 

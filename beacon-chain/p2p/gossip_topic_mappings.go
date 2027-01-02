@@ -38,6 +38,9 @@ var gossipTopicMappings = map[string]func() proto.Message{
 func GossipTopicMappings(topic string, epoch primitives.Epoch) proto.Message {
 	switch topic {
 	case BlockSubnetTopicFormat:
+		if epoch >= params.BeaconConfig().IzarForkEpoch {
+			return &ethpb.SignedBeaconBlockIzar{}
+		}
 		if epoch >= params.BeaconConfig().HezeForkEpoch {
 			return &ethpb.SignedBeaconBlockHeze{}
 		}
@@ -64,11 +67,17 @@ func GossipTopicMappings(topic string, epoch primitives.Epoch) proto.Message {
 		}
 		return gossipMessage(topic)
 	case AttestationSubnetTopicFormat:
+		if epoch >= params.BeaconConfig().IzarForkEpoch {
+			return &ethpb.SingleAttestationIzar{}
+		}
 		if epoch >= params.BeaconConfig().ElectraForkEpoch {
 			return &ethpb.SingleAttestation{}
 		}
 		return gossipMessage(topic)
 	case AttesterSlashingSubnetTopicFormat:
+		if epoch >= params.BeaconConfig().IzarForkEpoch {
+			return &ethpb.AttesterSlashingIzar{}
+		}
 		if epoch >= params.BeaconConfig().ElectraForkEpoch {
 			return &ethpb.AttesterSlashingElectra{}
 		}
@@ -112,8 +121,31 @@ func GossipTopicMappings(topic string, epoch primitives.Epoch) proto.Message {
 		}
 		return gossipMessage(topic)
 	case ExecutionPayloadEnvelopeTopicFormat:
+		if epoch >= params.BeaconConfig().IzarForkEpoch {
+			return &ethpb.SignedExecutionPayloadEnvelopeIzar{}
+		}
 		if epoch >= params.BeaconConfig().HezeForkEpoch {
 			return &ethpb.SignedExecutionPayloadEnvelopeHeze{}
+		}
+		return gossipMessage(topic)
+	case ProposerSlashingSubnetTopicFormat:
+		if epoch >= params.BeaconConfig().IzarForkEpoch {
+			return &ethpb.ProposerSlashingIzar{}
+		}
+		return gossipMessage(topic)
+	case ExecutionPayloadBidTopicFormat:
+		if epoch >= params.BeaconConfig().IzarForkEpoch {
+			return &ethpb.SignedExecutionPayloadBidIzar{}
+		}
+		return gossipMessage(topic)
+	case PayloadAttestationMessageTopicFormat:
+		if epoch >= params.BeaconConfig().IzarForkEpoch {
+			return &ethpb.PayloadAttestationMessageIzar{}
+		}
+		return gossipMessage(topic)
+	case SignedProposerPreferencesTopicFormat:
+		if epoch >= params.BeaconConfig().IzarForkEpoch {
+			return &ethpb.SignedProposerPreferencesIzar{}
 		}
 		return gossipMessage(topic)
 	default:
@@ -186,4 +218,14 @@ func init() {
 	GossipTypeMapping[reflect.TypeFor[*ethpb.PayloadAttestationMessage]()] = PayloadAttestationMessageTopicFormat
 	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedExecutionPayloadBid]()] = ExecutionPayloadBidTopicFormat
 	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedProposerPreferences]()] = SignedProposerPreferencesTopicFormat
+
+	// Specially handle Izar objects.
+	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedBeaconBlockIzar]()] = BlockSubnetTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.SingleAttestationIzar]()] = AttestationSubnetTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.AttesterSlashingIzar]()] = AttesterSlashingSubnetTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.ProposerSlashingIzar]()] = ProposerSlashingSubnetTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedExecutionPayloadEnvelopeIzar]()] = ExecutionPayloadEnvelopeTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedExecutionPayloadBidIzar]()] = ExecutionPayloadBidTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.PayloadAttestationMessageIzar]()] = PayloadAttestationMessageTopicFormat
+	GossipTypeMapping[reflect.TypeFor[*ethpb.SignedProposerPreferencesIzar]()] = SignedProposerPreferencesTopicFormat
 }
