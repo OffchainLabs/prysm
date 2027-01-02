@@ -68,3 +68,7 @@ func (v readOnlyValidatorIzar) HasExecutionWithdrawalCredentials() bool {
 func (v readOnlyValidatorIzar) Copy() *ethpb.Validator {
 	return v.validator.ToLegacyProto()
 }
+
+func (v readOnlyValidatorIzar) CopyIzar() *ethpb.ValidatorIzar {
+	return v.validator.ToProto()
+}
