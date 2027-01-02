@@ -47,7 +47,9 @@ func (s *Service) decodePubsubMessage(msg *pubsub.Message) (ssz.Unmarshaler, err
 		topic = p2p.GossipTypeMapping[reflect.TypeFor[*ethpb.DataColumnSidecar]()]
 	}
 
-	base := p2p.GossipTopicMappings(topic, 0)
+	// An unknown digest gives epoch 0, and the topics with a type per fork reject it below.
+	_, digestEpoch, _ := params.ForkDataFromDigest(fDigest)
+	base := p2p.GossipTopicMappings(topic, digestEpoch)
 	if base == nil {
 		return nil, p2p.ErrMessageNotMapped
 	}

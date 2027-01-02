@@ -39,11 +39,15 @@ func (s *Service) validatePayloadAttestation(ctx context.Context, pid peer.ID, m
 	if err != nil {
 		return pubsub.ValidationReject, err
 	}
-	att, ok := m.(*eth.PayloadAttestationMessage)
-	if !ok {
+	var pa payloadattestation.ROMessage
+	switch att := m.(type) {
+	case *eth.PayloadAttestationMessage:
+		pa, err = payloadattestation.NewReadOnly(att)
+	case *eth.PayloadAttestationMessageIzar:
+		pa, err = payloadattestation.NewReadOnlyIzar(att)
+	default:
 		return pubsub.ValidationReject, errWrongMessage
 	}
-	pa, err := payloadattestation.NewReadOnly(att)
 	if err != nil {
 		return pubsub.ValidationIgnore, err
 	}
@@ -52,6 +56,10 @@ func (s *Service) validatePayloadAttestation(ctx context.Context, pid peer.ID, m
 	// [REJECT] The message's slot is at or after the Gloas fork.
 	if slots.ToEpoch(pa.Slot()) < params.BeaconConfig().GloasForkEpoch {
 		return pubsub.ValidationReject, errors.New("payload attestation slot is before the Gloas fork")
+	}
+	// [REJECT] The slot of an Izar message is at or after the Izar fork.
+	if pa.XMSSSignature() != nil && slots.ToEpoch(pa.Slot()) < params.BeaconConfig().IzarForkEpoch {
+		return pubsub.ValidationReject, errors.New("payload attestation slot is before the Izar fork")
 	}
 
 	// [IGNORE] The message's slot is for the current slot (with a MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance),
@@ -74,7 +82,7 @@ func (s *Service) validatePayloadAttestation(ctx context.Context, pid peer.ID, m
 	// [IGNORE] The message's block data.beacon_block_root has been seen (via gossip or non-gossip sources)
 	// (a client MAY queue attestation for processing once the block is retrieved. Note a client might want to request payload after).
 	if err := v.VerifyBlockRootSeen(s.cfg.chain.InForkchoice); err != nil {
-		return s.queuePendingPayloadAttestation(ctx, pid, v, att)
+		return s.queuePendingPayloadAttestation(ctx, pid, v, pa.Message())
 	}
 
 	if res, err := s.validatePayloadAttestationWithBlock(ctx, v, pa); res != pubsub.ValidationAccept {
@@ -87,7 +95,7 @@ func (s *Service) validatePayloadAttestation(ctx context.Context, pid peer.ID, m
 		return pubsub.ValidationIgnore, errAlreadySeenPayloadAttestation
 	}
 
-	msg.ValidatorData = att
+	msg.ValidatorData = pa.Message()
 	startTime, err := slots.StartTime(s.cfg.clock.GenesisTime(), pa.Slot())
 	if err == nil {
 		syncPayloadAttestationArrivalDelaySeconds.Observe(receivedTime.Sub(startTime).Seconds())

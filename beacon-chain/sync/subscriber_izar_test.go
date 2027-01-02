@@ -49,11 +49,13 @@ func TestRegisterSubscribers_IzarTopics(t *testing.T) {
 		p2p.SyncContributionAndProofSubnetTopicFormat,
 		p2p.BlsToExecutionChangeSubnetTopicFormat,
 	}
+	kept := []string{
+		p2p.PayloadAttestationMessageTopicFormat,
+		p2p.ExecutionPayloadEnvelopeTopicFormat,
+	}
 	notYetValidated := []string{
 		p2p.ProposerSlashingSubnetTopicFormat,
 		p2p.AttesterSlashingSubnetTopicFormat,
-		p2p.PayloadAttestationMessageTopicFormat,
-		p2p.ExecutionPayloadEnvelopeTopicFormat,
 		p2p.ExecutionPayloadBidTopicFormat,
 		p2p.SignedProposerPreferencesTopicFormat,
 	}
@@ -96,6 +98,9 @@ func TestRegisterSubscribers_IzarTopics(t *testing.T) {
 			for subnet := uint64(1); subnet < cfg.AttestationSubnetCount; subnet++ {
 				require.Equal(t, false, subscribed(p2p.AttestationSubnetTopicFormat, subnet), "attestation subnet %d", subnet)
 			}
+			for _, topic := range kept {
+				require.Equal(t, true, subscribed(topic), topic)
+			}
 			for _, topic := range append(removed, notYetValidated...) {
 				require.Equal(t, false, subscribed(topic), topic)
 			}
@@ -106,7 +111,7 @@ func TestRegisterSubscribers_IzarTopics(t *testing.T) {
 		recorder, subscribed := register(t, cfg.HezeForkEpoch, cfg.HezeForkEpoch)
 		require.Equal(t, true, subscribed(p2p.BlockSubnetTopicFormat))
 		require.DeepEqual(t, map[uint64]bool{17: true}, recorder.attestationSubnets())
-		for _, topic := range append(removed, notYetValidated...) {
+		for _, topic := range append(append(removed, notYetValidated...), kept...) {
 			require.Equal(t, true, subscribed(topic), topic)
 		}
 	})

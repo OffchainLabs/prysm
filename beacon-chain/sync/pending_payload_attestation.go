@@ -6,18 +6,17 @@ import (
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/verification"
 	payloadattestation "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attestation"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
-	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 const maxPendingPayloadAttestationRoots = 2
 
-func (s *Service) queuePendingPayloadAttestation(ctx context.Context, pid peer.ID, v verification.PayloadAttestationMsgVerifier, att *eth.PayloadAttestationMessage) (pubsub.ValidationResult, error) {
-	root := bytesutil.ToBytes32(att.Data.BeaconBlockRoot)
-	validatorIndex := att.ValidatorIndex
+func (s *Service) queuePendingPayloadAttestation(ctx context.Context, pid peer.ID, v verification.PayloadAttestationMsgVerifier, att payloadattestation.Message) (pubsub.ValidationResult, error) {
+	root := bytesutil.ToBytes32(att.GetData().BeaconBlockRoot)
+	validatorIndex := att.GetValidatorIndex()
 
-	st, err := s.cfg.chain.HeadStateReadOnly(ctx)
+	st, err := s.headStateForSlot(ctx, att.GetData().Slot)
 	if err != nil || st == nil {
 		return pubsub.ValidationIgnore, err
 	}
@@ -30,7 +29,7 @@ func (s *Service) queuePendingPayloadAttestation(ctx context.Context, pid peer.I
 		return pubsub.ValidationIgnore, nil
 	}
 	for _, existing := range inner {
-		if existing.ValidatorIndex == validatorIndex {
+		if existing.GetValidatorIndex() == validatorIndex {
 			s.pendingPayloadAttestationLock.Unlock()
 			return pubsub.ValidationIgnore, nil
 		}
@@ -82,15 +81,14 @@ func (s *Service) processPendingPayloadAttestation(ctx context.Context, root [32
 	}
 
 	for _, att := range atts {
-		pa, err := payloadattestation.NewReadOnly(att)
-		if err != nil {
-			log.WithError(err).Debug("Could not create read only pending payload attestation")
+		data := att.GetData()
+		if data == nil {
 			continue
 		}
-		if s.payloadAttestationCache.Seen(pa.Slot(), pa.ValidatorIndex()) {
+		if s.payloadAttestationCache.Seen(data.Slot, att.GetValidatorIndex()) {
 			continue
 		}
-		if blockSlot != pa.Slot() {
+		if blockSlot != data.Slot {
 			continue
 		}
 		if err := s.processPayloadAttestationMessage(ctx, att); err != nil {
@@ -111,7 +109,7 @@ func (s *Service) prunePendingPayloadAttestations() {
 	}
 	currentSlot := s.cfg.clock.CurrentSlot()
 	for root, atts := range s.pendingPayloadAttestations {
-		if len(atts) == 0 || atts[0].Data == nil || atts[0].Data.Slot+1 < currentSlot {
+		if len(atts) == 0 || atts[0].GetData() == nil || atts[0].GetData().Slot+1 < currentSlot {
 			delete(s.pendingPayloadAttestations, root)
 		}
 	}

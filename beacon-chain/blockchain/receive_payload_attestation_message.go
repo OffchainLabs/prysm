@@ -6,44 +6,44 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/gloas"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
+	payloadattestation "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attestation"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
-
-	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 )
 
 // PayloadAttestationReceiver interface defines the methods of chain service for receiving
 // validated payload attestation messages.
 type PayloadAttestationReceiver interface {
-	ReceivePayloadAttestationMessage(context.Context, *ethpb.PayloadAttestationMessage) error
+	ReceivePayloadAttestationMessage(context.Context, payloadattestation.Message) error
 	PtcLookupState(ctx context.Context, blockRoot [32]byte, blockSlot primitives.Slot) (state.ReadOnlyBeaconState, error)
 }
 
 // ReceivePayloadAttestationMessage accepts a payload attestation message and updates the
 // forkchoice PTC vote bitvectors for the referenced beacon block.
-func (s *Service) ReceivePayloadAttestationMessage(ctx context.Context, a *ethpb.PayloadAttestationMessage) error {
-	if a == nil || a.Data == nil {
+func (s *Service) ReceivePayloadAttestationMessage(ctx context.Context, a payloadattestation.Message) error {
+	if a == nil || a.GetData() == nil {
 		return errors.New("nil payload attestation message")
 	}
-	root := bytesutil.ToBytes32(a.Data.BeaconBlockRoot)
+	data := a.GetData()
+	root := bytesutil.ToBytes32(data.BeaconBlockRoot)
 
-	st, err := s.PtcLookupState(ctx, root, a.Data.Slot)
+	st, err := s.PtcLookupState(ctx, root, data.Slot)
 	if err != nil {
 		return err
 	}
 	if st == nil {
 		return errors.New("unable to find state for payload attestation")
 	}
-	indices, err := gloas.PayloadCommitteeIndices(ctx, st, a.Data.Slot, a.ValidatorIndex)
+	indices, err := gloas.PayloadCommitteeIndices(ctx, st, data.Slot, a.GetValidatorIndex())
 	if err != nil {
 		return err
 	}
 	s.cfg.ForkChoiceStore.Lock()
 	defer s.cfg.ForkChoiceStore.Unlock()
 	for _, idx := range indices {
-		s.cfg.ForkChoiceStore.SetPTCVote(root, idx, a.Data.PayloadPresent, a.Data.BlobDataAvailable)
+		s.cfg.ForkChoiceStore.SetPTCVote(root, idx, data.PayloadPresent, data.BlobDataAvailable)
 	}
 	return nil
 }

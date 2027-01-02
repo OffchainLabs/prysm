@@ -222,7 +222,7 @@ type Service struct {
 	selfBuildSigFailures                 int
 	selfBuildSlot                        primitives.Slot
 	selfBuildSeenProposers               map[primitives.ValidatorIndex]struct{}
-	pendingPayloadAttestations           map[[32]byte][]*ethpb.PayloadAttestationMessage
+	pendingPayloadAttestations           map[[32]byte][]payloadattestationtypes.Message
 	pendingPayloadAttestationLock        sync.RWMutex
 }
 
@@ -245,7 +245,7 @@ func NewService(ctx context.Context, opts ...Option) *Service {
 		proposerPreferencesCache:   cache.NewProposerPreferencesCache(),
 		pendingPayloadEnvelopes:    make(map[[32]byte]map[uint64]interfaces.ROSignedExecutionPayloadEnvelope),
 		selfBuildSeenProposers:     make(map[primitives.ValidatorIndex]struct{}),
-		pendingPayloadAttestations: make(map[[32]byte][]*ethpb.PayloadAttestationMessage),
+		pendingPayloadAttestations: make(map[[32]byte][]payloadattestationtypes.Message),
 	}
 
 	for _, opt := range opts {
