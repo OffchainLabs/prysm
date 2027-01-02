@@ -12,13 +12,16 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/OffchainLabs/prysm/v7/api"
+	"github.com/OffchainLabs/prysm/v7/api/rest"
 	"github.com/OffchainLabs/prysm/v7/api/server/middleware"
+	"github.com/OffchainLabs/prysm/v7/api/server/structs"
 	"github.com/OffchainLabs/prysm/v7/async/event"
 	"github.com/OffchainLabs/prysm/v7/cmd"
 	"github.com/OffchainLabs/prysm/v7/cmd/validator/flags"
@@ -26,11 +29,14 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/config/proposer"
 	"github.com/OffchainLabs/prysm/v7/config/proposer/loader"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	"github.com/OffchainLabs/prysm/v7/monitoring/prometheus"
 	"github.com/OffchainLabs/prysm/v7/monitoring/tracing"
+	"github.com/OffchainLabs/prysm/v7/network/httputil"
 	"github.com/OffchainLabs/prysm/v7/runtime"
 	"github.com/OffchainLabs/prysm/v7/runtime/prereqs"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/OffchainLabs/prysm/v7/validator/accounts/wallet"
 	"github.com/OffchainLabs/prysm/v7/validator/client"
 	"github.com/OffchainLabs/prysm/v7/validator/db"
@@ -43,6 +49,11 @@ import (
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 	"github.com/urfave/cli/v2"
+)
+
+const (
+	izarForkGenesisTimeout    = 30 * time.Second
+	izarForkGenesisRetryDelay = 5 * time.Second
 )
 
 // ValidatorClient defines an instance of an Ethereum validator that manages
@@ -301,6 +312,15 @@ func (c *ValidatorClient) initializeDB(cliCtx *cli.Context) error {
 		return errors.Wrap(err, "could not get legacy database location")
 	}
 
+	active, err := isIzarForkActive(cliCtx.Context, cliCtx)
+	if err != nil {
+		return fmt.Errorf("is Izar fork active: %w", err)
+	}
+
+	if active {
+		return c.initializeIzarDB(cliCtx, fileSystemDataDir, kvDataDir, clearFlag, forceClearFlag)
+	}
+
 	// Check if minimal slashing protection is requested.
 	isMinimalSlashingProtectionRequested := cliCtx.Bool(features.EnableMinimalSlashingProtection.Name)
 
@@ -391,6 +411,29 @@ func (c *ValidatorClient) initializeDB(cliCtx *cli.Context) error {
 	return nil
 }
 
+// The BLS slashing protection of a legacy database is left behind, and the XMSS signing protection is opened with the keys.
+func (c *ValidatorClient) initializeIzarDB(cliCtx *cli.Context, dataDir, kvDataDir string, clearFlag, forceClearFlag bool) error {
+	if cliCtx.Bool(features.EnableMinimalSlashingProtection.Name) {
+		log.WithField("flag", features.EnableMinimalSlashingProtection.Name).Info("Ignoring the flag: the Izar fork is active, the validator client database is its configuration file")
+	}
+
+	store, err := db.OpenIzarConfigurationStore(cliCtx.Context, dataDir, kvDataDir)
+	if err != nil {
+		return fmt.Errorf("open the Izar configuration store: %w", err)
+	}
+
+	if clearFlag || forceClearFlag {
+		if err := clearIzarDB(store, forceClearFlag); err != nil {
+			return fmt.Errorf("clear the Izar configuration store: %w", err)
+		}
+	}
+
+	log.WithField("databasePath", store.ConfigurationFilePath()).Info("Checking DB")
+	c.db = store
+
+	return nil
+}
+
 func (c *ValidatorClient) registerPrometheusService(cliCtx *cli.Context) error {
 	if cliCtx.Bool(cmd.DisableMonitoringFlag.Name) {
 		log.Info("Prometheus service disabled")
@@ -459,6 +502,16 @@ func (c *ValidatorClient) registerValidatorService(cliCtx *cli.Context) error {
 		EmitAccountMetrics:      !cliCtx.Bool(flags.DisableAccountMetricsFlag.Name),
 		Distributed:             distributed,
 		Stateless:               stateless,
+		XMSSMnemonicFile:        cliCtx.String(flags.XMSSMnemonicFileFlag.Name),
+		XMSSAccounts:            cliCtx.String(flags.XMSSAccountsFlag.Name),
+		XMSSKeysDir:             cliCtx.String(flags.XMSSKeysDirFlag.Name),
+		XMSSSecretsDir:          cliCtx.String(flags.XMSSSecretsDirFlag.Name),
+		InitSigningProtection:   cliCtx.Bool(flags.InitSigningProtectionFlag.Name),
+		DataDir:                 cliCtx.String(cmd.DataDirFlag.Name),
+		XMSSLeaves:              cliCtx.String(flags.XMSSLeavesFlag.Name),
+		XMSSCacheURL:            cliCtx.String(flags.XMSSCacheURLFlag.Name),
+		XMSSAllowPrunedKeys:     cliCtx.Bool(flags.XMSSAllowPrunedKeysFlag.Name),
+		VRFSlots:                cliCtx.String(flags.VRFSlotsFlag.Name),
 		CloseClientFunc:         c.Close,
 		MaxHealthChecks:         cliCtx.Int(flags.MaxHealthChecksFlag.Name),
 	})
@@ -735,6 +788,113 @@ func clearDB(ctx context.Context, dataDir string, force bool, isDatabaseMinimal 
 	}
 
 	return nil
+}
+
+// The XMSS signing protection is never removed, a validator without it would refuse to sign or sign twice at one leaf.
+func clearIzarDB(store *filesystem.ConfigurationStore, force bool) error {
+	confirmed := force
+
+	if !force {
+		actionText := "This will delete the configuration of your validator client (" + store.ConfigurationFilePath() + "). " +
+			"The signing protection is kept. Do you want to proceed? (Y/N)"
+		deniedText := "The configuration will not be deleted. No changes have been made."
+
+		var err error
+		if confirmed, err = cmd.ConfirmAction(actionText, deniedText); err != nil {
+			return fmt.Errorf("confirm action: %w", err)
+		}
+	}
+
+	if !confirmed {
+		return nil
+	}
+
+	log.WithField("path", store.ConfigurationFilePath()).Warning("Removing the configuration")
+	if err := store.ClearDB(); err != nil {
+		return fmt.Errorf("clear db: %w", err)
+	}
+
+	return nil
+}
+
+// An Izar fork at genesis is always active, otherwise the genesis time comes from the beacon node, which is waited for.
+func isIzarForkActive(ctx context.Context, cliCtx *cli.Context) (bool, error) {
+	config := params.BeaconConfig()
+
+	switch config.IzarForkEpoch {
+	case config.FarFutureEpoch:
+		return false, nil
+	case 0:
+		return true, nil
+	}
+
+	provider, err := rest.NewRestConnectionProvider(
+		cliCtx.String(flags.BeaconRESTApiProviderFlag.Name),
+		rest.WithHttpTimeout(izarForkGenesisTimeout),
+		rest.WithHttpHeaders(parseBeaconApiHeaders(cliCtx.String(flags.BeaconRESTApiHeaders.Name))),
+	)
+	if err != nil {
+		return false, fmt.Errorf("new rest connection provider: %w", err)
+	}
+
+	genesisTime, started, err := beaconGenesisTime(ctx, provider.Handler(), izarForkGenesisRetryDelay)
+	if err != nil {
+		return false, fmt.Errorf("beacon genesis time: %w", err)
+	}
+
+	if !started {
+		return false, nil
+	}
+
+	active, err := isIzarForkActiveAt(time.Now(), genesisTime, config.IzarForkEpoch)
+	if err != nil {
+		return false, fmt.Errorf("Izar fork active at: %w", err)
+	}
+
+	return active, nil
+}
+
+func isIzarForkActiveAt(now, genesisTime time.Time, forkEpoch primitives.Epoch) (bool, error) {
+	forkSlot, err := slots.EpochStart(forkEpoch)
+	if err != nil {
+		return false, fmt.Errorf("epoch start: %w", err)
+	}
+
+	forkTime, err := slots.StartTime(genesisTime, forkSlot)
+	if err != nil {
+		return false, fmt.Errorf("start time: %w", err)
+	}
+
+	return !now.Before(forkTime), nil
+}
+
+func beaconGenesisTime(ctx context.Context, handler rest.Handler, retryDelay time.Duration) (time.Time, bool, error) {
+	for {
+		response := &structs.GetGenesisResponse{}
+		err := handler.Get(ctx, "/eth/v1/beacon/genesis", response)
+
+		switch {
+		case err == nil && response.Data == nil:
+			return time.Time{}, false, errors.New("the beacon node returned no genesis data")
+		case err == nil:
+			genesisTime, err := strconv.ParseInt(response.Data.GenesisTime, 10, 64)
+			if err != nil {
+				return time.Time{}, false, fmt.Errorf("parse genesis time %s: %w", response.Data.GenesisTime, err)
+			}
+
+			return time.Unix(genesisTime, 0), true, nil
+		case errors.Is(err, &httputil.DefaultJsonError{Code: http.StatusNotFound}):
+			return time.Time{}, false, nil
+		}
+
+		log.WithError(err).Warning("Could not get the genesis time from the beacon node to know if the Izar fork is active, retrying")
+
+		select {
+		case <-ctx.Done():
+			return time.Time{}, false, fmt.Errorf("wait for the beacon node: %w", ctx.Err())
+		case <-time.After(retryDelay):
+		}
+	}
 }
 
 func parseBeaconApiHeaders(rawHeaders string) map[string][]string {
