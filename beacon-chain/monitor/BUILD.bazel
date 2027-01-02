@@ -43,6 +43,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "process_attestation_test.go",
+        "process_block_izar_test.go",
         "process_block_test.go",
         "process_exit_test.go",
         "process_sync_committee_test.go",
@@ -57,6 +58,7 @@ go_test(
         "//beacon-chain/db/testing:go_default_library",
         "//beacon-chain/forkchoice/doubly-linked-tree:go_default_library",
         "//beacon-chain/state/stategen:go_default_library",
+        "//config/fieldparams:go_default_library",
         "//config/params:go_default_library",
         "//consensus-types/blocks:go_default_library",
         "//consensus-types/primitives:go_default_library",

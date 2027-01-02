@@ -30,7 +30,7 @@ func (s *Service) processSyncAggregate(state state.ReadOnlyBeaconState, blk inte
 	if blk == nil || blk.Body() == nil {
 		return
 	}
-	if blk.Version() == version.Phase0 {
+	if blk.Version() == version.Phase0 || blk.Version() >= version.Izar {
 		return
 	}
 	bits, err := blk.Body().SyncAggregate()

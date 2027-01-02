@@ -58,6 +58,7 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
+        "assignments_izar_test.go",
         "assignments_test.go",
         "attestations_test.go",
         "beacon_test.go",
