@@ -7,6 +7,7 @@ go_library(
         "log.go",
         "metrics.go",
         "pool.go",
+        "pool_izar.go",
         "service.go",
         "types.go",
     ],
@@ -42,6 +43,7 @@ go_test(
     name = "go_default_test",
     size = "small",
     srcs = [
+        "pool_izar_test.go",
         "service_attester_test.go",
         "service_new_test.go",
         "service_proposer_test.go",
@@ -49,6 +51,7 @@ go_test(
     ],
     embed = [":go_default_library"],
     deps = [
+        "//beacon-chain/core/signing:go_default_library",
         "//beacon-chain/operations/slashings/mock:go_default_library",
         "//beacon-chain/startup:go_default_library",
         "//beacon-chain/state:go_default_library",
@@ -56,10 +59,12 @@ go_test(
         "//config/params:go_default_library",
         "//consensus-types/primitives:go_default_library",
         "//crypto/bls:go_default_library",
+        "//crypto/xmss/testing:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
         "//runtime/version:go_default_library",
         "//testing/assert:go_default_library",
         "//testing/require:go_default_library",
         "//testing/util:go_default_library",
+        "//time/slots:go_default_library",
     ],
 )
