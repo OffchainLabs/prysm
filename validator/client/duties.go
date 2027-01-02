@@ -63,16 +63,25 @@ func isActiveForDuties(s *ethpb.ValidatorStatusResponse, currEpoch primitives.Ep
 	return false
 }
 
-// filteredKeysAndIndices returns the keys eligible for duties at the given epoch —
-// active (see isActiveForDuties) and not held pending a doppelganger check — and the
-// corresponding sorted indices, which let callers detect drift against a stored set.
+// mayHoldSyncDuty reports whether a validator outside the active set may still be a
+// sync committee member. Membership is fixed when a committee is sampled, so a
+// validator that exits afterwards keeps its sync duty, with the reward or penalty
+// attached to it, until the period ends.
+func mayHoldSyncDuty(s *ethpb.ValidatorStatusResponse) bool {
+	return s != nil && s.Status == ethpb.ValidatorStatus_EXITED
+}
+
+// filteredKeysAndIndices returns the keys to fetch duties for at the given epoch —
+// active (see isActiveForDuties) or exited with a sync duty possibly left to serve (see
+// mayHoldSyncDuty), and not held pending a doppelganger check — and the corresponding
+// sorted indices, which let callers detect drift against a stored set.
 func (v *validator) filteredKeysAndIndices(keys [][fieldparams.BLSPubkeyLength]byte, epoch primitives.Epoch) ([][fieldparams.BLSPubkeyLength]byte, []primitives.ValidatorIndex) {
 	outKeys := make([][fieldparams.BLSPubkeyLength]byte, 0, len(keys))
 	indices := make([]primitives.ValidatorIndex, 0, len(keys))
 	statuses := v.statusCache()
 	for _, pk := range keys {
 		st, ok := statuses[pk]
-		if !ok || !isActiveForDuties(st.status, epoch) {
+		if !ok || (!isActiveForDuties(st.status, epoch) && !mayHoldSyncDuty(st.status)) {
 			continue
 		}
 		// Reloaded keys stay out of duties until their doppelganger check clears.
@@ -244,8 +253,8 @@ func (m missingNextDuties) String() string {
 // retry. indices must be sorted (see filteredKeysAndIndices).
 func (v *validator) updateDutiesSplit(ctx context.Context, epoch primitives.Epoch, indices []primitives.ValidatorIndex) error {
 	if len(indices) == 0 {
-		// No eligible keys (none active, or all quarantined): duties for this
-		// epoch are known to be none, which also drops any stale entries.
+		// No eligible keys (none active or exited, or all quarantined): duties for
+		// this epoch are known to be none, which also drops any stale entries.
 		v.duties.writeEmpty(epoch)
 		return nil
 	}
@@ -298,7 +307,11 @@ func (v *validator) promoteDuties() dutiesFetchResult {
 		// nextDuties yields read-only aliases into the live store; clone before
 		// refreshing status so cached state isn't mutated in place.
 		promoted := cloneValidatorDuty(d)
-		promoted.Status = v.statusForPubkey(promoted.PublicKey)
+		// An exited status is final, and the cache read here lags behind and may
+		// predate the exit: keep it rather than refresh it.
+		if promoted.Status != ethpb.ValidatorStatus_EXITED {
+			promoted.Status = v.statusForPubkey(promoted.PublicKey)
+		}
 		currentDuties = append(currentDuties, promoted)
 	}
 	return dutiesFetchResult{
@@ -386,8 +399,8 @@ func (v *validator) fetchAllDuties(ctx context.Context, epoch primitives.Epoch, 
 }
 
 // assembleDuties stitches together the four per-duty-type API responses for
-// a single epoch into a slice of ValidatorDuty entries, one per attester
-// assignment.
+// a single epoch into a slice of ValidatorDuty entries: one per attester
+// assignment, plus one per sync committee member without an assignment.
 func (v *validator) assembleDuties(
 	att *ethpb.AttesterDutiesResponse,
 	prop *ethpb.ProposerDutiesResponse,
@@ -431,7 +444,57 @@ func (v *validator) assembleDuties(
 			Status:                  v.statusForPubkey(d.Pubkey),
 		})
 	}
+	return v.appendSyncOnlyDuties(duties, sync)
+}
+
+// appendSyncOnlyDuties adds a row for each sync committee member in sync that duties
+// holds none for. A validator that exits after its committee was sampled keeps its
+// sync duty until the period ends, with no attester assignment left to carry it.
+func (v *validator) appendSyncOnlyDuties(duties []*ethpb.ValidatorDuty, sync *ethpb.SyncCommitteeDutiesResponse) []*ethpb.ValidatorDuty {
+	if sync == nil {
+		return duties
+	}
+	hasRow := make(map[primitives.ValidatorIndex]bool, len(duties))
+	for _, d := range duties {
+		hasRow[d.ValidatorIndex] = true
+	}
+	statuses := v.statusCache()
+	for _, d := range sync.Duties {
+		if hasRow[d.ValidatorIndex] {
+			continue
+		}
+		if _, ok := statuses[bytesutil.ToBytes48(d.Pubkey)]; !ok {
+			// Not a key this client holds: there is nothing to sign with.
+			continue
+		}
+		hasRow[d.ValidatorIndex] = true
+		duties = append(duties, &ethpb.ValidatorDuty{
+			PublicKey:       d.Pubkey,
+			ValidatorIndex:  d.ValidatorIndex,
+			IsSyncCommittee: true,
+			// Every active validator has an attester assignment, so a member without
+			// one is past its exit epoch in the epoch these duties are for. The status
+			// cache lags behind and still reports it as active around the exit, which
+			// would have the row handled as an attester's.
+			Status: ethpb.ValidatorStatus_EXITED,
+		})
+	}
 	return duties
+}
+
+// anyActiveForDuties reports whether any of the given validator indices belongs to a
+// validator that is active for duties at epoch (see isActiveForDuties).
+func (v *validator) anyActiveForDuties(indices []primitives.ValidatorIndex, epoch primitives.Epoch) bool {
+	requested := make(map[primitives.ValidatorIndex]bool, len(indices))
+	for _, idx := range indices {
+		requested[idx] = true
+	}
+	for _, st := range v.statusCache() {
+		if requested[st.index] && isActiveForDuties(st.status, epoch) {
+			return true
+		}
+	}
+	return false
 }
 
 // statusForPubkey returns the cached validator status for a pubkey.
@@ -519,13 +582,21 @@ func (v *validator) ensureNextEpochDuties(ctx context.Context) error {
 		// Attester is the spine: without it there are no rows to overlay onto, so
 		// rebuild the whole epoch. Fetched again each slot until it succeeds.
 		r := v.fetchNextEpochDuties(ctx, nextEpoch, indices, missingNextAll, nil)
-		// Empty duties are guaranteed wrong with active validators; retry next slot.
-		if r.att == nil || len(r.att.Duties) == 0 {
+		if r.att == nil {
 			return nil
 		}
 		next = v.assembleDuties(r.att, r.prop, r.sync, r.ptc)
 		newMissing = missingNextMask(nextEpoch, r.att, r.prop, r.sync, r.ptc)
-		currDepRoot = r.att.DependentRoot
+		if len(r.att.Duties) == 0 && v.anyActiveForDuties(indices, nextEpoch) {
+			// No assignment while a validator still counts as active: a wrong answer,
+			// or the last attester exiting next epoch. Keep the attester duties flagged,
+			// so they are fetched again next slot and never promoted. The rows are
+			// stored all the same, for the sync committee seats they carry: the last
+			// slot of this epoch signs for them.
+			newMissing |= missingNextAttester
+		} else {
+			currDepRoot = r.att.DependentRoot
+		}
 	} else {
 		// Spine intact: re-fetch only the missing types and overlay them, leaving
 		// the attester duties and dependent root untouched.
@@ -534,7 +605,7 @@ func (v *validator) ensureNextEpochDuties(ctx context.Context) error {
 		for _, d := range snap.nextDuties() {
 			existing = append(existing, d)
 		}
-		next = overlayNextDuties(existing, r.prop, r.sync, r.ptc)
+		next = v.appendSyncOnlyDuties(overlayNextDuties(existing, r.prop, r.sync, r.ptc), r.sync)
 		newMissing = missing
 		if r.prop != nil {
 			newMissing &^= missingNextProposer
