@@ -1109,6 +1109,13 @@ func (s *Store) getStateUsingStateDiff(ctx context.Context, blockRoot [32]byte) 
 		log.WithField("blockRoot", bytesutil.ShortRoot(blockRoot[:])).Warning("Block not found for state-diff root verification; returning unverified state")
 		return st, nil
 	}
+	// A checkpoint state after empty slots has no state root in the block, so check its block header.
+	if slot > blk.Block().Slot() {
+		if err := verifyOriginBlockRoot(ctx, st, blockRoot); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrNotFoundState, err)
+		}
+		return st, nil
+	}
 	verifyStart := time.Now()
 	stateRoot, err := st.HashTreeRoot(ctx)
 	if err != nil {

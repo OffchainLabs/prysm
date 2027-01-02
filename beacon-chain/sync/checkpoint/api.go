@@ -71,7 +71,9 @@ type OriginData struct {
 // SaveBlock saves the downloaded block to a unique file in the given path.
 // For readability and collision avoidance, the file name includes: type, config name, slot and root
 func (o *OriginData) SaveBlock(dir string) (string, error) {
-	blockPath := path.Join(dir, fname("block", o.vu, o.b.Block().Slot(), o.br))
+	bvu := *o.vu
+	bvu.Fork = o.b.Version()
+	blockPath := path.Join(dir, fname("block", &bvu, o.b.Block().Slot(), o.br))
 	return blockPath, file.WriteFile(blockPath, o.BlockBytes())
 }
 
@@ -117,13 +119,21 @@ func DownloadFinalizedData(ctx context.Context, client *beacon.Client) (*OriginD
 	if err != nil {
 		return nil, errors.Wrap(err, "error unmarshaling finalized state to correct version")
 	}
+	if err := detect.ValidateStateFork(s); err != nil {
+		return nil, errors.Wrap(err, "finalized state")
+	}
 
 	slot := s.LatestBlockHeader().Slot
 	bb, err := client.GetBlock(ctx, beacon.IdFromSlot(slot))
 	if err != nil {
 		return nil, errors.Wrapf(err, "error requesting block by slot = %d", slot)
 	}
-	b, err := vu.UnmarshalBeaconBlock(bb)
+	// The block is from an earlier fork than the state when the first slot of a fork epoch is empty.
+	bvu, err := detect.FromBlock(bb)
+	if err != nil {
+		return nil, errors.Wrap(err, "error detecting chain config for block")
+	}
+	b, err := bvu.UnmarshalBeaconBlock(bb)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to unmarshal block to a supported type using the detected fork schedule")
 	}
@@ -151,7 +161,7 @@ func DownloadFinalizedData(ctx context.Context, client *beacon.Client) (*OriginD
 		WithField("stateRoot", bytesutil.ShortRoot(sr[:])).
 		WithField("blockRoot", bytesutil.ShortRoot(br[:])).
 		Info("Downloaded checkpoint sync state and block.")
-	if s.Version() >= version.Gloas {
+	if b.Version() >= version.Gloas {
 		if full, err := s.LatestBlockHashMatchesBidBlockHash(); err == nil && full {
 			log.Warn("Checkpoint sync state has payload already applied")
 		}

@@ -169,94 +169,141 @@ func TestDownloadWeakSubjectivityCheckpoint(t *testing.T) {
 // runs computeBackwardsCompatible directly
 // and via ComputeWeakSubjectivityCheckpoint with a round tripper that triggers the backwards compatible code path
 func TestDownloadBackwardsCompatibleCombined(t *testing.T) {
-	ctx := t.Context()
-	cfg := params.MainnetConfig()
+	t.Run("same result from both paths", func(t *testing.T) {
+		ctx := t.Context()
+		cfg := params.MainnetConfig()
 
-	st, expectedEpoch := defaultTestHeadState(t, cfg)
-	serialized, err := st.MarshalSSZ()
-	require.NoError(t, err)
+		st, expectedEpoch := defaultTestHeadState(t, cfg)
+		serialized, err := st.MarshalSSZ()
+		require.NoError(t, err)
 
-	// set up checkpoint state, using the epoch that will be computed as the ws checkpoint state based on the head state
-	wSlot, err := slots.EpochStart(expectedEpoch)
-	require.NoError(t, err)
-	wst, err := util.NewBeaconState()
-	require.NoError(t, err)
-	fork, err := params.Fork(cfg.GenesisEpoch)
-	require.NoError(t, err)
-	require.NoError(t, wst.SetFork(fork))
+		// set up checkpoint state, using the epoch that will be computed as the ws checkpoint state based on the head state
+		wSlot, err := slots.EpochStart(expectedEpoch)
+		require.NoError(t, err)
+		wst, err := util.NewBeaconState()
+		require.NoError(t, err)
+		fork, err := params.Fork(cfg.GenesisEpoch)
+		require.NoError(t, err)
+		require.NoError(t, wst.SetFork(fork))
 
-	// set up checkpoint block
-	b, err := blocks.NewSignedBeaconBlock(util.NewBeaconBlock())
-	require.NoError(t, err)
-	b, err = blocktest.SetBlockParentRoot(b, cfg.ZeroHash)
-	require.NoError(t, err)
-	b, err = blocktest.SetBlockSlot(b, wSlot)
-	require.NoError(t, err)
-	b, err = blocktest.SetProposerIndex(b, 0)
-	require.NoError(t, err)
+		// set up checkpoint block
+		b, err := blocks.NewSignedBeaconBlock(util.NewBeaconBlock())
+		require.NoError(t, err)
+		b, err = blocktest.SetBlockParentRoot(b, cfg.ZeroHash)
+		require.NoError(t, err)
+		b, err = blocktest.SetBlockSlot(b, wSlot)
+		require.NoError(t, err)
+		b, err = blocktest.SetProposerIndex(b, 0)
+		require.NoError(t, err)
 
-	// set up state header pointing at checkpoint block - this is how the block is downloaded by root
-	header, err := b.Header()
-	require.NoError(t, err)
-	require.NoError(t, wst.SetLatestBlockHeader(header.Header))
+		// set up state header pointing at checkpoint block - this is how the block is downloaded by root
+		header, err := b.Header()
+		require.NoError(t, err)
+		require.NoError(t, wst.SetLatestBlockHeader(header.Header))
 
-	// order of operations can be confusing here:
-	// - when computing the state root, make sure block header is complete, EXCEPT the state root should be zero-value
-	// - before computing the block root (to match the request route), the block should include the state root
-	//   *computed from the state with a header that does not have a state root set yet*
-	wRoot, err := wst.HashTreeRoot(ctx)
-	require.NoError(t, err)
+		// order of operations can be confusing here:
+		// - when computing the state root, make sure block header is complete, EXCEPT the state root should be zero-value
+		// - before computing the block root (to match the request route), the block should include the state root
+		//   *computed from the state with a header that does not have a state root set yet*
+		wRoot, err := wst.HashTreeRoot(ctx)
+		require.NoError(t, err)
 
-	b, err = blocktest.SetBlockStateRoot(b, wRoot)
-	require.NoError(t, err)
-	serBlock, err := b.MarshalSSZ()
-	require.NoError(t, err)
-	bRoot, err := b.Block().HashTreeRoot()
-	require.NoError(t, err)
+		b, err = blocktest.SetBlockStateRoot(b, wRoot)
+		require.NoError(t, err)
+		serBlock, err := b.MarshalSSZ()
+		require.NoError(t, err)
+		bRoot, err := b.Block().HashTreeRoot()
+		require.NoError(t, err)
 
-	wsSerialized, err := wst.MarshalSSZ()
-	require.NoError(t, err)
+		wsSerialized, err := wst.MarshalSSZ()
+		require.NoError(t, err)
 
-	trans := &testRT{rt: func(req *http.Request) (*http.Response, error) {
-		res := &http.Response{Request: req}
-		switch req.URL.Path {
-		case beacon.GetNodeVersionPath:
-			res.StatusCode = http.StatusOK
-			b := bytes.NewBuffer(nil)
-			d := struct {
-				Version string `json:"version"`
-			}{
-				Version: "Lighthouse/v0.1.5 (Linux x86_64)",
-			}
-			encoded, err := marshalToEnvelope(d)
-			require.NoError(t, err)
-			b.Write(encoded)
-			res.Body = io.NopCloser(b)
-		case beacon.GetWeakSubjectivityPath:
-			res.StatusCode = http.StatusNotFound
-		case beacon.RenderGetStatePath(beacon.IdHead):
-			res.StatusCode = http.StatusOK
-			res.Body = io.NopCloser(bytes.NewBuffer(serialized))
-		case beacon.RenderGetStatePath(beacon.IdFromSlot(wSlot)):
-			res.StatusCode = http.StatusOK
-			res.Body = io.NopCloser(bytes.NewBuffer(wsSerialized))
-		case beacon.RenderGetBlockPath(beacon.IdFromRoot(bRoot)):
-			res.StatusCode = http.StatusOK
-			res.Body = io.NopCloser(bytes.NewBuffer(serBlock))
+		nodeVersion, err := marshalToEnvelope(struct {
+			Version string `json:"version"`
+		}{
+			Version: "Lighthouse/v0.1.5 (Linux x86_64)",
+		})
+		require.NoError(t, err)
+		c := newTestClient(t, map[string][]byte{
+			beacon.GetNodeVersionPath:                           nodeVersion,
+			beacon.RenderGetStatePath(beacon.IdHead):            serialized,
+			beacon.RenderGetStatePath(beacon.IdFromSlot(wSlot)): wsSerialized,
+			beacon.RenderGetBlockPath(beacon.IdFromRoot(bRoot)): serBlock,
+		})
+
+		wsPub, err := ComputeWeakSubjectivityCheckpoint(ctx, c)
+		require.NoError(t, err)
+
+		wsPriv, err := computeBackwardsCompatible(ctx, c)
+		require.NoError(t, err)
+		require.DeepEqual(t, wsPriv, wsPub)
+	})
+
+	t.Run("fork boundary", func(t *testing.T) {
+		// The mainnet weak subjectivity period for 100 validators at 35 ETH, see helpers.ComputeWeakSubjectivityPeriod:
+		// 256 + 100*(35*320 - 32*230)/(600*4*(2*35 + 32)) = 256 + 1
+		wsEpoch := primitives.Epoch(257)
+		tests := []struct {
+			name        string
+			gloasEpoch  primitives.Epoch
+			cpVersion   int
+			headVersion int
+			wantErr     string
+		}{
+			{name: "upgraded state with pre-fork block", gloasEpoch: wsEpoch, cpVersion: version.Gloas, headVersion: version.Gloas},
+			{name: "pre-fork checkpoint state at fork epoch start", gloasEpoch: wsEpoch, cpVersion: version.Fulu, headVersion: version.Gloas, wantErr: "checkpoint state: state fork fulu"},
+			{name: "upgraded checkpoint state before fork epoch", gloasEpoch: wsEpoch + 1, cpVersion: version.Gloas, headVersion: version.Gloas, wantErr: "checkpoint state: state fork gloas"},
+			{name: "pre-fork head state after fork epoch", gloasEpoch: wsEpoch, cpVersion: version.Gloas, headVersion: version.Fulu, wantErr: "head state: state fork fulu"},
 		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				ctx := t.Context()
+				params.SetupTestConfigCleanup(t)
+				cfg := params.BeaconConfig().Copy()
+				cfg.AltairForkEpoch = 0
+				cfg.BellatrixForkEpoch = 0
+				cfg.CapellaForkEpoch = 0
+				cfg.DenebForkEpoch = 0
+				cfg.ElectraForkEpoch = 0
+				cfg.FuluForkEpoch = 1
+				cfg.GloasForkEpoch = tt.gloasEpoch
+				cfg.InitializeForkSchedule()
+				params.OverrideBeaconConfig(cfg)
 
-		return res, nil
-	}}
+				headSlot, err := slots.EpochStart(wsEpoch + 10)
+				require.NoError(t, err)
+				head := forkState(t, tt.headVersion, headSlot)
+				require.NoError(t, populateValidators(cfg, head, 100, 35))
+				require.NoError(t, head.SetFinalizedCheckpoint(&ethpb.Checkpoint{Epoch: wsEpoch, Root: make([]byte, 32)}))
+				serialized, err := head.MarshalSSZ()
+				require.NoError(t, err)
 
-	c, err := beacon.NewClient("http://localhost:3500", client.WithRoundTripper(trans))
-	require.NoError(t, err)
+				wSlot, err := slots.EpochStart(wsEpoch)
+				require.NoError(t, err)
+				wst, serBlock, bRoot := checkpointStateWithFuluBlock(t, tt.cpVersion, wSlot)
+				wRoot, err := wst.HashTreeRoot(ctx)
+				require.NoError(t, err)
+				wsSerialized, err := wst.MarshalSSZ()
+				require.NoError(t, err)
 
-	wsPub, err := ComputeWeakSubjectivityCheckpoint(ctx, c)
-	require.NoError(t, err)
+				c := newTestClient(t, map[string][]byte{
+					beacon.RenderGetStatePath(beacon.IdHead):            serialized,
+					beacon.RenderGetStatePath(beacon.IdFromSlot(wSlot)): wsSerialized,
+					beacon.RenderGetBlockPath(beacon.IdFromRoot(bRoot)): serBlock,
+				})
 
-	wsPriv, err := computeBackwardsCompatible(ctx, c)
-	require.NoError(t, err)
-	require.DeepEqual(t, wsPriv, wsPub)
+				wsd, err := computeBackwardsCompatible(ctx, c)
+				if tt.wantErr != "" {
+					require.ErrorContains(t, tt.wantErr, err)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, wsEpoch, wsd.Epoch)
+				require.Equal(t, wRoot, wsd.StateRoot)
+				require.Equal(t, bRoot, wsd.BlockRoot)
+			})
+		}
+	})
 }
 
 func TestGetWeakSubjectivityEpochFromHead(t *testing.T) {

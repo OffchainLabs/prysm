@@ -7,6 +7,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/api/client/beacon"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	"github.com/OffchainLabs/prysm/v7/encoding/ssz/detect"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
@@ -67,6 +68,9 @@ func computeBackwardsCompatible(ctx context.Context, client *beacon.Client) (*be
 	if err != nil {
 		return nil, errors.Wrap(err, "error using detected config fork to unmarshal state bytes")
 	}
+	if err := detect.ValidateStateFork(s); err != nil {
+		return nil, errors.Wrap(err, "checkpoint state")
+	}
 
 	// compute state and block roots
 	sr, err := s.HashTreeRoot(ctx)
@@ -75,7 +79,10 @@ func computeBackwardsCompatible(ctx context.Context, client *beacon.Client) (*be
 	}
 
 	h := s.LatestBlockHeader()
-	h.StateRoot = sr[:]
+	// process_slot has already filled the state root when the block is before the state slot.
+	if bytesutil.ToBytes32(h.StateRoot) == [32]byte{} {
+		h.StateRoot = sr[:]
+	}
 	br, err := h.HashTreeRoot()
 	if err != nil {
 		return nil, errors.Wrap(err, "error while computing block root using state data")
@@ -83,9 +90,13 @@ func computeBackwardsCompatible(ctx context.Context, client *beacon.Client) (*be
 
 	bb, err := client.GetBlock(ctx, beacon.IdFromRoot(br))
 	if err != nil {
-		return nil, errors.Wrapf(err, "error requesting block by root = %d", br)
+		return nil, errors.Wrapf(err, "error requesting block by root = %#x", br)
 	}
-	b, err := vu.UnmarshalBeaconBlock(bb)
+	bvu, err := detect.FromBlock(bb)
+	if err != nil {
+		return nil, errors.Wrap(err, "error detecting chain config for block")
+	}
+	b, err := bvu.UnmarshalBeaconBlock(bb)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to unmarshal block to a supported type using the detected fork schedule")
 	}
@@ -116,6 +127,9 @@ func getWeakSubjectivityEpochFromHead(ctx context.Context, client *beacon.Client
 	headState, err := vu.UnmarshalBeaconState(headBytes)
 	if err != nil {
 		return 0, errors.Wrap(err, "error unmarshaling state to correct version")
+	}
+	if err := detect.ValidateStateFork(headState); err != nil {
+		return 0, errors.Wrap(err, "head state")
 	}
 
 	epoch, err := helpers.LatestWeakSubjectivityEpoch(ctx, headState, vu.Config)

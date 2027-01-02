@@ -34,14 +34,22 @@ func (s *Store) SaveOrigin(ctx context.Context, serState, serBlock []byte) error
 	log.WithFields(logrus.Fields{
 		"configName": cf.Config.ConfigName,
 		"forkName":   version.String(cf.Fork),
-	}).Info("Detected supported config for state & block version")
+	}).Info("Detected supported config for origin state")
 
 	state, err := cf.UnmarshalBeaconState(serState)
 	if err != nil {
 		return errors.Wrap(err, "failed to initialize origin state w/ bytes + config+fork")
 	}
+	if err := detect.ValidateStateFork(state); err != nil {
+		return errors.Wrap(err, "origin state")
+	}
 
-	wblk, err := cf.UnmarshalBeaconBlock(serBlock)
+	// The block is from an earlier fork than the state when the first slot of a fork epoch is empty.
+	bvu, err := detect.FromBlock(serBlock)
+	if err != nil {
+		return errors.Wrap(err, "could not sniff config+fork for origin block bytes")
+	}
+	wblk, err := bvu.UnmarshalBeaconBlock(serBlock)
 	if err != nil {
 		return errors.Wrap(err, "failed to initialize origin block w/ bytes + config+fork")
 	}
