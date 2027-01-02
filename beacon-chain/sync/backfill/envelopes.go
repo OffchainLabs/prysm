@@ -8,6 +8,7 @@ import (
 
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/das"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/db/iface"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state/stateutil"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/sync"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -15,6 +16,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/interfaces"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/crypto/bls"
+	"github.com/OffchainLabs/prysm/v7/crypto/xmss"
 	"github.com/OffchainLabs/prysm/v7/encoding/bytesutil"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/logging"
@@ -57,6 +59,7 @@ type envelopeVerifier struct {
 	keys     [][fieldparams.BLSPubkeyLength]byte
 	builders []*ethpb.Builder
 	domain   *domainCache
+	xmssKeys bool
 }
 
 func newEnvelopeVerifier(vr []byte, keys [][fieldparams.BLSPubkeyLength]byte, builders []*ethpb.Builder) (*envelopeVerifier, error) {
@@ -73,6 +76,8 @@ type envelopeExpectation struct {
 	block  blocks.ROBlock
 	bid    interfaces.ROExecutionPayloadBid
 	pubkey bls.PublicKey
+	// Nil under an Izar origin for a block before Izar, whose BLS key the origin state no longer holds.
+	xmssPubkey []byte
 	// required is false only for the batch-tail slot while its payload fullness is still
 	// unclassified; it is resolved at import time.
 	required bool
@@ -92,6 +97,9 @@ func (v *envelopeVerifier) expectation(b blocks.ROBlock) (*envelopeExpectation, 
 		return nil, "", errors.New("nil execution payload bid in verified block")
 	}
 	bid := sb.Bid()
+	if v.xmssKeys && slots.ToEpoch(b.Block().Slot()) < params.BeaconConfig().IzarForkEpoch {
+		return &envelopeExpectation{block: b, bid: bid}, "", nil
+	}
 	var key []byte
 	if bid.BuilderIndex() == params.BeaconConfig().BuilderIndexSelfBuild {
 		pidx := b.Block().ProposerIndex()
@@ -111,6 +119,9 @@ func (v *envelopeVerifier) expectation(b blocks.ROBlock) (*envelopeExpectation, 
 			return nil, envSkipSigUnverifiable, nil
 		}
 		key = bldr.Pubkey
+	}
+	if v.xmssKeys {
+		return &envelopeExpectation{block: b, bid: bid, xmssPubkey: key[stateutil.XMSSPubkeyPrefixLength:]}, "", nil
 	}
 	pub, err := bls.PublicKeyFromBytes(key)
 	if err != nil {
@@ -507,6 +518,19 @@ func (es *envelopeSync) processResponse(pid peer.ID, envs []interfaces.ROSignedE
 			es.cfg.downscore(pid, "invalid ExecutionPayloadEnvelope batch rpc response", err)
 			return
 		}
+		if es.cfg.verifier.xmssKeys {
+			err := es.cfg.verifier.verifyIzar(c.env, c.exp)
+			if errors.Is(err, xmss.ErrInvalidSignature) {
+				es.cfg.downscore(pid, "invalid ExecutionPayloadEnvelope batch signature", errors.Wrap(errInvalidEnvelopeResponse, err.Error()))
+				return
+			}
+			if err != nil {
+				log.WithError(err).WithField("slot", c.slot).Debug("Could not verify envelope signature")
+				es.skip(c.slot, envSkipSigUnverifiable)
+				return
+			}
+			continue
+		}
 		sb, err := es.cfg.verifier.signatureBatch(c.env, c.exp)
 		if err != nil {
 			// A domain/signing-root failure is local, not a peer offense.
@@ -516,13 +540,15 @@ func (es *envelopeSync) processResponse(pid peer.ID, envs []interfaces.ROSignedE
 		}
 		set.Join(sb)
 	}
-	valid, err := set.Verify()
-	if err != nil || !valid {
-		if err == nil {
-			err = errors.Wrap(errInvalidEnvelopeResponse, "envelope batch signature verification failed")
+	if !es.cfg.verifier.xmssKeys {
+		valid, err := set.Verify()
+		if err != nil || !valid {
+			if err == nil {
+				err = errors.Wrap(errInvalidEnvelopeResponse, "envelope batch signature verification failed")
+			}
+			es.cfg.downscore(pid, "invalid ExecutionPayloadEnvelope batch signature", err)
+			return
 		}
-		es.cfg.downscore(pid, "invalid ExecutionPayloadEnvelope batch signature", err)
-		return
 	}
 
 	for _, c := range cands {
