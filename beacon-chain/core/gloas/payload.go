@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/izar"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
 	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	"github.com/OffchainLabs/prysm/v7/config/params"
@@ -274,6 +275,10 @@ func ExecutionPayloadEnvelopeSignatureBatch(
 //	    return bls.Verify(pubkey, signing_root, signed_envelope.signature)
 //	</spec>
 func verifyExecutionPayloadEnvelopeSignature(st state.BeaconState, signedEnvelope interfaces.ROSignedExecutionPayloadEnvelope) error {
+	if st.Version() >= version.Izar {
+		return izar.VerifyExecutionPayloadEnvelopeSignature(st, signedEnvelope)
+	}
+
 	envelope, err := signedEnvelope.Envelope()
 	if err != nil {
 		return fmt.Errorf("failed to get envelope: %w", err)
