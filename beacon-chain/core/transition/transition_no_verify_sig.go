@@ -425,7 +425,7 @@ func ProcessBlockForStateRoot(
 	parentSlot := state.LatestBlockHeader().Slot
 
 	if state.Version() >= version.Gloas {
-		if err := gloas.ProcessParentExecutionPayload(ctx, state, blk); err != nil {
+		if err := ProcessParentExecutionPayload(ctx, state, blk); err != nil {
 			return nil, errors.Wrap(err, "could not process parent execution payload")
 		}
 	}

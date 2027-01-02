@@ -45,7 +45,7 @@ func copyBeaconBlockBodyHeze(body *BeaconBlockBodyHeze) *BeaconBlockBodyHeze {
 		BlsToExecutionChanges:     CopySlice(body.BlsToExecutionChanges),
 		SignedExecutionPayloadBid: copySignedExecutionPayloadBid(body.SignedExecutionPayloadBid),
 		PayloadAttestations:       copyPayloadAttestations(body.PayloadAttestations),
-		ParentExecutionRequests:   CopyExecutionRequestsGloas(body.ParentExecutionRequests),
+		ParentExecutionRequests:   CopyExecutionRequestsHeze(body.ParentExecutionRequests),
 	}
 	if body.SyncAggregate != nil {
 		copied.SyncAggregate = body.SyncAggregate.Copy()

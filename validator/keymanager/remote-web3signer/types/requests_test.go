@@ -568,7 +568,7 @@ func TestGetBlockV2BlindedSignRequest(t *testing.T) {
 				genesisValidatorsRoot: make([]byte, fieldparams.RootLength),
 			},
 			want: mock.BlockV2BlindedSignRequest(func(t *testing.T) []byte {
-				bytevalue, err := hexutil.Decode("0x89647d1d1f9c6b260685b5a49083d2db1eeeff6ace270899462e9c1590349aa7")
+				bytevalue, err := hexutil.Decode("0x6d7e45cb87656c99239626bc0e98621429a810cb1522c73b688d6a04b918a4e9")
 				require.NoError(t, err)
 				return bytevalue
 			}(t), "HEZE"),

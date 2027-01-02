@@ -688,3 +688,35 @@ func wrapTestEnvelope(t *testing.T, envelope any) interfaces.ROExecutionPayloadE
 	require.NoError(t, err)
 	return wrapped
 }
+
+func TestSetBlockParentExecutionRequests(t *testing.T) {
+	gloasRequests := &enginev1.ExecutionRequestsGloas{
+		BuilderExits: []*enginev1.BuilderExitRequest{{SourceAddress: make([]byte, 20), Pubkey: make([]byte, 48)}},
+	}
+	hezeRequests := gloasRequests.Heze()
+	hezeRequests.BuilderPqRegistrations = []*enginev1.BuilderPQRegistrationRequest{{
+		SourceAddress: make([]byte, 20), BuilderPubkey: make([]byte, 48), PqData: make([]byte, 40),
+	}}
+
+	gloasBlk, err := consensusblocks.NewSignedBeaconBlock(util.NewBeaconBlockGloas())
+	require.NoError(t, err)
+	require.NoError(t, setBlockParentExecutionRequests(gloasBlk, gloasRequests))
+	got, err := gloasBlk.Block().Body().ParentExecutionRequests()
+	require.NoError(t, err)
+	require.Equal(t, 1, len(got.BuilderExits))
+	require.ErrorContains(t, "not supported", setBlockParentExecutionRequests(gloasBlk, hezeRequests))
+
+	hezeBlk, err := consensusblocks.NewSignedBeaconBlock(util.NewBeaconBlockHeze())
+	require.NoError(t, err)
+	require.NoError(t, setBlockParentExecutionRequests(hezeBlk, gloasRequests))
+	gotHeze, err := hezeBlk.Block().Body().ParentExecutionRequestsHeze()
+	require.NoError(t, err)
+	require.Equal(t, 1, len(gotHeze.BuilderExits))
+	require.Equal(t, 0, len(gotHeze.BuilderPqRegistrations))
+	require.NoError(t, setBlockParentExecutionRequests(hezeBlk, hezeRequests))
+	gotHeze, err = hezeBlk.Block().Body().ParentExecutionRequestsHeze()
+	require.NoError(t, err)
+	require.Equal(t, 1, len(gotHeze.BuilderPqRegistrations))
+
+	require.ErrorContains(t, "unsupported execution requests type", setBlockParentExecutionRequests(hezeBlk, nil))
+}

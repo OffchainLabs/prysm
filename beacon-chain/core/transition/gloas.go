@@ -193,6 +193,13 @@ func processEpochGloas(ctx context.Context, state state.BeaconState) error {
 	return gloas.ProcessPTCWindow(ctx, state)
 }
 
+func ProcessParentExecutionPayload(ctx context.Context, st state.BeaconState, blk interfaces.ReadOnlyBeaconBlock) error {
+	if st.Version() >= version.Heze {
+		return heze.ProcessParentExecutionPayload(ctx, st, blk)
+	}
+	return gloas.ProcessParentExecutionPayload(ctx, st, blk)
+}
+
 // ApplyParentExecutionPayload applies the execution requests of the parent's payload to st
 // as the fork of st does. A Heze state can build on a Gloas payload, whose requests carry
 // no PQ registrations.

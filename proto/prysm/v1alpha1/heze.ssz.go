@@ -30,7 +30,7 @@ func (c *BeaconBlockBodyHeze) SizeSSZ() int {
 	size += c.SignedExecutionPayloadBid.SizeSSZ()
 	size += len(c.PayloadAttestations) * 202
 	if c.ParentExecutionRequests == nil {
-		c.ParentExecutionRequests = new(v1.ExecutionRequestsGloas)
+		c.ParentExecutionRequests = new(v1.ExecutionRequestsHeze)
 	}
 	size += c.ParentExecutionRequests.SizeSSZ()
 	return size
@@ -104,7 +104,7 @@ func (c *BeaconBlockBodyHeze) MarshalSSZTo(dst []byte) ([]byte, error) {
 
 	// Field 10: ParentExecutionRequests
 	if c.ParentExecutionRequests == nil {
-		c.ParentExecutionRequests = new(v1.ExecutionRequestsGloas)
+		c.ParentExecutionRequests = new(v1.ExecutionRequestsHeze)
 	}
 	dst = ssz.WriteOffset(dst, offset)
 	offset += c.ParentExecutionRequests.SizeSSZ()
@@ -437,7 +437,7 @@ func (c *BeaconBlockBodyHeze) UnmarshalSSZ(buf []byte) error {
 	}
 
 	// Field 10: ParentExecutionRequests
-	c.ParentExecutionRequests = new(v1.ExecutionRequestsGloas)
+	c.ParentExecutionRequests = new(v1.ExecutionRequestsHeze)
 	if err = c.ParentExecutionRequests.UnmarshalSSZ(sszSlice10); err != nil {
 		return fmt.Errorf("ParentExecutionRequests: %w", err)
 	}

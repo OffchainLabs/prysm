@@ -400,7 +400,7 @@ func partialColumnsFromSidecars(sidecars []consensusblocks.RODataColumn, commitm
 // in the block body based on the parent's execution payload envelope.
 func (vs *Server) setParentExecutionRequests(ctx context.Context, sBlk interfaces.SignedBeaconBlock, head state.BeaconState, parentFull bool) error {
 	if head.Version() < version.Gloas {
-		return sBlk.SetParentExecutionRequests(&enginev1.ExecutionRequestsGloas{})
+		return setBlockParentExecutionRequests(sBlk, &enginev1.ExecutionRequestsGloas{})
 	}
 
 	parentRoot := sBlk.Block().ParentRoot()
@@ -409,7 +409,7 @@ func (vs *Server) setParentExecutionRequests(ctx context.Context, sBlk interface
 		return errors.Wrap(err, "could not get parent block slot")
 	}
 	if slots.ToEpoch(parentSlot) < params.BeaconConfig().GloasForkEpoch || !parentFull {
-		return sBlk.SetParentExecutionRequests(&enginev1.ExecutionRequestsGloas{})
+		return setBlockParentExecutionRequests(sBlk, &enginev1.ExecutionRequestsGloas{})
 	}
 
 	// TODO: replace DB lookup with a single-entry cache (blockroot → envelope).
@@ -417,11 +417,20 @@ func (vs *Server) setParentExecutionRequests(ctx context.Context, sBlk interface
 	if err != nil {
 		return errors.Wrap(err, "could not get parent execution payload envelope")
 	}
-	switch requests := signedEnvelope.Envelope().ExecutionRequests().(type) {
+	return setBlockParentExecutionRequests(sBlk, signedEnvelope.Envelope().ExecutionRequests())
+}
+
+// setBlockParentExecutionRequests sets the requests in the type the block's fork carries. A Heze
+// block can build on a Gloas payload, whose requests have no PQ registrations.
+func setBlockParentExecutionRequests(sBlk interfaces.SignedBeaconBlock, requests interfaces.ExecutionRequests) error {
+	switch r := requests.(type) {
 	case *enginev1.ExecutionRequestsGloas:
-		return sBlk.SetParentExecutionRequests(requests)
+		if sBlk.Version() >= version.Heze {
+			return sBlk.SetParentExecutionRequestsHeze(r.Heze())
+		}
+		return sBlk.SetParentExecutionRequests(r)
 	case *enginev1.ExecutionRequestsHeze:
-		return sBlk.SetParentExecutionRequests(requests.Gloas())
+		return sBlk.SetParentExecutionRequestsHeze(r)
 	default:
 		return errors.Errorf("unsupported execution requests type %T", requests)
 	}

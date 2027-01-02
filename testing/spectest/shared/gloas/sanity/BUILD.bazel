@@ -17,10 +17,13 @@ go_library(
         "//build/bazel:go_default_library",
         "//config/params:go_default_library",
         "//consensus-types/blocks:go_default_library",
+        "//encoding/ssz/detect:go_default_library",
         "//proto/prysm/v1alpha1:go_default_library",
+        "//runtime/version:go_default_library",
         "//testing/require:go_default_library",
         "//testing/spectest/utils:go_default_library",
         "//testing/util:go_default_library",
         "@com_github_golang_snappy//:go_default_library",
+        "@com_github_offchainlabs_methodical_ssz//ssz:go_default_library",
     ],
 )
