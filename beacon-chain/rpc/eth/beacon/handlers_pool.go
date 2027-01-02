@@ -148,7 +148,28 @@ func (s *Server) SubmitAttestationsV2(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var attFailures, failedBroadcasts, decodeFailures []*server.IndexedError
-	if v >= version.Electra {
+	if v >= version.Izar {
+		currentEpoch := slots.ToEpoch(s.TimeFetcher.CurrentSlot())
+		if currentEpoch < params.BeaconConfig().IzarForkEpoch {
+			httputil.HandleError(w, fmt.Sprintf("izar attestations have not been enabled, current epoch %d enabled epoch %d", currentEpoch, params.BeaconConfig().IzarForkEpoch), http.StatusBadRequest)
+			return
+		}
+		var atts []*eth.SingleAttestationIzar
+		if httputil.IsRequestSsz(r) {
+			atts, decodeFailures, err = server.DecodeSSZList[eth.SingleAttestationIzar](r.Body)
+		} else {
+			atts, decodeFailures, err = server.DecodeJSONList(r.Body, (*structs.SingleAttestation).ToConsensusIzar)
+		}
+		if err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+		if len(atts) == 0 && len(decodeFailures) == 0 {
+			httputil.HandleError(w, "no data submitted", http.StatusBadRequest)
+			return
+		}
+		attFailures, failedBroadcasts = s.handleAttestationsIzar(ctx, atts)
+	} else if v >= version.Electra {
 		currentEpoch := slots.ToEpoch(s.TimeFetcher.CurrentSlot())
 		if currentEpoch < params.BeaconConfig().ElectraForkEpoch {
 			httputil.HandleError(w, fmt.Sprintf("electra attestations have not been enabled, current epoch %d enabled epoch %d", currentEpoch, params.BeaconConfig().ElectraForkEpoch), http.StatusBadRequest)
@@ -977,6 +998,11 @@ func (s *Server) SubmitPayloadAttestations(w http.ResponseWriter, r *http.Reques
 	versionHeader := r.Header.Get(api.VersionHeader)
 	if versionHeader == "" {
 		httputil.HandleError(w, api.VersionHeader+" header is required", http.StatusBadRequest)
+		return
+	}
+
+	if currentEpoch >= params.BeaconConfig().IzarForkEpoch {
+		s.submitPayloadAttestationsIzar(ctx, w, r)
 		return
 	}
 

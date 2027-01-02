@@ -15,6 +15,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
@@ -32,22 +33,35 @@ func (vs *Server) SubmitSignedProposerPreferences(
 	if req == nil || len(req.SignedProposerPreferences) == 0 {
 		return nil, status.Errorf(codes.InvalidArgument, "signed proposer preferences request is empty")
 	}
+	if err := submitSignedProposerPreferences(ctx, vs, req.SignedProposerPreferences); err != nil {
+		return nil, err
+	}
+	return &emptypb.Empty{}, nil
+}
 
+type signedProposerPreferences interface {
+	proto.Message
+	GetMessage() *ethpb.ProposerPreferences
+	GetSignature() []byte
+}
+
+func submitSignedProposerPreferences[T signedProposerPreferences](ctx context.Context, vs *Server, msgs []T) error {
 	if vs.SyncChecker.Syncing() {
-		return nil, status.Errorf(codes.Unavailable, "Syncing to latest head, not ready to respond")
+		return status.Errorf(codes.Unavailable, "Syncing to latest head, not ready to respond")
 	}
 
 	currentEpoch := slots.ToEpoch(vs.TimeFetcher.CurrentSlot())
 
 	var broadcast, duplicate int
-	for _, msg := range req.SignedProposerPreferences {
-		if msg == nil || msg.Message == nil {
-			return nil, status.Errorf(codes.InvalidArgument, "signed proposer preferences message is nil")
+	for _, msg := range msgs {
+		message := msg.GetMessage()
+		if message == nil {
+			return status.Errorf(codes.InvalidArgument, "signed proposer preferences message is nil")
 		}
 
-		proposalSlot := msg.Message.ProposalSlot
+		proposalSlot := message.ProposalSlot
 		if slots.ToEpoch(proposalSlot) < params.BeaconConfig().GloasForkEpoch {
-			return nil, status.Errorf(
+			return status.Errorf(
 				codes.InvalidArgument,
 				"signed proposer preferences are not supported before Gloas fork (slot %d)",
 				proposalSlot,
@@ -55,8 +69,12 @@ func (vs *Server) SubmitSignedProposerPreferences(
 		}
 
 		proposalEpoch := slots.ToEpoch(proposalSlot)
+		_, isIzar := any(msg).(*ethpb.SignedProposerPreferencesIzar)
+		if isIzar != (proposalEpoch >= params.BeaconConfig().IzarForkEpoch) {
+			return status.Errorf(codes.InvalidArgument, "signed proposer preferences of type %T do not match the fork of slot %d", msg, proposalSlot)
+		}
 		if proposalEpoch < currentEpoch || proposalEpoch > currentEpoch.Add(1) {
-			return nil, status.Errorf(
+			return status.Errorf(
 				codes.InvalidArgument,
 				"signed proposer preferences proposal slot must be in the current or next epoch: slot %d currentEpoch %d",
 				proposalSlot,
@@ -66,7 +84,7 @@ func (vs *Server) SubmitSignedProposerPreferences(
 
 		currentSlot := vs.TimeFetcher.CurrentSlot()
 		if proposalSlot <= currentSlot {
-			return nil, status.Errorf(
+			return status.Errorf(
 				codes.InvalidArgument,
 				"signed proposer preferences proposal slot has already passed: proposalSlot %d currentSlot %d",
 				proposalSlot,
@@ -74,13 +92,13 @@ func (vs *Server) SubmitSignedProposerPreferences(
 			)
 		}
 
-		if len(msg.Message.DependentRoot) != fieldparams.RootLength {
-			return nil, status.Errorf(codes.InvalidArgument,
+		if len(message.DependentRoot) != fieldparams.RootLength {
+			return status.Errorf(codes.InvalidArgument,
 				"signed proposer preferences dependent_root must be %d bytes (got %d)",
-				fieldparams.RootLength, len(msg.Message.DependentRoot),
+				fieldparams.RootLength, len(message.DependentRoot),
 			)
 		}
-		dependentRoot := bytesutil.ToBytes32(msg.Message.DependentRoot)
+		dependentRoot := bytesutil.ToBytes32(message.DependentRoot)
 
 		if vs.ProposerPreferencesCache.Has(dependentRoot, proposalSlot) {
 			duplicate++
@@ -88,30 +106,38 @@ func (vs *Server) SubmitSignedProposerPreferences(
 		}
 
 		if err := vs.P2P.BroadcastForEpoch(ctx, msg, slots.ToEpoch(proposalSlot)); err != nil {
-			return nil, status.Errorf(codes.Internal,
+			return status.Errorf(codes.Internal,
 				"Could not broadcast signed proposer preferences (broadcast %d/%d): %v",
-				broadcast, len(req.SignedProposerPreferences), err)
+				broadcast, len(msgs), err)
 		}
 
-		vs.ProposerPreferencesCache.Add(cache.ProposerPreference{
+		pref := cache.ProposerPreference{
 			DependentRoot:  dependentRoot,
-			ValidatorIndex: msg.Message.ValidatorIndex,
-			FeeRecipient:   bytesutil.ToBytes20(msg.Message.FeeRecipient),
-			TargetGasLimit: msg.Message.TargetGasLimit,
-			Signature:      bytesutil.ToBytes96(msg.Signature),
-		}, proposalSlot)
+			ValidatorIndex: message.ValidatorIndex,
+			FeeRecipient:   bytesutil.ToBytes20(message.FeeRecipient),
+			TargetGasLimit: message.TargetGasLimit,
+		}
+		if isIzar {
+			pref.XMSSSignature = msg.GetSignature()
+		} else {
+			pref.Signature = bytesutil.ToBytes96(msg.GetSignature())
+		}
+		vs.ProposerPreferencesCache.Add(pref, proposalSlot)
 
-		vs.OperationNotifier.OperationFeed().Send(&feed.Event{
-			Type: opfeed.ProposerPreferencesReceived,
-			Data: &opfeed.ProposerPreferencesReceivedData{Data: msg},
-		})
+		// The event feed takes BLS preferences.
+		if bls, ok := any(msg).(*ethpb.SignedProposerPreferences); ok {
+			vs.OperationNotifier.OperationFeed().Send(&feed.Event{
+				Type: opfeed.ProposerPreferencesReceived,
+				Data: &opfeed.ProposerPreferencesReceivedData{Data: bls},
+			})
+		}
 		broadcast++
 	}
 
 	log.WithFields(logrus.Fields{
-		"total":     len(req.SignedProposerPreferences),
+		"total":     len(msgs),
 		"broadcast": broadcast,
 		"duplicate": duplicate,
 	}).Debug("Processed signed proposer preferences")
-	return &emptypb.Empty{}, nil
+	return nil
 }

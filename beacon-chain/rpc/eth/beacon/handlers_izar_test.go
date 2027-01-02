@@ -7,20 +7,33 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 
 	"github.com/OffchainLabs/prysm/v7/api"
+	"github.com/OffchainLabs/prysm/v7/api/server"
 	"github.com/OffchainLabs/prysm/v7/api/server/structs"
+	blockchainmock "github.com/OffchainLabs/prysm/v7/beacon-chain/blockchain/testing"
+	corehelpers "github.com/OffchainLabs/prysm/v7/beacon-chain/core/helpers"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/core/signing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/operations/attestations/izarpool"
+	p2pMock "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
+	"github.com/OffchainLabs/prysm/v7/beacon-chain/state"
 	mockSync "github.com/OffchainLabs/prysm/v7/beacon-chain/sync/initial-sync/testing"
 	fieldparams "github.com/OffchainLabs/prysm/v7/config/fieldparams"
 	"github.com/OffchainLabs/prysm/v7/config/params"
+	payloadattestation "github.com/OffchainLabs/prysm/v7/consensus-types/payload-attestation"
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	xmsstest "github.com/OffchainLabs/prysm/v7/crypto/xmss/testing"
 	enginev1 "github.com/OffchainLabs/prysm/v7/proto/engine/v1"
 	eth "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	mock2 "github.com/OffchainLabs/prysm/v7/testing/mock"
 	"github.com/OffchainLabs/prysm/v7/testing/require"
 	"github.com/OffchainLabs/prysm/v7/testing/util"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
+	"github.com/pkg/errors"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
@@ -215,5 +228,369 @@ func TestPublishExecutionPayloadEnvelope_Izar(t *testing.T) {
 		w.Body = &bytes.Buffer{}
 		s.PublishExecutionPayloadEnvelope(w, req)
 		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+}
+
+const izarSubmissionValidators = 64
+
+type izarPayloadAttestationReceiver struct {
+	*blockchainmock.ChainService
+	received []payloadattestation.Message
+}
+
+func (r *izarPayloadAttestationReceiver) ReceivePayloadAttestationMessage(_ context.Context, msg payloadattestation.Message) error {
+	r.received = append(r.received, msg)
+	return nil
+}
+
+type izarSubmissions struct {
+	s           *Server
+	chain       *blockchainmock.ChainService
+	receiver    *izarPayloadAttestationReceiver
+	broadcaster *p2pMock.MockBroadcaster
+	pool        *izarpool.Pool
+	st          state.BeaconState
+	key         xmsstest.Key
+	slot        primitives.Slot
+	root        [32]byte
+}
+
+// Every validator holds the same key and validator 0 fills the payload committee of every slot.
+func newIzarSubmissions(t *testing.T) *izarSubmissions {
+	corehelpers.ClearCache()
+	izarForkAtGenesis(t)
+	slot := primitives.Slot(1)
+	key := xmsstest.NewKey(t, 1)
+	everyone := make([]primitives.ValidatorIndex, izarSubmissionValidators)
+	for i := range everyone {
+		everyone[i] = primitives.ValidatorIndex(i)
+	}
+	st, err := util.NewBeaconStateIzar(util.WithActiveValidatorsIzar(izarSubmissionValidators, 32_000_000_000), func(s *eth.BeaconStateIzar) error {
+		s.Slot = slot
+		for _, v := range s.Validators {
+			v.PublicKey = key.Pubkey
+		}
+		s.AttestingSets[0] = &eth.AttestingSet{Epoch: 0, Core: everyone}
+		return nil
+	})
+	require.NoError(t, err)
+
+	chain := &blockchainmock.ChainService{State: st, Slot: &slot, BlockSlot: 0}
+	receiver := &izarPayloadAttestationReceiver{ChainService: chain}
+	broadcaster := &p2pMock.MockBroadcaster{}
+	pool := izarpool.New()
+	return &izarSubmissions{
+		s: &Server{
+			SyncChecker:                &mockSync.Sync{IsSyncing: false},
+			HeadFetcher:                chain,
+			TimeFetcher:                chain,
+			OptimisticModeFetcher:      chain,
+			ForkchoiceFetcher:          chain,
+			AttestationStateFetcher:    chain,
+			PayloadAttestationReceiver: receiver,
+			Broadcaster:                broadcaster,
+			IzarAttestationsPool:       pool,
+		},
+		chain:       chain,
+		receiver:    receiver,
+		broadcaster: broadcaster,
+		pool:        pool,
+		st:          st,
+		key:         key,
+		slot:        slot,
+		root:        [32]byte{'r'},
+	}
+}
+
+func (f *izarSubmissions) attestation(t *testing.T, signer xmsstest.Key, change func(*eth.SingleAttestationIzar)) *eth.SingleAttestationIzar {
+	committee, err := corehelpers.BeaconCommitteeFromState(t.Context(), f.st, f.slot, 0)
+	require.NoError(t, err)
+	att := &eth.SingleAttestationIzar{
+		AttesterIndex: committee[0],
+		Data: &eth.AttestationData{
+			Slot:            f.slot,
+			BeaconBlockRoot: f.root[:],
+			Source:          &eth.Checkpoint{Root: make([]byte, 32)},
+			Target:          &eth.Checkpoint{Epoch: slots.ToEpoch(f.slot), Root: f.root[:]},
+		},
+	}
+	if change != nil {
+		change(att)
+	}
+	domain, err := signing.Domain(f.st.Fork(), att.Data.Target.Epoch, params.BeaconConfig().DomainBeaconAttester, f.st.GenesisValidatorsRoot())
+	require.NoError(t, err)
+	signingRoot, err := signing.ComputeSigningRoot(att.Data, domain)
+	require.NoError(t, err)
+	att.Signature = signer.Sign(t, signingRoot)
+	return att
+}
+
+func (f *izarSubmissions) payloadAttestation(t *testing.T, signer xmsstest.Key, index primitives.ValidatorIndex, slot primitives.Slot) *eth.PayloadAttestationMessageIzar {
+	data := &eth.PayloadAttestationData{BeaconBlockRoot: f.root[:], Slot: slot, PayloadPresent: true}
+	domain, err := signing.Domain(f.st.Fork(), slots.ToEpoch(slot), params.BeaconConfig().DomainPTCAttester, f.st.GenesisValidatorsRoot())
+	require.NoError(t, err)
+	signingRoot, err := signing.ComputeSigningRoot(data, domain)
+	require.NoError(t, err)
+	return &eth.PayloadAttestationMessageIzar{ValidatorIndex: index, Data: data, Signature: signer.Sign(t, signingRoot)}
+}
+
+func izarSubmission(t *testing.T, body []byte, ssz bool, v int) (*http.Request, *httptest.ResponseRecorder) {
+	req := httptest.NewRequest(http.MethodPost, "http://example.com", bytes.NewReader(body))
+	req.Header.Set(api.VersionHeader, version.String(v))
+	if ssz {
+		req.Header.Set("Content-Type", api.OctetStreamMediaType)
+	}
+	w := httptest.NewRecorder()
+	w.Body = &bytes.Buffer{}
+	return req, w
+}
+
+func TestSubmitAttestationsV2_Izar(t *testing.T) {
+	other := xmsstest.NewKey(t, 2)
+	jsonBody := func(t *testing.T, atts ...*eth.SingleAttestationIzar) []byte {
+		list := make([]*structs.SingleAttestation, len(atts))
+		for i, att := range atts {
+			list[i] = structs.SingleAttIzarFromConsensus(att)
+		}
+		body, err := json.Marshal(list)
+		require.NoError(t, err)
+		return body
+	}
+
+	t.Run("json is verified, pooled and broadcast", func(t *testing.T) {
+		f := newIzarSubmissions(t)
+		att := f.attestation(t, f.key, nil)
+		req, w := izarSubmission(t, jsonBody(t, att), false, version.Izar)
+		f.s.SubmitAttestationsV2(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.DeepEqual(t, []*eth.SingleAttestationIzar{att}, f.pool.Pending())
+		require.Equal(t, 1, f.broadcaster.NumAttestations())
+		require.DeepEqual(t, att, f.broadcaster.BroadcastAttestations[0])
+	})
+
+	t.Run("ssz is verified, pooled and broadcast", func(t *testing.T) {
+		f := newIzarSubmissions(t)
+		att := f.attestation(t, f.key, nil)
+		body, err := att.MarshalSSZ()
+		require.NoError(t, err)
+		req, w := izarSubmission(t, body, true, version.Izar)
+		f.s.SubmitAttestationsV2(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.DeepEqual(t, []*eth.SingleAttestationIzar{att}, f.pool.Pending())
+		require.Equal(t, 1, f.broadcaster.NumAttestations())
+	})
+
+	t.Run("a payload present vote for an earlier block", func(t *testing.T) {
+		f := newIzarSubmissions(t)
+		att := f.attestation(t, f.key, func(a *eth.SingleAttestationIzar) { a.Data.CommitteeIndex = 1 })
+		req, w := izarSubmission(t, jsonBody(t, att), false, version.Izar)
+		f.s.SubmitAttestationsV2(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Equal(t, 1, len(f.pool.Pending()))
+	})
+
+	rejected := []struct {
+		name   string
+		att    func(t *testing.T, f *izarSubmissions) *eth.SingleAttestationIzar
+		reason string
+	}{
+		{
+			name: "signed by another key",
+			att: func(t *testing.T, f *izarSubmissions) *eth.SingleAttestationIzar {
+				return f.attestation(t, other, nil)
+			},
+			reason: "incorrect attestation signature",
+		},
+		{
+			name: "attester outside the committee",
+			att: func(t *testing.T, f *izarSubmissions) *eth.SingleAttestationIzar {
+				committee, err := corehelpers.BeaconCommitteeFromState(t.Context(), f.st, f.slot, 0)
+				require.NoError(t, err)
+				var outsider primitives.ValidatorIndex
+				for slices.Contains(committee, outsider) {
+					outsider++
+				}
+				return f.attestation(t, f.key, func(a *eth.SingleAttestationIzar) { a.AttesterIndex = outsider })
+			},
+			reason: "attester is not a member of the committee",
+		},
+		{
+			name: "slot outside the target epoch",
+			att: func(t *testing.T, f *izarSubmissions) *eth.SingleAttestationIzar {
+				return f.attestation(t, f.key, func(a *eth.SingleAttestationIzar) { a.Data.Target.Epoch = 1 })
+			},
+			reason: "attestation slot does not match the target epoch",
+		},
+		{
+			name: "data index 2",
+			att: func(t *testing.T, f *izarSubmissions) *eth.SingleAttestationIzar {
+				return f.attestation(t, f.key, func(a *eth.SingleAttestationIzar) { a.Data.CommitteeIndex = 2 })
+			},
+			reason: "attestation data index must be 0 or 1",
+		},
+		{
+			name: "payload present vote for the block of the same slot",
+			att: func(t *testing.T, f *izarSubmissions) *eth.SingleAttestationIzar {
+				f.chain.BlockSlot = f.slot
+				return f.attestation(t, f.key, func(a *eth.SingleAttestationIzar) { a.Data.CommitteeIndex = 1 })
+			},
+			reason: "same slot attestations must use index 0",
+		},
+		{
+			name: "block missing from fork choice",
+			att: func(t *testing.T, f *izarSubmissions) *eth.SingleAttestationIzar {
+				f.chain.RecentBlockSlotErr = errors.New("unknown block")
+				return f.attestation(t, f.key, func(a *eth.SingleAttestationIzar) { a.Data.CommitteeIndex = 1 })
+			},
+			reason: "could not determine block slot: unknown block",
+		},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newIzarSubmissions(t)
+			valid := f.attestation(t, f.key, nil)
+			req, w := izarSubmission(t, jsonBody(t, tc.att(t, f), valid), false, version.Izar)
+			f.s.SubmitAttestationsV2(w, req)
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			e := &server.IndexedErrorContainer{}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), e))
+			require.Equal(t, 1, len(e.Failures))
+			require.Equal(t, 0, e.Failures[0].Index)
+			require.StringContains(t, tc.reason, e.Failures[0].Message)
+			require.DeepEqual(t, []*eth.SingleAttestationIzar{valid}, f.pool.Pending())
+			require.Equal(t, 1, f.broadcaster.NumAttestations())
+		})
+	}
+
+	t.Run("before the fork", func(t *testing.T) {
+		f := newIzarSubmissions(t)
+		att := f.attestation(t, f.key, nil)
+		cfg := params.BeaconConfig().Copy()
+		cfg.IzarForkEpoch = 5
+		params.OverrideBeaconConfig(cfg)
+		req, w := izarSubmission(t, jsonBody(t, att), false, version.Izar)
+		f.s.SubmitAttestationsV2(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.StringContains(t, "izar attestations have not been enabled", w.Body.String())
+		require.Equal(t, 0, f.broadcaster.NumAttestations())
+	})
+
+	t.Run("no data", func(t *testing.T) {
+		f := newIzarSubmissions(t)
+		req, w := izarSubmission(t, []byte("[]"), false, version.Izar)
+		f.s.SubmitAttestationsV2(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.StringContains(t, "no data submitted", w.Body.String())
+	})
+}
+
+func TestSubmitPayloadAttestations_Izar(t *testing.T) {
+	other := xmsstest.NewKey(t, 2)
+	jsonBody := func(t *testing.T, msgs ...*eth.PayloadAttestationMessageIzar) []byte {
+		list := make([]*structs.PayloadAttestationMessage, len(msgs))
+		for i, msg := range msgs {
+			list[i] = structs.PayloadAttestationMessageIzarFromConsensus(msg)
+		}
+		body, err := json.Marshal(list)
+		require.NoError(t, err)
+		return body
+	}
+	accepted := func(t *testing.T, f *izarSubmissions, msg *eth.PayloadAttestationMessageIzar) {
+		require.Equal(t, 1, f.broadcaster.NumMessages())
+		require.DeepEqual(t, msg, f.broadcaster.BroadcastMessages[0])
+		require.Equal(t, 1, len(f.receiver.received))
+		require.DeepEqual(t, payloadattestation.Message(msg), f.receiver.received[0])
+	}
+
+	t.Run("json is verified, broadcast and sent to fork choice", func(t *testing.T) {
+		f := newIzarSubmissions(t)
+		msg := f.payloadAttestation(t, f.key, 0, f.slot)
+		req, w := izarSubmission(t, jsonBody(t, msg), false, version.Izar)
+		f.s.SubmitPayloadAttestations(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		accepted(t, f, msg)
+	})
+
+	t.Run("ssz is verified, broadcast and sent to fork choice", func(t *testing.T) {
+		f := newIzarSubmissions(t)
+		msg := f.payloadAttestation(t, f.key, 0, f.slot)
+		body, err := msg.MarshalSSZ()
+		require.NoError(t, err)
+		req, w := izarSubmission(t, body, true, version.Izar)
+		f.s.SubmitPayloadAttestations(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		accepted(t, f, msg)
+	})
+
+	rejected := []struct {
+		name   string
+		msg    func(t *testing.T, f *izarSubmissions) *eth.PayloadAttestationMessageIzar
+		reason string
+	}{
+		{
+			name: "signed by another key",
+			msg: func(t *testing.T, f *izarSubmissions) *eth.PayloadAttestationMessageIzar {
+				return f.payloadAttestation(t, other, 0, f.slot)
+			},
+			reason: "incorrect payload attestation signature",
+		},
+		{
+			name: "validator outside the payload committee",
+			msg: func(t *testing.T, f *izarSubmissions) *eth.PayloadAttestationMessageIzar {
+				return f.payloadAttestation(t, f.key, 1, f.slot)
+			},
+			reason: "could not determine PTC committee index",
+		},
+		{
+			name: "slot other than the current one",
+			msg: func(t *testing.T, f *izarSubmissions) *eth.PayloadAttestationMessageIzar {
+				return f.payloadAttestation(t, f.key, 0, f.slot+1)
+			},
+			reason: "payload attestation slot 2 does not match current slot 1",
+		},
+		{
+			name: "block state unavailable",
+			msg: func(t *testing.T, f *izarSubmissions) *eth.PayloadAttestationMessageIzar {
+				f.chain.PtcLookupStateErr = errors.New("no state")
+				return f.payloadAttestation(t, f.key, 0, f.slot)
+			},
+			reason: "could not find state for payload attestation: no state",
+		},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newIzarSubmissions(t)
+			req, w := izarSubmission(t, jsonBody(t, tc.msg(t, f)), false, version.Izar)
+			f.s.SubmitPayloadAttestations(w, req)
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			e := &server.IndexedErrorContainer{}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), e))
+			require.Equal(t, 1, len(e.Failures))
+			require.StringContains(t, tc.reason, e.Failures[0].Message)
+			require.Equal(t, 0, f.broadcaster.NumMessages())
+			require.Equal(t, 0, len(f.receiver.received))
+		})
+	}
+
+	t.Run("a BLS message is not decoded after the fork", func(t *testing.T) {
+		f := newIzarSubmissions(t)
+		bls := &eth.PayloadAttestationMessage{
+			Data:      &eth.PayloadAttestationData{BeaconBlockRoot: f.root[:], Slot: f.slot},
+			Signature: make([]byte, fieldparams.BLSSignatureLength),
+		}
+		body, err := bls.MarshalSSZ()
+		require.NoError(t, err)
+		req, w := izarSubmission(t, body, true, version.Heze)
+		f.s.SubmitPayloadAttestations(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.Equal(t, 0, f.broadcaster.NumMessages())
+	})
+
+	t.Run("no data", func(t *testing.T) {
+		f := newIzarSubmissions(t)
+		req, w := izarSubmission(t, []byte("[]"), false, version.Izar)
+		f.s.SubmitPayloadAttestations(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.StringContains(t, "No data submitted", w.Body.String())
 	})
 }

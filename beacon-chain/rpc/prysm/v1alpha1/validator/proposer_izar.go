@@ -176,3 +176,7 @@ func setBestP2PBidIzar(
 	}).Info("Chose payload bid")
 	return src, true, nil
 }
+
+func (vs *Server) SubmitSignedProposerPreferencesIzar(ctx context.Context, prefs []*ethpb.SignedProposerPreferencesIzar) error {
+	return submitSignedProposerPreferences(ctx, vs, prefs)
+}
