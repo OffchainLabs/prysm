@@ -62,7 +62,7 @@ func ApplyParentExecutionPayloadIzar(ctx context.Context, st state.BeaconState, 
 	if reqs == nil {
 		return errors.New("nil execution requests")
 	}
-	if err := validateExecutionRequestLengthsIzar(reqs); err != nil {
+	if err := ValidateExecutionRequestLengthsIzar(reqs); err != nil {
 		return err
 	}
 	parentBid, err := st.LatestExecutionPayloadBid()
@@ -118,7 +118,7 @@ func isEmptyExecutionRequestsIzar(r *enginev1.ExecutionRequestsIzar) bool {
 		len(r.ValidatorPqRegistrations)+len(r.BuilderPqRegistrations)+len(r.ValidatorDeposits)+len(r.BuilderDeposits) == 0
 }
 
-func validateExecutionRequestLengthsIzar(reqs *enginev1.ExecutionRequestsIzar) error {
+func ValidateExecutionRequestLengthsIzar(reqs *enginev1.ExecutionRequestsIzar) error {
 	cfg := params.BeaconConfig()
 	for _, list := range []struct {
 		name  string

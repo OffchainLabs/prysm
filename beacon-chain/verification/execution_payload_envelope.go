@@ -229,6 +229,8 @@ func (v *EnvelopeVerifier) VerifyExecutionRequestsLimits() (err error) {
 		return gloas.ValidateExecutionRequestLengths(requests)
 	case *enginev1.ExecutionRequestsHeze:
 		return heze.ValidateExecutionRequestLengths(requests)
+	case *enginev1.ExecutionRequestsIzar:
+		return gloas.ValidateExecutionRequestLengthsIzar(requests)
 	default:
 		return errors.Errorf("unsupported execution requests type %T", requests)
 	}
