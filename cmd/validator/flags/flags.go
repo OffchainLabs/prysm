@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/OffchainLabs/prysm/v7/api"
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/io/file"
 	"github.com/urfave/cli/v2"
@@ -61,11 +62,17 @@ var (
 		Name:  "tls-cert",
 		Usage: "Certificate for secure gRPC. Pass this and the tls-key flag in order to use gRPC securely.",
 	}
-	// EnableRPCFlag enables controlling the validator client via gRPC (without web UI).
+	// EnableRPCFlag enables controlling the validator client via its HTTP APIs.
 	EnableRPCFlag = &cli.BoolFlag{
 		Name:  "rpc",
-		Usage: "Enables the RPC server for the validator client (without Web UI).",
+		Usage: "Enables the RPC server for the validator client.",
 		Value: false,
+	}
+	// WebFlag keeps old --web configs serving the HTTP API after the web UI removal.
+	WebFlag = &cli.BoolFlag{
+		Name:   "web",
+		Usage:  "Deprecated: use --rpc. The web UI was removed, so this flag only enables the HTTP API.",
+		Hidden: true,
 	}
 	// RPCHost defines the host on which the RPC server should listen.
 	RPCHost = &cli.StringFlag{
@@ -128,7 +135,7 @@ var (
 	HTTPServerCorsDomain = &cli.StringFlag{
 		Name:    "http-cors-domain",
 		Usage:   `Comma separated list of domains from which to accept cross origin requests (browser enforced).`,
-		Value:   "http://localhost:7500,http://127.0.0.1:7500,http://0.0.0.0:7500,http://localhost:4242,http://127.0.0.1:4242,http://localhost:4200,http://0.0.0.0:4242,http://127.0.0.1:4200,http://0.0.0.0:4200,http://localhost:3000,http://0.0.0.0:3000,http://127.0.0.1:3000",
+		Value:   "http://localhost:7500,http://127.0.0.1:7500,http://0.0.0.0:7500",
 		Aliases: []string{"grpc-gateway-corsdomain"},
 	}
 	// MonitoringPortFlag defines the http port used to serve prometheus metrics.
@@ -471,4 +478,13 @@ func DefaultValidatorDir() string {
 	}
 	// As we cannot guess a stable location, return empty and handle later
 	return ""
+}
+
+// AuthTokenPath returns the path set with --keymanager-token-file, or auth-token in the wallet directory.
+func AuthTokenPath(cliCtx *cli.Context) string {
+	if p := cliCtx.String(AuthTokenPathFlag.Name); p != "" {
+		return p
+	}
+
+	return filepath.Join(cliCtx.String(WalletDirFlag.Name), api.AuthTokenFileName)
 }

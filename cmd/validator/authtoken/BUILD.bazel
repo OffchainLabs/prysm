@@ -3,13 +3,12 @@ load("@prysm//tools/go:def.bzl", "go_library")
 go_library(
     name = "go_default_library",
     srcs = [
+        "authtoken.go",
         "log.go",
-        "web.go",
     ],
-    importpath = "github.com/OffchainLabs/prysm/v7/cmd/validator/web",
+    importpath = "github.com/OffchainLabs/prysm/v7/cmd/validator/authtoken",
     visibility = ["//visibility:public"],
     deps = [
-        "//api:go_default_library",
         "//cmd:go_default_library",
         "//cmd/validator/flags:go_default_library",
         "//config/features:go_default_library",

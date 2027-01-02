@@ -38,7 +38,7 @@ repository layout and conventions; read it and the scanned revision rather than 
   (`validator/keymanager/remote-web3signer`).
 - Slashing protection (`validator/db/`, EIP-3076 interchange import and export) and duties and
   signing (`validator/client/`).
-- The keymanager API (EIP-3030) and Prysm web API (`validator/rpc/`), authenticated by a bearer
+- The keymanager API (EIP-3030) (`validator/rpc/`), authenticated by a bearer
   token. Any local or network client that can reach it is untrusted until the token checks pass.
 - Signing safety and key confidentiality are the properties to protect. Producing a slashable
   signature is as damaging as key theft.
@@ -55,7 +55,7 @@ repository layout and conventions; read it and the scanned revision rather than 
   traffic.
 - A malicious block producer, builder or relay sending well-formed but adversarial blocks, bids,
   payloads, blobs and data columns.
-- Anyone who can reach an exposed Beacon API, gRPC port or validator web endpoint over the network.
+- Anyone who can reach an exposed Beacon API, gRPC port or validator keymanager API over the network.
 - A checkpoint-sync or genesis source serving crafted state or blocks.
 - A compromised execution client or remote signer is partially trusted: flag any assumption that
   requires attacker control of them.
@@ -73,7 +73,7 @@ vulnerability, but optional features stay in scope when the enabling flags are e
 - **Validator safety**: anything that yields a slashable signature (double block, double or
   surround vote); a slashing-protection bypass, including through interchange import or database
   migration; signing with the wrong domain or fork; key material in logs, API responses or files;
-  authentication bypass on the keymanager or web API.
+  authentication bypass on the keymanager API.
 - **Resource exhaustion from peers**: unbounded allocation on decode (SSZ lengths, Snappy
   expansion), expensive validation before cheap checks, queue and cache growth, goroutine leaks,
   and panics in message handlers. A single message that crashes or partitions a node is serious;
@@ -100,7 +100,7 @@ affects well over 5% of validators and often more than 33%.
   single validator.
 - **Medium**: slash more than 1% of validators; trivially cause a split affecting more than 5%;
   bring down more than 5% of the network with a single packet or transaction; unauthenticated
-  access to the keymanager or web API; a single-message remote crash of a beacon node that
+  access to the keymanager API; a single-message remote crash of a beacon node that
   recovers automatically.
 - **Low**: slashing with exotic prerequisites; high-effort single-peer denial of service
   (sustained, CPU or bandwidth intensive, or needing many packets); hardening gaps without a

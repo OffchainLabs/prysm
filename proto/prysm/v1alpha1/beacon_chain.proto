@@ -909,8 +909,6 @@ message ValidatorPerformanceResponse {
   repeated uint64 inactivity_scores = 12;
 }
 
-// DEPRECATED: Prysm Web UI and associated endpoints will be fully removed in a
-// future hard fork.
 message ValidatorQueue {
   option deprecated = true;
 
@@ -1036,8 +1034,6 @@ message ValidatorAssignments {
   int32 total_size = 4;
 }
 
-// DEPRECATED: Prysm Web UI and associated endpoints will be fully removed in a
-// future hard fork.
 message GetValidatorParticipationRequest {
   option deprecated = true;
   oneof query_filter {

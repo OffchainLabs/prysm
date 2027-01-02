@@ -29,14 +29,6 @@ func (c *grpcNodeClient) Genesis(ctx context.Context, in *empty.Empty) (*ethpb.G
 	return c.getClient().GetGenesis(ctx, in)
 }
 
-func (c *grpcNodeClient) Version(ctx context.Context, in *empty.Empty) (*ethpb.Version, error) {
-	return c.getClient().GetVersion(ctx, in)
-}
-
-func (c *grpcNodeClient) Peers(ctx context.Context, in *empty.Empty) (*ethpb.Peers, error) {
-	return c.getClient().ListPeers(ctx, in)
-}
-
 // ReadyStatus reports whether the current beacon node can serve validator duties.
 // GetHealth succeeds only if the node is synced and not optimistic; otherwise its
 // error message tells why.
