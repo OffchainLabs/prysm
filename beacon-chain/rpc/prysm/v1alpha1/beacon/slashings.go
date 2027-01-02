@@ -7,6 +7,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	"github.com/OffchainLabs/prysm/v7/container/slice"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -53,6 +54,9 @@ func (bs *Server) SubmitAttesterSlashingElectra(ctx context.Context, req *ethpb.
 }
 
 func (bs *Server) submitAttesterSlashing(ctx context.Context, slashing ethpb.AttSlashing) (*ethpb.SubmitSlashingResponse, error) {
+	if features.RejectAttesterSlashings(slots.ToEpoch(bs.GenesisTimeFetcher.CurrentSlot())) {
+		return nil, status.Error(codes.InvalidArgument, "attester slashings are disabled")
+	}
 	beaconState, err := bs.HeadFetcher.HeadStateReadOnly(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Could not retrieve head state: %v", err)

@@ -46,12 +46,12 @@ func (s *Service) validateAttesterSlashing(ctx context.Context, pid peer.ID, msg
 		return pubsub.ValidationReject, errWrongMessage
 	}
 
+	if features.RejectAttesterSlashings(s.cfg.clock.CurrentEpoch()) {
+		return pubsub.ValidationIgnore, nil
+	}
 	slashedVals := blocks.SlashableAttesterIndices(slashing)
 	if slashedVals == nil {
 		return pubsub.ValidationReject, errNilMessage
-	}
-	if features.RejectAttesterSlashings(s.cfg.clock.CurrentEpoch()) {
-		return pubsub.ValidationIgnore, nil
 	}
 	if s.hasSeenAttesterSlashingIndices(slashedVals) {
 		return pubsub.ValidationIgnore, nil
