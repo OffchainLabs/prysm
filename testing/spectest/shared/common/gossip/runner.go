@@ -140,8 +140,6 @@ var skipCases = map[string]string{
 	"gossip_beacon_aggregate_and_proof__accepts_first_slot_when_epoch_window_closes":      "no clock disparity after the previous epoch",
 	"gossip_beacon_aggregate_and_proof__accepts_last_slot_when_epoch_window_closes":       "no clock disparity after the previous epoch",
 	"gossip_beacon_aggregate_and_proof__reject_zero_committees":                           "aggregate pool lookup error is ignored",
-	"gossip_beacon_attestation__ignore_payload_pending_el_validation":                     "optimistic payload is not ignored",
-	"gossip_beacon_aggregate_and_proof__ignore_payload_pending_el_validation":             "optimistic payload is not ignored",
 	"gossip_sync_committee_message__reject_validator_index_out_of_range":                  "unknown validator is ignored",
 	"gossip_sync_committee_contribution_and_proof__reject_aggregator_index_out_of_range":  "unknown validator is ignored",
 	"gossip_sync_committee_message__missed_period_boundary_slot":                          "validator outside the sync committee is ignored",
@@ -151,7 +149,6 @@ var skipCases = map[string]string{
 	"gossip_execution_payload_envelope__reject_withdrawals_mismatch":                      "withdrawals are checked on import, not on gossip",
 	"gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation":            "parent state only from the next slot cache",
 	"gossip_execution_payload_bid__valid_on_head_parent_uses_parent_randao":               "parent state only from the next slot cache",
-	"gossip_execution_payload_bid__valid_requires_state_advanced_across_epoch":            "parent state only from the next slot cache",
 	"gossip_execution_payload_bid__reject_slot_not_higher_than_parent":                    "parent state only from the next slot cache",
 	"gossip_proposer_preferences__valid_at_lookahead_disparity_edge":                      "no clock disparity on the proposal epoch",
 }
@@ -393,8 +390,23 @@ func (h *harness) importBlock(ctx context.Context, e blockEntry) primitives.Slot
 		require.NoError(t, err, "block %s", e.Block)
 	}
 	h.imported = append(h.imported, root)
+	h.waitNextSlotState(ctx, root)
 	h.receivePayload(e)
 	return slot
+}
+
+// waitNextSlotState waits for the next slot state that block import stores for a new head, in a goroutine since Fulu.
+func (h *harness) waitNextSlotState(ctx context.Context, root [32]byte) {
+	head, err := h.builder.Service().HeadRoot(ctx)
+	require.NoError(h.t, err)
+	if [32]byte(head) != root {
+		return
+	}
+
+	// Always wait until the state is stored, which takes longer with an epoch transition. Block import gives up after 5 seconds.
+	require.Eventually(h.t, func() bool {
+		return transition.NextSlotStateReadOnly(root[:], math.MaxUint64) != nil
+	}, 5*time.Second, time.Millisecond, "no next slot state for block %#x", root)
 }
 
 func (h *harness) receivePayload(e blockEntry) {
