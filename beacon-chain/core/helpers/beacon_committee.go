@@ -160,7 +160,7 @@ func BeaconCommittees(ctx context.Context, state state.ReadOnlyBeaconState, slot
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get seed")
 	}
-	key, err := committeeCacheKey(state, epoch, seed)
+	key, err := CommitteeCacheKey(state, epoch, seed)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get committee cache key")
 	}
@@ -218,7 +218,7 @@ func BeaconCommitteeFromState(ctx context.Context, state state.ReadOnlyBeaconSta
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get seed")
 	}
-	key, err := committeeCacheKey(state, epoch, seed)
+	key, err := CommitteeCacheKey(state, epoch, seed)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get committee cache key")
 	}
@@ -253,7 +253,7 @@ func BeaconCommitteeFromCache(
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get seed")
 	}
-	key, err := committeeCacheKey(state, epoch, seed)
+	key, err := CommitteeCacheKey(state, epoch, seed)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not get committee cache key")
 	}
@@ -500,7 +500,7 @@ func UpdateCommitteeCache(ctx context.Context, state state.ReadOnlyBeaconState, 
 	if err != nil {
 		return err
 	}
-	key, err := committeeCacheKey(state, e, seed)
+	key, err := CommitteeCacheKey(state, e, seed)
 	if err != nil {
 		return err
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/OffchainLabs/prysm/v7/config/params"
 	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
 	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
+	"github.com/OffchainLabs/prysm/v7/runtime/version"
 	"github.com/OffchainLabs/prysm/v7/time/slots"
 	"github.com/pkg/errors"
 )
@@ -24,6 +25,7 @@ type fcrCommitteeAccessor struct {
 func (a *fcrCommitteeAccessor) Committee(ctx context.Context, slot primitives.Slot) ([]primitives.ValidatorIndex, error) {
 	a.s.headLock.RLock()
 	headState := a.s.head.state
+	headRoot := a.s.headRoot()
 	a.s.headLock.RUnlock()
 	if headState == nil || headState.IsNil() {
 		return nil, errors.New("head state not available")
@@ -32,7 +34,11 @@ func (a *fcrCommitteeAccessor) Committee(ctx context.Context, slot primitives.Sl
 	if slots.ToEpoch(slot) > coreTime.CurrentEpoch(headState)+1 {
 		return nil, errors.Errorf("slot %d is beyond the head state's next epoch", slot)
 	}
-	committees, err := helpers.BeaconCommittees(ctx, headState, slot)
+	source, err := a.shufflingSource(ctx, headState, headRoot, slots.ToEpoch(slot))
+	if err != nil {
+		return nil, err
+	}
+	committees, err := helpers.BeaconCommittees(ctx, source, slot)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +60,11 @@ func (a *fcrCommitteeAccessor) Seed(_ context.Context, epoch primitives.Epoch) (
 	if headState == nil || headState.IsNil() {
 		return [32]byte{}, errors.New("head state not available")
 	}
-	return helpers.Seed(headState, epoch, params.BeaconConfig().DomainBeaconAttester)
+	seed, err := helpers.Seed(headState, epoch, params.BeaconConfig().DomainBeaconAttester)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return helpers.CommitteeCacheKey(headState, epoch, seed)
 }
 
 type fcrBalanceAccessor struct {
@@ -71,6 +81,9 @@ type pulledUpCacheKey struct {
 }
 
 func extractBalanceInfo(ctx context.Context, st state.ReadOnlyBeaconState) (*confirmation.FFGStateInfo, error) {
+	if st.Version() >= version.Izar {
+		return extractCoreBalanceInfo(st)
+	}
 	total, err := helpers.TotalActiveBalance(ctx, st)
 	if err != nil {
 		return nil, err
@@ -92,34 +105,40 @@ func extractBalanceInfo(ctx context.Context, st state.ReadOnlyBeaconState) (*con
 	return &confirmation.FFGStateInfo{TotalActiveBalance: total, Balances: balances, SlashedBalances: slashedBalances}, nil
 }
 
-func (a *fcrBalanceAccessor) BalanceInfoByCheckpoint(ctx context.Context, cp forkchoicetypes.Checkpoint) (*confirmation.FFGStateInfo, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if cached, ok := a.byCheckpoint[cp]; ok {
+func (s *Service) fcrCheckpointState(ctx context.Context, cp forkchoicetypes.Checkpoint) (state.ReadOnlyBeaconState, error) {
+	cached, err := s.checkpointStateCache.StateByCheckpoint(&ethpb.Checkpoint{Epoch: cp.Epoch, Root: cp.Root[:]})
+	if err == nil && cached != nil && !cached.IsNil() {
 		return cached, nil
 	}
 	epochStart, err := slots.EpochStart(cp.Epoch)
 	if err != nil {
 		return nil, err
 	}
-	var st state.ReadOnlyBeaconState
-	cached, err := a.s.checkpointStateCache.StateByCheckpoint(&ethpb.Checkpoint{Epoch: cp.Epoch, Root: cp.Root[:]})
-	if err == nil && cached != nil && !cached.IsNil() {
-		st = cached
-	} else {
-		base, err := a.s.cfg.StateGen.StateByRoot(ctx, cp.Root)
-		if err != nil {
-			return nil, errors.Wrap(err, "could not get state for checkpoint root")
-		}
-		if base == nil || base.IsNil() {
-			return nil, errors.New("nil state for checkpoint root")
-		}
-		// Spec's checkpoint state is advanced to the epoch start
-		advanced, err := transition.ProcessSlotsIfPossible(ctx, base, epochStart)
-		if err != nil {
-			return nil, errors.Wrap(err, "could not advance state to checkpoint epoch")
-		}
-		st = advanced
+	base, err := s.cfg.StateGen.StateByRoot(ctx, cp.Root)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not get state for checkpoint root")
+	}
+	if base == nil || base.IsNil() {
+		return nil, errors.New("nil state for checkpoint root")
+	}
+	// Spec's checkpoint state is advanced to the epoch start
+	advanced, err := transition.ProcessSlotsIfPossible(ctx, base, epochStart)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not advance state to checkpoint epoch")
+	}
+	return advanced, nil
+}
+
+func (a *fcrBalanceAccessor) BalanceInfoByCheckpoint(ctx context.Context, cp forkchoicetypes.Checkpoint) (*confirmation.FFGStateInfo, error) {
+	cp.Epoch = a.s.checkpointStateEpoch(cp.Epoch)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if cached, ok := a.byCheckpoint[cp]; ok {
+		return cached, nil
+	}
+	st, err := a.s.fcrCheckpointState(ctx, cp)
+	if err != nil {
+		return nil, err
 	}
 	info, err := extractBalanceInfo(ctx, st)
 	if err != nil {

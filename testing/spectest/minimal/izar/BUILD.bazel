@@ -21,6 +21,7 @@ go_test(
         "izar__epoch_processing__rewards_and_penalties_test.go",
         "izar__epoch_processing__slashings_reset_test.go",
         "izar__epoch_processing__slashings_test.go",
+        "izar__fast_confirmation__fast_confirmation_test.go",
         "izar__finality__finality_test.go",
         "izar__fork__upgrade_to_izar_test.go",
         "izar__fork_transition__transition_test.go",
