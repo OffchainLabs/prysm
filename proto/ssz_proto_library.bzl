@@ -26,6 +26,8 @@ mainnet = {
     "max_builder_exit_requests_per_payload.size": "16",  # MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD (2**4)
     "max_validator_pq_registration_requests_per_payload.size": "1024",  # MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD (2**10)
     "max_builder_pq_registration_requests_per_payload.size": "1024",  # MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD (2**10)
+    "max_legacy_builder_deposit_requests_per_payload.size": "64",  # MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD (2**6)
+    "max_validator_deposit_requests_per_payload.size": "64",  # MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD (2**6)
     "max_attesting_indices.size": "131072",
     "max_committees_per_slot.size": "64",
     "committee_bits.size": "8",
@@ -62,6 +64,8 @@ minimal = {
     "max_builder_exit_requests_per_payload.size": "16",  # MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD (2**4)
     "max_validator_pq_registration_requests_per_payload.size": "1024",  # MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD (2**10)
     "max_builder_pq_registration_requests_per_payload.size": "1024",  # MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD (2**10)
+    "max_legacy_builder_deposit_requests_per_payload.size": "64",  # MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD (2**6)
+    "max_validator_deposit_requests_per_payload.size": "64",  # MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD (2**6)
     "max_attesting_indices.size": "8192",
     "max_committees_per_slot.size": "4",
     "committee_bits.size": "1",

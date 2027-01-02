@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package ethereum.engine.v1;
+
+import "proto/eth/ext/options.proto";
+import "proto/engine/v1/electra.proto";
+import "proto/engine/v1/gloas.proto";
+import "proto/engine/v1/heze.proto";
+
+option csharp_namespace = "Ethereum.Engine.V1";
+option go_package = "github.com/OffchainLabs/prysm/v7/proto/engine/v1;enginev1";
+option java_multiple_files = true;
+option java_outer_classname = "IzarProto";
+option java_package = "org.ethereum.engine.v1";
+option php_namespace = "Ethereum\\Engine\\v1";
+
+message ExecutionRequestsIzar {
+  repeated DepositRequest deposits = 1 [ (ethereum.eth.ext.ssz_max) = "0" ];
+  repeated WithdrawalRequest withdrawals = 2
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_withdrawal_requests_per_payload.size" ];
+  repeated ConsolidationRequest consolidations = 3
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_consolidation_requests_per_payload.size" ];
+  repeated BuilderDepositRequest legacy_builder_deposits = 4
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_legacy_builder_deposit_requests_per_payload.size" ];
+  repeated BuilderExitRequest builder_exits = 5
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_builder_exit_requests_per_payload.size" ];
+  repeated ValidatorPQRegistrationRequest validator_pq_registrations = 6
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_validator_pq_registration_requests_per_payload.size" ];
+  repeated BuilderPQRegistrationRequest builder_pq_registrations = 7
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_builder_pq_registration_requests_per_payload.size" ];
+  repeated ValidatorDepositRequest validator_deposits = 8
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_validator_deposit_requests_per_payload.size" ];
+  repeated BuilderDepositRequestIzar builder_deposits = 9
+      [ (ethereum.eth.ext.ssz_max) =
+            "max_builder_deposit_requests_per_payload.size" ];
+}
+
+message ValidatorDepositRequest {
+  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
+  bytes vrf_root = 2 [ (ethereum.eth.ext.ssz_size) = "40" ];
+  bytes execution_address = 3 [ (ethereum.eth.ext.ssz_size) = "20" ];
+  uint64 max_effective_balance = 4;
+  uint64 amount = 5;
+}
+
+message BuilderDepositRequestIzar {
+  bytes pubkey = 1 [ (ethereum.eth.ext.ssz_size) = "40" ];
+  bytes execution_address = 2 [ (ethereum.eth.ext.ssz_size) = "20" ];
+  uint64 amount = 3;
+}
