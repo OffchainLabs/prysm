@@ -26,10 +26,12 @@ import (
 // These are variables that we don't use in Prysm. (i.e. future hardfork, light client... etc)
 // IMPORTANT: Use one field per line and sort these alphabetically to reduce conflicts.
 var placeholderFields = []string{
+	"ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR",
 	"ATTESTATION_DEADLINE",
 	"ATTESTATION_SUBNET_COUNT_IZAR",
 	"BLOB_SIDECAR_SUBNET_COUNT_FULU",
 	"CELLS_PER_EXT_BLOB",
+	"CORE_ENTRY_CHURN_LIMIT_QUOTIENT",
 	"CORE_SIZE",
 	"EIP6110_FORK_EPOCH",
 	"EIP6110_FORK_VERSION",
@@ -215,6 +217,7 @@ func TestModifiedE2E(t *testing.T) {
 func TestLoadConfigFile(t *testing.T) {
 	t.Run("mainnet", func(t *testing.T) {
 		mn := params.MainnetConfig()
+		disabledEpoch := mn.AttesterSlashingsDisabledEpoch
 		mainnetPresetsFiles := presetsFilePath(t, "mainnet")
 		var err error
 		for _, fp := range mainnetPresetsFiles {
@@ -224,6 +227,8 @@ func TestLoadConfigFile(t *testing.T) {
 		// configs loaded from file get the name 'devnet' unless they specify a specific name in the yaml itself.
 		// since these are partial patches for presets, they do not have the config name
 		mn.ConfigName = params.MainnetName
+		// A nameless file without the epoch also resets it to far future.
+		mn.AttesterSlashingsDisabledEpoch = disabledEpoch
 		mainnetConfigFile := configFilePath(t, "mainnet")
 		mnf, err := params.UnmarshalConfigFile(mainnetConfigFile, nil)
 		require.NoError(t, err)

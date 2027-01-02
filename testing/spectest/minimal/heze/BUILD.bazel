@@ -26,6 +26,7 @@ go_test(
         "heze__fork_transition__transition_test.go",
         "heze__forkchoice__forkchoice_test.go",
         "heze__light_client__single_merkle_proof_test.go",
+        "heze__light_client__update_ranking_test.go",
         "heze__networking__custody_groups_test.go",
         "heze__networking__gossip_test.go",
         "heze__operations__attestation_test.go",

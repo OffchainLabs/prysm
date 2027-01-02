@@ -39,6 +39,12 @@ func RunLightClientUpdateRankingTests(t *testing.T, config string, v int) {
 	if v >= version.Fulu {
 		params.BeaconConfig().FuluForkEpoch = 0
 	}
+	if v >= version.Gloas {
+		params.BeaconConfig().GloasForkEpoch = 0
+	}
+	if v >= version.Heze {
+		params.BeaconConfig().HezeForkEpoch = 0
+	}
 
 	_, testsFolderPath := utils.TestFolders(t, config, version.String(v), "light_client/update_ranking/pyspec_tests/")
 	testTypes, err := util.BazelListDirectories(testsFolderPath)
@@ -115,6 +121,12 @@ func createUpdate(t *testing.T, ssz []byte, v int) interfaces.LightClientUpdate 
 		updateBase := &ethpb.LightClientUpdateElectra{}
 		require.NoError(t, updateBase.UnmarshalSSZ(ssz), "Failed to unmarshal")
 		update, err := lightclienttypes.NewWrappedUpdateElectra(updateBase)
+		require.NoError(t, err)
+		return update
+	case version.Gloas, version.Heze:
+		updateBase := &ethpb.LightClientUpdateGloas{}
+		require.NoError(t, updateBase.UnmarshalSSZ(ssz), "Failed to unmarshal")
+		update, err := lightclienttypes.NewWrappedUpdateGloas(updateBase)
 		require.NoError(t, err)
 		return update
 	default:

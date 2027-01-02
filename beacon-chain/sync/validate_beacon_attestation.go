@@ -118,6 +118,10 @@ func (s *Service) validateCommitteeIndexBeaconAttestation(
 		}
 	}
 
+	if err := validateAttestationDataIndex(att); err != nil {
+		return pubsub.ValidationReject, wrapAttestationError(err, att)
+	}
+
 	// Verify the block being voted and the processed state is in beaconDB and the block has passed validation if it's in the beaconDB.
 	blockRoot := bytesutil.ToBytes32(data.BeaconBlockRoot)
 	if !s.hasBlockAndState(ctx, blockRoot) {
@@ -284,26 +288,33 @@ func (s *Service) validateUnaggregatedAttTopic(ctx context.Context, a eth.Att, b
 	return pubsub.ValidationAccept, nil
 }
 
+// validateAttestationDataIndex checks the range of attestation.data.index, which needs neither
+// the attested block nor a state.
+func validateAttestationDataIndex(a eth.Att) error {
+	if a.Version() < version.Electra {
+		return nil
+	}
+	data := a.GetData()
+	if slots.ToEpoch(data.Slot) >= params.BeaconConfig().GloasForkEpoch {
+		if data.CommitteeIndex >= 2 {
+			return errGloasCommitteeIndex
+		}
+		return nil
+	}
+	// [REJECT] attestation.data.index == 0 (New in Electra, removed in Gloas)
+	if data.CommitteeIndex != 0 {
+		return errors.New("attestation data's committee index must be 0")
+	}
+	return nil
+}
+
 func (s *Service) validateCommitteeIndexAndCount(
 	ctx context.Context,
 	a eth.Att,
 	bs state.ReadOnlyBeaconState,
 ) (primitives.CommitteeIndex, uint64, pubsub.ValidationResult, error) {
-	// Validate committee index based on fork.
-	if a.Version() >= version.Electra {
-		data := a.GetData()
-		attEpoch := slots.ToEpoch(data.Slot)
-		postGloas := attEpoch >= params.BeaconConfig().GloasForkEpoch
-		if postGloas {
-			if data.CommitteeIndex >= 2 {
-				return 0, 0, pubsub.ValidationReject, errGloasCommitteeIndex
-			}
-		} else {
-			// [REJECT] attestation.data.index == 0 (New in Electra, removed in Gloas)
-			if data.CommitteeIndex != 0 {
-				return 0, 0, pubsub.ValidationReject, errors.New("attestation data's committee index must be 0")
-			}
-		}
+	if err := validateAttestationDataIndex(a); err != nil {
+		return 0, 0, pubsub.ValidationReject, err
 	}
 
 	valCount, err := helpers.ActiveValidatorCount(ctx, bs, slots.ToEpoch(a.GetData().Slot))
